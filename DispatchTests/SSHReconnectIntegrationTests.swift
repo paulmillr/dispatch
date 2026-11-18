@@ -889,6 +889,60 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         }
     }
 
+    func testTypingInRemainingRemoteSpaceAfterDetachingShownSpace() async throws {
+        try await typingAfterDetachingRemoteSpace(shown: true)
+    }
+
+    func testTypingInRemainingRemoteSpaceAfterDetachingBackgroundSpace() async throws {
+        try await typingAfterDetachingRemoteSpace(shown: false)
+    }
+
+    /// Two tmux spaces of one server over SSH; the sidebar's Detach of one leaves typing in the other working, also
+    /// after the detached one is restored. Seen: every keystroke there failed with "Invalid or missing input
+    /// subscription" (two input windows of one terminal on the helper connection) until reconnect.
+    private func typingAfterDetachingRemoteSpace(shown: Bool) async throws {
+        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        let server = try await SSHTestServer(); defer { server.stop() }
+        let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
+        _ = try await connect(app, server: server, surface: origin)
+        let login = try XCTUnwrap(app.runtime.views[origin])
+        TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: login)
+        try await app.wait { app.workspace.current?.structured == true && app.workspace.current?.tabs.allSatisfy { !$0.isConnecting } == true }
+        let first = try XCTUnwrap(app.workspace.current)
+        let host = try XCTUnwrap(app.workspace.activeTab.flatMap { app.workspace.hosts.terminals[$0.id] }).host
+        try await PresentationTestSupport.chooseNewSpace("New tmux space", in: app.workspace, host: host)
+        try await app.wait {
+            app.workspace.spaces.filter { $0.structured }.count == 2 && app.workspace.current?.id != first.id
+                && app.workspace.activeTab?.isConnecting == false
+        }
+        let second = try XCTUnwrap(app.workspace.current)
+        let typed = { (space: UUID, marker: String) async throws in
+            app.workspace.selectSpace(space)
+            try await app.wait { app.workspace.current?.id == space && app.workspace.activeTab?.isConnecting == false }
+            let tab = try XCTUnwrap(app.workspace.activeTab?.id)
+            try await app.wait { app.runtime.views[tab] != nil }
+            let view = try XCTUnwrap(app.runtime.views[tab])
+            TerminalTestSupport.send("printf 'TYPED_%s\\n' \(marker)", to: view)
+            try await app.wait {
+                TerminalTestSupport.screen(terminal: view).contains("TYPED_\(marker)")
+                    || app.runtime.helpers.values.contains { $0.error != nil }
+            }
+            for helper in app.runtime.helpers.values { XCTAssertNil(helper.error, "\(marker): \(helper.endpoint)") }
+            XCTAssertTrue(TerminalTestSupport.screen(terminal: view).contains("TYPED_\(marker)"), marker)
+        }
+        try await typed(first.id, "FIRST")
+        try await typed(second.id, "BEFORE")
+        app.workspace.selectSpace(shown ? first.id : second.id)
+        app.workspace.detachSpace(first.id)
+        try await app.wait { !app.workspace.spaces.contains { $0.id == first.id } && app.workspace.detached.count == 1 }
+        try await typed(second.id, "AFTER")
+        app.workspace.restoreDetached(Set(app.workspace.detached.map(\.id)))
+        try await app.wait { app.workspace.spaces.filter { $0.structured }.count == 2 && app.workspace.detached.isEmpty }
+        try await typed(second.id, "RESTORED")
+        let restored = try XCTUnwrap(app.workspace.spaces.first { $0.structured && $0.id != second.id })
+        try await typed(restored.id, "BACK")
+    }
+
     func testClosingSpaceWithAGoneTabDetachesItWithoutHiddenView() async throws {
         let (app, server, missing, retained) = try await relaunchWithMissingPane(); defer { app.close(); server.stop() }
         let panes = try app.server(["list-panes", "-a", "-F", "#{pane_id}"])

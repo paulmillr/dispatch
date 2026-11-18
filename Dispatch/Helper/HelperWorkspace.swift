@@ -76,6 +76,8 @@
     @ObservationIgnored private var routes: [UInt64: HelperBackend.Route] = [:]
     @ObservationIgnored private var observations: [HelperBackend.Route: UInt64] = [:]
     @ObservationIgnored private var attachments: [UUID: UInt64] = [:]
+    /// The attach each tab has sent or is sending (`attach(_:_:)`), until it fails, closes or is replaced.
+    @ObservationIgnored private var attaching: [UUID: (terminal: UInt64, generation: UUID)] = [:]
     @ObservationIgnored private var terminals: [UUID: HelperTerminal] = [:]
     @ObservationIgnored private var identity: [Key: UUID] = [:]
     @ObservationIgnored private var dividers: [UUID: UInt64] = [:]
@@ -593,6 +595,7 @@
           if following {
             if let channel = terminals[tab], let request = attachments.removeValue(forKey: tab) {
               connection?.cancel(request)
+              attaching.removeValue(forKey: tab)
               attach(tab, channel)
             }
           } else if held[tab] != nil {
@@ -2402,6 +2405,7 @@
       hidden.removeValue(forKey: tab)
       gateways.removeValue(forKey: tab)
       keys.removeValue(forKey: tab)
+      attaching.removeValue(forKey: tab)
       if let request = attachments.removeValue(forKey: tab) {
         connection?.cancel(request)
       }
@@ -2578,15 +2582,26 @@
     }
 
     func attach(_ tab: UUID, _ channel: HelperTerminal) {
+      let previous = terminals[tab]
       terminals[tab] = channel
       for token in suspensions[tab] ?? [] { channel.suspend(token, true) }
       guard let terminal = owned.flatMap(\.tabs).first(where: { $0.id == tab })?.terminal else {
         return
       }
+      // One attach per tab: the helper refuses all input to a terminal this connection attached twice
+      // ("Invalid or missing input subscription"), and both would write their output here. A completed restore
+      // attaches every tab of its route again, the spaces that never left included: those keep theirs.
+      if previous === channel, attaching[tab]?.terminal == terminal { return }
+      if let request = attachments.removeValue(forKey: tab) { connection?.cancel(request) }
       assigned[terminal] = tab
       // Its terminal is known now: a view that found nobody to publish to looks again (`publishes`).
       TerminalView.wakeScreens()
       let generation = System.uuid()
+      attaching[tab] = (terminal, generation)
+      // A failed, refused or superseded attach lets the tab attach again.
+      let retire: @MainActor () -> Void = { [weak self] in
+        if self?.attaching[tab]?.generation == generation { self?.attaching.removeValue(forKey: tab) }
+      }
       sized.removeValue(forKey: terminal)
       TerminalRuntime.shared.views[tab]?.onProcessExit = nil
       // Bytes and sizes go to the terminal the tab still shows: after the terminal closed (handoff,
@@ -2653,6 +2668,7 @@
       }
       channel.onClose = { [weak self] in
         confirm.finish()
+        retire()
         if self?.sized[terminal] == generation { self?.sized.removeValue(forKey: terminal) }
         self?.controlInput.removeValue(forKey: tab)?.end.finish()
         self?.keys.removeValue(forKey: tab)
@@ -2664,7 +2680,7 @@
       perform { client in
         // Whether the tab still shows this terminal when its turn comes races the topology that may move it: the
         // answer is recorded, so a replay attaches exactly when its capture did.
-        guard (try? System.observe("bound", terminal) { bound() }) ?? bound() else { confirm.finish(); return }
+        guard (try? System.observe("bound", terminal) { bound() }) ?? bound() else { confirm.finish(); retire(); return }
         let request: UInt64
         // terminals.window acknowledgements name this subscription (HelperOutputWindow).
         let outputWindow = HelperOutputWindow.Subscription()
@@ -2688,7 +2704,9 @@
                 case .success(.attached):
                   self.sized[terminal] = generation
                   if bound(), let latest = self.available[terminal], latest != size { self.resize(terminal) }
-                case .failure: self.sized.removeValue(forKey: terminal)
+                case .failure:
+                  self.sized.removeValue(forKey: terminal)
+                  retire()
                 default: break
                 }
                 self.update(result)
@@ -2697,10 +2715,12 @@
           }
         } catch {
           confirm.finish()
+          retire()
           throw error
         }
         outputWindow.identify(request)
-        if self.stopped || self.terminals[tab] !== channel || !bound() {
+        if self.stopped || self.terminals[tab] !== channel || !bound() || self.attaching[tab]?.generation != generation {
+          retire()
           client.connection.cancel(request)
         } else {
           self.attachments[tab] = request

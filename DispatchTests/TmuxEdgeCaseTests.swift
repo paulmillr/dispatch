@@ -430,6 +430,45 @@ final class TmuxEdgeCaseTests: XCTestCase {
         XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), original)
     }
 
+    func testTypingInRemainingSpaceAfterDetachingShownSpaceOfSameSession() async throws {
+        try await typingAfterDetachingSpace(shown: true)
+    }
+
+    func testTypingInRemainingSpaceAfterDetachingBackgroundSpaceOfSameSession() async throws {
+        try await typingAfterDetachingSpace(shown: false)
+    }
+
+    /// Two tmux spaces of one session (a new tmux space is a window group of it); the sidebar's Detach of one leaves
+    /// typing in the other working. Seen over SSH: every keystroke there failed with "Invalid or missing input
+    /// subscription" until reconnect (two input windows of one terminal on the connection, helper `terminals.input`).
+    private func typingAfterDetachingSpace(shown: Bool) async throws {
+        let app = try TmuxWalkthrough(autoClose: true)
+        defer { app.close() }
+        try await app.attach(); try await app.ready()
+        let first = try XCTUnwrap(app.workspace.current)
+        try await PresentationTestSupport.chooseNewSpace("New tmux space", in: app.workspace)
+        try await app.wait { app.workspace.spaces.filter { $0.structured }.count == 2 && app.workspace.activeTab?.isConnecting == false }
+        let second = try XCTUnwrap(app.workspace.current)
+        XCTAssertNotEqual(first.id, second.id)
+        let typed = { (space: UUID, marker: String) async throws in
+            app.workspace.selectSpace(space)
+            try await app.wait { app.workspace.current?.id == space && app.workspace.activeTab?.isConnecting == false }
+            let tab = try XCTUnwrap(app.workspace.activeTab?.id)
+            try await app.wait { app.runtime.views[tab] != nil }
+            let view = try XCTUnwrap(app.runtime.views[tab])
+            TerminalTestSupport.send("printf 'TYPED_%s\\n' \(marker)", to: view)
+            try await app.wait { TerminalTestSupport.screen(terminal: view).contains("TYPED_\(marker)") }
+        }
+        try await typed(first.id, "FIRST")
+        try await typed(second.id, "BEFORE")
+        app.workspace.selectSpace(shown ? first.id : second.id)
+        app.workspace.detachSpace(first.id)
+        try await app.wait { !app.workspace.spaces.contains { $0.id == first.id } }
+        _ = try await app.query("#{window_id}")
+        try await typed(second.id, "AFTER")
+        XCTAssertNil(app.runtime.helpers[.local]?.error)
+    }
+
     func testAutomaticHandoffLayoutsPlainSpacesAndGroupDetach() async throws {
         let app = try TmuxWalkthrough(autoClose: true)
         defer { app.close() }
