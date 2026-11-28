@@ -1,0 +1,3 @@
+{
+  "prebuild": "echo y | bash scripts/setup.sh && CONFIGURATION=Release DISPATCH_HELPER_PROFILE=release bash scripts/build-ssh-helper.sh --build-only && python3 scripts/generate-project.py"
+}
