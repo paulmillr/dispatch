@@ -468,7 +468,9 @@ final class ChatComposerTests: XCTestCase {
             session.draft = "Reply…"
             let typed = try await settled()
             XCTAssertEqual(empty.caret, typed.caret, "\(font): the caret stays where the placeholder was")
-            XCTAssertEqual(empty.height, typed.height, "\(font): the composer keeps its height")
+            // Layout rounding can leave a thousandth of a point (27.0007 against 27.0 in a full VM run); the 1 pt
+            // growth this guards against is far outside it.
+            XCTAssertEqual(empty.height, typed.height, accuracy: 0.01, "\(font): the composer keeps its height")
         }
     }
 

@@ -329,8 +329,9 @@ extension TabsRenderTests {
                 let clock = entry.urgency == .working ? line?.since : nil
                 let time = try clock.map { TabsTime.elapsed(Date().timeIntervalSince($0)) }
                     ?? XCTUnwrap(TabsTime.label(entry.activity, now: Date()))
-                let full = UIHostingController(rootView: Text(time).font(.subheadline).monospacedDigit().lineLimit(1).fixedSize())
-                    .sizeThatFits(in: CGSize(width: 1000, height: 100)).width
+                // Measured as the row draws it: the turn clock in monospaced digits, a time of day in the font's own.
+                let label = (clock == nil ? Text(time) : Text(time).monospacedDigit()).font(.subheadline).lineLimit(1).fixedSize()
+                let full = UIHostingController(rootView: label).sizeThatFits(in: CGSize(width: 1000, height: 100)).width
                 _ = try render(row.frame(width: width), size: CGSize(width: width, height: 80))
                 XCTAssertEqual(try XCTUnwrap(widths.time.last, "\(entry.label)"), full, accuracy: 0.5, "\(entry.label)'s \(time) at \(width)")
             }
