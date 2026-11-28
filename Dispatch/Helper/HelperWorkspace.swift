@@ -42,6 +42,10 @@
     private var restoreSpaces: [HelperBackend.Route: UUID] = [:]
     @ObservationIgnored private var restoration = System.uuid()
     private var restoring: [HelperBackend.Route: Detached] = [:]
+    /// Routes reopened for a restore (`reopen`) whose open the helper has not confirmed yet (`.opened`): until then a
+    /// topology can predate the restore (the session's restored window still detached on the server), so it marks no
+    /// tab gone.
+    @ObservationIgnored private var reopening: Set<HelperBackend.Route> = []
     private(set) var backends: [HelperBackend] = []
     private(set) var error: String?
     @ObservationIgnored private(set) var operations = 0
@@ -1256,6 +1260,7 @@
         identity[Key(route: route, entity: .node(key))] = value
       }
       restoring[route] = entry
+      reopening.insert(route)
       opening.removeValue(forKey: route)?.cancel()
       subscribing.removeValue(forKey: route)?.task.cancel()
       if let request = observations.removeValue(forKey: route) {
@@ -2737,6 +2742,7 @@
       if case .failure = result, let route {
         subscribing.removeValue(forKey: route)?.task.cancel()
         observations.removeValue(forKey: route)
+        reopening.remove(route)
         // An offline visible target remains required after a failed reopen. Retrying
         // must not turn its missing native identity into an empty successful restore.
         let visible = restoring[route]?.presentation.contains { saved in
@@ -2771,6 +2777,11 @@
           }
           if let topology = unrouted.removeValue(forKey: backend) {
             update(.success(.topology(topology)))
+          }
+          // The reopen is confirmed: its latest topology shows the restore, so what it lacks is gone.
+          if let route, reopening.remove(route) != nil, restoring[route] != nil, let topology = snapshots[route],
+            creating[route, default: 0] == 0 {
+            try apply(topology, route: route)
           }
         case .topology(let topology):
           guard let route = routes[topology.backend] else {
@@ -3009,6 +3020,8 @@
         let requested = Set(restored.presentation.flatMap(\.tabs).filter { $0.terminal != nil }.map(\.id))
         let terminals = topology.nodes.filter { $0.kind == .terminal }
         let available = Set(terminals.compactMap { restored.nodes[$0.key] })
+        // A topology from before the helper confirmed the reopen may not show the restored work yet: wait for it.
+        if !requested.isSubset(of: available), reopening.contains(route) { return }
         if !requested.isSubset(of: available) {
           // What the server still has comes back; tabs whose terminals are gone stay, read-only (`markGone`).
           markGone(requested.subtracting(available), route: route)
