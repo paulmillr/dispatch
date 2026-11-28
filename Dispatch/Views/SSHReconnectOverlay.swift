@@ -258,8 +258,12 @@ struct SSHReconnectLogPanel: View {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(lines) { line in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(line.time.map(Self.time) ?? "").foregroundStyle(theme.muted.opacity(0.7))
-                                    .frame(width: 64, alignment: .leading)
+                                // As wide as a time in this font at any text size: a fixed width wrapped it.
+                                ZStack(alignment: .leading) {
+                                    Text("00:00:00").hidden().accessibilityHidden(true)
+                                    Text(line.time.map(Self.time) ?? "").foregroundStyle(theme.muted.opacity(0.7))
+                                }
+                                .fixedSize()
                                 Text(line.text).foregroundStyle(color(line.kind, theme: theme))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }

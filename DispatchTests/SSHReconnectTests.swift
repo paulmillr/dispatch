@@ -111,6 +111,25 @@ final class SSHReconnectTests: XCTestCase {
         XCTAssertEqual(SSHReconnectController.plain("a\u{1B}[31mb\u{1B}[0m\u{1B}]8;;x\u{1B}\\c\u{08}"), "abc")
     }
 
+    /// A login whose ssh succeeded but left no connection says why: the control socket missing or silent, and the
+    /// last line that login printed (not an earlier login's).
+    func testANotReadyLoginSaysWhyAndQuotesSSH() {
+        let controller = SSHReconnectController(runtime: TerminalRuntime.shared)
+        let host = HostID.authenticated("fixture")
+        controller.loginOutput(host, Data("an earlier login's line\n".utf8))
+        let mark = controller.logMark
+        XCTAssertNil(controller.lastOutput(host, since: mark))
+        controller.loginOutput(host, Data("bind [127.0.0.1]:8080: Address already in use\r\n".utf8))
+        let said = controller.lastOutput(host, since: mark)
+        XCTAssertEqual(said, "bind [127.0.0.1]:8080: Address already in use")
+        XCTAssertEqual(SSHReconnectLogin.notReady(socket: false, said: said),
+                       "SSH logged in, but its connection did not become ready: ssh's background connection ended or never opened "
+                       + "its control socket; ssh said “bind [127.0.0.1]:8080: Address already in use”.")
+        XCTAssertEqual(SSHReconnectLogin.notReady(socket: true, said: " "),
+                       "SSH logged in, but its connection did not become ready: its control socket did not answer.")
+        XCTAssertTrue(SSHReconnectLogin.notReady(socket: true, said: String(repeating: "x", count: 300)).hasSuffix(String(repeating: "x", count: 200) + "…”."))
+    }
+
     func testNormalSSHExitIsDistinctFromTransportLossAndLegacyNotices() throws {
         for status: Int32 in [0, 1, 17, 137, 254] {
             let notice = SSHCloseNotice(credential: "fixture", status: status, recoverable: true, transportExitedNormally: true)

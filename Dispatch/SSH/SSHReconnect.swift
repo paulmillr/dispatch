@@ -527,6 +527,16 @@ final class SSHReconnectController {
         if asking, prompts[host] == nil { awaitingTerminal.insert(host) } else { awaitingTerminal.remove(host) }
     }
 
+    /// Where the host's log stands now, for `lastOutput(_:since:)`.
+    var logMark: Int { logCount }
+
+    /// The last line a login printed after `mark` (its unfinished line included), for a failure to quote.
+    func lastOutput(_ host: HostID, since mark: Int) -> String? {
+        let rest = partial[host]?.trimmingCharacters(in: .whitespaces) ?? ""
+        if !rest.isEmpty { return rest }
+        return logs[host]?.last { $0.id > mark && $0.kind == .output }?.text.trimmingCharacters(in: .whitespaces)
+    }
+
     /// What the attempt does now: on the strip of each of the host's connections, and in its log.
     func step(_ host: HostID, _ text: String) {
         for id in states.keys where recipes[id]?.host == host && states[id]?.reconnecting == true { states[id]?.step = text }
@@ -706,6 +716,7 @@ enum SSHReconnectLogin {
     static func authenticate(shell: SSHShell, master: SSHMaster, host: HostID, configuration: String? = nil) async throws {
         let arguments = interactiveArguments(shell: shell, master: master, configuration: configuration)
         let command = ([shell.executable] + arguments).map(HerdrLaunch.quote).joined(separator: " ")
+        let mark = TerminalRuntime.shared.hosts.reconnect.logMark
         let terminal = try await Terminal.start(command: command, executable: shell.executable,
                                                 directory: shell.workingDirectory, host: host)
         defer { terminal.close() }
@@ -714,6 +725,8 @@ enum SSHReconnectLogin {
         var deadline = ContinuousClock.now.advanced(by: .seconds(120))
         // `ssh -f` leaves once the master is in the background: its exit is a failure only while no master answers.
         var exitedAt: ContinuousClock.Instant?
+        // Whether the master's control socket ever appeared: a socket that does not answer, or none at all.
+        var socket = false
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             if terminal.closed { throw CancellationError() }
@@ -725,6 +738,7 @@ enum SSHReconnectLogin {
                 .bool(FileManager.default.fileExists(atPath: master.controlPath))
             }
             if try AppReplay.decode(Bool.self, ready) {
+                socket = true
                 let result = try await SSHCommand.run(executable: master.executable, arguments: master.controlArguments("check"), timeout: 3)
                 if result.status == 0 { return }
             }
@@ -732,7 +746,7 @@ enum SSHReconnectLogin {
                 if terminal.status.map({ $0 != 0 }) ?? true { throw HerdrFailure("SSH authentication failed. Retry to log in again.") }
                 let now = ContinuousClock.now
                 if let exitedAt, exitedAt.duration(to: now) > .seconds(3) {
-                    throw HerdrFailure("SSH logged in, but its connection did not become ready.")
+                    throw HerdrFailure(notReady(socket: socket, said: controller.lastOutput(host, since: mark)))
                 }
                 if exitedAt == nil { exitedAt = now }
             }
@@ -765,7 +779,21 @@ enum SSHReconnectLogin {
             if try await SSHCommand.run(executable: master.executable, arguments: master.controlArguments("check"), timeout: 3).status == 0 { return }
             try await System.sleep(for: .milliseconds(100), "master")
         }
-        throw SSHAutomaticFailure.unreachable("SSH logged in, but its connection did not become ready.")
+        let socket = try AppReplay.decode(Bool.self, try AppReplay.query(kind: "observe.ssh.master.ready", input: .string(master.controlPath)) {
+            .bool(FileManager.default.fileExists(atPath: master.controlPath))
+        })
+        let errors = String(decoding: result.errors ?? Data(), as: UTF8.self)
+        let said = errors.split(whereSeparator: \.isNewline).last.map { $0.trimmingCharacters(in: .whitespaces) }
+        throw SSHAutomaticFailure.unreachable(notReady(socket: socket, said: said))
+    }
+    /// Why a login whose ssh succeeded left no connection to use: the master's control socket missing (its background
+    /// process ended after logging in, or never listened) or not answering, and the last line ssh printed (a refused
+    /// forward, a proxy that closed): what the user needs to fix it, or to know a retry will do.
+    nonisolated static func notReady(socket: Bool, said: String?) -> String {
+        let reason = socket ? "its control socket did not answer" : "ssh's background connection ended or never opened its control socket"
+        let said = said.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
+        let quote = said.map { "; ssh said “" + ($0.count > 200 ? $0.prefix(200) + "…" : $0) + "”" } ?? ""
+        return "SSH logged in, but its connection did not become ready: " + reason + quote + "."
     }
     /// The interactive login's master: the connection's own options, whose prompts reach the strip through askpass.
     nonisolated static func interactiveArguments(shell: SSHShell, master: SSHMaster, configuration: String?) -> [String] {
