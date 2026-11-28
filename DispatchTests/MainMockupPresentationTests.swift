@@ -54,6 +54,54 @@ final class MainMockupPresentationTests: XCTestCase {
         }
     }
 
+    /// Settings › Theme › Appearance › Match sidebar to terminal (mockups/Mac X1): with a coloured scheme the sidebar's
+    /// empty area is the terminal's background; off, it is the sidebar's own (glass, or flat the palette's).
+    func testSidebarMatchesTerminalBackground() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { restoreRuntime() }
+        try DesktopTestSupport.requireUnlocked()
+        AppFont.register()
+        let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let controller = AppDelegate(settings: SettingsStore(file: directory.appendingPathComponent("settings.json")))
+        let runtime = TerminalRuntime.shared, workspace = controller.workspace
+        let previousSidebar = SidebarThemeStore.shared.current
+        var preferences = Preferences(); preferences.appTheme = .dark; preferences.theme = "Nord"
+        controller.settings.values = preferences
+        runtime.workspace = workspace; runtime.start(preferences: preferences)
+        workspace.onCloseTabs = { runtime.close($0) }
+        controller.settings.values.hideSingleSpace = false
+        workspace.newSpace(); workspace.renameSpace(workspace.selectedSpace!, to: "api-refactor")
+        let tab = try XCTUnwrap(workspace.activeTab)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; controller.window = window
+        window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            window.orderOut(nil); window.contentView = nil; window.close()
+            runtime.stop(); HostStats.shared.stop(); SidebarThemeStore.shared.current = previousSidebar
+        }
+        try await TestSupport.eventually { runtime.views[tab.id]?.surface != nil }
+        // The sidebar's empty middle, and the terminal's empty lower right, in window points (bottom-left origin).
+        func colors(_ snapshot: PresentationTestSupport.Snapshot) throws -> (sidebar: NSColor, terminal: NSColor) {
+            let bounds = try XCTUnwrap(window.contentView).bounds
+            let scale = CGFloat(snapshot.bitmap.pixelsHigh) / bounds.height
+            func at(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
+                try XCTUnwrap(snapshot.bitmap.colorAt(x: Int(x * scale), y: Int((bounds.height - y) * scale))?.usingColorSpace(.sRGB))
+            }
+            return (try at(130, 300), try at(bounds.width - 60, 60))
+        }
+        func distance(_ a: NSColor, _ b: NSColor) -> CGFloat {
+            max(abs(a.redComponent - b.redComponent), abs(a.greenComponent - b.greenComponent), abs(a.blueComponent - b.blueComponent))
+        }
+        let off = try colors(try await capture(window, "main-sidebar-own-nord"))
+        XCTAssertGreaterThan(distance(off.sidebar, off.terminal), 0.03, "Off, the sidebar keeps its own fill: \(off)")
+        controller.settings.values.sidebarFollowsTerminal = true
+        try runtime.apply(controller.settings.values)
+        let on = try colors(try await capture(window, "main-sidebar-follows-nord"))
+        XCTAssertLessThan(distance(on.sidebar, on.terminal), 0.02, "On, the sidebar is the terminal's background: \(on)")
+    }
+
     func testMainEmptyReducedFlatTreeAndCustomSplitStates() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
         defer { restoreRuntime() }

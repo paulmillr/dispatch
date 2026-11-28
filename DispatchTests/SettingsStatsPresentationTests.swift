@@ -785,7 +785,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
                          "On launch", "Reopen spaces", "Scrollback", "Tabs & spaces", "login shell", "Startup command",
                          "Show git branch in spaces", "Show sidebar with one space", "Automatic tab names", "Vertical tabs",
                          "Security", "programs can copy"]),
-            ("Theme", ["Colors", "Follow system", "light or dark, as macOS is", "Appearance", "space size, opacity, contrast, host colors, glass and animations",
+            ("Theme", ["Colors", "Follow system", "light or dark, as macOS is", "Appearance", "space size, opacity, contrast, host colors, sidebar, glass and animations",
                        "Color scheme", "Dark", "Light", "Dispatch", "Fun", "Your color schemes"]),
             ("Keyboard", ["Number keys", "Spaces", "Tabs", "Splits", "Key bindings", "Prefix keys", "Dictate", "Option as Alt"]),
             ("Features", ["Chat mode", "coding agent CLIs as chat", "Tmux & herdr", "open sessions as native spaces", "Files", "git with review mode", "Remote helper", "uploads to ~/.dispatch", "Dictation", "always local & on-device", "Notifications"]),

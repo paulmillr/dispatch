@@ -59,6 +59,9 @@ struct StripModel {
 
 struct TabStrip: View {
     let model: StripModel
+    @Environment(\.stripFollowsTerminal) private var follows
+    /// The bar's colour as glass sees it: the terminal's when the strip follows it.
+    private var backdrop: NSColor? { follows ? TerminalScheme.current.backgroundNS : nil }
     private var p: SidebarPalette { Chrome.palette }
     private var t: AppTypography { Mock.typography }
     /// Tabs take the host colour on glass (RemoteTabHighlight.fade); flat keeps the pane's top edge.
@@ -88,8 +91,8 @@ struct TabStrip: View {
                 }
                 .frame(height: track)
                 .background(Capsule().fill(tint?.glassWash ?? .clear))
-                .background(Capsule().fill(GlassTone.track))
-                .overlay(Capsule().strokeBorder(GlassTone.trackEdge, lineWidth: 0.5))
+                .background(Capsule().fill(GlassTone.track(over: backdrop)))
+                .overlay(Capsule().strokeBorder(GlassTone.trackEdge(over: backdrop), lineWidth: 0.5))
                 .shadow(color: GlassTone.shadow, radius: 2, y: 1)
             } else {
                 if let mark = model.mark { markView(mark) }
@@ -112,13 +115,13 @@ struct TabStrip: View {
         .padding(.trailing, Chrome.stripInset)
         .frame(height: bar, alignment: .bottom)
         .frame(maxWidth: .infinity)
-        .background(GlassTone.bar)
+        .background(follows ? TerminalScheme.current.background : GlassTone.bar)
     }
 
     private func glassShape<S: Shape>(_ shape: S) -> some View {
         shape.fill(tint?.glassWash ?? .clear)
-            .background(shape.fill(GlassTone.track))
-            .overlay(shape.stroke(GlassTone.trackEdge, lineWidth: 0.5))
+            .background(shape.fill(GlassTone.track(over: backdrop)))
+            .overlay(shape.stroke(GlassTone.trackEdge(over: backdrop), lineWidth: 0.5))
             .shadow(color: GlassTone.shadow, radius: 2, y: 1)
     }
 
@@ -141,7 +144,7 @@ struct TabStrip: View {
         .padding(.trailing, Chrome.stripInset)
         .frame(height: t.expanded(30), alignment: .bottom)
         .frame(maxWidth: .infinity)
-        .background(Chrome.window)
+        .background(follows ? TerminalScheme.current.background : Chrome.window)
         .overlay(alignment: .top) {
             if let tint = model.host?.tint { Rectangle().fill(tint.edge).frame(height: 2) }
         }
@@ -201,7 +204,7 @@ struct TabStrip: View {
                 let next = index + 1 < model.tabs.count ? model.tabs[index + 1] : nil
                 TabCell(tab: tab, alone: model.tabs.count == 1, glass: glass, tint: model.host?.tint,
                         divider: next != nil && !tab.selected && next?.selected == false)
-                    .background { if glass && tab.selected && model.tabs.count > 1 { Capsule().fill(GlassTone.selected).padding(2) } }
+                    .background { if glass && tab.selected && model.tabs.count > 1 { Capsule().fill(GlassTone.selected(over: backdrop)).padding(2) } }
             }
         }
     }
@@ -331,12 +334,14 @@ struct DispatchWindow<Side: View, Content: View>: View {
     var height: CGFloat = 740
     let side: Side?
     @ViewBuilder let content: Content
+    @Environment(\.sidebarFollowsTerminal) private var follows
     var body: some View {
         MacWindow(width: width, height: height) {
             HStack(spacing: 0) {
                 if let side {
                     side
-                    Rectangle().fill(Chrome.palette.sidebarDivider).frame(width: 1)
+                    // Following, the divider is a hairline in the scheme's colours.
+                    Rectangle().fill(follows ? TerminalScheme.current.hairline : Chrome.palette.sidebarDivider).frame(width: 1)
                 }
                 content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(Chrome.palette.terminal)

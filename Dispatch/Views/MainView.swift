@@ -100,7 +100,7 @@ struct MainView: View {
                 Rectangle().fill(Chrome.border).frame(height: 1)
             }
             NativeSplit(first: AnyView(spaceSidebar.accessibilityHidden(!sidebarVisible)), second: AnyView(contentColumn),
-                        axis: .columns, sidebar: true, firstHidden: !sidebarVisible, sidebarWidth: Binding(get: { controller.windowState.sidebarWidth },
+                        axis: .columns, sidebar: true, sidebarDivider: SidebarFill.divider(settings.values), firstHidden: !sidebarVisible, sidebarWidth: Binding(get: { controller.windowState.sidebarWidth },
                                                                                 set: { controller.windowState.sidebarWidth = $0 }),
                         firstMinimumSize: CGSize(width: typography.expanded(200), height: 120),
                         secondMinimumSize: minimumTerminalSize)

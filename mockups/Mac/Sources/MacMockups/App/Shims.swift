@@ -103,3 +103,10 @@ extension ThemeColor {
         }
     }
 }
+
+/// InterfaceMotion.swift's Reduce Motion as views read it, at the app's defaults (animations on): the system's alone.
+@propertyWrapper
+struct MotionReduced: DynamicProperty {
+    @Environment(\.accessibilityReduceMotion) private var system
+    var wrappedValue: Bool { system }
+}

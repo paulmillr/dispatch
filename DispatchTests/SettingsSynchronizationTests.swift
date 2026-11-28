@@ -34,6 +34,34 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertEqual(NSColor(tint.color).usingColorSpace(.sRGB), automatic)
     }
 
+    /// Settings › Theme › Appearance › Match sidebar to terminal: off by default and saved; on, the sidebar takes the
+    /// scheme's background and its divider the scheme's hairline, but only while the scheme is as dark or light as the
+    /// app (the sidebar's text keeps the app's colors).
+    func testSidebarFollowsTerminalOnlyWithASchemeOfTheAppsSide() throws {
+        XCTAssertFalse(try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).sidebarFollowsTerminal)
+        var preferences = Preferences(); preferences.sidebarFollowsTerminal = true
+        XCTAssertTrue(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences)).sidebarFollowsTerminal)
+        let store = ChatThemeStore.shared, themes = SidebarThemeStore.shared
+        let previous = (store.current, themes.current)
+        defer { store.current = previous.0; themes.current = previous.1 }
+        themes.current = .dark
+        var scheme = ChatTheme()
+        scheme.terminal = Color(red: 0.18, green: 0.2, blue: 0.25); scheme.hairline = Color(red: 0.3, green: 0.32, blue: 0.37)
+        scheme.isDark = true
+        store.current = scheme
+        XCTAssertEqual(SidebarFill.color(preferences), scheme.terminal)
+        XCTAssertEqual(SidebarFill.divider(preferences), scheme.hairline)
+        // A light scheme under the dark app: the sidebar keeps its own fill and divider.
+        scheme.isDark = false
+        store.current = scheme
+        XCTAssertNil(SidebarFill.color(preferences))
+        XCTAssertEqual(SidebarFill.divider(preferences), Chrome.palette.sidebarDivider)
+        preferences.sidebarFollowsTerminal = false
+        scheme.isDark = true
+        store.current = scheme
+        XCTAssertNil(SidebarFill.color(preferences))
+    }
+
     /// Settings › Theme › Appearance › Color-code remote hosts: on by default; off keeps remote chrome but draws it without hue.
     func testHostColorsSettingDefaultsOnAndDrawsNeutralWhenOff() throws {
         XCTAssertTrue(try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).showHostColors)

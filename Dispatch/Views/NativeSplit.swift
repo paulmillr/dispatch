@@ -12,6 +12,8 @@ struct NativeSplit: NSViewRepresentable {
     let second: AnyView
     let axis: SplitAxis
     var sidebar = false
+    /// The sidebar's divider: the palette's, or the scheme's hairline while the sidebar matches the terminal.
+    var sidebarDivider = Chrome.palette.sidebarDivider
     var firstHidden = false
     /// The sidebar column's width while shown; a divider drag writes it back.
     var sidebarWidth: Binding<CGFloat>?
@@ -26,7 +28,7 @@ struct NativeSplit: NSViewRepresentable {
         let split = TerminalSplitView()
         split.isVertical = axis == .columns
         split.sidebar = sidebar
-        if sidebar { split.dividerTint = NSColor(Chrome.palette.sidebarDivider) }
+        if sidebar { split.dividerTint = NSColor(sidebarDivider) }
         split.initialFraction = initialFraction
         split.onDividerChange = onDividerChange
         split.applyControlledFraction(controlledFraction)
@@ -51,7 +53,7 @@ struct NativeSplit: NSViewRepresentable {
     }
 
     func updateNSView(_ split: TerminalSplitView, context: Context) {
-        if sidebar { split.dividerTint = NSColor(Chrome.palette.sidebarDivider) }
+        if sidebar { split.dividerTint = NSColor(sidebarDivider) }
         split.fractionChanged = fractionChanged
         split.onDividerChange = onDividerChange
         split.onSidebarResize = sidebarWidth.map { width in { width.wrappedValue = $0 } }

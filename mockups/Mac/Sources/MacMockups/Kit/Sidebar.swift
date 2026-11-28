@@ -74,6 +74,7 @@ struct SidebarColumn<Header: View, List: View>: View {
     let model: SidebarModel
     let header: Header
     let list: List
+    @Environment(\.sidebarFollowsTerminal) private var follows
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -82,8 +83,12 @@ struct SidebarColumn<Header: View, List: View>: View {
         }
         .frame(width: model.width)
         .frame(maxHeight: .infinity)
+        .environment(\.glassBackdrop, follows ? TerminalScheme.current.backgroundNS : nil)
         .background {
-            if Mock.glass && Mock.insetSidebar {
+            if follows {
+                // Settings › Theme › Appearance › Match sidebar to terminal: the terminal's background, flush.
+                TerminalScheme.current.background
+            } else if Mock.glass && Mock.insetSidebar {
                 // AppKit's sidebar glass on macOS 26: a panel 8 points in from the window's leading, top and bottom edges.
                 let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
                 shape.fill(GlassTone.sidebar).overlay(shape.strokeBorder(GlassTone.sidebarEdge, lineWidth: 1))
@@ -221,6 +226,7 @@ struct TreeGroupHeader: View {
 struct HostDiscMark: View {
     let host: MockHost
     var selected = false
+    @Environment(\.glassBackdrop) private var backdrop
     var body: some View {
         let p = Chrome.palette
         MockHostGlyph(system: host.system, size: Mock.typography.hostIconSize)
@@ -229,8 +235,8 @@ struct HostDiscMark: View {
             .background {
                 if selected { Circle().fill(host.tint?.glassWash ?? p.hover) }
                 else if Mock.glass {
-                    Circle().fill(host.tint?.glassWash ?? .clear).background(Circle().fill(GlassTone.track))
-                        .overlay(Circle().strokeBorder(GlassTone.trackEdge, lineWidth: 1))
+                    Circle().fill(host.tint?.glassWash ?? .clear).background(Circle().fill(GlassTone.track(over: backdrop)))
+                        .overlay(Circle().strokeBorder(GlassTone.trackEdge(over: backdrop), lineWidth: 1))
                 }
                 else { Circle().fill(p.hover) }
             }

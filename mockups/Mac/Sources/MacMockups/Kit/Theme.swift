@@ -160,3 +160,45 @@ extension Color {
     /// The scheme draws with the phosphor glow and scanlines: the app's `SchemeGroup.glowing`.
     static var glowing: Bool { scheme.map { ["Root Access", "Red Alert", "Bluescreen"].contains($0) } ?? false }
 }
+
+// MARK: Surfaces in the terminal's colour (Screens/SidebarTone.swift)
+
+extension EnvironmentValues {
+    /// The sidebar drawn in the terminal's (and chat's) background in place of its glass or the palette's sidebar.
+    @Entry var sidebarFollowsTerminal = false
+    /// The tab strip's bar in the same background, so the whole window is the scheme's colour.
+    @Entry var stripFollowsTerminal = false
+    /// What glass pieces sit over when it is not the window: the terminal's background, under a following sidebar.
+    @Entry var glassBackdrop: NSColor? = nil
+}
+
+extension TerminalScheme {
+    var backgroundNS: NSColor { raw.background }
+    var foregroundNS: NSColor { raw.foreground }
+    /// A hairline in the scheme's colours: the foreground a tenth into the background.
+    var hairline: Color { Color(nsColor: raw.background.blended(withFraction: 0.1, of: raw.foreground) ?? raw.foreground) }
+}
+
+extension GlassTone {
+    /// Glass over another backdrop picks it up: the sampled tones' step from the window (over dark about 4% toward
+    /// white for the fill and 12% for the rim; over light 35% and 90%, the selected pill 22% toward black), applied to it.
+    private static func isDark(_ color: NSColor) -> Bool {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        return 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent < 0.5
+    }
+    private static func step(_ color: NSColor, _ amount: CGFloat, toward other: NSColor) -> Color {
+        Color(nsColor: color.blended(withFraction: amount, of: other) ?? color)
+    }
+    static func track(over backdrop: NSColor?) -> Color {
+        guard let backdrop else { return track }
+        return step(backdrop, isDark(backdrop) ? 0.045 : 0.35, toward: .white)
+    }
+    static func trackEdge(over backdrop: NSColor?) -> Color {
+        guard let backdrop else { return trackEdge }
+        return step(backdrop, isDark(backdrop) ? 0.12 : 0.9, toward: .white)
+    }
+    static func selected(over backdrop: NSColor?) -> Color {
+        guard let backdrop else { return selected }
+        return isDark(backdrop) ? step(backdrop, 0.07, toward: .white) : step(backdrop, 0.22, toward: .black)
+    }
+}

@@ -108,6 +108,14 @@ activity opens, read only as it opens and at most once a minute: D1 in the windo
 rings), D3 the states (before consent, reading, opened again within a minute, near the limit, one window reported,
 nothing to report, no answer), D4 limits from a Pi extension the user installed (OpenCode Go, OpenRouter).
 
+The `sidebar-tone` group (`Screens/SidebarTone.swift`) draws Settings › Theme › Appearance › Match sidebar to
+terminal (shipped as X1, X2 and X4 show it; X3, the strip following too, was not built): on, the sidebar drops its glass (flat, the palette's sidebar) for the background the terminal and chat share,
+flush, a hairline in the scheme's colours before the content; the host discs pick up that colour
+(`GlassTone.track(over:)`, the environment's `glassBackdrop`), the New Space buttons stay the normal glass and the
+composer as it is. X1 off and on side by side, X2 on in Chat, X3 the tab
+strip's bar following too, X4 the switch in Appearance. Render with `--scheme Nord` (or another coloured scheme) to
+see it: dispatch-black is near the glass's own tone.
+
 ## Screens
 
 **iPhone** (`Sources/`). A tab's header is the app's (`Sources/TitleCapsule.swift`): Back alone in its circle with the needs-you count,

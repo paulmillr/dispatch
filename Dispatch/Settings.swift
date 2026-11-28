@@ -250,6 +250,9 @@ struct Preferences: Codable, Equatable {
     var hostColors: [String: HostColor] = [:]
     /// Off draws remote hosts in neutral gray: they stay marked, but not by hue.
     var showHostColors = true
+    /// Match sidebar to terminal (Theme › Appearance): the sidebar in the terminal's and chat's background in place of
+    /// its glass or flat fill (`SidebarFill`).
+    var sidebarFollowsTerminal = false
     /// Enable animations (Theme › Appearance): off, the app moves as under the system's Reduce Motion (`MotionStore`).
     var animations = true
     var sidebarMetrics: SidebarMetrics { sidebarMetrics(glass: false) }
@@ -419,7 +422,7 @@ struct Preferences: Codable, Equatable {
         case verticalTabs = "tabsOnly"
         case hideSingleSpace, startingDirectory, shell, startupCommand, rememberHosts, restoreTerminalOutput
         case enableDiagnostics, outputWindow, modelTracks
-        case sidebarStyle, showGitBranches, liquidGlass, hostColors, showHostColors, animations
+        case sidebarStyle, showGitBranches, liquidGlass, hostColors, showHostColors, sidebarFollowsTerminal, animations
         case textContrast, colorVision, typicalTheme, typicalLightTheme, terminalOpacity
         case spaces, enableKittyGraphics
         case filesEnabled, filesDragAndDrop, filesPreviews, filesLineNumbers, filesWrapLines, filesRenderMarkdown, gitEnabled
@@ -468,6 +471,7 @@ struct Preferences: Codable, Equatable {
         hostColors = try fields.decodeIfPresent([String: String].self, forKey: .hostColors)?
             .compactMapValues(HostColor.init(rawValue:)) ?? hostColors
         showHostColors = try fields.decodeIfPresent(Bool.self, forKey: .showHostColors) ?? showHostColors
+        sidebarFollowsTerminal = try fields.decodeIfPresent(Bool.self, forKey: .sidebarFollowsTerminal) ?? sidebarFollowsTerminal
         animations = try fields.decodeIfPresent(Bool.self, forKey: .animations) ?? animations
         // A removed or unknown theme resets only this choice, preserving the rest of the file.
         appTheme = try fields.decodeIfPresent(String.self, forKey: .appTheme).flatMap(AppTheme.init(rawValue:)) ?? appTheme

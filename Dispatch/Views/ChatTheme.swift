@@ -13,6 +13,9 @@ struct ChatTheme: Equatable, Sendable {
     var sidebar = SidebarTheme.dark.palette.sidebar
     var window = SidebarTheme.dark.palette.window
     var border = SidebarTheme.dark.palette.border
+    /// An opaque hairline in the scheme's colors: the foreground a tenth into the background (the sidebar's divider
+    /// while it matches the terminal).
+    var hairline = SidebarTheme.dark.palette.sidebarDivider
     var accent = InterfaceMotion.accent
     var red = Color.red
     var green = Color.green
@@ -51,6 +54,7 @@ struct ChatTheme: Equatable, Sendable {
         terminal = Color(background); ink = Color(foreground)
         muted = blend(0.65); comment = muted; sidebar = blend(0.04); window = blend(0.07)
         border = ink.opacity(0.15)
+        hairline = blend(0.1)
         selection = Color(background.blended(withFraction: 0.2, of: foreground) ?? background)
         selectedText = Color(foreground)
         let rgb = background.usingColorSpace(.sRGB) ?? background

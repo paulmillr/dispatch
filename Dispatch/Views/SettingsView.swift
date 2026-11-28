@@ -514,14 +514,14 @@ struct SettingsView: View {
 
     /// Colors' row under Follow system (and Nautical): how the window and its terminals look, folded like General's
     /// Tabs & spaces; its title opens it too. The sidebar's size, terminal opacity, text contrast, colorblind mode, host
-    /// colors, Liquid Glass, then animations.
+    /// colors, the sidebar in the terminal's color, Liquid Glass, then animations.
     @ViewBuilder private var appearanceOptions: some View {
         // A switch that can't be changed here (no Liquid Glass on this system) isn't counted.
         let fold = Fold(title: "Appearance", changed: changed {
-            [$0.terminalOpacity, $0.showHostColors, $0.textContrast, $0.sidebarStyle, $0.colorVision, $0.animations]
+            [$0.terminalOpacity, $0.showHostColors, $0.sidebarFollowsTerminal, $0.textContrast, $0.sidebarStyle, $0.colorVision, $0.animations]
                 + (LiquidGlassStore.supported ? [$0.liquidGlass] : [])
         }, isExpanded: $appearanceExpanded)
-        row("Appearance", detail: "space size, opacity, contrast, host colors, glass and animations") { foldButton(fold, card: "Appearance") }
+        row("Appearance", detail: "space size, opacity, contrast, host colors, sidebar, glass and animations") { foldButton(fold, card: "Appearance") }
             .contentShape(Rectangle()).onTapGesture { toggle(fold) }
         if appearanceExpanded {
             foldedOptions {
@@ -576,6 +576,12 @@ struct SettingsView: View {
                     settingToggle("Color-code remote hosts", isOn: $draft.showHostColors)
                         .accessibilityIdentifier("settings-host-colors")
                         .help("Tints remote tabs, borders and sidebar items in each host’s color. Off, they’re marked in gray.")
+                }
+                cardOption("Match sidebar to terminal", detail: "the sidebar takes the background of the terminal and chat beside it",
+                           detailBelow: true) {
+                    settingToggle("Match sidebar to terminal", isOn: $draft.sidebarFollowsTerminal)
+                        .accessibilityIdentifier("settings-sidebar-follows-terminal")
+                        .help("Draws the sidebar in the color scheme’s background, while the scheme is as dark or light as the app.")
                 }
                 // Only an older system, where the switch is off and disabled, says why.
                 cardOption("Liquid Glass", detail: LiquidGlassStore.supported ? nil : "requires macOS 26 or later", detailBelow: true) {
@@ -1407,6 +1413,8 @@ struct SettingsView: View {
             .init(title: "Colorblind-friendly", tab: .theme, place: "Colors › Appearance", words: "color blindness vision", open: appearance),
             .init(title: "Improve text contrast", tab: .theme, place: "Colors › Appearance", open: appearance),
             .init(title: "Color-code remote hosts", tab: .theme, place: "Colors › Appearance", words: "host colors", open: appearance),
+            .init(title: "Match sidebar to terminal", tab: .theme, place: "Colors › Appearance", words: "sidebar background color scheme",
+                  open: appearance),
             .init(title: "Enable animations", tab: .theme, place: "Colors › Appearance", words: "reduce motion animation", open: appearance),
             .init(title: "Liquid Glass", tab: .theme, place: "Colors › Appearance", open: appearance),
             .init(title: "Color scheme", tab: .theme, place: "Theme", words: "theme palette surprise"),

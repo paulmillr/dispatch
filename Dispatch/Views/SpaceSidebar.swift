@@ -183,11 +183,13 @@ struct SpaceSidebar: View {
             .frame(maxWidth: glass ? .infinity : nil)
         }
         // With Liquid Glass the sidebar is a column in AppKit's sidebar glass, flush with the window's edges as in
-        // Finder and Mail.
-        .background { if glass { glassPanel } }
+        // Finder and Mail; matching the terminal, the terminal's background instead (its glass controls stay glass).
+        .background {
+            if let fill { fill.ignoresSafeArea() } else if glass { glassPanel }
+        }
         .buttonStyle(.plain)
         // Without glass, one flat sidebar column.
-        .background { if !glass { Chrome.sidebar } }
+        .background { if !glass && fill == nil { Chrome.sidebar } }
         .animation(InterfaceMotion.animation(reduce: reduceMotion), value: attention.count)
         .font(typography.font(.label)).foregroundStyle(Chrome.ink)
         .environment(\.appTypography, typography)
@@ -206,6 +208,8 @@ struct SpaceSidebar: View {
     }
 
     private var glass: Bool { LiquidGlassStore.shared.active }
+    /// Settings › Theme › Appearance › Match sidebar to terminal: the column's color in place of glass or the palette's.
+    private var fill: Color? { SidebarFill.color(settings.values) }
     /// Nautical draws the sidebar as a vessel traffic service: a radar plot of the spaces over a traffic list.
     private var harbour: Bool { SidebarThemeStore.shared.current == .nautical }
     /// Whether the overflow control rides over the list as a bar (GlassScrollEdge) rather than below it.
@@ -469,7 +473,7 @@ struct SpaceSidebar: View {
         .onChange(of: visibleHeight) { _, _ in updateRowPlacements() }
         .overlay(alignment: .bottom) {
             if !below.isEmpty && !glass {
-                LinearGradient(colors: [.clear, Chrome.sidebar], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [.clear, fill ?? Chrome.sidebar], startPoint: .top, endPoint: .bottom)
                     .frame(height: 24).allowsHitTesting(false)
             }
         }
@@ -2055,5 +2059,20 @@ struct PointerTracker: NSViewRepresentable {
 
         override func mouseEntered(with event: NSEvent) { changed(true) }
         override func mouseExited(with event: NSEvent) { changed(false) }
+    }
+}
+
+/// Settings › Theme › Appearance › Match sidebar to terminal: the sidebar in the background the terminal and chat
+/// share (`ChatTheme.terminal`, the color scheme's), and its divider a hairline in the scheme's colors. Only while the
+/// scheme is as dark or light as the app: the sidebar's text keeps the app's colors, which a light scheme under a dark
+/// app (or the reverse) would leave unreadable.
+@MainActor enum SidebarFill {
+    static func color(_ preferences: Preferences) -> Color? { theme(preferences)?.terminal }
+    static func divider(_ preferences: Preferences) -> Color { theme(preferences)?.hairline ?? Chrome.palette.sidebarDivider }
+    private static func theme(_ preferences: Preferences) -> ChatTheme? {
+        // Off, the chat theme is not read: the sidebar and the window do not observe it.
+        guard preferences.sidebarFollowsTerminal else { return nil }
+        let theme = ChatThemeStore.shared.current
+        return theme.isDark == Chrome.palette.isDark ? theme : nil
     }
 }
