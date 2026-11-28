@@ -55,7 +55,9 @@ Quit saves remote hosts, layouts, and plain local spaces to `~/Library/Applicati
 - Retries for that drop end, leaving the Reconnect bar, when OpenSSH refuses the login (a password, passphrase, or changed host key), a later recovery step fails for another reason (a changed host, account, grant or launcher, a setup that cannot work on that host), the login tab is closed (herdr's after handoff: a recovery without a launcher runs only when you reconnect), or you choose Reconnect, Cancel, or Disconnect.
 - While a tab shows the Reconnect bar (its connection down, logging in again, just connected, gone on the host, or
   another host's login asking there) it is the one notice: Chat's status line ("Helper disconnected.") waits
-  (`SSHReconnectController.showsBar`).
+  (`SSHReconnectController.showsBar`), and the window's error bar (`HelperErrorBar`, what a helper refused or could
+  not do, until Dismiss) drops a request that failed as the connection went down once that helper is kept for the
+  reconnect (`HelperWorkspace.stop(retaining:)`). Any other error stays there.
 
 ## Chat
 

@@ -170,6 +170,40 @@ final class HelperAppTests: XCTestCase {
         await HelperApp.shared.forget(link)
     }
 
+    /// A remote helper's connection that ended is kept for its reconnect, and the Reconnect bar says so: the request
+    /// that failed on the way down is no second notice in the window's error bar. What the helper refused stays.
+    @MainActor
+    func testRetainedStopDropsTheDisconnectErrorAndKeepsARefusal() async throws {
+        for refused in [false, true] {
+            let incoming = Pipe(), outgoing = Pipe(), link = SSHConnectionID()
+            let connection = HelperConnection(read: incoming.fileHandleForReading, write: outgoing.fileHandleForWriting)
+            let peer = HelperTransport(read: outgoing.fileHandleForReading, write: incoming.fileHandleForWriting)
+            await HelperApp.shared.borrow(connection, for: link)
+            var decoder = HelperWire.Decoder()
+            var answered = false
+            peer.start(receive: { bytes in
+                do {
+                    // The first request is refused, or the connection ends with every request unanswered.
+                    try decoder.feed(bytes) { message in
+                        guard message.kind == .request, !answered else { return }
+                        answered = true
+                        guard refused else { return peer.close() }
+                        peer.send(try HelperWire.encode(.init(kind: .response, id: message.id, body: HelperBinary.encode(.object([
+                            "error": .object(["code": .string("unsupported"), "message": .string("No multiplexers here.")]),
+                        ])))))
+                    }
+                } catch { XCTFail(String(describing: error)) }
+            }, closed: { _ in })
+            let helper = HelperWorkspace(workspace: Workspace(), renderer: nil, endpoint: .remote(link), host: .authenticated("remote"))
+            try await TestSupport.eventually { helper.error != nil }
+            XCTAssertEqual(helper.error, refused ? "No multiplexers here." : "Helper disconnected.")
+            helper.stop(retaining: true)
+            XCTAssertEqual(helper.error, refused ? "No multiplexers here." : nil)
+            connection.close(); peer.close()
+            await HelperApp.shared.forget(link)
+        }
+    }
+
     func testSubmittedRequestsKeepOrderAndCompleteIndependently() async throws {
         let incoming = Pipe(), outgoing = Pipe()
         let connection = HelperConnection(read: incoming.fileHandleForReading, write: outgoing.fileHandleForWriting)

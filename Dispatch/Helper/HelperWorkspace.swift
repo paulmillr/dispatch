@@ -48,6 +48,8 @@
     @ObservationIgnored private var reopening: Set<HelperBackend.Route> = []
     private(set) var backends: [HelperBackend] = []
     private(set) var error: String?
+    /// `error` is the connection's own end (`connection_closed`), not something the helper refused.
+    @ObservationIgnored private var errorIsDisconnect = false
     @ObservationIgnored private(set) var operations = 0
     /// Moves this app already shows that their server has not answered yet (perform(moving:)).
     @ObservationIgnored private var moves = 0
@@ -2427,6 +2429,9 @@
       for node in Array(preparingCloses.keys) { reveal(node) }
       preparingCloses.removeAll()
       stopped = true
+      // Kept for its reconnect: the Reconnect bar says the connection ended, so a request that failed on its way
+      // down is no second notice.
+      if retaining, errorIsDisconnect { error = nil; errorIsDisconnect = false }
       marked.removeAll()
       sized.removeAll()
       // An unconfirmed creation has no native terminal to retain across transport loss.
@@ -2563,14 +2568,18 @@
       }
     }
 
-    func dismissError() { error = nil }
+    func dismissError() { error = nil; errorIsDisconnect = false }
 
     private func fail(_ failure: any Error) {
       // Canceling this app's retired subscriptions is ordinary lifetime cleanup.
       // A target that ended meanwhile (a session that exited, a closed window) is shown by the topology;
       // its refused operation is not an error (c1654cc: tmux %exit was a clean detach).
       guard !(failure is CancellationError), (failure as? HelperFailure)?.code != "expired" else { return }
+      let disconnect = (failure as? HelperFailure)?.code == "connection_closed"
+      // After the stop its connection is expected to be closed (`stop(retaining:)` drops one reported before it).
+      if disconnect, stopped { return }
       error = failure.localizedDescription
+      errorIsDisconnect = disconnect
     }
 
     func suspend(_ tab: UUID) -> () -> Void {
