@@ -32,7 +32,40 @@ pub(crate) fn content(v: Option<Value<'_>>) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-/// A user message's attachments beyond `shown` (its `content` text) for chat.attachments
+/// What the user sent in a prompt's text: Claude Code 2.1.330 records some pastes (Dispatch
+/// types a prompt as a bracketed paste) as `<pasted_content id="X">`, a line break, the pasted
+/// text, a line break and `</pasted_content id="X">`, after an empty line; each such span is its
+/// pasted text, and a text that had one loses its surrounding line breaks. Any other text comes
+/// back unchanged.
+pub(crate) fn unpasted(s: &str) -> String {
+    const OPEN: &str = "<pasted_content id=\"";
+    let (mut out, mut rest, mut found) = (String::new(), s, false);
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let span = after.find("\">\n").and_then(|end| {
+            let id = &after[..end];
+            let body = &after[end + 3..];
+            let close = format!("\n</pasted_content id=\"{id}\">");
+            let valid = !id.is_empty() && !id.contains(['"', '\n']);
+            valid.then(|| body.find(&close).map(|inner| (&body[..inner], &body[inner + close.len()..]))).flatten()
+        });
+        let Some((pasted, tail)) = span else {
+            out.push_str(&rest[..start + OPEN.len()]);
+            rest = after;
+            continue;
+        };
+        out.push_str(&rest[..start]);
+        out.push_str(pasted);
+        (rest, found) = (tail, true);
+    }
+    out.push_str(rest);
+    if found { out.trim_matches('\n').to_owned() } else { out }
+}
+/// A user prompt's text (`content`, pastes as their text: `unpasted`).
+pub(crate) fn prompt(v: Option<Value<'_>>) -> String {
+    unpasted(&content(v))
+}
+/// A user message's attachments beyond `shown` (its `prompt` text) for chat.attachments
 /// clients (api::attachment::Attached): Claude records a pasted image path as an `[Image #n]`
 /// placeholder in the text and the image's data as a block after it (`content` shows an
 /// `[Image]` line); the text without those lines, an image per image block.
@@ -42,7 +75,7 @@ pub(crate) fn attached(v: Option<Value<'_>>, shown: &str) -> Option<Box<attachme
     if images.is_empty() {
         return attachment::attached(shown, None, images);
     }
-    let body = blocks.iter().filter(|b| text(**b, "type") == Some("text")).filter_map(|b| text(*b, "text"));
+    let body = blocks.iter().filter(|b| text(**b, "type") == Some("text")).filter_map(|b| text(*b, "text")).map(unpasted);
     attachment::attached(shown, Some(body.collect::<Vec<_>>().join("\n")), images)
 }
 pub(crate) fn error(code: &'static str, message: impl ToString) -> Error {
@@ -514,7 +547,7 @@ impl Parser {
         let Some(message) = root.get("message") else {
             return false;
         };
-        let body = content(message.get("content"));
+        let body = prompt(message.get("content"));
         text(root, "type") == Some("user")
             && text(message, "role") == Some("user")
             && !hidden(root)
@@ -678,13 +711,13 @@ impl Parser {
             if let Some(queued) = root.get("attachment")
                 && text(queued, "type") == Some("queued_command")
             {
-                self.notified(&content(queued.get("prompt")));
+                self.notified(&prompt(queued.get("prompt")));
             }
             if let Some(queued) = root.get("attachment")
                 && text(queued, "type") == Some("queued_command")
                 && text(queued, "commandMode") == Some("prompt")
                 && queued.get("origin").and_then(|v| text(v, "kind")) == Some("human")
-                && let body = content(queued.get("prompt"))
+                && let body = prompt(queued.get("prompt"))
                 && !body.trim().is_empty()
             {
                 out.push(Record {
@@ -738,7 +771,7 @@ impl Parser {
                     });
                 }
             }
-            let body = content(message.get("content"));
+            let body = prompt(message.get("content"));
             if !results.is_empty() || hidden(root) || body.is_empty() {
                 return out;
             }
@@ -1112,6 +1145,42 @@ mod tests {
         let records = Parser::new(SESSION.into()).feed(pasted("u3", "hello", 0).as_bytes()).unwrap();
         let user = records.iter().find(|record| record.kind == RecordKind::User).unwrap();
         assert_eq!((user.text.as_str(), user.blocks.len(), user.attached.is_none()), ("hello", 0, true));
+    }
+
+    /// Claude 2.1.330's user line for a prompt typed as a bracketed paste (the shape of a real
+    /// record, its text made up): the paste inside `<pasted_content>` lines, as a string.
+    fn wrapped(uuid: &str, text: &str) -> String {
+        let quoted = format!("\n\n<pasted_content id=\"b76a\">\n{text}\n</pasted_content id=\"b76a\">\n")
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n");
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":"{quoted}"}},"origin":{{"kind":"human"}},"promptSource":"typed","uuid":"{uuid}","timestamp":"2026-11-23T23:10:25.828Z","sessionId":"{SESSION}","version":"2.1.330"}}"#
+        ) + "\n"
+    }
+
+    #[test]
+    fn a_pasted_prompt_is_its_text_and_keeps_its_attachment_paths() {
+        let file = "/home/sam/.dispatch/attachments/0123456789abcdef0123456789abcdef/clip.mov";
+        let typed = format!("Compare these:\n- adding\n- sorting\n\n{file}");
+        let records = Parser::new(SESSION.into()).feed(wrapped("u1", &typed).as_bytes()).unwrap();
+        let user = records.iter().find(|record| record.kind == RecordKind::User).unwrap();
+        assert_eq!(user.text, typed);
+        let (text, blocks) = shown(user);
+        assert_eq!((text.as_str(), blocks), ("Compare these:\n- adding\n- sorting", vec![attachment::block(Some(file), Some("clip.mov"), false)]));
+        let records = Parser::new(SESSION.into()).feed(wrapped("u2", "hello").as_bytes()).unwrap();
+        assert!(records.iter().any(|record| record.kind == RecordKind::User && record.text == "hello"));
+    }
+
+    #[test]
+    fn unpasted_takes_only_whole_spans() {
+        assert_eq!(unpasted("a\n\n<pasted_content id=\"1\">\nb\n</pasted_content id=\"1\">\nc"), "a\n\nb\nc");
+        // A span closed by another id, or never closed, is text.
+        for s in ["<pasted_content id=\"1\">\nb\n</pasted_content id=\"2\">", "x <pasted_content id=\"1\">\nb", "plain\n"] {
+            assert_eq!(unpasted(s), s);
+        }
+        let two = "<pasted_content id=\"1\">\nb\n</pasted_content id=\"1\"> <pasted_content id=\"2\">\nc\n</pasted_content id=\"2\">";
+        assert_eq!(unpasted(two), "b c");
     }
 
     /// A Bash call and its result, as Claude 2.1.311 records them; `result` is the record's
