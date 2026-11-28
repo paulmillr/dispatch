@@ -248,15 +248,16 @@ final class ClaudeChatIntegrationTests: XCTestCase {
             XCTAssertTrue(session.showChat); XCTAssertNil(session.terminalAttention); XCTAssertNil(session.commandResult)
             XCTAssertEqual(userTexts(), ["new conversation", "/init"])
             try await command("/mcp") { session.commandResult?.title == "/mcp" }
-            XCTAssertTrue(session.commandResult?.text.hasPrefix("No MCP servers configured") == true)
+            XCTAssertTrue(session.commandResult?.text.hasPrefix("No MCP servers") == true, session.commandResult?.text ?? "none")
             XCTAssertTrue(session.showChat); XCTAssertNil(session.terminalAttention)
             // /usage opens Claude's settings panel and writes nothing: its report is read, the panel closed, and the
             // report is the command's result (an API key's panel has the session's figures only).
             try await command("/usage") {
-                session.commandResult?.title == "Usage" && session.commandResult?.text.hasPrefix("Session\n\nTotal cost:") == true
+                session.commandResult?.title == "Usage" && session.commandResult?.text.hasPrefix("Session\n") == true
+                    && session.commandResult?.text.contains(" cost: $") == true
             }
             XCTAssertTrue(session.showChat); XCTAssertNil(session.terminalAttention)
-            XCTAssertFalse(screen().contains("Esc to cancel"), screen())
+            XCTAssertFalse(screen().contains("Esc to cancel") || screen().contains("Esc to close"), screen())
             try await TestSupport.eventually(diagnostic: screen()) { !session.busy && ClaudeModelMenu.isEmptyComposer(screen()) }
             XCTAssertEqual(userTexts(), ["new conversation", "/init"])
             // Compaction waits on the model; its command and summary are not prompts.
@@ -269,7 +270,7 @@ final class ClaudeChatIntegrationTests: XCTestCase {
             XCTAssertTrue(session.turns.flatMap(\.items).contains { $0.kind == .notice && $0.text == "Conversation compacted" })
             XCTAssertEqual(userTexts(), ["new conversation", "/init"])
             try await command("/help") { session.terminalAttention != nil }
-            XCTAssertTrue(screen().contains("Esc to cancel"))
+            XCTAssertTrue(screen().contains("Esc to "), screen())
             TerminalTestSupport.key(53, "\u{1b}", terminal)
             try await TestSupport.eventually(diagnostic: screen()) { ClaudeModelMenu.isEmptyComposer(screen()) }
             runtime.chat.chooseChat(true, session: session)
@@ -312,6 +313,12 @@ final class ClaudeChatIntegrationTests: XCTestCase {
             // As the user's typing does, sending follows the composer's focus (and the terminal's focus-out report).
             runtime.chat.chooseChat(true, session: session)
             try await TestSupport.eventually { window.firstResponder is ChatComposer.ComposerTextView }
+            // Claude Code 2.1.332 hands a multi-line paste to the model between `<pasted_content id="…">` lines: the
+            // fixture's echo is read without them.
+            func unpasted(_ text: String) -> String {
+                text.replacingOccurrences(of: #"<pasted_content id="([^"\n]+)">\n([\s\S]*?)\n</pasted_content id="\1">"#,
+                                          with: "$2", options: .regularExpression)
+            }
             for source in ["/terminal\nλ😀", "!printf LITERAL_PREFIX_SAMPLE\n```\n~~~"] {
                 session.draft = source
                 // What Claude receives for a command-looking message: a code fence longer than any inside it.
@@ -320,7 +327,7 @@ final class ClaudeChatIntegrationTests: XCTestCase {
                 XCTAssertTrue(session.showChat)
                 try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "Literal delivery: \(session.queuePaused ?? session.submissionFailure ?? "pending")\n\(screen())") {
                     !session.busy && session.queuedMessages.isEmpty && session.turns.flatMap(\.items).contains {
-                        $0.kind == .assistant && $0.text == "Local Claude fixture reply: " + delivered
+                        $0.kind == .assistant && unpasted($0.text) == "Local Claude fixture reply: " + delivered
                     }
                 }
                 XCTAssertEqual(session.sessionID, resumedID)

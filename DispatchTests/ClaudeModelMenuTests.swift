@@ -267,6 +267,11 @@ final class ClaudeModelMenuTests: XCTestCase {
         XCTAssertEqual(value.choices.count, 2)
         XCTAssertEqual(ClaudeModelConfirmation(confirmation.replacingOccurrences(of: "Switch model?", with: "Change effort level?"))?.title, "Change effort level?")
         XCTAssertNil(ClaudeModelConfirmation(confirmation + "\n❯ ordinary prompt"))
+        // Claude 2.1.331 draws a footer under the rows: still the confirmation, but only once and last.
+        let footed = confirmation + "\n\n  Enter to confirm · Esc to cancel"
+        XCTAssertEqual(ClaudeModelConfirmation(footed)?.selected, "Yes, switch to Custom")
+        XCTAssertNil(ClaudeModelConfirmation(footed + "\nEnter to confirm · Esc to cancel"))
+        XCTAssertNil(ClaudeModelConfirmation(footed + "\n❯ ordinary prompt"))
         let composer = "───\n❯\n───\n? for shortcuts"
         XCTAssertTrue(ClaudeModelMenu.isEmptyComposer(composer))
         let working = composer.replacingOccurrences(of: "? for shortcuts", with: "esc to interrupt · ctrl+t to hide tasks")

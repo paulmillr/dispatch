@@ -255,6 +255,8 @@ pub fn startup(s: &str) -> Option<Startup> {
     let effort = live.or(level.flatten());
     (model.is_some() || effort.is_some()).then_some(Startup { model, effort })
 }
+/// The footer Claude 2.1.331 draws under a switch confirmation's two rows.
+const CONFIRMATION_FOOTER: &str = "Enter to confirm · Esc to cancel";
 pub fn confirmation(s: &str) -> Option<Confirmation> {
     let all: Vec<_> = lines(s)?.collect();
     let start = all.iter().rposition(|s| PROMPTS[1..].contains(s))?;
@@ -268,7 +270,8 @@ pub fn confirmation(s: &str) -> Option<Confirmation> {
     }) {
         return None;
     }
-    // e076fd7 ClaudeModelConfirmation: exactly the two rows, one marked, and nothing after them.
+    // e076fd7 ClaudeModelConfirmation: exactly the two rows, one marked, and nothing after them but, from Claude
+    // 2.1.331, its footer.
     let rows: Vec<_> = body
         .iter()
         .filter(|s| ["❯ ", "1. ", "2. "].iter().any(|p| s.starts_with(p)))
@@ -277,7 +280,8 @@ pub fn confirmation(s: &str) -> Option<Confirmation> {
     if rows.len() != 2
         || !names[0].starts_with("1. Yes, switch to ")
         || names[1] != "2. No, go back"
-        || all.iter().rfind(|s| !s.is_empty()) != Some(rows[1])
+        || all.iter().rev().filter(|s| !s.is_empty()).find(|s| **s != CONFIRMATION_FOOTER) != Some(rows[1])
+        || all.iter().rev().filter(|s| !s.is_empty()).take_while(|s| **s == CONFIRMATION_FOOTER).count() > 1
         || rows.iter().filter(|s| s.starts_with("❯ ")).count() != 1
     {
         return None;
@@ -381,8 +385,13 @@ fn hints(line: &str) -> bool {
         })
     })
 }
-/// Claude's settings panel on any tab (`Settings  Status   Config   Usage   Stats` over the tab's rows, 'Esc to …'
-/// under them): the report its rows make, its bars down to their percentages, its white space collapsed, without
+/// A settings panel's footer: 'Esc to cancel' (Claude Code 2.1.321), or key hints with one for Esc
+/// ('←/→ to switch · Esc to close', 2.1.332).
+fn closes(line: &str) -> bool {
+    line.starts_with("Esc to ") || hints(line) && line.split('·').any(|part| part.trim().starts_with("Esc to "))
+}
+/// Claude's settings panel on any tab (`Settings  Status   Config   Usage   Stats` over the tab's rows, its footer
+/// under them, [closes]): the report its rows make, its bars down to their percentages, its white space collapsed, without
 /// key hints; and whether a row still says it is loading.
 pub fn usage(s: &str) -> Option<(String, bool)> {
     let all: Vec<&str> = lines(s)?.collect();
@@ -391,7 +400,7 @@ pub fn usage(s: &str) -> Option<(String, bool)> {
         words.first() == Some(&"Settings") && ["Status", "Config", "Usage"].iter().all(|tab| words.contains(tab))
     })?;
     let footer = all.iter().rposition(|line| !line.is_empty())?;
-    if footer <= tabs || !all[footer].starts_with("Esc to ") {
+    if footer <= tabs || !closes(all[footer]) {
         return None;
     }
     let mut report: Vec<String> = Vec::new();
@@ -1581,6 +1590,24 @@ mod tests {
         ));
     }
 
+    /// Claude 2.1.331's switch confirmation: a longer cache note and a footer under the rows.
+    #[test]
+    fn a_confirmation_may_end_with_its_footer() {
+        let screen = format!(
+            "❯ /model\n{}\n  Switch model?\n  Your next response will be slower and use more tokens\n\n  \
+             This conversation is cached for the current model. Switching to Opus 5.5 means the full history gets re-read.\n\n  \
+             ❯ 1. Yes, switch to Opus 5.5\n    2. No, go back\n\n  Enter to confirm · Esc to cancel\n",
+            "▔".repeat(40)
+        );
+        let scope = confirmation(&screen).unwrap();
+        assert_eq!(scope.selected, "Yes, switch to Opus 5.5");
+        assert_eq!(scope.choices.len(), 2);
+        assert!(scope.detail.ends_with("means the full history gets re-read."));
+        // Anything else after the rows is still not a confirmation.
+        assert_eq!(confirmation(&format!("{screen}  Enter to confirm · Esc to cancel\n")), None);
+        assert_eq!(confirmation(&format!("{screen}❯ ordinary prompt\n")), None);
+    }
+
     #[test]
     fn declining_a_switch_waits_for_the_highlight_to_move() {
         let goal = Goal::Select { model: "fable".into(), effort: Some("high".into()) };
@@ -1663,6 +1690,35 @@ mod tests {
             cursor: (0, 0),
             faint_tail: false,
         }
+    }
+
+    /// Claude Code 2.1.332's `/usage` panel with an API key (figures made up): "Estimated cost", a prompt cache
+    /// row, and key hints for a footer.
+    fn panel_332() -> Screen {
+        Screen {
+            text: " ▐▛███▜▌   Claude Code v2.1.332\n\n  Settings  Status   Config   Usage   Stats\n\n  Session\n  \
+                   Estimated cost:         $0.0040\n  Total duration (API):   4s\n  Total duration (wall):  5s\n  \
+                   Usage by model:\n  example-model:          200 input, 160 output ($0.0040)\n  \
+                   Prompt cache (main):    2 requests · 0% of input tokens from cache · no misses\n    \n  \
+                   ←/→ to switch · Esc to close\n\n\n"
+                .into(),
+            cursor: (0, 0),
+            faint_tail: false,
+        }
+    }
+
+    #[test]
+    fn usage_panel_with_key_hints_for_a_footer_reads_as_its_report() {
+        let (report, loading) = usage(&panel_332().text).expect("the usage panel");
+        assert!(!loading);
+        assert_eq!(
+            report,
+            "Session\nEstimated cost: $0.0040\nTotal duration (API): 4s\nTotal duration (wall): 5s\nUsage by model:\n\
+             example-model: 200 input, 160 output ($0.0040)\n\
+             Prompt cache (main): 2 requests · 0% of input tokens from cache · no misses"
+        );
+        assert!(closes("←/→ to switch · Esc to close") && closes("Esc to cancel"));
+        assert!(!closes("←/→ to switch · d to day"));
     }
 
     #[test]
