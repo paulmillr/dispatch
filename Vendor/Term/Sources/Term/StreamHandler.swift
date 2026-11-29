@@ -14,7 +14,7 @@ public enum SurfaceMessage {
     case clipboardRead(Clipboard), clipboardWrite(ClipboardWrite)
     case pwdChange([UInt8]), ringBell, colorChange(ColorChange)
     case desktopNotification(Notification), progressReport(Progress)
-    case startCommand, stopCommand(UInt8)
+    case startCommand, stopCommand(UInt8?)
     case kittyClipboardRead(KittyClipboardRead), kittyClipboardWrite(KittyClipboardWrite)
     /// The terminal's program status records after they changed (all of them, `app` inherited).
     case programStatus([ProgramStatus])
@@ -246,7 +246,7 @@ public struct StreamHandler: Handler {
             surface.append(c.data == [0x3F] ? .clipboardRead(kind) : .clipboardWrite(.init(clipboardType: kind, req: c.data)))
         case .semanticPrompt(let p):
             if p.action == .endInputStartOutput { surface.append(.startCommand) }
-            if p.action == .endCommand { surface.append(.stopCommand(p.exitCode.map { (0...255).contains($0) ? UInt8($0) : 1 } ?? 0)) }
+            if p.action == .endCommand { surface.append(.stopCommand(p.exitCode.map { (0...255).contains($0) ? UInt8($0) : 1 })) }
             // A new prompt ends the programs that were working or blocked.
             if p.action == .freshLineNewPrompt, programs.endTransient() { surface.append(.programStatus(programs.all)) }
             t.semanticPrompt(p)

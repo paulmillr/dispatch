@@ -65,6 +65,16 @@ final class TerminalCoreTests: XCTestCase {
         XCTAssertEqual(e.encode(o, lastCell: &last), [0x1B, 0x5B, 0x4D, 0xC2, 0xA0, 33, 33])
     }
 
+    func testCommandEndPreservesAnOmittedExitStatus() {
+        let s = surface()
+        for (suffix, expected) in [("", nil), (";0", 0), (";7", 7)] as [(String, UInt8?)] {
+            feed(s, "\u{1B}]133;D\(suffix)\u{7}")
+            var statuses: [UInt8?] = []
+            s.takeMessages { if case .stopCommand(let status) = $0 { statuses.append(status) } }
+            XCTAssertEqual(statuses, [expected])
+        }
+    }
+
     func testReportsKeepModeNumbersAndRespectOrigin() {
         let s = surface()
         feed(s, "\u{1B}[?40000$p\u{1B}[1$p\u{1B}[4$p\u{1B}[19t")

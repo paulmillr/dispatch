@@ -247,7 +247,7 @@ private final class SwiftHost: SurfaceHost {
         case .scrollbar(let s): event = .scrollbar(TerminalScrollState(total: UInt64(s.total), offset: UInt64(s.offset), visible: UInt64(s.len)))
         case .colorChange(.background, let c): event = .background(r: c.r, g: c.g, b: c.b)
         case .programStatus(let records): event = .programStatus(records)
-        case .commandFinished(let code, _): event = .commandFinished(exitCode: Int(code))
+        case .commandFinished(let code, _): event = .commandFinished(exitCode: code.map(Int.init))
         case .ringBell: event = .bell
         case .mouseShape(let shape): event = .mouseShape(shape.name)
         case .mouseOverLink(let url): event = .linkHover(url.isEmpty ? nil : text(url))
