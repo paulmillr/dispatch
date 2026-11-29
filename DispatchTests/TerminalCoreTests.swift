@@ -38,6 +38,17 @@ final class TerminalCoreTests: XCTestCase {
         XCTAssertEqual(reply(s), Array("a\rb\rc".utf8))
     }
 
+    func testReleasingShiftStopsHoveringALinkInAMouseReportingProgram() {
+        let s = surface()
+        feed(s, "\u{1b}[?1000h\u{1b}]8;;https://example.com\u{1b}\\link\u{1b}]8;;\u{1b}\\")
+        s.mousePos(x: 5, y: 10, mods: [.shift, .super])
+        XCTAssertEqual(s.drawLinks(), Set(0..<4))
+        _ = s.key(.release, keycode: 56, mods: .super, consumed: [], composing: false, unshifted: 0, text: [])
+        XCTAssertTrue(s.drawLinks().isEmpty)
+        _ = s.key(.press, keycode: 56, mods: [.shift, .super], consumed: [], composing: false, unshifted: 0, text: [])
+        XCTAssertEqual(s.drawLinks(), Set(0..<4))
+    }
+
     func testLegacyKeyboardPreservesUnicodeAndModifyOtherKeys() {
         var e = KeyEvent(), o = KeyOptions()
         e.mods = .alt; o.altEscPrefix = true; o.optionAsAlt = .true
