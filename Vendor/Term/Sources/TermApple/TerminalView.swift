@@ -53,6 +53,20 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         updateBackingScale()
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            center.removeObserver(self, name: name, object: nil)
+            if let window { center.addObserver(self, selector: #selector(keyWindowChanged), name: name, object: window) }
+        }
+        updateFocus()
+    }
+
+    @objc private func keyWindowChanged() { updateFocus() }
+
+    private func updateFocus(firstResponder: Bool? = nil) {
+        let focused = window.map { $0.isKeyWindow && (firstResponder ?? ($0.firstResponder === self)) } ?? false
+        guard focused != session.locked({ surface.focused }) else { return }
+        session.setFocus(focused)
     }
 
     public override func viewDidChangeBackingProperties() {
@@ -74,8 +88,8 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
 
     // MARK: focus, keys and text (SurfaceView_AppKit keyDown/keyUp/flagsChanged)
 
-    public override func becomeFirstResponder() -> Bool { session.setFocus(true); return true }
-    public override func resignFirstResponder() -> Bool { session.setFocus(false); return true }
+    public override func becomeFirstResponder() -> Bool { updateFocus(firstResponder: true); return true }
+    public override func resignFirstResponder() -> Bool { updateFocus(firstResponder: false); return true }
 
     static func mods(_ f: NSEvent.ModifierFlags) -> Mods {
         var m: Mods = []

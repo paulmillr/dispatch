@@ -805,6 +805,15 @@ final class SwiftTerminalSessionTests: XCTestCase {
         XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 2, "New output's match is found by a later frame")
     }
 
+    func testFirstResponderInABackgroundWindowHasNoTerminalFocus() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 160), styleMask: .titled, backing: .buffered, defer: false)
+        let view = TermApple.TerminalView(frame: NSRect(x: 0, y: 0, width: 320, height: 160))
+        window.contentView = view
+        XCTAssertTrue(window.makeFirstResponder(view))
+        XCTAssertFalse(window.isKeyWindow)
+        XCTAssertFalse(view.session.locked { view.session.surface.focused })
+    }
+
     /// The reusable AppKit view may approve a local paste, but it must never silently approve a
     /// clipboard read initiated by terminal output.
     func testTerminalViewDoesNotAutomaticallyConfirmProgramClipboardRequests() {
