@@ -1033,14 +1033,16 @@ public final class Terminal {
         setCursorPos(1, 1)
     }
 
+    func setPixels(cols: Int, rows: Int, cell: (width: Int, height: Int)) {
+        let width = cols.multipliedReportingOverflow(by: max(cell.width, 0))
+        let height = rows.multipliedReportingOverflow(by: max(cell.height, 0))
+        (widthPx, heightPx) = (width.overflow ? .max : width.partialValue, height.overflow ? .max : height.partialValue)
+    }
+
     public func resize(cols newCols: Int, rows newRows: Int, cellWidth: Int? = nil, cellHeight: Int? = nil) {
         guard newCols > 0, newRows > 0 else { return }
         let (newCols, newRows) = (min(newCols, Int(UInt16.max)), min(newRows, Int(UInt16.max)))
-        if let w = cellWidth, let h = cellHeight {
-            let width = newCols.multipliedReportingOverflow(by: max(w, 0))
-            let height = newRows.multipliedReportingOverflow(by: max(h, 0))
-            (widthPx, heightPx) = (width.overflow ? .max : width.partialValue, height.overflow ? .max : height.partialValue)
-        }
+        if let w = cellWidth, let h = cellHeight { setPixels(cols: newCols, rows: newRows, cell: (w, h)) }
         modes.set(.synchronizedOutput, false)
         if cols == newCols, rows == newRows { return }
         primary.resize(cols: newCols, rows: newRows, reflow: modes.get(.wraparound), promptRedraw: flags.shellRedrawsPrompt)

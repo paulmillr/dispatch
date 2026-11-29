@@ -127,6 +127,9 @@ public final class Surface {
         (self.terminal, self.size, self.config, self.now, self.entropy) = (terminal, size, config, now, entropy)
         stream = Stream(handler: StreamHandler(terminal: terminal, options: options))
         hostSize = size.screen
+        if terminal.widthPx == 0 && terminal.heightPx == 0 {
+            terminal.setPixels(cols: terminal.cols, rows: terminal.rows, cell: size.cell)
+        }
     }
 
     var handler: StreamHandler {
