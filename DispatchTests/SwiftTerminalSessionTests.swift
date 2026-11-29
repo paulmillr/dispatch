@@ -43,6 +43,22 @@ final class SwiftTerminalSessionTests: RecordedCase {
         XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 2, "New output's match is found by a later frame")
     }
 
+    func testTerminalViewTracksItsWindowBackingScale() {
+        final class Window: NSWindow {
+            var reportedScale: CGFloat?
+            override var backingScaleFactor: CGFloat { reportedScale ?? super.backingScaleFactor }
+        }
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+        let window = Window(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        let view = TermApple.TerminalView(frame: frame)
+        window.reportedScale = view.session.layer.contentsScale == 1 ? 2 : 1
+        window.contentView = view
+        XCTAssertEqual(view.session.layer.contentsScale, window.backingScaleFactor)
+        window.reportedScale = window.backingScaleFactor == 1 ? 2 : 1
+        view.viewDidChangeBackingProperties()
+        XCTAssertEqual(view.session.layer.contentsScale, window.backingScaleFactor)
+    }
+
     /// Only a web address with a host opens without asking; everything else confirms, by its scheme or, without one, as a
     /// local target (a path `/usr/bin/open` would open, an app or a script among them).
     func testTerminalLinksConfirmNonWebSchemes() {
