@@ -21,6 +21,12 @@ extension Surface {
             if terminal.flags.mouseEvent == .none || mouse.mods.contains(.shift) && !shiftCapture() {
                 refreshLinks(cursor, viewport(cursor.x, cursor.y), overLink: mouse.overLink)
             } else if !mouse.mods.contains(.shift) {
+                if mouse.overLink {
+                    mouse.overLink = false
+                    mouse.linkPoint = nil
+                    hover.point = nil
+                    screen.dirty.hyperlinkHover = true
+                }
                 _ = host?.perform(.mouseShape(terminal.mouseShape))
                 _ = host?.perform(.mouseOverLink([]))
             }
