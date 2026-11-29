@@ -171,7 +171,8 @@ public struct Screen {
         if new.page === page { pin = new; return }
         let oldStyle = cursor.styleID != 0 ? cursor.style : nil
         if oldStyle != nil { page.styles.release(page.memory, cursor.styleID); (cursor.style, cursor.styleID) = (Style(), 0) }
-        if cursor.hyperlink != nil { page.hyperlinkSet.release(page.memory, cursor.hyperlinkID); cursor.hyperlinkID = 0 }
+        // A nested cursor move can run after the outer move released the old page's link.
+        if cursor.hyperlink != nil, cursor.hyperlinkID != 0 { page.hyperlinkSet.release(page.memory, cursor.hyperlinkID); cursor.hyperlinkID = 0 }
         pin = new
         if let s = oldStyle {
             cursor.style = s
