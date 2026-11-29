@@ -72,22 +72,34 @@ final class SwiftTerminalSessionTests: XCTestCase {
     /// Darwin's POSIX shared-memory descriptors cannot be read with read/pread. Exercise the
     /// page-aligned bounded mmap path with a deliberately unaligned requested range.
     func testKittySharedMemoryReadsOnlyTheRequestedRange() throws {
-        typealias ShmOpen = @convention(c) (UnsafePointer<CChar>, Int32, mode_t) -> Int32
-        let symbol = try XCTUnwrap(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "shm_open"))
-        let open = unsafeBitCast(symbol, to: ShmOpen.self)
         let name = "/dsp-\(getpid())-\(arc4random())"
-        let fd = name.withCString { open($0, O_CREAT | O_EXCL | O_RDWR, 0o600) }
-        XCTAssertGreaterThanOrEqual(fd, 0)
-        guard fd >= 0 else { return }
-        defer { close(fd); shm_unlink(name) }
         let bytes = Int(sysconf(_SC_PAGESIZE)) * 2
-        XCTAssertEqual(ftruncate(fd, off_t(bytes)), 0)
-        let map = try XCTUnwrap(mmap(nil, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0))
-        XCTAssertNotEqual(map, MAP_FAILED)
-        guard map != MAP_FAILED else { return }
-        defer { munmap(map, bytes) }
         let expected: [UInt8] = [0xDE, 0xAD, 0xBE, 0xEF]
-        expected.withUnsafeBytes { memcpy(map + Int(sysconf(_SC_PAGESIZE)) + 1, $0.baseAddress!, $0.count) }
+        // Darwin's shm_open takes its creation mode as a variadic int. Swift cannot import it.
+        let writer = Process()
+        writer.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        writer.arguments = ["-c", """
+        import ctypes, mmap, os, sys
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.shm_open.argtypes = [ctypes.c_char_p, ctypes.c_int]
+        name = os.fsencode(sys.argv[1])
+        fd = libc.shm_open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR, ctypes.c_int(0o600))
+        if fd < 0:
+            raise OSError(ctypes.get_errno(), "shm_open")
+        try:
+            os.ftruncate(fd, 2 * mmap.PAGESIZE)
+            with mmap.mmap(fd, 2 * mmap.PAGESIZE) as memory:
+                memory[mmap.PAGESIZE + 1:mmap.PAGESIZE + 5] = bytes.fromhex("de ad be ef")
+        except BaseException:
+            libc.shm_unlink(name)
+            raise
+        finally:
+            os.close(fd)
+        """, name]
+        let result = try TestSupport.live(writer, input: Data(), timeout: 10)
+        XCTAssertEqual(result.status, 0, String(decoding: result.errors, as: UTF8.self))
+        guard result.status == 0 else { return }
+        defer { shm_unlink(name) }
 
         let actual = try KittyFiles(environment: ["TMPDIR": "/tmp"]).sharedMemory(Array(name.utf8)) { size in
             XCTAssertEqual(size, bytes)
