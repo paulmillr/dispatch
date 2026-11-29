@@ -75,6 +75,18 @@ final class TerminalCoreTests: XCTestCase {
         }
     }
 
+    func testInitialPixelSizeComesFromTheCellsUnlessSupplied() {
+        var options = TerminalOptions(cols: 20, rows: 10)
+        let initial = surface(options).terminal.view
+        XCTAssertEqual(initial.widthPx, 200)
+        XCTAssertEqual(initial.heightPx, 200)
+        options.widthPx = 320
+        options.heightPx = 240
+        let supplied = surface(options).terminal.view
+        XCTAssertEqual(supplied.widthPx, 320)
+        XCTAssertEqual(supplied.heightPx, 240)
+    }
+
     func testReportsKeepModeNumbersAndRespectOrigin() {
         let s = surface()
         feed(s, "\u{1B}[?40000$p\u{1B}[1$p\u{1B}[4$p\u{1B}[19t")
