@@ -841,6 +841,25 @@ final class SwiftTerminalSessionTests: XCTestCase {
         XCTAssertFalse(TerminalView.automaticallyConfirmsClipboard(.osc52Read(.standard)))
     }
 
+    func testEmbeddedTerminalRelinksWhenItsWindowOrDisplayChanges() {
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+        let first = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        let second = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        let view = TermApple.TerminalView(frame: frame)
+        let session = view.session
+        let initial = session.relinks
+        first.contentView = view
+        XCTAssertEqual(session.relinks, initial + 1)
+        second.contentView = view
+        XCTAssertEqual(session.relinks, initial + 2)
+        NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: first)
+        XCTAssertEqual(session.relinks, initial + 2)
+        NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: second)
+        XCTAssertEqual(session.relinks, initial + 3)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: NSWorkspace.shared)
+        XCTAssertEqual(session.relinks, initial + 4)
+    }
+
     /// A terminal's frames get a new display link when its view moves to another display and when
     /// the displays wake (a link whose display went away can stay silent); not for the same display.
     func testDisplayChangesAndWakeRelinkTheFrames() throws {

@@ -9,6 +9,7 @@ import QuartzCore
 import Term
 
 public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
+    private let workspaceNotifications = NSWorkspace.shared.notificationCenter
     public let session: Session
     var surface: Surface { session.surface }
     private var scale: CGFloat
@@ -22,9 +23,14 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
         super.init(frame: frame)
         session.host(in: self)
         session.surface.host = self
+        workspaceNotifications.addObserver(self, selector: #selector(relinkFrames), name: NSWorkspace.screensDidWakeNotification, object: nil)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
     required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    deinit {
+        workspaceNotifications.removeObserver(self)
+    }
 
     public override var acceptsFirstResponder: Bool { true }
     public override var isFlipped: Bool { true }
@@ -59,6 +65,15 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
             if let window { center.addObserver(self, selector: #selector(keyWindowChanged), name: name, object: window) }
         }
         updateFocus()
+        center.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
+        if let window {
+            center.addObserver(self, selector: #selector(relinkFrames), name: NSWindow.didChangeScreenNotification, object: window)
+            session.relink()
+        }
+    }
+
+    @objc private func relinkFrames() {
+        if window != nil { session.relink() }
     }
 
     @objc private func keyWindowChanged() { updateFocus() }
