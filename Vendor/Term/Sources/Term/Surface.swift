@@ -9,7 +9,7 @@ public enum SurfaceAction {
     case selectionChanged, mouseShape(MouseShape), mouseVisibility(visible: Bool), mouseOverLink([UInt8])
     case keySequenceEnd, openURL(OpenKind, [UInt8]), startSearch([UInt8]), endSearch
     case setTitle([UInt8]), colorChange(ColorKind, RGB), pwd([UInt8]), ringBell, desktopNotification(title: [UInt8], body: [UInt8])
-    case progressReport(Progress), commandFinished(exitCode: UInt8, duration: UInt64), scrollbar(Scrollbar)
+    case progressReport(Progress), commandFinished(exitCode: UInt8?, duration: UInt64), scrollbar(Scrollbar)
     /// Every program status record of the terminal, after a change.
     case programStatus([ProgramStatus])
     case searchTotal(Int?), searchSelected(Int?)
