@@ -22,7 +22,7 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
         super.init(frame: frame)
         session.host(in: self)
         session.surface.host = self
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
@@ -195,6 +195,11 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
     public override func otherMouseDown(with event: NSEvent) { button(.press, .middle, event) }
     public override func otherMouseUp(with event: NSEvent) { button(.release, .middle, event) }
     public override func mouseMoved(with event: NSEvent) { position(event); pump() }
+    public override func mouseExited(with event: NSEvent) {
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        locked { surface.mousePos(x: -1, y: -1, mods: Self.mods(event.modifierFlags)) }
+        pump()
+    }
     public override func mouseDragged(with event: NSEvent) { position(event); pump() }
     public override func rightMouseDragged(with event: NSEvent) { position(event); pump() }
     public override func scrollWheel(with event: NSEvent) {

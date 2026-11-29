@@ -24,6 +24,25 @@ final class SwiftTerminalSessionTests: XCTestCase {
         XCTAssertEqual(view.session.layer.contentsScale, window.backingScaleFactor)
     }
 
+    func testTerminalViewClearsLinkHoverOnExit() throws {
+        let view = TermApple.TerminalView(frame: NSRect(x: 0, y: 0, width: 320, height: 160))
+        let session = view.session
+        session.locked {
+            let surface = session.surface
+            Array("\u{1B}]8;;https://example.com\u{1B}\\link\u{1B}]8;;\u{1B}\\".utf8).withUnsafeBufferPointer { surface.feed($0) }
+            let size = surface.size, scale = session.layer.contentsScale
+            surface.mousePos(x: Double(size.padding.left + size.cell.width / 2) / scale,
+                             y: Double(size.padding.top + size.cell.height / 2) / scale, mods: .super)
+            XCTAssertFalse(surface.drawLinks().isEmpty)
+        }
+        XCTAssertTrue(view.trackingAreas.contains { $0.options.contains(.mouseEnteredAndExited) })
+        let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: .command,
+                                                         timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        try XCTSkipIf(NSEvent.pressedMouseButtons != 0, "A pressed mouse button keeps drag tracking active")
+        view.mouseExited(with: event)
+        XCTAssertTrue(session.locked { session.surface.drawLinks().isEmpty })
+    }
+
     func testTerminalLinksConfirmNonWebSchemes() {
         XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "https://example.com"))
         XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "/tmp/report.txt"))
