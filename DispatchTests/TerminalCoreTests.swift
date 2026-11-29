@@ -136,6 +136,19 @@ final class TerminalCoreTests: XCTestCase {
         XCTAssertEqual(p.page.link(id: link).uri, Array("https://example.com".utf8))
     }
 
+    func testShrinkingBlankRowsBalancesTheCursorStyleAndLink() throws {
+        let s = surface()
+        feed(s, "\u{1B}[31m\u{1B}]8;id=example;https://example.com\u{1B}\\hello")
+        let screen = s.terminal.view.primary
+        let before = try XCTUnwrap(screen.pin(.active, x: 0, y: 0)).page.state
+        s.terminal.resize(cols: 20, rows: 5)
+        let after = try XCTUnwrap(screen.pin(.active, x: 0, y: 0)).page.state
+        XCTAssertGreaterThan(before.styles.refs, 0)
+        XCTAssertGreaterThan(before.links.refs, 0)
+        XCTAssertEqual(after.styles.refs, before.styles.refs)
+        XCTAssertEqual(after.links.refs, before.links.refs)
+    }
+
     func testSingleRowScrollingKeepsCursorStyleAndHyperlink() throws {
         var options = TerminalOptions(cols: 3, rows: 1)
         options.maxScrollbackBytes = nil; options.maxScrollbackLines = 0

@@ -95,7 +95,7 @@ public struct Page {
         let memory: UnsafeMutableRawPointer, words: UnsafeMutablePointer<UInt64>, layout: Layout
         let styles: RefCountedSet<Style>, graphemeAlloc: BitmapAllocator, graphemeMap: OffsetMap<UInt64>
         let stringAlloc: BitmapAllocator, hyperlinkSet: RefCountedSet<LinkEntry>, hyperlinkMap: OffsetMap<UInt16>
-        var cols: Int, rows = 0, next: Page? = nil, prev: Page? = nil, serial = 0, pooled = true, dirty = false
+        var cols: Int, rows = 0, next: Page? = nil, prev: Page? = nil, serial = 0, birth = 0, pooled = true, dirty = false
     }
     let header: UnsafeMutablePointer<Header>
 
@@ -126,6 +126,8 @@ public struct Page {
     var prev: Page? { get { header.pointee.prev } nonmutating set { header.pointee.prev = newValue } }
     /// Changes whenever the rows are rearranged or the page is replaced (Ghostty's node serial).
     var serial: Int { get { header.pointee.serial } nonmutating set { header.pointee.serial = newValue } }
+    /// Identifies this header's current style and hyperlink tables, independently of row rearrangements.
+    var birth: Int { get { header.pointee.birth } nonmutating set { header.pointee.birth = newValue } }
     /// Counted as a standard page by the byte limit (Ghostty: pool-owned), else by its own size.
     var pooled: Bool { get { header.pointee.pooled } nonmutating set { header.pointee.pooled = newValue } }
     var accountedSize: Int { pooled ? Page.stdSize : layout.totalSize }
@@ -141,10 +143,12 @@ public struct Page {
         let l = Page.layout(cap)
         let m = block ?? .allocate(byteCount: (l.totalSize <= Page.stdSize ? Page.stdSize : l.totalSize) + Page.stateBytes, alignment: pageSizeMin)
         let c = Page.format(m, l)
+        let nextBirth = (node?.header.pointee.birth ?? 0) &+ 1
         header = node?.header ?? .allocate(capacity: 1)
         if node != nil { header.deinitialize(count: 1) }
         header.initialize(to: Header(memory: m, words: m.bindMemory(to: UInt64.self, capacity: (l.rowsSize + l.cellsSize) / 8), layout: l,
-                                     styles: c.0, graphemeAlloc: c.1, graphemeMap: c.2, stringAlloc: c.3, hyperlinkSet: c.4, hyperlinkMap: c.5, cols: Int(cap.cols)))
+                                     styles: c.0, graphemeAlloc: c.1, graphemeMap: c.2, stringAlloc: c.3, hyperlinkSet: c.4, hyperlinkMap: c.5,
+                                     cols: Int(cap.cols), birth: nextBirth))
         for y in 0..<Int(cap.rows) { words[y] = UInt64(l.cellsStart + y * cols * 8) }
     }
 
@@ -180,6 +184,7 @@ public struct Page {
     func reinit() {
         _ = Page.format(memory, layout)
         for y in 0..<Int(capacity.rows) { words[y] = UInt64(layout.cellsStart + y * Int(capacity.cols) * 8) }
+        header.pointee.birth &+= 1
         header.pointee.rows = 0
         (cols, rows) = (Int(capacity.cols), Int(capacity.rows))
     }
