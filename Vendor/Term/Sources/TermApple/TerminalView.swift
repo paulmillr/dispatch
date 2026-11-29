@@ -11,7 +11,7 @@ import Term
 public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
     public let session: Session
     var surface: Surface { session.surface }
-    let scale: CGFloat
+    private var scale: CGFloat
     var marked = NSMutableAttributedString(), keyText: [String]?
 
     /// `config`: Ghostty config (the default: Ghostty's defaults at macOS size 13, no bindings), at
@@ -48,6 +48,23 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
         session.onExit = { [weak self] _ in self?.window?.close() }
         try? session.start(Launch(command: shell, directory: NSHomeDirectory(), overrides: [], config: locked { session.config }, environment: env, machine: .current,
                                   resources: env["GHOSTTY_RESOURCES_DIR"].flatMap { $0.isEmpty ? nil : $0 }, id: UInt64.random(in: 1 ... .max)))
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateBackingScale()
+    }
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateBackingScale()
+    }
+
+    private func updateBackingScale() {
+        guard let next = window?.backingScaleFactor, next != scale else { return }
+        scale = next
+        session.setScale(Double(next))
+        session.setSize(width: Int(bounds.width * next), height: Int(bounds.height * next))
     }
 
     public override func setFrameSize(_ size: NSSize) {

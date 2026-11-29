@@ -8,6 +8,22 @@ import XCTest
 /// The Swift terminal's session and process lifecycle below Dispatch's views.
 @MainActor
 final class SwiftTerminalSessionTests: XCTestCase {
+    func testTerminalViewTracksItsWindowBackingScale() {
+        final class Window: NSWindow {
+            var reportedScale: CGFloat?
+            override var backingScaleFactor: CGFloat { reportedScale ?? super.backingScaleFactor }
+        }
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+        let window = Window(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        let view = TermApple.TerminalView(frame: frame)
+        window.reportedScale = view.session.layer.contentsScale == 1 ? 2 : 1
+        window.contentView = view
+        XCTAssertEqual(view.session.layer.contentsScale, window.backingScaleFactor)
+        window.reportedScale = window.backingScaleFactor == 1 ? 2 : 1
+        view.viewDidChangeBackingProperties()
+        XCTAssertEqual(view.session.layer.contentsScale, window.backingScaleFactor)
+    }
+
     func testTerminalLinksConfirmNonWebSchemes() {
         XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "https://example.com"))
         XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "/tmp/report.txt"))
