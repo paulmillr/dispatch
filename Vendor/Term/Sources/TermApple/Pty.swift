@@ -195,7 +195,7 @@ final class Master {
     static let writeLimit = 1024 * 1024, writeChunk = 64 * 1024
 
     let fd: Int32
-    let buffers = UnsafeMutableRawPointer.allocate(byteCount: count * capacity, alignment: 16)
+    let buffers: UnsafeMutableRawPointer
     let ring = NSCondition()
     let writeRing = NSCondition()
     // Under `ring`: each batch's length, the next slot to fill / to parse, published batches, the
@@ -216,7 +216,15 @@ final class Master {
         self.fd = fd
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)   // Ghostty's read thread setNonblock
-        (quit, idle) = (try pipe(), try pipe())
+        quit = try pipe()
+        do {
+            idle = try pipe()
+        } catch {
+            Darwin.close(quit.read)
+            Darwin.close(quit.write)
+            throw error
+        }
+        buffers = .allocate(byteCount: Self.count * Self.capacity, alignment: 16)
     }
 
     deinit {
