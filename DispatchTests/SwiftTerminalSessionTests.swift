@@ -97,6 +97,41 @@ final class SwiftTerminalSessionTests: XCTestCase {
         XCTAssertEqual(actual, expected)
     }
 
+    func testSynchronizedOutputKeepsTheLastFrameUntilEndOrTimeout() async throws {
+        let session = try Session(config: Config(), scale: 1, machine: System.machine.launch)
+        let width = 240, height = 100
+        session.setSize(width: width, height: height)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        (descriptor.usage, descriptor.storageMode) = (.renderTarget, .shared)
+        let target = try XCTUnwrap(session.device.makeTexture(descriptor: descriptor))
+        func pixels() throws -> [UInt8] {
+            let commands = try XCTUnwrap(session.render(into: target))
+            commands.waitUntilCompleted()
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            target.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+            return bytes
+        }
+        func feed(_ text: String) {
+            session.locked { Array(text.utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
+            session.pump()
+        }
+        feed("first")
+        let first = try pixels()
+        feed("\u{1B}[?2026h\rsecond")
+        XCTAssertEqual(try pixels(), first)
+        feed("\u{1B}[?2026l")
+        let second = try pixels()
+        XCTAssertNotEqual(second, first)
+        feed("\u{1B}[?2026h\rthird")
+        XCTAssertEqual(try pixels(), second)
+        for _ in 0..<50 {
+            if session.locked({ session.surface.terminal.synchronizedOutputID == nil }) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(session.locked { session.surface.terminal.synchronizedOutputID })
+        XCTAssertNotEqual(try pixels(), second)
+    }
+
     /// New fonts (size, family, padding, scale) replace the glyph atlases while earlier frames keep
     /// their textures: a reconfigured session must draw exactly like a fresh one, in every in-flight frame.
     func testReconfiguredSessionDrawsLikeAFreshOne() throws {

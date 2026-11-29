@@ -303,7 +303,11 @@ public struct StreamHandler: Handler {
         case .saveCursor: if on { t.saveCursor() } else { t.restoreCursor() }
         case .enableMode3: t.resize(cols: gridCols, rows: gridRows)
         case .mode132Column: t.deccolm(on)
-        case .synchronizedOutput: if on { termio.append(.startSynchronizedOutput) }
+        case .synchronizedOutput:
+            if on {
+                t.synchronizedOutputBegins &+= 1
+                termio.append(.startSynchronizedOutput)
+            }
         case .linefeed: termio.append(.linefeedMode(on))
         case .inBandSizeReports: if on { termio.append(.sizeReport(.mode2048)) }
         case .reportVisibility: if on { termio.append(.visibilityReport(visible: t.flags.visible, force: true)) }
