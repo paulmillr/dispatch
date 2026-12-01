@@ -9,9 +9,10 @@ import QuartzCore
 import Term
 
 public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
+    private let workspaceNotifications = NSWorkspace.shared.notificationCenter
     public let session: Session
     var surface: Surface { session.surface }
-    let scale: CGFloat
+    private var scale: CGFloat
     var marked = NSMutableAttributedString(), keyText: [String]?
 
     /// `config`: Ghostty config (the default: Ghostty's defaults at macOS size 13, no bindings), at
@@ -22,9 +23,14 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
         super.init(frame: frame)
         session.host(in: self)
         session.surface.host = self
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        workspaceNotifications.addObserver(self, selector: #selector(relinkFrames), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
     required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    deinit {
+        workspaceNotifications.removeObserver(self)
+    }
 
     public override var acceptsFirstResponder: Bool { true }
     public override var isFlipped: Bool { true }
@@ -50,6 +56,46 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
                                   resources: env["GHOSTTY_RESOURCES_DIR"].flatMap { $0.isEmpty ? nil : $0 }, id: UInt64.random(in: 1 ... .max)))
     }
 
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateBackingScale()
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            center.removeObserver(self, name: name, object: nil)
+            if let window { center.addObserver(self, selector: #selector(keyWindowChanged), name: name, object: window) }
+        }
+        updateFocus()
+        center.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
+        if let window {
+            center.addObserver(self, selector: #selector(relinkFrames), name: NSWindow.didChangeScreenNotification, object: window)
+            session.relink()
+        }
+    }
+
+    @objc private func relinkFrames() {
+        if window != nil { session.relink() }
+    }
+
+    @objc private func keyWindowChanged() { updateFocus() }
+
+    private func updateFocus(firstResponder: Bool? = nil) {
+        let focused = window.map { $0.isKeyWindow && (firstResponder ?? ($0.firstResponder === self)) } ?? false
+        guard focused != session.locked({ surface.focused }) else { return }
+        session.setFocus(focused)
+    }
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateBackingScale()
+    }
+
+    private func updateBackingScale() {
+        guard let next = window?.backingScaleFactor, next != scale else { return }
+        scale = next
+        session.setScale(Double(next))
+        session.setSize(width: Int(bounds.width * next), height: Int(bounds.height * next))
+    }
+
     public override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
         session.setSize(width: Int(size.width * scale), height: Int(size.height * scale))
@@ -57,8 +103,8 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
 
     // MARK: focus, keys and text (SurfaceView_AppKit keyDown/keyUp/flagsChanged)
 
-    public override func becomeFirstResponder() -> Bool { session.setFocus(true); return true }
-    public override func resignFirstResponder() -> Bool { session.setFocus(false); return true }
+    public override func becomeFirstResponder() -> Bool { updateFocus(firstResponder: true); return true }
+    public override func resignFirstResponder() -> Bool { updateFocus(firstResponder: false); return true }
 
     static func mods(_ f: NSEvent.ModifierFlags) -> Mods {
         var m: Mods = []
@@ -164,6 +210,11 @@ public final class TerminalView: NSView, NSTextInputClient, SurfaceHost {
     public override func otherMouseDown(with event: NSEvent) { button(.press, .middle, event) }
     public override func otherMouseUp(with event: NSEvent) { button(.release, .middle, event) }
     public override func mouseMoved(with event: NSEvent) { position(event); pump() }
+    public override func mouseExited(with event: NSEvent) {
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        locked { surface.mousePos(x: -1, y: -1, mods: Self.mods(event.modifierFlags)) }
+        pump()
+    }
     public override func mouseDragged(with event: NSEvent) { position(event); pump() }
     public override func rightMouseDragged(with event: NSEvent) { position(event); pump() }
     public override func scrollWheel(with event: NSEvent) {

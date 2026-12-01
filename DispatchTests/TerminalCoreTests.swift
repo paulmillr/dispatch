@@ -38,6 +38,17 @@ final class TerminalCoreTests: XCTestCase {
         XCTAssertEqual(reply(s), Array("a\rb\rc".utf8))
     }
 
+    func testReleasingShiftStopsHoveringALinkInAMouseReportingProgram() {
+        let s = surface()
+        feed(s, "\u{1b}[?1000h\u{1b}]8;;https://example.com\u{1b}\\link\u{1b}]8;;\u{1b}\\")
+        s.mousePos(x: 5, y: 10, mods: [.shift, .super])
+        XCTAssertEqual(s.drawLinks(), Set(0..<4))
+        _ = s.key(.release, keycode: 56, mods: .super, consumed: [], composing: false, unshifted: 0, text: [])
+        XCTAssertTrue(s.drawLinks().isEmpty)
+        _ = s.key(.press, keycode: 56, mods: [.shift, .super], consumed: [], composing: false, unshifted: 0, text: [])
+        XCTAssertEqual(s.drawLinks(), Set(0..<4))
+    }
+
     func testLegacyKeyboardPreservesUnicodeAndModifyOtherKeys() {
         var e = KeyEvent(), o = KeyOptions()
         e.mods = .alt; o.altEscPrefix = true; o.optionAsAlt = .true
@@ -63,6 +74,28 @@ final class TerminalCoreTests: XCTestCase {
         var last: (x: Int, y: Int)?
         let e = MouseEvent(action: .press, button: .eight, mods: [], x: 1, y: 1)
         XCTAssertEqual(e.encode(o, lastCell: &last), [0x1B, 0x5B, 0x4D, 0xC2, 0xA0, 33, 33])
+    }
+
+    func testCommandEndPreservesAnOmittedExitStatus() {
+        let s = surface()
+        for (suffix, expected) in [("", nil), (";0", 0), (";7", 7)] as [(String, UInt8?)] {
+            feed(s, "\u{1B}]133;D\(suffix)\u{7}")
+            var statuses: [UInt8?] = []
+            s.takeMessages { if case .stopCommand(let status) = $0 { statuses.append(status) } }
+            XCTAssertEqual(statuses, [expected])
+        }
+    }
+
+    func testInitialPixelSizeComesFromTheCellsUnlessSupplied() {
+        var options = TerminalOptions(cols: 20, rows: 10)
+        let initial = surface(options).terminal.view
+        XCTAssertEqual(initial.widthPx, 200)
+        XCTAssertEqual(initial.heightPx, 200)
+        options.widthPx = 320
+        options.heightPx = 240
+        let supplied = surface(options).terminal.view
+        XCTAssertEqual(supplied.widthPx, 320)
+        XCTAssertEqual(supplied.heightPx, 240)
     }
 
     func testReportsKeepModeNumbersAndRespectOrigin() {
@@ -134,6 +167,19 @@ final class TerminalCoreTests: XCTestCase {
         XCTAssertTrue(p.page.style(cell.styleID).flags.bold)
         let link = try XCTUnwrap(p.page.hyperlink(p.cell))
         XCTAssertEqual(p.page.link(id: link).uri, Array("https://example.com".utf8))
+    }
+
+    func testShrinkingBlankRowsBalancesTheCursorStyleAndLink() throws {
+        let s = surface()
+        feed(s, "\u{1B}[31m\u{1B}]8;id=example;https://example.com\u{1B}\\hello")
+        let screen = s.terminal.view.primary
+        let before = try XCTUnwrap(screen.pin(.active, x: 0, y: 0)).page.state
+        s.terminal.resize(cols: 20, rows: 5)
+        let after = try XCTUnwrap(screen.pin(.active, x: 0, y: 0)).page.state
+        XCTAssertGreaterThan(before.styles.refs, 0)
+        XCTAssertGreaterThan(before.links.refs, 0)
+        XCTAssertEqual(after.styles.refs, before.styles.refs)
+        XCTAssertEqual(after.links.refs, before.links.refs)
     }
 
     func testSingleRowScrollingKeepsCursorStyleAndHyperlink() throws {

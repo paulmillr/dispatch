@@ -8,6 +8,41 @@ import XCTest
 /// The Swift terminal's session and process lifecycle below Dispatch's views.
 @MainActor
 final class SwiftTerminalSessionTests: XCTestCase {
+    func testTerminalViewTracksItsWindowBackingScale() {
+        final class Window: NSWindow {
+            var reportedScale: CGFloat?
+            override var backingScaleFactor: CGFloat { reportedScale ?? super.backingScaleFactor }
+        }
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+        let window = Window(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        let view = TermApple.TerminalView(frame: frame)
+        window.reportedScale = view.session.layer.contentsScale == 1 ? 2 : 1
+        window.contentView = view
+        XCTAssertEqual(view.session.layer.contentsScale, window.backingScaleFactor)
+        window.reportedScale = window.backingScaleFactor == 1 ? 2 : 1
+        view.viewDidChangeBackingProperties()
+        XCTAssertEqual(view.session.layer.contentsScale, window.backingScaleFactor)
+    }
+
+    func testTerminalViewClearsLinkHoverOnExit() throws {
+        let view = TermApple.TerminalView(frame: NSRect(x: 0, y: 0, width: 320, height: 160))
+        let session = view.session
+        session.locked {
+            let surface = session.surface
+            Array("\u{1B}]8;;https://example.com\u{1B}\\link\u{1B}]8;;\u{1B}\\".utf8).withUnsafeBufferPointer { surface.feed($0) }
+            let size = surface.size, scale = session.layer.contentsScale
+            surface.mousePos(x: Double(size.padding.left + size.cell.width / 2) / scale,
+                             y: Double(size.padding.top + size.cell.height / 2) / scale, mods: .super)
+            XCTAssertFalse(surface.drawLinks().isEmpty)
+        }
+        XCTAssertTrue(view.trackingAreas.contains { $0.options.contains(.mouseEnteredAndExited) })
+        let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: .command,
+                                                         timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        try XCTSkipIf(NSEvent.pressedMouseButtons != 0, "A pressed mouse button keeps drag tracking active")
+        view.mouseExited(with: event)
+        XCTAssertTrue(session.locked { session.surface.drawLinks().isEmpty })
+    }
+
     func testTerminalLinksConfirmNonWebSchemes() {
         XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "https://example.com"))
         XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "/tmp/report.txt"))
@@ -72,22 +107,34 @@ final class SwiftTerminalSessionTests: XCTestCase {
     /// Darwin's POSIX shared-memory descriptors cannot be read with read/pread. Exercise the
     /// page-aligned bounded mmap path with a deliberately unaligned requested range.
     func testKittySharedMemoryReadsOnlyTheRequestedRange() throws {
-        typealias ShmOpen = @convention(c) (UnsafePointer<CChar>, Int32, mode_t) -> Int32
-        let symbol = try XCTUnwrap(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "shm_open"))
-        let open = unsafeBitCast(symbol, to: ShmOpen.self)
         let name = "/dsp-\(getpid())-\(arc4random())"
-        let fd = name.withCString { open($0, O_CREAT | O_EXCL | O_RDWR, 0o600) }
-        XCTAssertGreaterThanOrEqual(fd, 0)
-        guard fd >= 0 else { return }
-        defer { close(fd); shm_unlink(name) }
         let bytes = Int(sysconf(_SC_PAGESIZE)) * 2
-        XCTAssertEqual(ftruncate(fd, off_t(bytes)), 0)
-        let map = try XCTUnwrap(mmap(nil, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0))
-        XCTAssertNotEqual(map, MAP_FAILED)
-        guard map != MAP_FAILED else { return }
-        defer { munmap(map, bytes) }
         let expected: [UInt8] = [0xDE, 0xAD, 0xBE, 0xEF]
-        expected.withUnsafeBytes { memcpy(map + Int(sysconf(_SC_PAGESIZE)) + 1, $0.baseAddress!, $0.count) }
+        // Darwin's shm_open takes its creation mode as a variadic int. Swift cannot import it.
+        let writer = Process()
+        writer.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        writer.arguments = ["-c", """
+        import ctypes, mmap, os, sys
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.shm_open.argtypes = [ctypes.c_char_p, ctypes.c_int]
+        name = os.fsencode(sys.argv[1])
+        fd = libc.shm_open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR, ctypes.c_int(0o600))
+        if fd < 0:
+            raise OSError(ctypes.get_errno(), "shm_open")
+        try:
+            os.ftruncate(fd, 2 * mmap.PAGESIZE)
+            with mmap.mmap(fd, 2 * mmap.PAGESIZE) as memory:
+                memory[mmap.PAGESIZE + 1:mmap.PAGESIZE + 5] = bytes.fromhex("de ad be ef")
+        except BaseException:
+            libc.shm_unlink(name)
+            raise
+        finally:
+            os.close(fd)
+        """, name]
+        let result = try TestSupport.live(writer, input: Data(), timeout: 10)
+        XCTAssertEqual(result.status, 0, String(decoding: result.errors, as: UTF8.self))
+        guard result.status == 0 else { return }
+        defer { shm_unlink(name) }
 
         let actual = try KittyFiles(environment: ["TMPDIR": "/tmp"]).sharedMemory(Array(name.utf8)) { size in
             XCTAssertEqual(size, bytes)
@@ -95,6 +142,41 @@ final class SwiftTerminalSessionTests: XCTestCase {
             return start..<(start + expected.count)
         }
         XCTAssertEqual(actual, expected)
+    }
+
+    func testSynchronizedOutputKeepsTheLastFrameUntilEndOrTimeout() async throws {
+        let session = try Session(config: Config(), scale: 1, machine: System.machine.launch)
+        let width = 240, height = 100
+        session.setSize(width: width, height: height)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        (descriptor.usage, descriptor.storageMode) = (.renderTarget, .shared)
+        let target = try XCTUnwrap(session.device.makeTexture(descriptor: descriptor))
+        func pixels() throws -> [UInt8] {
+            let commands = try XCTUnwrap(session.render(into: target))
+            commands.waitUntilCompleted()
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            target.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+            return bytes
+        }
+        func feed(_ text: String) {
+            session.locked { Array(text.utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
+            session.pump()
+        }
+        feed("first")
+        let first = try pixels()
+        feed("\u{1B}[?2026h\rsecond")
+        XCTAssertEqual(try pixels(), first)
+        feed("\u{1B}[?2026l")
+        let second = try pixels()
+        XCTAssertNotEqual(second, first)
+        feed("\u{1B}[?2026h\rthird")
+        XCTAssertEqual(try pixels(), second)
+        for _ in 0..<50 {
+            if session.locked({ session.surface.terminal.synchronizedOutputID == nil }) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(session.locked { session.surface.terminal.synchronizedOutputID })
+        XCTAssertNotEqual(try pixels(), second)
     }
 
     /// New fonts (size, family, padding, scale) replace the glyph atlases while earlier frames keep
@@ -742,12 +824,40 @@ final class SwiftTerminalSessionTests: XCTestCase {
         XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 2, "New output's match is found by a later frame")
     }
 
+    func testFirstResponderInABackgroundWindowHasNoTerminalFocus() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 160), styleMask: .titled, backing: .buffered, defer: false)
+        let view = TermApple.TerminalView(frame: NSRect(x: 0, y: 0, width: 320, height: 160))
+        window.contentView = view
+        XCTAssertTrue(window.makeFirstResponder(view))
+        XCTAssertFalse(window.isKeyWindow)
+        XCTAssertFalse(view.session.locked { view.session.surface.focused })
+    }
+
     /// The reusable AppKit view may approve a local paste, but it must never silently approve a
     /// clipboard read initiated by terminal output.
     func testTerminalViewDoesNotAutomaticallyConfirmProgramClipboardRequests() {
         XCTAssertTrue(TerminalView.automaticallyConfirmsClipboard(.paste(.standard)))
         XCTAssertFalse(TerminalView.automaticallyConfirmsClipboard(.list(.standard)))
         XCTAssertFalse(TerminalView.automaticallyConfirmsClipboard(.osc52Read(.standard)))
+    }
+
+    func testEmbeddedTerminalRelinksWhenItsWindowOrDisplayChanges() {
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+        let first = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        let second = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        let view = TermApple.TerminalView(frame: frame)
+        let session = view.session
+        let initial = session.relinks
+        first.contentView = view
+        XCTAssertEqual(session.relinks, initial + 1)
+        second.contentView = view
+        XCTAssertEqual(session.relinks, initial + 2)
+        NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: first)
+        XCTAssertEqual(session.relinks, initial + 2)
+        NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: second)
+        XCTAssertEqual(session.relinks, initial + 3)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: NSWorkspace.shared)
+        XCTAssertEqual(session.relinks, initial + 4)
     }
 
     /// A terminal's frames get a new display link when its view moves to another display and when

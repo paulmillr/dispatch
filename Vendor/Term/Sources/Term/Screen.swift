@@ -171,7 +171,8 @@ public struct Screen {
         if new.page === page { pin = new; return }
         let oldStyle = cursor.styleID != 0 ? cursor.style : nil
         if oldStyle != nil { page.styles.release(page.memory, cursor.styleID); (cursor.style, cursor.styleID) = (Style(), 0) }
-        if cursor.hyperlink != nil { page.hyperlinkSet.release(page.memory, cursor.hyperlinkID); cursor.hyperlinkID = 0 }
+        // A nested cursor move can run after the outer move released the old page's link.
+        if cursor.hyperlink != nil, cursor.hyperlinkID != 0 { page.hyperlinkSet.release(page.memory, cursor.hyperlinkID); cursor.hyperlinkID = 0 }
         pin = new
         if let s = oldStyle {
             cursor.style = s
@@ -367,7 +368,7 @@ public struct Screen {
     func resize(cols: Int, rows: Int, reflow: Bool, promptRedraw: Redraw) {
         let savedPin = saved.flatMap { pages.pin(.active, x: $0.x, y: $0.y) }.map { pages.track($0) }
         defer { if let p = savedPin { pages.untrack(p) } }
-        let (node, serial) = (page, page.serial)
+        let (node, birth) = (page, page.birth)
         let (style, styleID, link, linkID) = (cursor.style, cursor.styleID, cursor.hyperlink, cursor.hyperlinkID)
         if styleID != 0 { node.styles.use(node.memory, styleID) }
         if linkID != 0 { node.hyperlinkSet.use(node.memory, linkID) }
@@ -392,9 +393,13 @@ public struct Screen {
         if let link {
             if case .explicit(let id) = link.id { try? startHyperlink(link.uri, id) } else { try? startHyperlink(link.uri, nil) }
         }
-        if page === node, page.serial == serial {
-            if styleID != 0 { node.styles.release(node.memory, styleID) }
-            if linkID != 0 { node.hyperlinkSet.release(node.memory, linkID) }
+        if styleID != 0 || linkID != 0 {
+            let alive = (page === node && page.birth == birth)
+                || sequence(first: pages.first, next: { $0.next }).contains { $0 === node && $0.birth == birth }
+            if alive {
+                if styleID != 0 { node.styles.release(node.memory, styleID) }
+                if linkID != 0 { node.hyperlinkSet.release(node.memory, linkID) }
+            }
         }
     }
 

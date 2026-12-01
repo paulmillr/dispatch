@@ -38,6 +38,66 @@ final class TerminalGPUResourcesTests: XCTestCase {
 
     private let image = "\u{1b}_Ga=T,f=32,s=1,v=1,i=7,c=2,r=1,C=1,q=2;" + Data([255, 0, 0, 255]).base64EncodedString() + "\u{1b}\\"
 
+    private func feed(_ text: String, to session: Session) {
+        session.locked { Array(text.utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
+    }
+
+    func testRefreshDuringSynchronizedOutputSurvivesUntilCapture() async throws {
+        let session = try session("needle\r\n")
+        defer { session.close() }
+        XCTAssertTrue(session.locked { session.surface.bindingAction(Array("search:needle".utf8)) })
+        _ = try pixels(session)
+        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 1)
+        try await Task.sleep(for: .milliseconds(50)) // Past the search refresh interval.
+
+        feed("\u{1b}[?2026hneedle", to: session)
+        // A separate snapshot consumes the terminal's changed rows. The session now relies on
+        // the full refresh its host requests while its own snapshot is held.
+        session.locked {
+            var other = RenderState()
+            other.update(session.surface.terminal)
+        }
+        session.refresh()
+        _ = try pixels(session)
+        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 1)
+        feed("\u{1b}[?2026l", to: session)
+        _ = try pixels(session)
+        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 2)
+    }
+
+    func testHeldImageSurvivesReleasingTheHiddenRenderersTextures() throws {
+        let session = try session(image)
+        defer { session.close() }
+        let before = try pixels(session)
+        let blank = try self.session("")
+        defer { blank.close() }
+        XCTAssertTrue(try pixels(blank) != before)
+        feed("\u{1b}[?2026h\u{1b}_Ga=d,d=A,q=2\u{1b}\\", to: session)
+        session.pump()
+        session.setVisible(false)
+        HiddenResources.releaseHidden()
+        XCTAssertEqual(session.gpuBytes, 0)
+        session.setVisible(true)
+        XCTAssertTrue(try pixels(session) == before, "The image from the last complete frame is uploaded again")
+        feed("\u{1b}[?2026l", to: session)
+        XCTAssertTrue(try pixels(session) != before, "The image deletion is visible after the hold")
+    }
+
+    func testASecondUndrainedSynchronizedFrameGetsItsOwnTimeout() async throws {
+        let session = try session("first")
+        defer { session.close() }
+        _ = try pixels(session)
+        feed("\u{1b}[?2026h", to: session)
+        session.pump()
+        try await Task.sleep(for: .milliseconds(650))
+        feed("\u{1b}[?2026l", to: session)
+        _ = try pixels(session)
+        feed("\u{1b}[?2026h", to: session)
+        _ = try pixels(session)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNotNil(session.locked { session.surface.terminal.synchronizedOutputID }, "The previous hold's timeout must not end the new frame")
+    }
+
     func testHiddenTerminalReleasesItsGPUMemoryAndShowsTheSameFrameAgain() throws {
         let session = try session("\u{1b}[1;31mSam Example\u{1b}[m 日本語 😀\r\n" + image + "\r\nprompt$ ")
         defer { session.close() }
