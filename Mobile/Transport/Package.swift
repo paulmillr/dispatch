@@ -5,22 +5,15 @@ import PackageDescription
 // depend on this package by path).
 let strict: [SwiftSetting] = [.swiftLanguageMode(.v6)]
 
-// The SSH engine is the Swift one (Sources/SSHEngine). `DISPATCH_RUSSH=1` in the environment also builds in the older
-// Rust russh engine (Core/, behind a C ABI; docs/ios.md, Transport): the binary target below, its glue
-// (`#if DISPATCH_RUSSH`, RusshEngine.swift) and the tests that compare the two. Its XCFramework comes from
-// scripts/build-mobile-ssh.py (build/mobile-ssh; Frameworks is a symlink there) and must exist before SwiftPM or Xcode
-// resolves the package. Without the variable nothing here names it, so no Rust is needed.
-let russh = Context.environment["DISPATCH_RUSSH"] == "1"
-// MobileTransport and the tests: the compilation condition of the same name.
-let transport = strict + (russh ? [.define("DISPATCH_RUSSH")] : [])
+// iOS, or DISPATCH_LINKED_HELPER (as helper/protocol/swift's manifest reads it): a build with the helper linked in
+// (DispatchLink: `DISPATCH_LINKED_HELPER || os(iOS)`). Then MobileTransport holds HelperSSHEngine.swift, the C table
+// the helper calls (CDispatchHelper; DispatchLink links libdispatch_helper.a). Else (`swift test` on the Mac) it is left out.
+let linked = Context.environment["DISPATCH_LINKED_HELPER"] != nil
 
-var transportDependencies: [Target.Dependency] = ["SSHEngine"]
-var russhTargets: [Target] = []
-if russh {
-  transportDependencies.append("DispatchMobileSSHCore")
-  russhTargets.append(.binaryTarget(name: "DispatchMobileSSHCore", path: "Frameworks/DispatchMobileSSHCore.xcframework"))
-}
-
+// The iPhone's SSH engine (upstream 0.1.10, fadb9ce): the Swift one (Sources/SSHEngine) behind upstream's seam
+// (Sources/MobileTransport: Engine.swift, SwiftEngine*.swift and the wrappers its tests drive). The helper linked into
+// the app (helper/linked, helper/ssh `--features swift`) is the connection layer: it calls back into this engine through
+// the C ABI in helper/ssh's engine.rs, which `HelperSSHEngine.swift` answers. There is no Rust SSH engine.
 let package = Package(
   name: "MobileTransport",
   // macOS only runs `swift test` on the Mac; 26 for CryptoKit's ML-KEM (SSHEngine's mlkem768x25519-sha256).
@@ -31,18 +24,20 @@ let package = Package(
     // nor `swift test` builds a fuzz harness unless it is invoked explicitly from Fuzzing/.
     .library(name: "SSHEngine", targets: ["SSHEngine"]),
   ],
-  targets: russhTargets + [
-    .target(name: "MobileTransport", dependencies: transportDependencies, swiftSettings: transport),
+  dependencies: [.package(path: "../../helper/protocol/swift")],
+  targets: [
+    .target(name: "MobileTransport",
+            dependencies: ["SSHEngine", .product(name: "CDispatchHelper", package: "swift",
+                                                 condition: linked ? nil : .when(platforms: [.iOS]))],
+            swiftSettings: strict + (linked ? [.define("DISPATCH_LINKED_HELPER")] : [])),
     // The Swift SSH client engine (Sources/SSHEngine/README.md): Apple's frameworks only, no package dependency.
-    // MobileTransport runs on it (`SSHTransportEngine.swift`, the default).
     .target(name: "SSHEngine", exclude: ["README.md"], swiftSettings: strict),
-    // MobileTransport too: the parity tests drive the engines through its public API against the scripted server.
+    // MobileTransport too: the parity tests drive the engine through its public API against the scripted server.
     // Primitives/Vectors: third-party test vectors, copied unchanged (its README gives their origins and licences).
     .testTarget(name: "SSHEngineTests", dependencies: ["SSHEngine", "MobileTransport"],
-                resources: [.copy("Primitives/Vectors")], swiftSettings: transport),
-    .testTarget(name: "MobileTransportTests", dependencies: ["MobileTransport"], swiftSettings: transport),
-    // Dispatch/Helper's wire codec, connection and transport, compiled unmodified from symlinks in
-    // Tests/HelperBridgeTests/Dispatch, prove the helper channel against the real helper.
-    .testTarget(name: "HelperBridgeTests", dependencies: ["MobileTransport"], swiftSettings: transport),
+                resources: [.copy("Primitives/Vectors")], swiftSettings: strict),
+    // HelperArchiveTests is the app's (DispatchMobileTests), not this package's.
+    .testTarget(name: "MobileTransportTests", dependencies: ["MobileTransport"], exclude: ["HelperArchiveTests.swift"],
+                swiftSettings: strict),
   ]
 )

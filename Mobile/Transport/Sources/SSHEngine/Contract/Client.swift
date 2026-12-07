@@ -30,6 +30,9 @@ public protocol SSHSession: Sendable {
   /// The trusted host key (the first exchange's; every re-exchange matched it).
   var hostKey: HostKey { get }
 
+  /// The address reached (default nil): see the extension below.
+  var peerAddress: String? { get }
+
   /// One login attempt as `user` (UTF-8). Attempts run one at a time (`usage(.authenticationInProgress)`); after a
   /// success `usage(.alreadyAuthenticated)`. Returns how the server answered; throws when it did not: `cancelled` (a
   /// signer declined, a prompt was cancelled), `timedOut(.directAnswer)`, `closed`, `protocolViolation`. Cancelling
@@ -55,6 +58,12 @@ public protocol SSHSession: Sendable {
   /// violation, a host key change at a re-exchange, `close`). The first cause wins and never changes, so every caller
   /// gets the same value: the C ABI's exactly-once `disconnected`.
   func ended() async -> SSHError
+}
+
+public extension SSHSession {
+  /// The address the connection reached (an IP address as text; for a name, the one that connected); nil when the
+  /// session's stream has none. Local change: the linked helper's UDP needs it.
+  var peerAddress: String? { nil }
 }
 
 /// How to connect (`dms_connect_options`).

@@ -39,9 +39,10 @@ extension TerminalView {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard inputSuspensions == 0 else { return }
-        if surface != nil, !hasMarkedText(), TerminalRuntime.shared.workspace?.prefixKeys.handle(event, surface: id) == true { return }
-        if inputParked, event.keyCode == 36 || event.keyCode == 76,
+        // While input is suspended keys are held (sendKey), not acted on here.
+        let holding = inputSuspensions > 0
+        if !holding, surface != nil, !hasMarkedText(), TerminalRuntime.shared.workspace?.prefixKeys.handle(event, surface: id) == true { return }
+        if !holding, inputParked, event.keyCode == 36 || event.keyCode == 76,
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
             let runtime = TerminalRuntime.shared
             if let host = runtime.workspace?.hosts.terminals[id]?.host {
@@ -54,16 +55,6 @@ extension TerminalView {
         guard let surface else { super.keyDown(with: event); return }
         let action: KeyEvent.Action = event.isARepeat ? .repeat : .press
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let scrollModifiers = flags.intersection([.shift, .control, .option, .command])
-        if event.keyCode == 116 || event.keyCode == 121, scrollModifiers.isEmpty || scrollModifiers == .shift {
-            let pages = event.keyCode == 116 ? 1 : -1
-            // A multiplexer pages its own history; the renderer's history pages here (replayed once).
-            if let owner = TerminalRuntime.shared.workspace?.helper(containing: id), owner.scrolls(id) {
-                owner.scroll(id, lines: Int64(pages * max(1, surface.grid.rows)), page: true, at: nil,
-                             modifiers: scrollModifiers == .shift ? 1 : 0) { [weak self] in self?.keyDown(with: event) }
-                return
-            }
-        }
 
         // Control chords are encoded by the terminal from the physical key and
         // modifier. Sending the layout character avoids AppKit's control-byte
@@ -130,10 +121,6 @@ extension TerminalView {
 
     override func keyUp(with event: NSEvent) {
         guard let surface, TerminalRuntime.shared.workspace?.prefixKeys.swallowsKeyUp(event) != true else { return }
-        let scrollModifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
-        // Its press paged the multiplexer's history; the release belongs to that gesture.
-        if event.keyCode == 116 || event.keyCode == 121, scrollModifiers.isEmpty || scrollModifiers == .shift,
-           TerminalRuntime.shared.workspace?.helper(containing: id)?.scrolls(id) == true { return }
         sendKey(makeKeyEvent(event, action: .release), to: surface)
     }
 
@@ -222,25 +209,6 @@ extension TerminalView {
 
     override func scrollWheel(with event: NSEvent) {
         guard !inputParked, let surface else { return }
-        // A multiplexer scrolls its own history; the renderer's history scrolls here (replayed once).
-        let owner = TerminalRuntime.shared.workspace?.helper(containing: id).flatMap { $0.scrolls(id) ? $0 : nil }
-        if let owner {
-            let size = surface.grid, scale = window?.backingScaleFactor ?? 1
-            let lineHeight = Double(size.cellHeight) / scale
-            let lines = herdrScrollAccumulator.consume(delta: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
-                                                      lineHeight: lineHeight, began: event.phase == .began)
-            guard lines != 0 else { return }
-            let point = convert(event.locationInWindow, from: nil)
-            let column = Int((point.x * scale - 10 * scale) / Double(max(1, size.cellWidth)))
-            let row = Int(((bounds.height - point.y) * scale - 8 * scale) / Double(max(1, size.cellHeight)))
-            let cell = (column: UInt16(max(0, min(Int(size.columns) - 1, column))), row: UInt16(max(0, min(Int(size.rows) - 1, row))))
-            let flags = event.modifierFlags
-            let modifiers = (flags.contains(.shift) ? 1 : 0) | (flags.contains(.option) ? 2 : 0) | (flags.contains(.control) ? 4 : 0)
-            owner.scroll(id, lines: Int64(lines), page: false, at: cell, modifiers: UInt8(modifiers)) { [weak self] in
-                self?.scrollWheel(with: event)
-            }
-            return
-        }
         reportMousePosition(event)
         var modifiers: Int32 = 0
         if event.hasPreciseScrollingDeltas { modifiers |= 1 }
@@ -260,26 +228,34 @@ extension TerminalView {
     }
 
     private func sendKey(_ event: TerminalKey, text: String? = nil, to surface: any TerminalBackend) {
-        guard !inputParked else { return }
         var key = event
         key.text = text
-        trackTypeahead(key)
+        if inputSuspensions > 0 { heldKeys.append(key); return }
+        // Typing after a hand-off, while this launcher is still the one shown, follows it to the herdr pane.
+        if let target = heldTarget { target.take([key]); return }
+        guard !inputParked else { return }
+        let launchesHerdr = trackTypeahead(key)
         _ = surface.key(key)
+        if launchesHerdr { holdForHerdrLaunch() }
     }
 
-    private func trackTypeahead(_ key: TerminalKey) {
-        guard key.action != .release, modifierForKeyCode(UInt16(clamping: key.keycode)) == nil else { return }
+    /// Tracks the typed line; true when Return submits one that starts herdr.
+    private func trackTypeahead(_ key: TerminalKey) -> Bool {
+        guard key.action != .release, modifierForKeyCode(UInt16(clamping: key.keycode)) == nil else { return false }
         let plain = key.mods.intersection([.ctrl, .alt, .super]).isEmpty
         if key.keycode == 36 || key.keycode == 76 {
+            var launches = false
             // Shift- or Option-Return breaks the line in an agent's prompt; adoption checks that it did.
             if key.mods.intersection([.ctrl, .super]).isEmpty, !key.mods.intersection([.shift, .alt]).isEmpty {
                 typeahead?.append("\n")
-                return
+                return false
             }
             if plain, !key.mods.contains(.shift), let line = typeahead, !line.isEmpty, !line.contains("\n") {
                 TerminalRuntime.shared.chat.terminalSubmitted(line, tab: id)
+                launches = Self.launchesHerdr(line)
             }
             typeahead = plain && !key.mods.contains(.shift) ? "" : nil
+            return launches
         } else if key.keycode == 51, key.mods.subtracting(.capsLock).isEmpty {
             typeahead = typeahead.map { String($0.dropLast()) }
         } else if key.composing, key.text == nil {
@@ -290,6 +266,13 @@ extension TerminalView {
         } else {
             typeahead = nil
         }
+        return false
+    }
+
+    /// Whether a submitted line's last command is herdr (`...; herdr`, `/path/herdr`).
+    static func launchesHerdr(_ line: String) -> Bool {
+        let command = line.split(whereSeparator: { ";&|".contains($0) }).last?.split(separator: " ").first
+        return command.map { $0.split(separator: "/").last == "herdr" } ?? false
     }
 
     /// Erases `count` characters before the cursor, as the user's Delete key does.
@@ -392,7 +375,7 @@ extension TerminalView {
 extension TerminalView: @preconcurrency NSTextInputClient {
     func insertText(_ string: Any, replacementRange _: NSRange) {
         let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
-        guard !inputParked, !text.isEmpty else { return }
+        guard !inputParked || inputSuspensions > 0, !text.isEmpty else { return }
         unmarkText()
         if currentKeyEvent != nil {
             keyTextAccumulator.append(text)

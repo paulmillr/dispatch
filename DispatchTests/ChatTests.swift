@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
+import DispatchWire
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatTests: XCTestCase {
+final class ChatTests: RecordedCase {
     func testDisabledOptionalIntegrationReportsUnsentDraftBeforeInstallationFinishes() {
         for optional in [false, true] {
             let chat = ChatCoordinator(enabled: true)
@@ -44,7 +45,7 @@ final class ChatTests: XCTestCase {
     func testTranscriptReplacementPreservesLiveApproval() {
         let chat = ChatCoordinator(enabled: true)
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         var decisions: [PendingApproval.Decision] = []
         let approval = PendingApproval(key: "permission", operation: "Run command") { decisions.append($0.decision!) }
         session.approvals = [approval]
@@ -57,7 +58,7 @@ final class ChatTests: XCTestCase {
     func testPiPollCannotReplacePickerConfirmationWithOlderConfiguration() async throws {
         let chat = ChatCoordinator(enabled: true)
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         session.agentID = "pi"
         session.model = "custom/fixture"; session.effort = "medium"
         let revision = session.configurationRevision
@@ -143,11 +144,11 @@ final class ChatTests: XCTestCase {
 
     func testChatSwitchInstallsAgentHooksAndReportsRestartForOlderAgents() async throws {
         let restore = TestSupport.preserveRuntime()
-        defer { restore() }
+        defer { AppReplay.retire { restore() } }
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         TerminalRuntime.shared.chat = chat
-        let app = try TmuxWalkthrough()
-        defer { app.close(); chat.setEnabled(false) }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close(); chat.setEnabled(false) } }
         try await TestSupport.integrations(["codex", "claude", "pi"], enabled: false, chat: chat)
         XCTAssertEqual(chat.hookStatus("codex"), .off)
         XCTAssertEqual(chat.hookStatus("pi"), .off)
@@ -156,9 +157,9 @@ final class ChatTests: XCTestCase {
         try? FileManager.default.removeItem(at: System.home.appendingPathComponent(".codex/hooks.json"))
         let base = System.temporary.path
         let state = URL(fileURLWithPath: base).appendingPathComponent("h" + System.uuid().uuidString.prefix(8))
-        let fixture = try CodexEndpointFixture(prefix: "hooks", delay: 0.05, hooks: false, state: state)
+        let fixture = try await CodexEndpointFixture(prefix: "hooks", delay: 0.05, hooks: false, state: state)
         try await fixture.start(timeout: .seconds(10))
-        defer { fixture.stop(removeState: true) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: true) } }
         let tab = try XCTUnwrap(app.workspace.activeTab)
         try await TestSupport.eventually { app.runtime.views[tab.id]?.surface != nil }
         let view = try XCTUnwrap(app.runtime.views[tab.id])
@@ -166,10 +167,10 @@ final class ChatTests: XCTestCase {
         TerminalTestSupport.send("env -u DISPATCH_EXECUTABLE " + CodexTestSupport.command(state: fixture.state, binary: fixture.binary), to: view)
         let terminal = try XCTUnwrap(app.workspace.activeTab?.terminal)
         let helper = HelperChat(terminal: terminal)
-        struct Reply: Decodable { let binding: HelperTopology.Binding }
-        var binding: HelperTopology.Binding?
+        try? await helper.open()
+        var binding: HelperChat.Binding?
         for _ in 0..<80 {
-            if let reply: Reply = try? await helper.call("chat.state", input: HelperChat.Input(helper.route)), (reply.binding.pid ?? 0) > 1 {
+            if let reply = try? await helper.linked().refresh(session: helper.route.session), (reply.binding.pid ?? 0) > 1 {
                 binding = reply.binding
                 break
             }
@@ -181,7 +182,7 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(captured.pid, UInt64(process.pid))
         XCTAssertEqual(captured.executable, process.executable)
         XCTAssertEqual(captured.start, [process.startedSeconds, process.startedMicroseconds])
-        defer { if process.alive { System.signal(process.pid, SIGTERM) } }
+        defer { await AppReplay.retire { if process.alive { await System.signal(process.pid, SIGTERM) } } }
         // This Mac's hooks were allowed (the setup sheet's Yes, or Install in Hosts › This Mac).
         for key in ["codex", "claude", "pi"] { chat.localHooks[key] = true }
         chat.setEnabled(true)
@@ -190,12 +191,13 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(chat.hookStatus("codex"), .restart)
         XCTAssertEqual(chat.hookStatus("pi"), .ready, "Chat installs Pi's extension with the others; no Pi process predates it")
         XCTAssertEqual(chat.hookStatus("claude"), .ready, "No Claude process predates its hooks")
-        XCTAssertEqual(System.signal(process.pid, SIGTERM), 0)
+        let got = await System.signal(process.pid, SIGTERM)
+        XCTAssertEqual(got, 0)
         try await TestSupport.eventually(timeout: .seconds(10)) { !process.alive }
         var retired = false
         for _ in 0..<80 {
             do {
-                let reply: Reply = try await helper.call("chat.state", input: HelperChat.Input(helper.route))
+                let reply = try await helper.linked().refresh(session: helper.route.session)
                 retired = reply.binding.pid != captured.pid
             } catch let error as HelperFailure where error.code == "unavailable" {
                 retired = true
@@ -536,7 +538,7 @@ final class ChatTests: XCTestCase {
     func testRequestedExitReturnsToTerminalWhicheverSignalArrivesFirst() {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         let idle = HelperChat.State(busy: false, activity: nil, model: nil, model_label: nil, effort: nil, usage: nil,
                                     goal: nil, draft: nil, attention: nil, title: nil, compacting: false, service_tier: nil)
         session.helper = HelperChat(terminal: 1, session: "conversation", endpoint: .local)
@@ -583,7 +585,7 @@ final class ChatTests: XCTestCase {
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         try await TestSupport.integrations(["codex", "claude"], enabled: false, chat: chat)
         let hooks = System.home.appendingPathComponent(".codex/hooks.json")
-        defer { try? FileManager.default.removeItem(at: hooks); chat.setEnabled(false) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: hooks); chat.setEnabled(false) } }
         func later() async throws -> ChatCoordinator {
             let next = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
             next.loadLaunches()
@@ -619,9 +621,10 @@ final class ChatTests: XCTestCase {
         chat.error = nil
         for key in ["codex", "claude"] { chat.setHelperIntegration(key, enabled: true) }
         try await TestSupport.eventually(timeout: .seconds(10)) { chat.hookStatus("claude") != .off && chat.error != nil }
-        XCTAssertEqual(chat.hookStatus("codex"), .off)
+        XCTAssertEqual(chat.hookStatus("codex"), .off, "error: \(chat.error ?? "none"); installed: \(chat.helperInstalls.mapValues(\.status))")
         XCTAssertNotNil(chat.error, "Successful Claude setup must not hide a Codex setup failure")
-        XCTAssertEqual(try System.read(hooks), invalid)
+        let got2 = try await System.read(hooks)
+        XCTAssertEqual(got2, invalid)
     }
 
     func testHistoricalTurnsArrivingAfterHooksRemainChronological() {
@@ -653,83 +656,94 @@ final class ChatTests: XCTestCase {
             let installation = try await HelperChat.setup(.local, key: "pi", enabled: enabled, terminal: nil)
             return try XCTUnwrap(installation)
         }
-        defer { try? fm.removeItem(at: extensions) }
+        defer { AppReplay.retire { try? fm.removeItem(at: extensions) } }
         _ = try await pi(true)
-        XCTAssertTrue(System.exists(script), "Installing writes the managed extension")
+        let got113 = await System.exists(script)
+        XCTAssertTrue(got113, "Installing writes the managed extension")
         // Dispatch's extension made group-writable is repaired in place: group and others lose write, reads stay. A
         // receipt others can only read is fine as it is.
         let receipt = System.home.appendingPathComponent(".pi/agent/dispatch/pi-chat-installation.json")
-        try System.permissions(script, 0o664)
-        try System.permissions(receipt, 0o644)
+        try await System.permissions(script, 0o664)
+        try await System.permissions(receipt, 0o644)
         let repaired = try await pi(true)
-        XCTAssertEqual(try System.permissions(script), 0o644, "Only group and others' write is taken")
-        XCTAssertEqual(try System.permissions(receipt), 0o644, "A receipt others can read is left as it is")
+        let scriptMode = try await System.permissions(script)
+        XCTAssertEqual(scriptMode, 0o644, "Only group and others' write is taken")
+        let receiptMode = try await System.permissions(receipt)
+        XCTAssertEqual(receiptMode, 0o644, "A receipt others can read is left as it is")
         XCTAssertFalse(repaired.restart, "The same extension: nothing for Pi to reload")
-        try System.permissions(script, 0o600)
+        try await System.permissions(script, 0o600)
         // A real extensions folder others can write is refused, named with the command that fixes it.
-        try System.permissions(extensions, 0o775)
+        try await System.permissions(extensions, 0o775)
         let open = await Task { try await pi(true) }.result
         XCTAssertThrowsError(try open.get(), "A folder others can write is refused") {
             XCTAssertTrue($0.localizedDescription.contains(
                 "is writable by its group or others (mode 775), so other accounts could change what Pi loads. Run chmod go-w"),
                 $0.localizedDescription)
         }
-        try System.permissions(extensions, 0o700)
+        try await System.permissions(extensions, 0o700)
         let unrelated = extensions.appendingPathComponent("unrelated.js")
         let foreign = Data("// Dispatch's opt-in bridge for an existing interactive Pi session.\n// user modifications must survive\n".utf8)
-        try System.write(foreign, to: unrelated)
-        try System.write(foreign, to: script)
+        try await System.write(foreign, to: unrelated)
+        try await System.write(foreign, to: script)
         let refused = await Task { try await pi(true) }.result
         XCTAssertThrowsError(try refused.get(), "A modified extension is not overwritten")
-        XCTAssertEqual(try System.read(script), foreign)
-        XCTAssertEqual(try System.read(unrelated), foreign, "Unrelated extensions stay")
+        let got114 = try await System.read(script)
+        XCTAssertEqual(got114, foreign)
+        let got115 = try await System.read(unrelated)
+        XCTAssertEqual(got115, foreign, "Unrelated extensions stay")
         // A linked extension file (even one pointing at the user's copy) is foreign too.
         let target = System.home.appendingPathComponent("preserved-\(System.uuid()).js")
-        defer { try? fm.removeItem(at: target) }
-        try System.move(script, to: target)
-        try System.link(script, to: target)
+        defer { AppReplay.retire { try? fm.removeItem(at: target) } }
+        try await System.move(script, to: target)
+        try await System.link(script, to: target)
         let linked = await Task { try await pi(true) }.result
         XCTAssertThrowsError(try linked.get(), "A symlinked extension is refused")
-        XCTAssertEqual(try System.read(target), foreign)
-        try System.remove(script)
+        let got116 = try await System.read(target)
+        XCTAssertEqual(got116, foreign)
+        try await System.remove(script)
         // A linked extensions folder that others can write is refused and stays empty: the folder behind a link is
         // checked as Pi's own folders are.
         let directory = System.home.appendingPathComponent("linked-\(System.uuid())")
-        defer { try? fm.removeItem(at: directory) }
-        try System.remove(extensions)
-        try System.directory(directory)
-        try System.permissions(directory, 0o777)
-        try System.link(extensions, to: directory)
+        defer { AppReplay.retire { try? fm.removeItem(at: directory) } }
+        try await System.remove(extensions)
+        try await System.directory(directory)
+        try await System.permissions(directory, 0o777)
+        try await System.link(extensions, to: directory)
         let shared = await Task { try await pi(true) }.result
         XCTAssertThrowsError(try shared.get(), "A link to a folder others can write is refused") {
             XCTAssertTrue($0.localizedDescription.contains("is writable by its group or others (mode 777)"), $0.localizedDescription)
         }
-        XCTAssertTrue(try System.list(directory).isEmpty)
+        let got117 = try await System.list(directory)
+        XCTAssertTrue(got117.isEmpty)
         // So is a link to a private folder inside one others can write (they could rename it): that folder is named.
         let parent = System.home.appendingPathComponent("shared-\(System.uuid())")
-        defer { try? fm.removeItem(at: parent) }
+        defer { AppReplay.retire { try? fm.removeItem(at: parent) } }
         let nested = parent.appendingPathComponent("pi")
-        try System.directory(nested)
-        try System.permissions(parent, 0o775)
-        try System.remove(extensions)
-        try System.link(extensions, to: nested)
+        try await System.directory(nested)
+        try await System.permissions(parent, 0o775)
+        try await System.remove(extensions)
+        try await System.link(extensions, to: nested)
         let inside = await Task { try await pi(true) }.result
         XCTAssertThrowsError(try inside.get(), "A link into a folder others can write is refused") {
             XCTAssertTrue($0.localizedDescription.contains("\(parent.lastPathComponent) is writable by its group or others (mode 775)"),
                           $0.localizedDescription)
         }
-        XCTAssertTrue(try System.list(nested).isEmpty)
-        try System.remove(extensions)
-        try System.link(extensions, to: directory)
+        let got118 = try await System.list(nested)
+        XCTAssertTrue(got118.isEmpty)
+        try await System.remove(extensions)
+        try await System.link(extensions, to: directory)
         // The user's own private folder behind the link (dotfiles) is followed: the extension lands there, the link stays.
-        try System.permissions(directory, 0o755)
+        try await System.permissions(directory, 0o755)
         _ = try await pi(true)
-        XCTAssertTrue(System.exists(directory.appendingPathComponent("dispatch-chat.js")), "The extension is written in the linked folder")
-        XCTAssertTrue(System.exists(script), "and Pi reads it through the link")
+        let got119 = await System.exists(directory.appendingPathComponent("dispatch-chat.js"))
+        XCTAssertTrue(got119, "The extension is written in the linked folder")
+        let got120 = await System.exists(script)
+        XCTAssertTrue(got120, "and Pi reads it through the link")
         // Turned off through the same link: the extension and its receipt go, the linked folder stays.
         _ = try await pi(false)
-        XCTAssertFalse(System.exists(directory.appendingPathComponent("dispatch-chat.js")))
-        try System.remove(extensions)
+        let got121 = await System.exists(directory.appendingPathComponent("dispatch-chat.js"))
+        XCTAssertFalse(got121)
+        try await System.remove(extensions)
     }
 
     /// Installing merges into the user's hooks.json: their handlers and keys stay, a second install
@@ -737,19 +751,22 @@ final class ChatTests: XCTestCase {
     /// and the audit reports off.
     func testHookMergePreservesExistingHandlersAndIsIdempotent() async throws {
         _ = try await codex(false)
-        defer { try? FileManager.default.removeItem(at: codexHooks) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: codexHooks) } }
         try FileManager.default.createDirectory(at: codexHooks.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"description":"Mine","future":true,"hooks":{"Stop":[{"matcher":".*","hooks":[{"type":"command","command":"echo mine","timeout":7}]}]}}"#.utf8)
             .write(to: codexHooks)
         _ = try await codex(true)
-        let first = try System.read(codexHooks)
+        let first = try await System.read(codexHooks)
         _ = try await codex(true)
-        XCTAssertEqual(try System.read(codexHooks), first, "A second install changes nothing")
+        let got8 = try await System.read(codexHooks)
+        XCTAssertEqual(got8, first, "A second install changes nothing")
         _ = try await codex(false)
-        XCTAssertEqual(try System.read(codexHooks), first, "Turning the integration off leaves the file as installed")
+        let got9 = try await System.read(codexHooks)
+        XCTAssertEqual(got9, first, "Turning the integration off leaves the file as installed")
         let audit = try await codex(nil)
         XCTAssertEqual(audit.status, "off")
-        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(codexHooks)) as? [String: Any])
+        let got10 = try await System.read(codexHooks)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: got10) as? [String: Any])
         XCTAssertEqual(root["description"] as? String, "Mine")
         XCTAssertEqual(root["future"] as? Bool, true)
         let hooks = try XCTUnwrap(root["hooks"] as? [String: [[String: Any]]])
@@ -761,9 +778,10 @@ final class ChatTests: XCTestCase {
     /// appends the missing events; installing appends only those, after the existing groups.
     func testOlderOptInAuditsInstalledAndAppendsSubagentEvents() async throws {
         _ = try await codex(false)
-        defer { try? FileManager.default.removeItem(at: codexHooks) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: codexHooks) } }
         _ = try await codex(true)
-        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(codexHooks)) as? [String: Any])
+        let got11 = try await System.read(codexHooks)
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: got11) as? [String: Any])
         var hooks = try XCTUnwrap(root["hooks"] as? [String: Any])
         let ours = try XCTUnwrap(hooks["SubagentStart"])
         hooks["SubagentStart"] = nil; hooks["SubagentStop"] = nil
@@ -773,7 +791,8 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(audit.installed, true, "An earlier opt-in stays installed")
         XCTAssertTrue(audit.edits.contains { $0.before != $0.after }, "The audit shows the upgrade")
         _ = try await codex(true)
-        let upgraded = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(codexHooks)) as? [String: Any])
+        let got12 = try await System.read(codexHooks)
+        let upgraded = try XCTUnwrap(JSONSerialization.jsonObject(with: got12) as? [String: Any])
         let after = try XCTUnwrap(upgraded["hooks"] as? [String: Any])
         XCTAssertEqual(after["SubagentStart"] as? NSArray, ours as? NSArray)
         XCTAssertEqual(after["SubagentStop"] as? NSArray, ours as? NSArray)
@@ -789,21 +808,26 @@ final class ChatTests: XCTestCase {
         let pi = System.home.appendingPathComponent(".pi/agent/extensions/dispatch-chat.js")
         let receipt = System.home.appendingPathComponent(".pi/agent/dispatch/pi-chat-installation.json")
         for file in [codexHooks, claude, pi, receipt] { try? FileManager.default.removeItem(at: file) }
-        defer { for file in [codexHooks, claude, pi, receipt] { try? FileManager.default.removeItem(at: file) } }
+        defer { AppReplay.retire { for file in [codexHooks, claude, pi, receipt] { try? FileManager.default.removeItem(at: file) } } }
         let off = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         off.adoptLocalAgents(nil)
         try await TestSupport.eventually(timeout: .seconds(10)) {
             off.helperLaunches?.isEmpty == false && off.helperLaunches!.allSatisfy { !off.localHooksAllowed($0.key) }
         }
         await off.integrationChanges?.value
-        XCTAssertEqual([codexHooks, claude, pi].filter { System.exists($0) }.map(\.path), [], "Answering no writes no agent settings")
+        var written: [String] = []
+        for file in [codexHooks, claude, pi] where await System.exists(file) { written.append(file.path) }
+        XCTAssertEqual(written, [], "Answering no writes no agent settings")
         let on = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         on.adoptLocalAgents(["claude", "pi"])
         try await TestSupport.eventually(timeout: .seconds(10)) { on.hookStatus("claude") != .off }
         await on.integrationChanges?.value
-        XCTAssertTrue(System.exists(claude))
-        XCTAssertFalse(System.exists(codexHooks), "An agent not found is left alone")
-        XCTAssertTrue(System.exists(pi), "Pi's extension installs with the others it found (44cd3463)")
+        let got102 = await System.exists(claude)
+        XCTAssertTrue(got102)
+        let got103 = await System.exists(codexHooks)
+        XCTAssertFalse(got103, "An agent not found is left alone")
+        let got104 = await System.exists(pi)
+        XCTAssertTrue(got104, "Pi's extension installs with the others it found (44cd3463)")
     }
 
     /// Pi's extension on in Settings but never installed on this Mac (a Yes from a build that kept Pi opt-in, or an install
@@ -814,7 +838,7 @@ final class ChatTests: XCTestCase {
         let pi = agent.appendingPathComponent("extensions/dispatch-chat.js")
         let receipt = agent.appendingPathComponent("dispatch/pi-chat-installation.json")
         for file in [pi, receipt] { try? FileManager.default.removeItem(at: file) }
-        defer { for file in [pi, receipt] { try? FileManager.default.removeItem(at: file) } }
+        defer { AppReplay.retire { for file in [pi, receipt] { try? FileManager.default.removeItem(at: file) } } }
         let suite = "PiLaunchTests-\(System.uuid())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         func launch(found: Set<String> = ["pi"]) async throws -> ChatCoordinator {
@@ -826,25 +850,31 @@ final class ChatTests: XCTestCase {
             return chat
         }
         _ = try await launch()
-        XCTAssertFalse(System.exists(pi), "Unanswered, the launch installs nothing")
+        let got105 = await System.exists(pi)
+        XCTAssertFalse(got105, "Unanswered, the launch installs nothing")
         defaults.set("yes", forKey: LocalAgentsConsent.key)
         defaults.set(["pi"], forKey: "disabledIntegrations")
         _ = try await launch()
-        XCTAssertFalse(System.exists(pi), "Pi turned off stays off")
+        let got106 = await System.exists(pi)
+        XCTAssertFalse(got106, "Pi turned off stays off")
         defaults.removeObject(forKey: "disabledIntegrations")
         _ = try await launch(found: ["claude"])
-        XCTAssertFalse(System.exists(pi), "Without Pi on this Mac, nothing is written for it")
+        let got107 = await System.exists(pi)
+        XCTAssertFalse(got107, "Without Pi on this Mac, nothing is written for it")
         let chat = try await launch()
-        XCTAssertTrue(System.exists(pi), "Yes, on and found: the launch installs Pi's extension")
+        let got108 = await System.exists(pi)
+        XCTAssertTrue(got108, "Yes, on and found: the launch installs Pi's extension")
         XCTAssertEqual(chat.hookStatus("pi"), .ready)
         XCTAssertNil(chat.localInstallationFailure("pi"))
-        let digest = try System.read(pi)
+        let digest = try await System.read(pi)
         let again = try await launch()
-        XCTAssertEqual(try System.read(pi), digest, "An installed extension is not installed again")
+        let got109 = try await System.read(pi)
+        XCTAssertEqual(got109, digest, "An installed extension is not installed again")
         XCTAssertEqual(again.hookStatus("pi"), .ready)
         again.setHelperIntegration("pi", enabled: false)
         await again.integrationChanges?.value
-        XCTAssertFalse(System.exists(pi))
+        let got110 = await System.exists(pi)
+        XCTAssertFalse(got110)
     }
 
     /// Unanswered is no on this Mac: turning Chat mode on writes no agent's config until its hooks are allowed (the
@@ -853,17 +883,19 @@ final class ChatTests: XCTestCase {
     func testUnansweredLocalHooksInstallNothingAndInstalledOnesStay() async throws {
         let claude = System.home.appendingPathComponent(".claude/settings.json")
         try? FileManager.default.removeItem(at: claude)
-        defer { try? FileManager.default.removeItem(at: claude) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: claude) } }
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         try await TestSupport.integrations(["claude"], enabled: false, chat: chat)
         chat.localHooks = [:]
         chat.setEnabled(true)
         await chat.integrationChanges?.value
-        XCTAssertFalse(System.exists(claude), "Chat mode on installs nothing unasked")
+        let got111 = await System.exists(claude)
+        XCTAssertFalse(got111, "Chat mode on installs nothing unasked")
         XCTAssertEqual(chat.hookStatus("claude"), .off)
         chat.setLocalHooks("claude", allowed: true)
         try await TestSupport.eventually(timeout: .seconds(10)) { chat.hookStatus("claude") != .off }
-        XCTAssertTrue(System.exists(claude))
+        let got112 = await System.exists(claude)
+        XCTAssertTrue(got112)
         let later = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         later.loadLaunches()
         try await TestSupport.eventually(timeout: .seconds(10)) { later.helperInstalls["claude"] != nil }
@@ -878,21 +910,22 @@ final class ChatTests: XCTestCase {
     /// A hooks.json the integration cannot read as hooks is never rewritten: the install fails instead.
     func testInvalidConfigurationRemainsUntouched() async throws {
         _ = try await codex(false)
-        defer { try? FileManager.default.removeItem(at: codexHooks) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: codexHooks) } }
         try FileManager.default.createDirectory(at: codexHooks.deletingLastPathComponent(), withIntermediateDirectories: true)
         for value in [#"{"hooks": ["#, #"{"hooks":[]}"#, #"{"hooks":{"Stop":[{}]}}"#, #"{"hooks":{"Stop":[{"hooks":[42]}]}}"#] {
             let invalid = Data(value.utf8)
             try invalid.write(to: codexHooks)
             let result = await Task { try await codex(true) }.result
             XCTAssertThrowsError(try result.get(), value)
-            XCTAssertEqual(try System.read(codexHooks), invalid, value)
+            let got16 = try await System.read(codexHooks)
+            XCTAssertEqual(got16, invalid, value)
         }
     }
 
     /// Install, audit and remove in the test home: the status follows each step.
     func testInstallAndDisableInTemporaryHome() async throws {
         _ = try await codex(false)
-        defer { try? FileManager.default.removeItem(at: codexHooks) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: codexHooks) } }
         var statuses: [String?] = []
         for enabled in [false, true, false] {
             _ = try await codex(enabled)
@@ -906,7 +939,8 @@ final class ChatTests: XCTestCase {
     private func archive(_ data: Data, opens: Bool = true) async throws -> ChatSession {
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        // Removed once the case ends: the open session still watches the transcript (its removal is news to the helper).
+        addTeardownBlock { try await AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let url = directory.appendingPathComponent("rollout.jsonl")
         try data.write(to: url)
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
@@ -954,13 +988,13 @@ final class ChatTests: XCTestCase {
     func testHookAndTranscriptOverlapPreservesToolInput() async throws {
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let url = directory.appendingPathComponent("rollout.jsonl")
         try fixture.write(to: url)
         let helper = HelperChat(archive: .init(key: "codex", path: url.path, session: "11111111-1111-4111-8111-111111111111"))
         let page = try await helper.page(earlier: nil)
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = chat.session(for: System.uuid())
         session.insert(ChatItem(id: "hook-final", kind: .assistant, text: "The build passed."), turnID: "turn-1")
         chat.receiveHelper(.page(page), session: session)
@@ -1009,7 +1043,7 @@ final class ChatTests: XCTestCase {
     func testReaderHandlesReplacementTruncationAndWrongSession() async throws {
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let url = directory.appendingPathComponent("rollout.jsonl")
         try fixture.write(to: url)
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
@@ -1023,7 +1057,7 @@ final class ChatTests: XCTestCase {
     func testOversizedAndMalformedRecordsRecoverAtNewline() async throws {
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let data = try fixture
         let lines = data.split(separator: 10, omittingEmptySubsequences: false)
         let clean = directory.appendingPathComponent("clean.jsonl"), damaged = directory.appendingPathComponent("damaged.jsonl")
@@ -1075,18 +1109,14 @@ final class ChatTests: XCTestCase {
         XCTAssertNil(coordinator.sessions[id])
         XCTAssertTrue(coordinator.session(for: other) === second)
     }
-    /// The chat shows the harness's usage report (helper State.usage, the documented ChatUsage object, as a value) without
-    /// inventing a cost.
+    /// The chat shows the harness's usage report (helper State.usage, chat_usage) without inventing a cost.
     func testSessionUsageParsesReportedCountersWithoutInventingCost() throws {
-        let report = HelperBinary.Value.object(["info": .object([
-            "total_token_usage": .object(["input_tokens": .unsigned(142000), "output_tokens": .unsigned(6940)]),
-            "last_token_usage": .object(["total_tokens": .unsigned(19000)]), "model_context_window": .unsigned(100000)])])
+        let report = Api.ChatUsage(input: 142000, output: 6940, last: 19000, window: 100000)
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.helper = HelperChat(terminal: 0)
-        let state = HelperBinary.Value.object(["busy": .bool(false), "compacting": .bool(false), "usage": report])
-        coordinator.receiveHelper(.state(try HelperBinary.decode(HelperChat.State.self, from: state)), session: session)
+        coordinator.receiveHelper(.state(HelperChat.State(busy: false, usage: report, compacting: false)), session: session)
         let usage = try XCTUnwrap(session.usage)
         XCTAssertEqual(usage.input, 142000)
         XCTAssertEqual(usage.output, 6940)
@@ -1094,7 +1124,7 @@ final class ChatTests: XCTestCase {
         XCTAssertNil(usage.costUSD)
         session.resetConversation()
         XCTAssertNil(session.usage)
-        XCTAssertNil(ChatUsage(["info": ["total_token_usage": ["input_tokens": -1]]]))
+        XCTAssertNil(ChatUsage(Api.ChatUsage()))
     }
 
     /// The "no CLI found" warning offers every agent Dispatch installs hooks for, as Settings › Hosts does.
@@ -1107,11 +1137,8 @@ final class ChatTests: XCTestCase {
     /// beside the tokens and in the 320-point popover; other agents show no price.
     func testPiSessionCostShowsInActivityDetailsOnly() throws {
         func usage(cost: Double?, subscription: Bool = false) -> ChatUsage? {
-            var info: [String: Any] = ["total_token_usage": ["input_tokens": 1_234_000, "output_tokens": 98_700],
-                                       "last_token_usage": ["total_tokens": 88_000], "model_context_window": 200_000]
-            if let cost { info["total_cost_usd"] = cost }
-            if subscription { info["subscription"] = true }
-            return ChatUsage(["info": info])
+            ChatUsage(Api.ChatUsage(input: 1_234_000, output: 98_700, last: 88_000, window: 200_000, costUsd: cost,
+                                    subscription: subscription ? true : nil))
         }
         XCTAssertEqual(try ChatSessionStats.cost(XCTUnwrap(usage(cost: 0.04213))), "$0.042")
         XCTAssertEqual(try ChatSessionStats.cost(XCTUnwrap(usage(cost: 12.5))), "$12.500")
@@ -1306,6 +1333,10 @@ extension ChatTests {
         XCTAssertTrue(session.expandedToolGroups.isEmpty)
         XCTAssertTrue(session.atBottom)
     }
+
+    /// Helpers send records in the order the agent wrote them; their times come from whichever clock stamped them.
+    /// The transcript keeps the order records arrived in, whatever their times say: a reply stamped before its prompt,
+    /// and a later turn stamped before the one ahead of it (another clock), read from history and live alike.
 
     func testSameConversationUnderANewIDKeepsRowsAndANewOneResets() throws {
         let chat = ChatCoordinator(enabled: true)

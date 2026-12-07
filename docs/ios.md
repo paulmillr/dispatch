@@ -1,7 +1,7 @@
 # Dispatch for iPhone and iPad
 
 A thin client for SSH hosts. The device has no shell and starts no processes: the Rust helper on each host does the
-work, and the app speaks the helper protocol (`helper/PROTOCOL.md`) over one in-process SSH connection per host.
+work, and the app speaks the helper protocol (`helper/protocol/messages/README.md`) over one in-process SSH connection per host.
 iOS and iPadOS 26+, one app for iPhone and iPad ([iPad](#ipad)), with local device installs and Ad Hoc
 releases to registered devices ([releasing](releasing.md#iphone)). Sources are in `Mobile/`; privacy, trust, keys and the helper's
 grant are in [security](security.md#dispatch-for-iphone); the Apple Watch companion in [watch](watch.md).
@@ -36,27 +36,14 @@ python3 test/ios-release.py [--simulator NAME]               # Release check, be
   `Dispatch.xcodeproj` (`project.yml`); both include `project-shared.yml` (the base settings, the `Dictation` package
   and the `SSHHelpers` target), and `scripts/generate-project.py` generates both. Only the iPhone project has the
   `MobileTransport` package, so building the Mac app never needs the SSH engine below.
-- **Fresh checkout.** The app's SSH engine is Swift (`MobileTransport`, [Transport](#transport)): a fresh checkout
-  builds and tests the iPhone app with the Mac's setup alone, no Rust for iOS and nothing in `build/mobile-ssh`.
-- **The russh build.** `DISPATCH_RUSSH=1` in the environment builds the app with the older Rust engine as well
-  (russh, [Transport](#transport)), as `DISPATCH_HELPER_PROFILE` picks the helpers' profile: `Mobile/Transport/Package.swift`
-  then adds its binary target and the `DISPATCH_RUSSH` compilation condition, the pre-build step "Build russh engine"
-  runs `scripts/build-mobile-ssh.py`, the bundle gets the crates' licences, and setup prepares it. SwiftPM resolves that
-  binary target before any build script runs, for every scheme of `DispatchMobile.xcodeproj`, so the pinned Rust with
-  its iOS targets and `build/mobile-ssh/DispatchMobileSSHCore.xcframework` must exist first: `DISPATCH_RUSSH=1
-  scripts/setup.sh --mobile` (which `./build.sh --ios` and `test/run.sh --platform ios` run with the same
-  environment) does it through `scripts/setup_mobile.py` (`setup-ssh-rust.py`, which then adds the iOS targets, then
-  `build-mobile-ssh.py --fetch`, the only network step: the locked crates and russh's crate, which it stages patched
-  into `build/mobile-ssh/russh`); `DISPATCH_SETUP_OFFLINE=1` fails with the command instead. Setup rebuilds the
-  XCFramework whenever its headers differ from `Mobile/Transport/Core/include`, and stages russh whenever
-  `build/mobile-ssh/russh` is missing or stale (offline from the cached crate). So: `DISPATCH_RUSSH=1 ./build.sh --ios
-  --run`, `DISPATCH_RUSSH=1 test/run.sh --platform ios`, `cd Mobile/Transport && DISPATCH_RUSSH=1 swift test …`.
-  From the Xcode app, the variable must be in Xcode's own environment, which only a newly started Xcode reads: quit
-  Xcode, run `DISPATCH_RUSSH=1 bash scripts/setup.sh --mobile` once, then `DISPATCH_RUSSH=1 open
-  DispatchMobile.xcodeproj` (an app opened so inherits the shell's environment); back to the default, quit and open
-  it without the variable. If Xcode still shows the other package graph, File › Packages › Reset Package Caches. Use
-  a DerivedData of its own for the russh build (`test/run.sh --platform ios --derived-data build/ios-russh`) so the
-  two configurations do not rebuild each other.
+- **Fresh checkout.** The iPhone app links `build/mobile-ssh/DispatchHelper.xcframework` (the helper linked into the
+  app, `helper/linked`, with `helper/ssh`'s connection layer), which Xcode resolves for every scheme of `DispatchMobile.xcodeproj`
+  before any build script runs, so the pinned Rust with its iOS targets and that XCFramework must exist first.
+  `scripts/setup.sh --mobile` (which `./build.sh --ios` and `test/run.sh --platform ios` run) does it through
+  `scripts/setup_mobile.py` (`setup-ssh-rust.py`, then `build-mobile-ssh.py --fetch`, the only network step: the
+  helper's locked crates, `helper/linked/Cargo.lock`); `DISPATCH_SETUP_OFFLINE=1` fails with the command instead.
+  Setup rebuilds the XCFramework whenever its headers differ from `helper/protocol/swift/Sources/CDispatchHelper`.
+  Existing checkouts run `python3 scripts/setup-ssh-rust.py` once.
 
 ### Signing and a device
 
@@ -84,15 +71,15 @@ publish. `build/signing.xcconfig` holds the team that signs them for a device.
 (`DISPATCH_HELPER_PROFILE=release`); a plain `xcodebuild -configuration Release` uses the faster `local` one. Release
 strips the executable after making its dSYM; the bundle is about 36 MB, 8 MB of it the three helpers. They are gzipped
 (`helper/<name>.gz`, scripts/build-ssh-helper.py): App Store Connect refuses a Mach-O file that is not a bundle's
-executable ("Invalid bundle structure"), and `HelperBootstrap.helper` expands the host's one before the upload, whose
-size and SHA-256 are the expanded file's (`GzipMember`, shared with the Mac's `SSHHelperArchive`).
+executable ("Invalid bundle structure"), and the linked helper's bootstrap (`helper/bin/src/bootstrap.rs`, `helper`)
+expands the host's one before the upload, whose size and SHA-256 are the expanded file's (`ssp::zlib::gunzip`).
 `test/ios-release.py` (`--simulator`, `--helper-profile local`, `--skip-build`, `--no-launch`, `--with-fast-suite`)
 builds Release for simulator and device, checks the helpers' architectures and versions, Info.plist's device keys, the
 privacy manifest, and that every required-reason API the executable imports is declared in
 `Mobile/App/PrivacyInfo.xcprivacy`; the same for the embedded watch app. The fast suite cannot run against Release
 (`@testable`, Debug-only demos). `./build.sh --archive` builds Release for any iPhone without signing
 (`CODE_SIGNING_ALLOWED=NO`; Xcode signs iOS code only with a team); the Ad Hoc release signs and exports it
-([releasing.md](releasing.md#iphone)). Not applied yet: deduplicating licence texts (1.8 MB; 3.1 MB with russh), `-Osize` for app
+([releasing.md](releasing.md#iphone)). Not applied yet: deduplicating licence texts (2.8 MB), `-Osize` for app
 code.
 
 ## Architecture and data flow
@@ -103,7 +90,7 @@ code.
 | `DispatchMobileTests` | Unit tests hosted by the app: `Mobile/Tests` plus the Mac's Foundation-only tests by path. |
 | `DispatchMobileUITests` | XCUITests, own scheme so unit runs never start the app. |
 | `TermMobile`, `TermAppleMobile` | `Vendor/Term` and `TermApple` for iOS, without `Launch`, `Pty`, `Frames`, `Session`, `TerminalView`. Fonts are `TermFonts`: a top-level `Resources` folder breaks an iOS bundle's signature. |
-| `MobileTransport` | Local Swift package (`Mobile/Transport`, see its README) over the Swift SSH engine; with `DISPATCH_RUSSH=1` also over russh (Rust). |
+| `MobileTransport` | Local Swift package (`Mobile/Transport`, see its README): links the app's one Rust library, the helper linked into the app with the SSH engine. |
 | `Dictation` | Local Swift package (`Packages/Dictation`) shared with the Mac; its Whisper engine is `Packages/WhisperEngine`, its Parakeet engine Core ML models it downloads. |
 
 The iOS settings group sets `ARCHS = $(ARCHS_STANDARD)` (the project's native arch is the Mac's arm64e). Zstd is not
@@ -159,15 +146,13 @@ Mac views built on the Mac chat stack are ported, not shared.
 | Tabs | `Mobile/Tabs`, `Mobile/App` | Shell, Spaces tree, a space's tabs, `TabScreen` and its header menu, the iPad split, its panes and strip (with the space switcher), the menu bar (`MobileCommands`) |
 | Chat | `Mobile/Chat`, `Mobile/Agents` | `MobileChatSession`, Agents list, thread, approvals, queue, side conversations, New chat |
 | Terminal | `Mobile/Terminal` | `TerminalHostView`, `TerminalFeed` (`PlainShellFeed` for plain SSH), `TerminalPresence`, key capsule, search |
-| Transport | `Mobile/Transport` | SSH, auth, host-key delegate, exec and shell (PTY) channels, bootstrap, plain SSH fallback, reconnect |
+| Transport | `Mobile/Transport` | The linked helper's library; `Integration`: opening a host through the helper's `ssh.open` (credentials, host key, plain SSH as an ordinary route) |
 | Code, Files, Commits, Reviews | `Mobile/Code`, `Files`, `Commits`, `Reviews` | Diff viewer and code composer; Files listing and preview; the Commits log; Review comments and sending |
 | Stats | `Mobile/Stats` | `HostStatistics` per `HostSession`, the host sheet and popover |
 | Resilience, Settings, Watch | `Mobile/Resilience`, `Settings`, `Watch` | Network watching, launch cache, background refresh, notifications; Settings; the phone's side of the watch link |
 
 - `HostSession` is the one object the UI observes per host. Other areas get a `HelperClient` and `HelperTopology`
-  from it (a `ShellOpener` on a plain SSH connection) and never see SSH: only `Mobile/Transport/Integration` imports
-  `MobileTransport`, and the package stays platform-neutral. Every connection-state mapping is in
-  `HostLinkMapping.swift`.
+  from it (on a plain SSH connection a `ShellOpener` instead, `Mobile/Hosts/ShellChannel.swift`) and never see SSH: only `Mobile/Transport/Integration` opens a host (the helper's `ssh.open`). Every connection-state mapping is in `HostLinkMapping.swift`.
 - `MobileComposition` is the root: on every `HostSessions.changed` (same main-actor turn) it feeds `MobileTabs.sync`
   and `ChatConversations.update`; Chat's urgency flows back into Spaces' dots. One `NavigationStack` holds the tab bar.
   Its bar cannot find the tabs' lists through the tab bar controller, so each section's list hands its scroll view to
@@ -181,183 +166,76 @@ Mac views built on the Mac chat stack are ported, not shared.
 
 ### Transport
 
-The app's SSH client is the Swift engine, behind one seam (`Mobile/Transport/Sources/MobileTransport/Engine.swift`:
-`EngineBackend`, `EngineSession`, `EngineKey`); `SSHConnection`, `SSHExec`, `SSHShell` and `SSHKey` talk only to it,
-and its doc comments are the contract every engine keeps (callbacks and questions exactly once, the deadlines, the
-errors as `SSHTransportError`, a channel as one end of a socketpair). The contract was written for russh, the Rust
-engine earlier versions ran on, which stays in the repository as an optional build: `DISPATCH_RUSSH=1` (Building and
-running, The russh build) compiles it in beside the Swift engine, behind the same seam. The default build has no
-russh at all: no binary target, no glue, no Rust crates in the bundle. The package README describes both and the
-tests that run on either.
+The helper linked into the app (`helper/linked`) is the connection layer: `ssh.open`, its questions to the app, the
+link, UDP and the terminals are `helper/ssh`'s (crate `dispatch-protocol-ssh`, feature `swift`), built with the helper
+into an XCFramework by `scripts/build-mobile-ssh.py`. It has no SSH engine of its own: it calls the app's through a
+C table (`helper/ssh/src/client/engine.rs`, `DispatchSshEngine` in `CDispatchHelper`'s `dispatch_helper.h`: connect
+and its cancel, the host key answer, password, key, signer and keyboard-interactive logins with their answers, direct
+key logins and how they fared, exec, PTY shell, resize, key files, the connected peer's address, close), answered
+through `dispatch_ssh_*` (host key, connected, disconnected (the loss, a rekey's key change), sign, prompt, login
+end, key parsed, channel opened as one end of a socketpair, stderr, exit). `HelperSSHEngine.swift` (MobileTransport,
+built where the helper is linked) registers that table over upstream 0.1.10's seam
+(`Mobile/Transport/Sources/MobileTransport/Engine.swift`) on the Swift engine.
 
 **The Swift engine** (`Mobile/Transport/Sources/SSHEngine`, whose README is its spec) uses Apple's frameworks only
 (CryptoKit, CommonCrypto, Security, Network.framework for TCP) and no package; ChaCha20, Poly1305, bcrypt_pbkdf and
 RSA's CRT remainders are written by hand ([security](security.md#dispatch-for-iphone)). Its adapter
 (`SwiftEngine.swift`, `SwiftEngineChannels.swift`, `SwiftEngineSocket.swift`, `SwiftEngineErrors.swift`) runs each
-operation on a task of its own and pumps each channel's socketpair with two tasks over dispatch sources.
+operation on a task of its own and pumps each channel's socketpair with two tasks over dispatch sources. One local
+change to upstream's engine: a session tells the address it reached (`SSHSession.peerAddress`), which the helper's
+UDP route to a named host needs. The Mac app keeps the system `ssh`. Third-party Rust in the phone's helper: the
+RustCrypto crates `ssh-key` and `signature` (key inspection, `THIRD_PARTY_NOTICES.md`).
 
-**russh**, only in a `DISPATCH_RUSSH=1` build, is Rust `russh` 0.65.0 (`ring`, `rsa`) with a patch
-(`Mobile/Transport/Core/russh.patch`: every rekey's host key goes through `check_server_key`,
-[security](security.md#dispatch-for-iphone), and direct public key requests, below), behind a hand-written C ABI
-(`Mobile/Transport/Core`, crate `dispatch-mobile-ssh`; `RusshEngine.swift`, compiled under `#if DISPATCH_RUSSH`),
-built into an XCFramework by `scripts/build-mobile-ssh.py` in a minimal environment so Xcode's settings cannot leak
-into ring's C build. The engine's `Cargo.toml` names russh by path, `build/mobile-ssh/russh`: `scripts/vendor-russh.py`
-stages the published crate there (SHA-256 checked, kept in `build/downloads`) with the patch applied, online from
-`build-mobile-ssh.py --fetch` and offline before every build (again when the patch or the script changes; `--check`
-compares). It was chosen over swift-nio-ssh (Apple's has no RSA user keys or keyboard-interactive; Citadel's fork
-signs RSA with SHA-1 only, refused by OpenSSH 8.8+), with ring over aws-lc-rs for needing no cmake. Third-party Rust
-enters the app only there; `helper/` stays dependency-free. What it adds to a build: the Settings choice (Engine
-choice, below), `DISPATCH_SSH_ENGINE=russh`, and the tests that compare the engines.
-
-- Keychain and Secure Enclave keys sign in Swift (CryptoKit, Secure Enclave) through the seam's signer callback, on
-  either engine; on russh they never cross the FFI. File keys are parsed by the engine in use, russh in Rust, the
-  Swift engine in `SSHEngine/Keys`. RSA signs `rsa-sha2-512/256`, never `ssh-rsa`.
-- **Key logins.** A key goes as SSH clients send it: `SERVICE_REQUEST`, then once the server accepted the userauth
-  service a query (is this key acceptable?), then after its `PK_OK` the signed request: three round trips on a new
-  connection. A direct attempt (`SSHCredential.directKey`; russh: `dms_auth_key`/`dms_auth_signer` with `direct`,
-  `Handle::next_publickey_direct` in the patch; Swift: `Credential.publicKey(_, direct: true)`) sends the signed
-  request without the query (RFC 4252 §7 makes it optional) and, as the connection's first request, right behind
-  `SERVICE_REQUEST`: one round trip. The accept and any `EXT_INFO` then arrive while it is pending. An external signer
-  is asked as the request is written (the bytes hold the session id), before the server said anything about the key;
-  declining sends nothing more for it. RSA's hash still comes from `server-sig-algs`, which the server sends right
-  behind its first `NEWKEYS`, so it costs no round trip (russh waits for it up to 3 s; the Swift engine knows at the
-  first packet after `NEWKEYS` whether it came). A refused direct attempt is an ordinary failure and the next
-  credential goes on the same connection. One the server never answers is the connection's end and never a failed
-  login, which would be final: `channelClosed` when the connection ended first (russh reports that as a failure with
-  no method left), `timedOut` when no answer came within 10 s of the request, a signer's own time not counted, after
-  which the engine closes the connection. Without `direct`, russh's bytes on the wire are those of published russh.
-  Which keys go direct: [Connection](#connection).
-- The host-key question is answered later (russh: `dms_reply_bool`), so the trust sheet can wait; the handshake
-  deadline pauses meanwhile. Rekeys never ask: each must present the first exchange's key and algorithm, or the
-  connection ends (`disconnected` with `DMS_HOST_KEY_CHANGED`, `SSHTransportError.hostKeyChangedAtRekey`: final, like
-  a mismatch, so the host waits for Connect, whose connection checks the key as usual). `disconnected` fires exactly
-  once.
-- An exec channel is a socketpair fd the engine pumps with backpressure both ways; `HelperTransport` reads it
-  unchanged. It is handed over as the exec request leaves, without waiting for the server's reply; a refused request
-  is the channel's end (`DMS_EXIT_REFUSED`: `exitStatus()` throws `commandFailed(status: -1, …)`, as the refused start
-  did before). The first bytes written (the `hello`) follow the request as far as the channel's window allows, which
-  with OpenSSH saves nothing: its sshd opens a session channel with a window of zero and grants it only once the
-  command started, so the `hello` leaves a round trip after the request either way.
-  A shell channel (plain SSH) is a session channel with a PTY; the package README specifies it.
-- **Keepalive.** Once logged in (never before: a server must end a connection that sends one before the login, and
-  Dropbear does), after each 15 s with nothing from the server a `keepalive@openssh.com` request goes, and anything
-  the server sends resets the count. The keepalive that falls due while 3 are unanswered ends the connection instead
-  (`timedOut("the host stopped answering")`), so a link that went silent is declared dead (3 + 1) × 15 s = 60 s after
-  the server's last packet (on the Swift engine up to 3 s later: its keepalive timer may fire up to 0.75 s late each
-  time). Before the key exchange ends the handshake deadline covers a silent server; between it and the login's end
-  neither engine notices one (but a direct login's 10 s).
-- Limits: host certificates refused, user certificates not wired. russh: no x86_64 simulator or Intel Mac slice;
+- Keys made on the phone sign in Swift (CryptoKit, Secure Enclave) when the helper asks (`ssh.sign`) and never leave
+  it; imported key files are parsed by the Swift engine (`parse_key`, `SSHEngine/Keys`) and sign there. RSA signs
+  `rsa-sha2-512/256`, never `ssh-rsa`.
+- The host key is asked as `ssh.trust`, answered later, so the trust sheet can wait; the handshake deadline pauses
+  meanwhile. Rekeys never ask: each must present the first exchange's key and algorithm, or the connection ends ("The
+  host key changed during the connection", `HostKeyChanged`: final, like a mismatch, so the host waits for Connect,
+  whose connection checks the key as usual). The connection ends exactly once.
+- A plain SSH host (Helper off) is an ordinary `ssh.open` route: its shells are panes of its native backend, each a
+  session channel with a PTY (`pty-req` with the TERM and grid, no pixel size, no terminal modes, no `env` requests,
+  then `shell`); a resize is a `window-change` (the latest wins); closing a pane closes its channel; a refused
+  `pty-req` fails that shell only.
+- Limits: host certificates refused, user certificates not wired; no x86_64 simulator or Intel Mac slice;
   `panic = "abort"`; release-built even in Debug.
-- **Where the engines differ** (the seam allows each; `SwiftEngine`'s doc comment keeps the list), which is also what
-  changed for the app against earlier versions, which ran on russh. The Swift engine:
-  does not queue logins, channel opens and `close` behind each other (a `close` during a login ends it at once,
-  `channelClosed`); reports a connection that ends while a login waits as `channelClosed` unless it is the server's
-  attempt limit (a DISCONNECT, or a close after an earlier refusal, while a password, keyboard-interactive or queried
-  key request waits: `authenticationFailed(methods: [])`, final for the host, so the app does not reconnect to submit
-  it again), where russh reports every such end that way except a direct login's; asks the host key question only
-  once the server proved it holds the key; answers a keyboard-interactive round with no prompts without asking;
-  refuses an RSA signer key without asking (russh asks, then fails); treats a zero keepalive count as 100, not
-  "never". Algorithms: russh offers its defaults without `ssh-rsa` host signatures; the Swift engine a fixed list
-  (`AlgorithmPolicy`: no finite-field Diffie-Hellman, CBC or SHA-1 MAC), ordered AES-GCM, AES-CTR, ChaCha20-Poly1305
-  and plain MACs before encrypt-then-MAC, and without strict key exchange refuses the modes Terrapin can truncate
-  (ChaCha20-Poly1305, AES-CTR with an `-etm` MAC): a server offering nothing else ("The server's SSH is too old for a
-  safe connection (it offers … without strict key exchange); update the SSH server.", final) is one russh connects
-  to; old Dropbear and OpenSSH with AES-GCM or plain-MAC AES-CTR connect. Key files: what each reads is in [security](security.md#dispatch-for-iphone); one
-  parsed by one engine fails on the other's connections (`invalidKey("the key was parsed by another SSH engine")`).
-  Errors are the same `SSHTransportError` case for the same condition; texts are the same where the seam or russh
-  fixes them (timeouts, a rekey's key change, refused PTY, shell and exec requests) and each engine's own for protocol
-  errors, the OS's network errors and a refused channel open; a key file the Swift engine refuses on purpose is
-  `invalidKey` with what to do, where russh says the key type is unsupported (`unsupportedAuthentication`).
-- **Engine choice.** The app learns which engines there are from `MobileTransport`, at run time: `SSHTransportEngine`'s
-  cases are the engines the build has (`allCases`; `.russh` exists only under `DISPATCH_RUSSH`) and
-  `SSHTransportEngine.standard`, the Swift engine, is the default; the app names no other engine and has no flag of its
-  own. With one engine (the default build) there is nothing to choose: Settings has no SSH engine row, a saved
-  `ssh.engine` (left by a russh build) is ignored, and Remove all data removes it. A russh build shows Settings › Hosts ›
-  SSH engine (`MobileSettings.sshEngine`, `ssh.engine`), which picks the Swift engine (the default) or russh as
-  `SSHTransportEngine.preferred`, at launch before any host connects and at once when changed: new connections and key
-  files use it, open ones keep theirs. In Debug builds `DISPATCH_SSH_ENGINE` (`TEST_RUNNER_DISPATCH_SSH_ENGINE` under
-  xcodebuild; `russh` only in a russh build, any other value stops the process) wins over the saved choice. A file key
-  is parsed by one engine for that engine's connections, so the driver reads it again after a switch (`KeyCache`).
-  Import key checks a file it keeps for the engine (any but an unencrypted Ed25519 key, kept as its seed) with the
-  engine in use (`EngineCheckedKeyParser`): what that engine refuses, or a wrong passphrase, shows there with the
-  engine's text, which says what to do; importing the same key again replaces its stored file. The check runs off the
-  main actor (`KeyStore.importKeyOffMain`; an encrypted file's bcrypt derivation takes up to seconds), Import showing
-  progress meanwhile; Cancel abandons it and nothing is stored.
-- **What russh took and the Swift engine refuses**, so what an app without russh no longer accepts that earlier
-  versions did ([security](security.md#dispatch-for-iphone) has the engine's full lists). Key files Import key takes
-  (OpenSSH files only): RSA keys under 2048 bits (it takes 2048 to 16384) and files encrypted with more than 1024
-  bcrypt rounds, each refused at import with what to do; such a key imported by an earlier version stays in the list
-  and fails its host's login with the same text (`KeyCache`) until it is replaced. Below Import key, the engine's own
-  reader also refuses PuTTY (PPK) files and encrypted legacy PEM files, which russh read, and encrypted PKCS#8 files. Servers: one
-  whose key exchange is only finite-field Diffie-Hellman (russh offered `diffie-hellman-group-exchange-sha256` and
-  groups 14 to 18; no algorithm in common, "The server offers no key exchange algorithm this app accepts; …", final)
-  and one without strict key exchange that offers only
-  ChaCha20-Poly1305 or AES-CTR with an encrypt-then-MAC MAC ("The server's SSH is too old for a safe connection …",
-  final; OpenSSH 7.x built without OpenSSL in practice), both of which russh connected to. The Swift engine also
-  refuses, where the docs record nothing of russh, a server that sends a guessed first key exchange packet and RSA keys
-  over 16384 bits or with an exponent over 8 bytes. Neither engine takes `ssh-rsa` (SHA-1) signatures, CBC
-  ciphers, SHA-1 MACs, DSA or host certificates.
 
 ### Connection
 
-`SSHHostSessionDriver` connects (host key through `KnownHostStore`), logs in (a key that logged in on the host before
-direct first, below), uploads the helper for the host's `uname`
-to `~/.dispatch/bin/versions/<sha256>/` (or the runtime folder, [Helper contract](#helper-contract)), starts it, greets
-it, reads `multiplexers.list` and `backends.list`, waits up to 2 s for the first topology, then is ready. It pings
-with `echo` at once, then on the ticks of the shared 15 s clock that no stats sample covers (Traffic, below). A host
-with its Helper switch off stops after the login, and a helper that cannot be installed, started or used leaves the
-connection up without it: both are [plain SSH](#plain-ssh).
+`MobileHostSessionDriver` opens the host with the linked helper's `ssh.open` (host key through `KnownHostStore`):
+it logs in, uploads the helper for the host's `uname` to `~/.dispatch/bin/versions/<sha256>/` (or the runtime folder,
+[Helper contract](#helper-contract)) and starts it; the app reads the host's multiplexers (`Mux.backends`), then is
+ready. There is no ping: on ssh's channel the two helpers exchange heartbeats (`ssh.received`) once a second, and the
+host's latency is the round trip its helper reports (`ssh.rtt`). A host with its Helper switch off stops after the
+login, and a helper that cannot be installed, started or used leaves the connection up without it: both are
+[plain SSH](#plain-ssh).
 
-- **Start from the cache.** The first attempt is one command (`HelperBootstrap.cachedLaunchCommand`, [Helper
-  contract](#helper-contract)) that probes, checks the cache and starts the helper, with the `hello` written as soon as
-  the channel is handed over: after the login a cached helper has answered the `hello` 3 round trips later (the
-  channel's open, the exec request, then the `hello` once sshd granted the channel's window), where the probe, the
-  cache check and the launch on channels of their own took 7. With a direct key login a reconnect takes 7 round trips
-  from the TCP handshake to that answer instead of 13: through a relay that delays the link, 0.8 s instead of 1.6 s at
-  a 100 ms round trip and 2.9 s instead of 5.5 s at 400 ms (`LatencyTests`, `swift test` in `Mobile/Transport`). A
-  command that started no helper (`CacheMiss`: the cache lacks it or failed a check, a platform
-  without a helper) leads into that old path on the same connection, then a second `hello`; never into plain SSH or a
-  reconnect by itself, and the old path's results and texts are what they were. The runtime folder's retry after a 126
-  and the fallback reasons are unchanged; a miss on a connection that went meanwhile is a loss.
+- **Traffic.** The phone's own timers wait for one clock (`HostTraffic`): 15 s ticks of the wall clock, the stats
+  chart's bars. The stats' samples (`HostStatistics`, 30 s ticks under Low Power Mode) and the branch poll
+  (`SpaceGitFacts`) end their waits on them, so what the phone does on a timer happens together. The stats the helper
+  pushes come at its own rate (Host stats, below); the link's heartbeats and the SSH keepalive (15 s × 3) are the
+  transport's own.
 
-- **Traffic.** Everything the phone sends a host on a timer waits for the same clock (`HostTraffic`): 15 s ticks of
-  the wall clock, the stats chart's bars. The stats' samples (`HostStatistics`), the liveness ping, Agents' `chat.list`
-  poll (`AgentsPoll`), Review's status poll (`ReviewChanges`) and the branch poll (`SpaceGitFacts`) end their waits on
-  them, so every host's periodic frames leave together: while nothing else flows a cellular radio, which stays up about
-  10 s after a burst, can idle between ticks in the foreground (with the old 10 s ping beside 15 s stats it never did).
-  A tick the stats sample on sends no `echo` (`HostPulse`): the sample's requests are the helper's frame for that tick
-  and `stats.sample`'s round trip is the latency; a sample that gets no answer (refused before it left, or lost) sends
-  the tick's `echo` itself. A stats sheet's 5 s samples keep to the clock too (its 5 s marks: every third is a tick,
-  and the sample there stands in for the ping); only a sheet's first, at once, is off it. Under frugal mode (below) the
-  stats sample every other tick and the ping skips the ticks between two samples at most 30 s apart too, so nothing
-  periodic leaves on them. Without a sample on or around a tick (the background's linger, a new cadence's first wait of
-  more than 30 s) the ping goes, without waiting for the last ping's answer (it can sit behind a flood of output; the helper
-  reads the request at once). So the helper hears a frame every 15 s, every 30 s under frugal mode (`stdio.liveness`);
-  a sample cancelled after the ping skipped its tick (a sheet opening, the background, frugal mode changing) sends that
-  tick's `echo` as it is cancelled (`HostPulse.owed`). Around a change (the background, a connection's first tick, up to
-  a second late) a gap can reach about 30 s, under the helper's 45 s. The SSH keepalive (every 15 s of silence, a
-  silent link dead after 60 s: [Transport](#transport)) is the transport's own.
 - **Frugal mode** (`Frugal`, Mobile/App). One phone-wide switch, on in Low Power Mode or while the network path is
   constrained (Low Data Mode, `NWPath.isConstrained`, read from the composition's `NetworkPathWatcher`): the user's own
-  asks for less. Cellular or a Personal Hotspot alone (`isExpensive`) does not turn it on. Each periodic sender reads
-  it: the stats sample every 30 s on the clock, viewed or not (the sheet's banner names the reason, "Low Data Mode ·
-  sampling every 30 s"); the ping skips the ticks between samples (above); Agents' poll reads only on the minute's
-  ticks; Review's and the branches' polls go every other tick, with the samples; and every host's helper paces the
-  notifications nothing waits for to the same tick (Pacing, Helper protocol). `Frugal.active` and `Frugal.changed`
-  (posted on the main queue) are the API for other senders. What is pre-warmed, kept or drawn does not change with it.
-
-- Lost link or helper: `reconnecting` at once (a silent link is lost once the keepalive gives up, 60 s after the
-  server's last packet), backoff 1 s up to 60 s, raced by `retryNow()`
-  (network change, foregrounding, pull to refresh; on a connected link it probes `echo` within 3 s, `:` on a plain
-  one, and closes a dead one). Refusals (host key, login, missing key, a server offering nothing the engine accepts:
-  `incompatibleServer`, its sentence shown) are final; after a host-key mismatch nothing
+  asks for less. Cellular or a Personal Hotspot alone (`isExpensive`) does not turn it on. The phone's helper hears it
+  (`local.power`, spec "Low-power mode": every background period of that helper and its hosts at half the rate,
+  interactive commands immediate; `HostSessions.frugalToHelper`, also at launch when frugal). The phone's own reads
+  follow: the stats take the newest push every 30 s, viewed or not (the sheet's banner names the reason, "Low Data Mode
+  · sampling every 30 s"); Agents' poll reads only on the minute's ticks (as always: every host's helper pushes its chat
+  list's changes); Review's and the branches' polls go every other tick (`HostTraffic.cadence`). `Frugal.active` and
+  `Frugal.changed` (posted on the main queue) are the API for other senders. What is pre-warmed, kept or drawn does not
+  change with it.
+- Lost link or helper: `reconnecting` at once (keepalive 15 s × 3), backoff 1 s up to 60 s, raced by `retryNow()`
+  (network change, foregrounding, pull to refresh; on a connected link it asks the route `ssh.host` within 3 s and
+  closes a dead one). Refusals (host key, login, missing key) are final; after a host-key mismatch nothing
   retries until the user acts. A failed attempt 5 minutes or more after the loss ends the retries too (about ten,
   `HostConnection.giveUpAfter`): the host is offline ("Stopped reconnecting after 5 minutes: …") with Connect, and a
   network change, foregrounding or pull to refresh starts a new run. Each connection decides again between the helper
   and plain SSH.
 - Foreground connects every host, background disconnects: hosts still on their way at once, connected ones after 25 s
   of background time (`HostSessions.lingerLength`, `beginBackgroundTask`; sooner when iOS takes the time back), so a
-  switch to another app and back keeps the connections; returning, each checks with `echo` that it still answers.
+  switch to another app and back keeps the connections; returning, each checks (`ssh.host`) that it still answers.
   **Disconnect** in a host's sheet (`HostSession.park`; also
   while connecting or reconnecting, where it stops the retries) leaves the host alone until a
   Connect or Reconnect the user asks for (`connectByUser`); nothing else (network changes, pull to refresh, background
@@ -430,14 +308,12 @@ folder proved unable to run programs, for grants without agent hooks ([security]
 **The grant** is the Mac's full profile with hooks less file writes (`HelperGrant`: never `file.write`). Two per-host
 switches narrow it: Chat off drops `hooks.configure` and `agent.*`, Files & git off drops `git.read`. Turning either
 off sends `permissions.reduce` to the running helper (a reconnect when that fails); turning either on reconnects, as a
-grant only shrinks. The phone's hello features (`SSHHostSessionDriver`) are specified in `helper/PROTOCOL.md`; what
+grant only shrinks. The protocol the phone speaks is specified in `helper/protocol/messages/README.md`; what
 they let the helper do on the host is in [security](security.md#dispatch-for-iphone). The client must:
 
-- **Ping.** With `stdio.liveness` the helper exits after 45 s without a frame; send one at least every 15 s (`echo`,
-  or a tick's stats sample in its place, Traffic above). A drop
-  can reach the host late, so a reconnect may briefly meet the old helper. Only time the helper reads the phone
-  counts, and `stdio.liveness` implies `requests.backlog`: during a flood of terminal output the helper still reads
-  the pings (and keystrokes, cancels) even though their replies wait behind the output.
+- **Liveness.** The phone sends no ping: the link's heartbeats keep it (Connection, above). A drop can reach the
+  host late, so a reconnect may briefly meet the old helper. During a flood of terminal output the helper still reads
+  keystrokes and cancels even though their replies wait behind the output.
 - **Host screens.** `chat.send`, `queue.start` and typed answers are verified against the terminal's screen, which
   the helper reads only while a client attaches the terminal; without a screen they fail with `terminal_unavailable`.
   So a conversation keeps its terminal attached (`TerminalPresence`) even when only Chat shows. The phone names
@@ -459,10 +335,10 @@ they let the helper do on the host is in [security](security.md#dispatch-for-iph
   leaves the output held, so the presence attaches again (its replay repaints); a failed `false` keeps following. A
   new attach (a reconnect, Reset terminal, the last user leaving and coming back) follows: the helper forgot the old
   hold with its subscription.
-- **Steady sizes.** The hello names `sizes.steady`: attaching a tmux terminal at the phone's size resizes its window
+- **Steady sizes.** A client's `mux.open` opts into `sizes.steady`: attaching a tmux terminal at the phone's size resizes its window
   alone. Without it tmux sized every other window of the session to the helper control client's default 80x24
   (whichever window was current, and all of them when nothing else was attached), on the Mac too, and each redrew.
-- **Bound first topology.** The hello names `topology.bound`: a tmux server's first topology waits (at most 1 s) for
+- **Bound first topology.** A client's `mux.open` opts into `topology.bound`: a tmux server's first topology waits (at most 1 s) for
   the helper's agent discovery, so a reconnect's tabs come back as the agents they are, not plain terminals the next
   topology turns into agents. herdr's still come unbound first; `HostSession.bindingGrace` covers both.
 - **Agent activity.** The hello names `agents.activity`: the followed backend's `agent.changed` carries a summary
@@ -594,8 +470,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   (`TabsTabMenu`) with the space's Edit in Rename…'s place: Edit, Move to, then Detach and Close Tab. Move to (also
   under Rename… in the tab's header and Agents' rows) offers the host's other spaces while it is connected: `memberships.move` with that space as parent and no `before` (after its last
   tab), as a tab dragged into another space on the Mac; a refusal (tmux across sessions) shows as other failures do. A
-  space's Edit renames the space and its tabs in place (`entities.rename`) beside reorder and close, its rows in server
-  order. Reorders go to the server (`memberships.move`) and the rows
+  space's Edit renames the space and its tabs in place (`mux.rename`) beside reorder and close, its rows in server
+  order. Reorders go to the server (`mux.move`) and the rows
   keep the new order until the answer or a snapshot naming the moved tab. A space's screen is headed as a tab is
   (B7): Back's circle, then one glass capsule with the host's disc, the name with its branch and `host · folder`, whose
   tap is the space's menu without New tab, headed by `space · host` in full (Edit, Stats (the host's), then Detach and
@@ -615,7 +491,7 @@ The policies below are the ones a change must keep; the screens themselves are d
   nearer end rather than back, and a header's handle moves the host with its spaces (a list moves rows only within
   one `ForEach`, and refuses a drop onto a row that cannot move). A host's header folds or unfolds its spaces from anywhere on it but its
   glyph disc, which opens its stats. Paths shorten to `~` by
-  `hello.account.home` and `login_home`, never by guessing `/Users/<name>`. A host shows one multiplexer's spaces at
+  the home and login-home paths reported by `ssh.host`, never by guessing `/Users/<name>`. A host shows one multiplexer's spaces at
   a time; hosts not connected nor on their way go to the OFFLINE group.
 - **A tab's header** (phone stack, B7), as Messages heads a conversation. Back is its own glass circle at the leading
   end: it carries the needs-you count as a badge on its corner, and VoiceOver reads "Back to <screen>" and the count as
@@ -651,7 +527,7 @@ The policies below are the ones a change must keep; the screens themselves are d
   chat's whose agent has written nothing yet, is the last change the phone saw between two live snapshots of one
   connection: a new title (shell integration names a pane after the running command, then its folder), folder, agent
   or window name; kept per host and topology key (`TabActivityStore`). Changes found across a gap (cache against live,
-  a reconnect) happened at an unknown time and move nothing. The server's output times (`terminals.activity`, tmux's
+  a reconnect) happened at an unknown time and move nothing. The server's output times (`MuxPane.activity`, tmux's
   `#{window_activity}`) are not used: any resize redraws a window, and one control client sizing one window resizes
   its siblings, so every tab beside the one just opened read "now".
 - **Files, Review and Commits** read only, through `MobileFilesSource` and `ReviewGitReader` (never `file.write`),
@@ -990,14 +866,14 @@ The policies below are the ones a change must keep; the screens themselves are d
   under frugal mode the row's end says so, and the numbers dim. Everything the user sets
   is Edit host's (New host's form with the host's Color and, last, Remove host), saved with Save; Files' Change
   integration… opens Edit host directly.
-- **Host stats.** `HostStatistics`, one per `HostSession`: `stats.sample` on every 15 s tick of the shared clock in the
-  foreground (one per chart bar, Traffic), every 5 s on the same clock's 5 s marks while a sheet or popover shows the
-  host (the first at once), every 30 s on the clock under frugal mode, viewed or not (a bar without its own sample takes the next one, `barHold` 35 s).
-  `stats.processes` (some 100 KB from a busy Mac) only with the samples of a viewer that shows the list (the sheet's
-  large detent upright, the iPad's popover; not the small detent nor the phone's side, `showsProcesses`), the first at
-  once when it starts showing it; `stats.disks` with a sample at most every 15 s while viewed, every minute otherwise; a
-  sample's requests go out together. Nothing in the background, on plain SSH
-  or before something shows the stats. Numbers are `live` only after the connection's own
+- **Host stats.** `HostStatistics`, one per `HostSession`. The host's helper pushes `stats.sample`, `stats.processes`
+  and `stats.disk` together (mosh.md:222-234), newest only, at a rate set by the last `stats.get` (every second for 5 minutes after,
+  then every 10 s until 15 minutes, every minute until an hour, then every 5 minutes); the phone sends `stats.get`
+  only while a sheet or popover shows the host, at once and every minute (`Stats.viewing`). It takes the newest push
+  on every 15 s tick of the shared clock in the foreground (one per chart bar, Traffic), every 2 s while a sheet or
+  popover shows the host, 30 s under frugal mode (Low Power Mode, Low Data Mode; a bar without its own sample takes the next one, `barHold` 35 s).
+  Nothing in the background, on plain SSH or before something shows the stats. Numbers are `live` only after the
+  connection's own
   first sample; the last sample and 15 minutes of history stay through a drop, stale. Red thresholds are the Mac's
   (CPU 90 %, memory 90 %, disk 80 %). The watch reads `summary(at:)` through `WatchHostStatsFeed`, at most one change
   per 15 s ([watch](watch.md#seams)).
@@ -1058,9 +934,7 @@ The policies below are the ones a change must keep; the screens themselves are d
   git's A and D) the green and red of the vision's first bundled light or dark scheme (`ColorVisionTrait`,
   `UIColor.change`), Color scheme lists only the schemes made for it (`ColorVision.bundledSchemes`, shared), and
   turning it on, off or over swaps the terminal's scheme for the vision's on the same side, or `dispatch-black`.
-  Color-code hosts (`hosts.colors`, on) off draws every host gray, as the Mac's `showHostColors`. SSH engine (Hosts),
-  only in a build with russh (`DISPATCH_RUSSH=1`; the Swift engine by default, its footnote naming both), is
-  [Transport](#transport)'s engine choice; Remove all data removes the saved choice, in either build.
+  Color-code hosts (`hosts.colors`, on) off draws every host gray, as the Mac's `showHostColors`.
   Notifications (the app icon's badge always counts the conversations waiting for you), Background refresh, the Apple
   Watch status row. There is no app theme: the chrome and chat take the asset catalog's colours for Appearance, and
   only the terminal has a scheme. Whether Spaces lists the offline hosts is its filter menu's (Show offline hosts),
@@ -1250,15 +1124,20 @@ Found while building the thread and its animations; each cost a debugging sessio
   `DISPATCH_IOS_SIMULATOR="<iPad simulator>"` runs the same cases on an iPad (family-specific cases `XCTSkip` on the
   other). Cases are classified in `test/suites.json` as `DispatchMobileTests/<Class>/<test>` and
   `DispatchMobileScripts/<Class>/<test>` (Python tests of the release tooling); a fast run fails on an unclassified
-  case. The cases build and run without russh; `DISPATCH_RUSSH=1 test/run.sh --platform ios` builds the app with it
-  ([Building and running](#building-and-running)), where the cases that need a second engine run too (without it they
-  skip, saying so: `SSHDriverTests.testAKeyFileIsReadAgainOnTheOtherEngine`) and those that check what the build offers
-  check both engines. `TEST_RUNNER_DISPATCH_SSH_ENGINE=russh` (in such a build; or `swift`) runs the cases on that SSH
-  engine whatever the simulator's Settings saved; `SSHDriverTests.testTheSSHEngineThisRunUses` prints the engine and
-  the engines built in (`SSH engine: …` in the log) and proves it with a key file only the Swift engine reads. `--derived-data PATH` builds elsewhere than
-  `build/ios`, so two runs do not wait on one build database. New
+  case. `--derived-data PATH` builds elsewhere than `build/ios`, so two runs do not wait on one build database. New
   tests go in `Mobile/Tests/<Area>…Tests.swift`; after adding files, run `python3 scripts/generate-project.py` and
   commit `DispatchMobile.xcodeproj/project.pbxproj`.
+- **Replays.** As the Mac's ([replay](replay.md)), with the iPhone and iPad's own corpus, `replays/ios/<TestFile>/<test>/`
+  (one for both: an iPad replays what an iPhone recorded). The runner gives the tests the Mac's test root
+  (`/tmp/dt-journal`): the installed app is seen through one link there, so what it sends names the same path in every
+  run. A case with a recording replays it, one without runs live;
+  the live fixture starts only when a selected case on it has none. `--capture` records the live cases in
+  `build/ios-captures/` and stores the passed ones (`dispatch-helper capture store`), `--replay` replays only that
+  capture's cases, `--live` ignores the corpus. The live fixture also keeps its remote helpers' raw captures under
+  `<captures>/remote-helper/fixture-<pid>/<case-folder-hash>/` before deleting `/tmp/sim-<pid>` (`<captures>` defaults
+  to `build/ios-captures`). Helper, reactor and UDP files stay byte-for-byte, unscrubbed, including failed/cut
+  recordings. An export error fails teardown and retains the fixture root for recovery; earlier exports are never
+  overwritten. These diagnostic files are beside, not added to, the app replay corpus.
 - **UI tests.** `xcodebuild -project DispatchMobile.xcodeproj -scheme DispatchMobileUITests
   -destination 'platform=iOS Simulator,name=iPhone Air' -derivedDataPath build/ios test`, against the scripted hosts;
   `test/run.sh` skips them. The scheme can hang after its result line: wrap it in
@@ -1286,12 +1165,14 @@ Found while building the thread and its animations; each cost a debugging sessio
   The Linux entry is the Lima VM (`build/host-linux-ssh.json`, [vm_testing](vm_testing.md)).
 - **Helper over stdio.** `python3 test/helper-stdio.py --live [--lima NAME | --remote user@host:port --identity KEY]
   [-k case] [--keep]` runs the helper exactly as the phone does, in a private root. Not in `test/suites.json`.
-- **Transport.** `swift test` in `Mobile/Transport` (the Swift engine by layer, the API on it, the login shell and
-  direct logins under the fixture sshd; `HelperRootTests` pin the bootstrap scripts); with `DISPATCH_RUSSH=1` also the
-  russh glue and the tests that compare the engines, and `cargo test` in `Mobile/Transport/Core` (an in-process russh
-  server, and a scripted hostile server for the pre-authentication flaws, rekeys and direct key logins,
-  `tests/hostile.rs`): the package README. `SSHDriverTests` cover which keys go direct (`KeyLogins`), what of that is saved and how it follows the saved hosts,
-  without a network.
+- **Transport.** `swift test` in `Mobile/Transport`, on the Mac ([README](../Mobile/Transport/README.md)): the
+  Swift engine by layer, its scripted hostile server (`Tests/SSHEngineTests`: nested certificates refused, `EXT_INFO`
+  floods, oversized packets, a zero maximum packet size, rekeys with another key or algorithm) and the API under
+  private sshd daemons. `cargo test --offline --features swift,openssh-engine` in `helper/ssh` (`--lib`, then
+  `--test open`): the C table's calls and answers, and ssh.open through the app's surface to a private loopback sshd
+  on an engine table over OpenSSH (`src/openssh-engine.rs`, a test instrument: Linux has no Swift; app credentials,
+  plain SSH shells: TERM, `stty size` before and after a resize, `exit 3`, the connection's loss, a closed shell,
+  `PermitTTY no`, connect failures' texts).
 - **Dictation.** `swift test` in `Packages/Dictation`, on the Mac; engine cases skip without their models.
 - **Same turn.** That a request leaves in the turn that asked for it (not from a later `Task`) shows by blocking the
   main thread right after the call, without `await`, and polling the `ScriptedHelper`'s requests: its transport reads

@@ -13,6 +13,15 @@ public protocol ByteStream: Sendable {
 
   /// Closes both directions at once: a read or write in flight returns (EOF, or throws). Idempotent.
   func close() async
+
+  /// The address reached (default nil): see the extension below.
+  var peerAddress: String? { get }
+}
+
+public extension ByteStream {
+  /// The address the stream reached, as text (an IP address; for a name, the one of its addresses that connected);
+  /// nil when it has none (in-memory streams). Local change: the linked helper's UDP needs it.
+  var peerAddress: String? { nil }
 }
 
 /// Opens the TCP connection a session runs on.

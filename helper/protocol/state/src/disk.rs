@@ -1,0 +1,232 @@
+//! States on disk (spec "Files stream": "actual state is on disk", and a file can be any size): only versions and hash
+//! trees are kept in memory, the bytes stay in files. The sending side of file contents (`Disk`: a chunk is read by
+//! index when it is sent) and the receiving side's store (`Cached`: a replica writes each chunk into the file at its
+//! offset). For values that fit memory, `State` and `Replica` over memory are the same state machine.
+
+use crate::hash::{FANOUT, Hash, Node, Tree, leaf};
+use crate::{Answer, CHUNK, Command, Notify, Recovery, Runs, State, StateChunk, Store, answer, announce, runs, sending};
+use messages::sha256;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io;
+use std::os::unix::fs::FileExt;
+
+/// The file observations a sender needs. A recorder can wrap them without copying file contents into memory.
+pub trait Source: std::fmt::Debug + Send {
+    fn length(&self) -> io::Result<u64>;
+    fn read_at(&self, data: &mut [u8], offset: u64) -> io::Result<usize>;
+}
+
+impl Source for File {
+    fn length(&self) -> io::Result<u64> { Ok(self.metadata()?.len()) }
+    fn read_at(&self, data: &mut [u8], offset: u64) -> io::Result<usize> { FileExt::read_at(self, data, offset) }
+}
+
+impl<T: Source + ?Sized> Source for Box<T> {
+    fn length(&self) -> io::Result<u64> { (**self).length() }
+    fn read_at(&self, data: &mut [u8], offset: u64) -> io::Result<usize> { (**self).read_at(data, offset) }
+}
+
+impl<T: Source + Sync + ?Sized> Source for std::sync::Arc<T> {
+    fn length(&self) -> io::Result<u64> { (**self).length() }
+    fn read_at(&self, data: &mut [u8], offset: u64) -> io::Result<usize> { (**self).read_at(data, offset) }
+}
+
+#[derive(Debug)]
+pub struct Disk {
+    version: u64,
+    tree: Tree,
+    /// The file hashed last, and its length then.
+    file: Option<(Box<dyn Source>, u64, u64)>,
+}
+
+impl Default for Disk {
+    fn default() -> Self {
+        Self { version: 0, tree: Tree::new(Vec::new()), file: None }
+    }
+}
+
+/// Reads at `at` until `buffer` is full or the file ends: the bytes read.
+fn fill(file: &dyn Source, at: u64, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut done = 0;
+    for _ in 0..buffer.len() {
+        match file.read_at(&mut buffer[done..], at + done as u64)? {
+            0 => break,
+            n => done += n,
+        }
+        if done == buffer.len() { break }
+    }
+    Ok(done)
+}
+
+/// Hashes a file window in one pass, `FANOUT` chunks a read: its chunks' leaves, and the length read.
+fn leaves(file: &dyn Source, offset: u64, length: u64) -> io::Result<(Vec<Hash>, u64)> {
+    // Bound the window at the current EOF. Callers that need a revision check metadata around this read.
+    let length = file.length()?.saturating_sub(offset).min(length);
+    let hint = length.div_ceil(CHUNK as u64) as usize;
+    let (mut leaves, mut buffer, mut size) = (Vec::with_capacity(hint), vec![0; FANOUT * CHUNK], 0);
+    for _ in 0.. {
+        let take = (length-size).min(buffer.len() as u64) as usize;
+        let n = fill(file, offset+size, &mut buffer[..take])?;
+        let chunks: Vec<&[u8]> = buffer[..n].chunks(CHUNK).collect();
+        let mut hashes = vec![[0; 32]; chunks.len()];
+        sha256::batch(&chunks, &mut hashes);
+        leaves.extend(hashes.iter().map(|hash| <[u8; 8]>::try_from(&hash[..8]).expect("a leaf is eight bytes")));
+        size += n as u64;
+        if n < take || size == length { break }
+    }
+    Ok((leaves, size))
+}
+
+impl Disk {
+    /// `file`, from its start, as the state's value: hashed in one pass, `FANOUT` chunks a read, and kept to read
+    /// chunks from (its bytes never held). What to send unasked: none, nothing (Ask, nothing changed); else the root
+    /// (`announce`), then the chunks at these positions, each read when it is sent (`chunk`). Ask: the chunks that
+    /// changed; Replace: a new version, every chunk.
+    pub fn send(&mut self, file: File, recovery: Recovery) -> io::Result<Option<Runs>> {
+        self.range(file, 0, u64::MAX, recovery)
+    }
+
+    /// A window of a file as a state. Offsets past EOF and zero lengths are empty; chunk offsets stay relative to
+    /// the window, so every receiver uses the same store and recovery protocol as for a whole file.
+    pub fn range(&mut self, file: impl Source + 'static, offset: u64, length: u64, recovery: Recovery) -> io::Result<Option<Runs>> {
+        let (leaves, size) = leaves(&file, offset, length)?;
+        let changed = runs((0..leaves.len()).filter(|&index| self.tree.node(Node { level: 0, index }) != Some(leaves[index])));
+        let before = self.version;
+        if !changed.is_empty() || leaves.len() != self.tree.len() || before == 0 {
+            (self.tree, self.version) = (Tree::new(leaves), before + 1);
+        }
+        self.file = Some((Box::new(file), offset, size));
+        Ok(sending(before, &mut self.version, changed, self.tree.len(), recovery))
+    }
+
+    pub fn version(&self) -> u64 { self.version }
+    pub fn len(&self) -> usize { self.tree.len() }
+    pub fn root(&self) -> Hash { self.tree.root() }
+    pub fn announce(&self, object: u32) -> Notify { announce(self.version, &self.tree, object) }
+
+    /// As `State::answer`: a reply, or the positions to send after the root (each read with `chunk`).
+    pub fn answer(&self, command: &Command) -> Answer { answer(self.version, &self.tree, command) }
+
+    /// The chunk at `index`, read from the file now. None: none there, or the file no longer holds what was hashed (it
+    /// changed since: `send` it again).
+    pub fn chunk(&self, object: u32, index: usize) -> io::Result<Option<Notify>> {
+        let (Some((file, offset, size)), Some(hash)) = (&self.file, self.tree.node(Node { level: 0, index })) else { return Ok(None) };
+        let at = (index * CHUNK) as u64;
+        let mut data = vec![0; (size - at).min(CHUNK as u64) as usize];
+        let read = fill(&**file, offset + at, &mut data)?;
+        data.truncate(read);
+        Ok((leaf(&data) == hash).then(|| Notify::Chunk(StateChunk { object, index: index as u64, data })))
+    }
+}
+
+/// A state's chunks in a file, chunk i at offset i × CHUNK (the file a download fills in the cache, never held in
+/// memory): a replica's store for file contents. Once the replica is complete, the file holds exactly the state's bytes.
+#[derive(Debug)]
+pub struct Cached {
+    file: File,
+    /// Chunks held.
+    count: usize,
+    /// The file's length: the last chunk ends it.
+    size: u64,
+    /// Chunks before the last that are shorter than a chunk (an older state's last, until replaced), by index.
+    short: BTreeMap<usize, usize>,
+    /// Chunks parked past the count (`Store::park`), in the file at their offsets: their lengths, by index.
+    parked: BTreeMap<usize, usize>,
+    /// How far the file goes: past `end` only after what was written there went (it is cut back to `end` then).
+    length: u64,
+}
+
+impl Cached {
+    /// The state `file` holds (an empty one for a new download; after a restart, the partial file): its chunks, hashed
+    /// in one pass, are a replica's candidates (`Replica::from`); a walk finds the wrong ones.
+    pub fn open(file: File) -> io::Result<State<Cached>> {
+        let (leaves, size) = leaves(&file, 0, u64::MAX)?;
+        Ok(State { version: 0, chunks: Cached { file, count: leaves.len(), size, short: BTreeMap::new(), parked: BTreeMap::new(), length: size }, tree: Tree::new(leaves) })
+    }
+
+    pub fn file(&self) -> &File { &self.file }
+
+    /// Where the file ends: its last chunk held, or a parked one past it.
+    fn end(&self) -> u64 {
+        self.parked.last_key_value().map_or(self.size, |(&index, &len)| self.size.max((index * CHUNK + len) as u64))
+    }
+
+    /// Writes `data` at chunk `index`'s offset.
+    fn write(&mut self, index: usize, data: &[u8]) -> io::Result<()> {
+        self.file.write_all_at(data, (index * CHUNK) as u64)?;
+        self.length = self.length.max((index * CHUNK + data.len()) as u64);
+        Ok(())
+    }
+
+    /// Cuts what the file holds past `end` (a longer last chunk replaced, parked chunks past a count that shrank).
+    fn cut(&mut self) -> io::Result<()> {
+        if self.length > self.end() { self.file.set_len(self.end())?; self.length = self.end(); }
+        Ok(())
+    }
+
+    /// The length of the chunk at `index`, below the count.
+    fn span(&self, index: usize) -> usize {
+        if index + 1 == self.count { (self.size - (index * CHUNK) as u64) as usize } else { self.short.get(&index).copied().unwrap_or(CHUNK) }
+    }
+}
+
+impl Store for Cached {
+    /// One tree group of chunks: what a walk keeps waiting, in memory (the ones past the end are parked on disk).
+    const SPARES: usize = FANOUT;
+
+    fn park(&mut self, index: usize, data: &[u8]) -> io::Result<bool> {
+        assert!(index >= self.count, "a parked chunk is past the ones held");
+        self.write(index, data)?;
+        self.parked.insert(index, data.len());
+        Ok(true)
+    }
+
+    fn unpark(&mut self, index: usize) -> io::Result<Option<Vec<u8>>> {
+        let Some(len) = self.parked.remove(&index) else { return Ok(None) };
+        let mut data = vec![0; len];
+        self.file.read_exact_at(&mut data, (index * CHUNK) as u64)?;
+        Ok(Some(data))
+    }
+
+    fn chunk(&self, index: usize) -> io::Result<Option<Cow<'_, [u8]>>> {
+        if index >= self.count { return Ok(None) }
+        let mut data = vec![0; self.span(index)];
+        self.file.read_exact_at(&mut data, (index * CHUNK) as u64)?;
+        Ok(Some(Cow::Owned(data)))
+    }
+
+    fn put(&mut self, index: usize, data: Vec<u8>) -> io::Result<()> {
+        assert!(index <= self.count, "a store grows one chunk at a time");
+        // Appending: the last chunk so far is one before the last from now on.
+        if index == self.count && index > 0 && self.span(index - 1) < CHUNK { self.short.insert(index - 1, self.span(index - 1)); }
+        self.write(index, &data)?;
+        self.count = self.count.max(index + 1);
+        let end = (index * CHUNK + data.len()) as u64;
+        if index + 1 == self.count {
+            self.size = end;
+            self.cut()?;
+            self.short.remove(&index);
+        } else if data.len() < CHUNK {
+            self.short.insert(index, data.len());
+        } else {
+            self.short.remove(&index);
+        }
+        Ok(())
+    }
+
+    /// Also cuts what parked chunks that went (past a count that shrank) left past the end.
+    fn truncate(&mut self, count: usize) -> io::Result<()> {
+        if count < self.count {
+            let size = match count.checked_sub(1) { Some(last) => (last * CHUNK + self.span(last)) as u64, None => 0 };
+            (self.size, self.count) = (size, count);
+            self.short.retain(|&index, _| index + 1 < count);
+        }
+        self.cut()
+    }
+}
+
+#[cfg(test)]
+#[path = "disk.test.rs"]
+mod tests;

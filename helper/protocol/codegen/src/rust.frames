@@ -1,0 +1,54 @@
+/// A typed sequence retaining each original native frame encoding, including unknown fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Frames {
+    bytes: Vec<u8>,
+    count: usize,
+}
+
+impl Frames {
+    /// Validate and retain a native packet body (without a list count).
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        let count = frames(bytes).try_fold(0, |n, frame| frame.map(|_| n + 1))?;
+        Some(Self { bytes: bytes.to_vec(), count })
+    }
+
+    pub fn from(frames: &[Frame]) -> Option<Self> {
+        let mut bytes = Vec::new();
+        for frame in frames { frame.write(&mut bytes); }
+        Self::read(&bytes)
+    }
+
+    pub fn len(&self) -> usize { self.count }
+    pub fn is_empty(&self) -> bool { self.count == 0 }
+    /// Each frame, read again from the original bytes (they read whole when these were taken).
+    pub fn iter(&self) -> impl Iterator<Item = Frame> + '_ { frames(&self.bytes).map(Option::unwrap) }
+
+    /// The counted field form; native frame bytes are copied unchanged.
+    pub fn write(&self, out: &mut Vec<u8>) {
+        messages::wire::varint(out, self.count as u64);
+        out.extend(&self.bytes);
+    }
+
+    pub fn encoded(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.write(&mut out);
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut c = messages::wire::Cursor::new(bytes);
+        let frames = <Self as messages::wire::Element>::element(&mut c)?;
+        (!c.more()).then_some(frames)
+    }
+}
+
+impl<'a> messages::wire::Element<'a> for Frames {
+    /// The count, then that many frames, each read whole.
+    fn element(c: &mut messages::wire::Cursor<'a>) -> Option<Self> {
+        let count = c.count()?;
+        let mut end = *c;
+        for _ in 0..count { <Frame as messages::wire::Element>::element(&mut end)?; }
+        Some(Self { bytes: c.take(c.left() - end.left())?.to_vec(), count })
+    }
+}
+

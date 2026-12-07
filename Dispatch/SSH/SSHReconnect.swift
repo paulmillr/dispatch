@@ -24,7 +24,8 @@ enum SSHAutomaticFailure: LocalizedError {
     /// Whether a recovery step after the login failed in a way another attempt may pass: a step or the whole setup ran
     /// out of time, a setup step's transient failure (`SSHSetupFailure.transient`), or the replacement shell or its
     /// spaces not ready in time (`SSHRecoveryIncomplete`). Never a cancellation, a permanent setup failure, a changed
-    /// host, grant or launcher.
+    /// host, grant or launcher. The helper's setup says its upload stalled or its answer timed out in these words
+    /// (helper/bin/src/bootstrap.rs `feed`), after its own one retry.
     static func transient(_ error: Error) -> Bool {
         if error is CancellationError { return false }
         if error is SSHRecoveryIncomplete { return true }
@@ -100,6 +101,9 @@ final class SSHReconnectController {
     }
     /// What ssh asks each host's login now.
     private(set) var prompts: [HostID: Prompt] = [:]
+    /// Where the answer to a question the helper relayed goes (`ask(_:prompt:hint:)`), by its request; others' go to the
+    /// asking process (SSHAskpass.reply).
+    @ObservationIgnored private var replies: [UUID: (String?) -> Void] = [:]
     /// Each host's reconnect log, newest last (at most `logLimit` lines), kept until its connections recover.
     private(set) var logs: [HostID: [LogLine]] = [:]
     static let logLimit = 400
@@ -452,11 +456,37 @@ final class SSHReconnectController {
     /// ssh asks: the strip of every tab of the host shows it (`orphan` when none is open). An ssh that is no login of
     /// this app's, or of a restored tab logging in again, is refused.
     func ask(_ request: SSHAskpassRequest) {
-        guard let host = host(asking: request), let directory = runtime?.herdrLaunch.directory else {
-            if let directory = runtime?.herdrLaunch.directory { SSHAskpass.reply(request, directory: directory, answer: nil) }
-            return
+        guard let host = host(asking: request) else { return reply(request, nil) }
+        show(request, host: host)
+    }
+
+    /// A question the helper relays for `host`'s Reconnect (the ssh of its authentication terminal asks through the
+    /// helper's askpass: ssh.keyboard_interactive), in the strip as ssh's own askpass asks; nil: refused, cancelled, or
+    /// the login ended.
+    func ask(_ host: HostID, prompt: String, hint: String?) async -> String? {
+        let request = SSHAskpassRequest(id: System.uuid(), tabID: System.uuid(), token: "", prompt: prompt, hint: hint)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+                replies[request.id] = { done.resume(returning: $0) }
+                show(request, host: host)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if prompts[host]?.request.id == request.id { prompts[host] = nil }
+                replies.removeValue(forKey: request.id)?(nil)
+            }
         }
-        if let previous = prompts[host], previous.request.id != request.id { SSHAskpass.reply(previous.request, directory: directory, answer: nil) }
+    }
+
+    /// The answer to `request`: to the helper that relayed it, else to its asking process.
+    private func reply(_ request: SSHAskpassRequest, _ answer: String?) {
+        if let relayed = replies.removeValue(forKey: request.id) { return relayed(answer) }
+        if let directory = runtime?.herdrLaunch.directory { SSHAskpass.reply(request, directory: directory, answer: answer) }
+    }
+
+    private func show(_ request: SSHAskpassRequest, host: HostID) {
+        if let previous = prompts[host], previous.request.id != request.id { reply(previous.request, nil) }
         // ssh asking again after an answer: the same question (a password), or a key's own retry wording.
         let retry = request.kind == .secret && answered[host] != nil
             && (answered[host] == request.prompt || request.prompt.lowercased().hasPrefix("bad passphrase"))
@@ -467,8 +497,8 @@ final class SSHReconnectController {
 
     /// The strip's answer to `host`'s prompt; nil refuses it (No to a confirmation that takes no word).
     func answer(_ host: HostID, _ value: String?) {
-        guard let prompt = prompts.removeValue(forKey: host), let directory = runtime?.herdrLaunch.directory else { return }
-        SSHAskpass.reply(prompt.request, directory: directory, answer: value)
+        guard let prompt = prompts.removeValue(forKey: host) else { return }
+        reply(prompt.request, value)
         answered[host] = value == nil ? nil : prompt.text
     }
 
@@ -571,9 +601,7 @@ final class SSHReconnectController {
 
     /// An attempt ended: a prompt still open is refused (its ssh has gone or goes now).
     private func endLogin(_ host: HostID) {
-        if let prompt = prompts.removeValue(forKey: host), let directory = runtime?.herdrLaunch.directory {
-            SSHAskpass.reply(prompt.request, directory: directory, answer: nil)
-        }
+        if let prompt = prompts.removeValue(forKey: host) { reply(prompt.request, nil) }
         sources[host] = nil
         answered[host] = nil
         awaitingTerminal.remove(host)
@@ -610,117 +638,24 @@ final class SSHReconnectController {
 /// each time.
 @MainActor
 enum SSHReconnectLogin {
-    /// A command in a terminal of a private helper (`--stdio`), its output in `host`'s reconnect log.
-    @MainActor final class Terminal {
-        /// The identity its processes ask under (`DISPATCH_HERDR_TAB`).
-        let identity: UUID
-        let host: HostID
-        private let session: HelperSession
-        private let client: HelperClient
-        private let node: UInt64
-        private(set) var exited = false
-        private(set) var status: Int32?
-        private(set) var failure: (any Error)?
-        private var sending: Task<Void, Never>?
-        /// Closed: by its owner when done, or by Cancel (`SSHReconnectController.cancel`).
-        private(set) var closed = false
-
-        private init(identity: UUID, host: HostID, session: HelperSession, client: HelperClient, node: UInt64) {
-            self.identity = identity; self.host = host; self.session = session; self.client = client; self.node = node
-        }
-
-        /// `logged`: its output goes to the log (a login's); a resumed login shell's does not.
-        static func start(command: String, executable: String, directory: String?, host: HostID,
-                          logged: Bool = true) async throws -> Terminal {
-            let process = Process()
-            process.executableURL = HelperApp.executable
-            guard process.executableURL != nil else { throw HerdrFailure("The bundled helper is missing.") }
-            process.arguments = ["--stdio"]
-            // Authentication starts from the account home, independently of the active workspace.
-            process.currentDirectoryURL = System.home
-            let session = try await HelperSession(process: process)
-            do {
-                let client = HelperClient(session.connection)
-                guard let backend = try await client.backends().first(where: { $0.key == "native" }) else {
-                    throw HerdrFailure("The native terminal backend is unavailable.")
-                }
-                let (opened, ready) = AsyncThrowingStream<UInt64, any Error>.makeStream()
-                _ = try await client.open(backend.route) { result in
-                    switch result {
-                    case .success(.opened(let id)): ready.yield(id); ready.finish()
-                    case .failure(let error): ready.finish(throwing: error)
-                    default: break
-                    }
-                }
-                var iterator = opened.makeAsyncIterator()
-                guard let parent = try await iterator.next() else { throw HerdrFailure("The native terminal backend closed.") }
-                let id = try AppReplay.identity(kind: "ssh.authentication", value: UUID())
-                let runtime = TerminalRuntime.shared
-                // Its own launch capability (the token askpass posts with) and the askpass program.
-                var variables = runtime.herdrLaunch.environment(for: id)
-                variables.merge(SSHAskpass.environment(directory: runtime.herdrLaunch.directory)) { _, new in new }
-                if System.testing {
-                    variables.merge(["HOME": System.home.path, "GHOSTTY_ZSH_ZDOTDIR": "/var/empty", "DISPATCH_TESTING": "1"]) { _, new in new }
-                }
-                let identity = variables["DISPATCH_HERDR_TAB"].flatMap(UUID.init(uuidString:)) ?? id
-                // ssh runs where the connection was typed (`SSHShell.directory`): its relative paths resolve as they did.
-                let node = try await client.create(.init(parent: parent, beside: nil, cwd: directory ?? System.home.path, launch: nil,
-                    command: command, environment: variables.sorted { $0.key < $1.key }.map { $0.key + "=" + $0.value }))
-                let terminal = Terminal(identity: identity, host: host, session: session, client: client, node: node)
-                runtime.hosts.reconnect.loginStarted(identity, host: host, executable: executable,
-                                                     input: { [weak terminal] bytes in terminal?.type(bytes) },
-                                                     close: { [weak terminal] in terminal?.close() })
-                _ = try await client.attach(.init(terminal: node, size: .init(columns: 120, rows: 32), takeover: false)) { [weak terminal] result in
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            guard let terminal, !terminal.closed else { return }
-                            switch result {
-                            case .success(.output(let output)): if logged { runtime.hosts.reconnect.loginOutput(host, output.bytes) }
-                            case .success(.exit(let exit)): terminal.status = exit.status; terminal.exited = true
-                            case .failure(let error): terminal.failure = error; terminal.exited = true
-                            default: break
-                            }
-                        }
-                    }
-                }
-                return terminal
-            } catch {
-                session.close()
-                throw error
-            }
-        }
-
-        func type(_ bytes: Data) {
-            guard !closed else { return }
-            let previous = sending, client = client, node = node
-            sending = Task {
-                await previous?.value
-                guard !Task.isCancelled else { return }
-                do { try await client.input(.init(terminal: node, bytes: bytes)) } catch {}
-            }
-        }
-
-        /// Ends the terminal's processes with the private helper.
-        func close() {
-            guard !closed else { return }
-            closed = true
-            sending?.cancel()
-            let runtime = TerminalRuntime.shared
-            runtime.hosts.reconnect.loginEnded(identity)
-            runtime.herdrLaunch.close(identity)
-            session.close()
-        }
-    }
-
     /// `configuration`: the connection's `ssh -G`, which decides the master's keepalive (`SSHKeepalive`).
     static func authenticate(shell: SSHShell, master: SSHMaster, host: HostID, configuration: String? = nil) async throws {
         let arguments = interactiveArguments(shell: shell, master: master, configuration: configuration)
-        let command = ([shell.executable] + arguments).map(HerdrLaunch.quote).joined(separator: " ")
-        let mark = TerminalRuntime.shared.hosts.reconnect.logMark
-        let terminal = try await Terminal.start(command: command, executable: shell.executable,
-                                                directory: shell.workingDirectory, host: host)
-        defer { terminal.close() }
-        let controller = TerminalRuntime.shared.hosts.reconnect
+        let runtime = TerminalRuntime.shared, controller = runtime.hosts.reconnect
+        let mark = controller.logMark
+        try runtime.herdrLaunch.listen()
+        let id = try AppReplay.identity(kind: "ssh.authentication", value: UUID())
+        // Its own launch capability (the token askpass posts with) and the askpass program: ssh asks in the strip
+        // (0.1.9 c4b785bfd), never on a terminal or in a sheet.
+        var variables = runtime.herdrLaunch.environment(for: id)
+        variables.merge(SSHAskpass.environment(directory: runtime.herdrLaunch.directory)) { _, new in new }
+        if System.testing { variables.merge(["HOME": System.home.path, "DISPATCH_TESTING": "1"]) { _, new in new } }
+        let identity = variables["DISPATCH_HERDR_TAB"].flatMap(UUID.init(uuidString:)) ?? id
+        let login = try Login(executable: shell.executable, arguments: arguments, environment: variables,
+                              directory: await shell.workingDirectory, host: host)
+        controller.loginStarted(identity, host: host, executable: shell.executable,
+                                input: { [weak login] bytes in login?.type(bytes) }, close: { [weak login] in login?.close() })
+        defer { login.close(); controller.loginEnded(identity); runtime.herdrLaunch.close(identity) }
         // A login waiting for an answer has as long as it needs; one waiting for nothing gives up after two minutes.
         var deadline = ContinuousClock.now.advanced(by: .seconds(120))
         // `ssh -f` leaves once the master is in the background: its exit is a failure only while no master answers.
@@ -729,21 +664,20 @@ enum SSHReconnectLogin {
         var socket = false
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
-            if terminal.closed { throw CancellationError() }
+            if login.closed { throw CancellationError() }
             if controller.prompts[host] != nil || controller.awaitingTerminal.contains(host) {
                 deadline = ContinuousClock.now.advanced(by: .seconds(120))
             }
-            if let error = terminal.failure { throw error }
-            let ready = try AppReplay.query(kind: "observe.ssh.master.ready", input: .string(master.controlPath)) {
-                .bool(FileManager.default.fileExists(atPath: master.controlPath))
+            let ready = try await AppReplay.call("observe.ssh.master.ready", master.controlPath) {
+                FileManager.default.fileExists(atPath: master.controlPath)
             }
-            if try AppReplay.decode(Bool.self, ready) {
+            if ready {
                 socket = true
                 let result = try await SSHCommand.run(executable: master.executable, arguments: master.controlArguments("check"), timeout: 3)
                 if result.status == 0 { return }
             }
-            if terminal.exited {
-                if terminal.status.map({ $0 != 0 }) ?? true { throw HerdrFailure("SSH authentication failed. Retry to log in again.") }
+            if let status = login.status {
+                if status != 0 { throw HerdrFailure("SSH authentication failed. Retry to log in again.") }
                 let now = ContinuousClock.now
                 if let exitedAt, exitedAt.duration(to: now) > .seconds(3) {
                     throw HerdrFailure(notReady(socket: socket, said: controller.lastOutput(host, since: mark)))
@@ -754,12 +688,55 @@ enum SSHReconnectLogin {
         }
         throw HerdrFailure("SSH authentication timed out. Retry to authenticate again.")
     }
+
+    /// A Reconnect's own login: ssh run by the app with askpass, its output in the host's reconnect log, its input
+    /// what the log's field types (an older ssh that asks on its terminal).
+    @MainActor final class Login {
+        private let process = Process()
+        private let input = Pipe()
+        private(set) var closed = false
+        private(set) var status: Int32?
+
+        init(executable: String, arguments: [String], environment: [String: String], directory: String?, host: HostID) throws {
+            let output = Pipe()
+            process.executableURL = URL(fileURLWithPath: executable)
+            process.arguments = arguments
+            process.environment = System.inherited.merging(environment) { _, new in new }
+            // ssh runs where the connection was typed (`SSHShell.directory`): its relative paths resolve as they did.
+            process.currentDirectoryURL = URL(fileURLWithPath: directory ?? System.home.path, isDirectory: true)
+            process.standardInput = input; process.standardOutput = output; process.standardError = output
+            output.fileHandleForReading.readabilityHandler = { handle in
+                let bytes = handle.availableData
+                guard !bytes.isEmpty else { handle.readabilityHandler = nil; return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { TerminalRuntime.shared.hosts.reconnect.loginOutput(host, bytes) } }
+            }
+            process.terminationHandler = { [weak self] process in
+                let status = process.terminationStatus
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.status = status } }
+            }
+            try process.run()
+            try? output.fileHandleForWriting.close()
+        }
+
+        func type(_ bytes: Data) {
+            guard !closed else { return }
+            try? input.fileHandleForWriting.write(contentsOf: bytes)
+        }
+
+        /// Ends its ssh: by its owner when done, or by Cancel (`SSHReconnectController.cancel`).
+        func close() {
+            guard !closed else { return }
+            closed = true
+            try? input.fileHandleForWriting.close()
+            if process.isRunning { process.terminate() }
+        }
+    }
     /// Keys and the SSH agent only: an automatic reconnect never prompts. OpenSSH refusing the login
     /// (a password or passphrase it would ask for, a changed host key) is `.refused`; the rest `.unreachable`.
     static func authenticateSilently(shell: SSHShell, master: SSHMaster, configuration: String? = nil) async throws {
         let arguments = silentArguments(shell: shell, master: master, configuration: configuration)
         let result: SSHCommand.Result
-        do { result = try await SSHCommand.run(executable: shell.executable, arguments: arguments, timeout: 30, errors: true, directory: shell.workingDirectory) }
+        do { result = try await SSHCommand.run(executable: shell.executable, arguments: arguments, timeout: 30, errors: true, directory: await shell.workingDirectory) }
         catch {
             try Task.checkCancellation()
             throw SSHAutomaticFailure.unreachable(error.localizedDescription)
@@ -779,9 +756,9 @@ enum SSHReconnectLogin {
             if try await SSHCommand.run(executable: master.executable, arguments: master.controlArguments("check"), timeout: 3).status == 0 { return }
             try await System.sleep(for: .milliseconds(100), "master")
         }
-        let socket = try AppReplay.decode(Bool.self, try AppReplay.query(kind: "observe.ssh.master.ready", input: .string(master.controlPath)) {
-            .bool(FileManager.default.fileExists(atPath: master.controlPath))
-        })
+        let socket = try await AppReplay.call("observe.ssh.master.ready", master.controlPath) {
+            FileManager.default.fileExists(atPath: master.controlPath)
+        }
         let errors = String(decoding: result.errors ?? Data(), as: UTF8.self)
         let said = errors.split(whereSeparator: \.isNewline).last.map { $0.trimmingCharacters(in: .whitespaces) }
         throw SSHAutomaticFailure.unreachable(notReady(socket: socket, said: said))

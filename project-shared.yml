@@ -39,6 +39,9 @@ settingGroups:
     SWIFT_COMPILATION_MODE: wholemodule
     ENABLE_TESTABILITY: NO
 packages:
+  # The protocol's Swift side (helper/protocol/swift): the generated messages and the link to the helper.
+  DispatchProtocol:
+    path: helper/protocol/swift
   # Chat dictation (Packages/Dictation): the engine (Apple's recognizer and Whisper through Packages/WhisperEngine,
   # whisper.cpp in Swift with the ggml Metal kernels, which Dictation depends on by path), shared by the Mac and the
   # iPhone apps. The settings and buttons stay in the apps.
@@ -58,4 +61,4 @@ aggregateTargets:
         script: bash "$SRCROOT/scripts/build-ssh-helper.sh" --build-only
         basedOnDependencyAnalysis: false
         inputFiles: ["$(SRCROOT)/helper", "$(SRCROOT)/Vendor/Zstd", "$(SRCROOT)/scripts/build-ssh-helper.sh", "$(SRCROOT)/scripts/build-ssh-helper.py", "$(SRCROOT)/scripts/setup-ssh-rust.py"]
-        outputFiles: ["$(SRCROOT)/build/helper-rust/bin/darwin-arm64", "$(SRCROOT)/build/helper-rust/bin/linux-aarch64", "$(SRCROOT)/build/helper-rust/bin/linux-x86_64", "$(SRCROOT)/build/helper-rust/bin/version", "$(SRCROOT)/build/helper-rust/bin/protocol-version"]
+        outputFiles: ["$(SRCROOT)/build/helper-rust/bin/darwin-arm64", "$(SRCROOT)/build/helper-rust/bin/linux-aarch64", "$(SRCROOT)/build/helper-rust/bin/linux-x86_64", "$(SRCROOT)/build/helper-rust/bin/version"]

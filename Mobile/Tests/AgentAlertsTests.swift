@@ -1,3 +1,4 @@
+import DispatchWire
 import UserNotifications
 import XCTest
 @testable import DispatchMobile
@@ -5,13 +6,13 @@ import XCTest
 /// Notifications (G5): which agent events notify under which switches, what the banner says and sounds like, the badge,
 /// for the background refresh and for what arrives while the app is open.
 @MainActor
-final class AgentAlertsTests: XCTestCase {
+final class AgentAlertsTests: RecordedCase {
     private let now = Date(timeIntervalSince1970: 1_800_001_000)
     private let studio = ResilienceFixture.host("studio")
 
     private func settings() -> MobileSettings {
         let name = "alerts-\(UUID().uuidString)"
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        addTeardownBlock { try await AppReplay.retire { UserDefaults.standard.removePersistentDomain(forName: name) } }
         let settings = MobileSettings(defaults: UserDefaults(suiteName: name)!)
         settings.backgroundRefresh = true
         return settings
@@ -49,11 +50,11 @@ final class AgentAlertsTests: XCTestCase {
     }
 
     func testTheBannerSaysWhatSettingsAllow() {
-        let key = ChatConversationKey(host: studio.id, node: "tmux:fixture:5")
+        let key = ChatConversationKey(host: studio.id, node: ResilienceFixture.docsAgent)
         let full = AgentAlerts.notification(.finished, key: key, tab: "docs", host: "studio", text: "Docs are rebuilt.", policy: .init())
         XCTAssertEqual(full.title, "docs · studio")
         XCTAssertEqual(full.body, "Docs are rebuilt.")
-        XCTAssertEqual(full.id, studio.id.uuidString + ":tmux:fixture:5", "one per conversation")
+        XCTAssertEqual(full.id, studio.id.uuidString + ":" + ResilienceFixture.docsAgent, "one per conversation")
         let quiet = AgentAlerts.notification(.needsYou(question: true), key: key, tab: "docs", host: "studio", text: "Run it?",
                                              policy: .init(sound: .none, text: false))
         XCTAssertEqual(quiet.body, "Needs you", "only which conversation needs you")
@@ -68,7 +69,7 @@ final class AgentAlertsTests: XCTestCase {
 
     /// With previews hidden the lock screen says what happened in neutral words, per event.
     func testEachEventHasItsOwnPlaceholder() {
-        let key = ChatConversationKey(host: studio.id, node: "tmux:fixture:5")
+        let key = ChatConversationKey(host: studio.id, node: ResilienceFixture.docsAgent)
         let categories = Dictionary(uniqueKeysWithValues: RefreshNotification.categories.map { ($0.identifier, $0.hiddenPreviewsBodyPlaceholder) })
         for (event, placeholder) in [(AgentAlerts.Event.needsYou(question: true), "An agent needs you"),
                                      (.finished, "An agent finished"), (.stopped, "An agent stopped")] {
@@ -81,7 +82,7 @@ final class AgentAlertsTests: XCTestCase {
 
     func testTheShipsBellIsWrittenForTheNotificationCentre() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("sounds-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: folder) } }
         try Data("old".utf8).write(to: folder.appendingPathComponent("ships-bell.wav").creatingFolder())
         XCTAssertTrue(NotificationSound.installBell(in: folder))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [NotificationSound.bellFile],
@@ -95,15 +96,23 @@ final class AgentAlertsTests: XCTestCase {
 
     // MARK: Background refresh
 
-    /// The fixture's topology with the billing agent gone from its terminal.
-    private func topologyWithoutBilling() throws -> HelperTopology {
-        let data = try JSONEncoder().encode(HostFixture.topology())
-        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        var nodes = try XCTUnwrap(object["nodes"] as? [[String: Any]])
-        for index in nodes.indices where nodes[index]["key"] as? String == ResilienceFixture.billingAgent { nodes[index]["agent"] = nil }
-        object["nodes"] = nodes
-        return try JSONDecoder().decode(HelperTopology.self, from: JSONSerialization.data(withJSONObject: object))
+    /// The fixture's tree with `change` made to each window's panes.
+    private func topology(_ change: (inout [Api.MuxPane]) -> Void) -> Mux.Tree {
+        let base = HostFixture.topology()
+        var tree = base.tree
+        for s in tree.sessions.indices { for w in tree.sessions[s].windows.indices { change(&tree.sessions[s].windows[w].panes) } }
+        return Mux.Tree(tree, backend: UInt16(base.backend))
     }
+
+    /// The fixture's tree with the billing agent gone from its terminal.
+    private func topologyWithoutBilling() throws -> Mux.Tree {
+        topology { panes in
+            for index in panes.indices where panes[index].target == ResilienceFixture.billingAgent { (panes[index].chat, panes[index].agent) = (nil, nil) }
+        }
+    }
+
+    /// The fixture's tree without the docs agent's terminal.
+    private func topologyWithoutDocs() throws -> Mux.Tree { topology { $0.removeAll { $0.target == ResilienceFixture.docsAgent } } }
 
     private func run(settings: MobileSettings, cache: HostCache, result: HostRefresh, notifier: FakeNotifier) async -> [RefreshNotification] {
         let now = now, studio = studio
@@ -124,7 +133,7 @@ final class AgentAlertsTests: XCTestCase {
     }
 
     private func finishedAndStopped() throws -> HostRefresh {
-        var result = HostRefresh(hello: ResilienceFixture.hello(), following: "tmux", topology: try topologyWithoutBilling())
+        var result = HostRefresh(machine: ResilienceFixture.machine(), following: "tmux", topology: try topologyWithoutBilling())
         result.conversations = [ResilienceFixture.docsAgent: summary(preview: "Docs are rebuilt.")]
         result.texts = [ResilienceFixture.docsAgent: "All pages built.\nDocs are rebuilt.\n"]
         return result
@@ -150,14 +159,10 @@ final class AgentAlertsTests: XCTestCase {
 
     /// A detached tab's agent goes on working: the refresh reads no detached terminal, and that is no stop.
     func testADetachedTabIsNoStop() async throws {
-        let data = try JSONEncoder().encode(HostFixture.topology())
-        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        var nodes = try XCTUnwrap(object["nodes"] as? [[String: Any]])
-        for index in nodes.indices where nodes[index]["key"] as? String == ResilienceFixture.billingAgent { nodes[index]["detached"] = true }
-        object["nodes"] = nodes
-        var result = HostRefresh(hello: ResilienceFixture.hello(), following: "tmux",
-                                 topology: try JSONDecoder().decode(HelperTopology.self, from: JSONSerialization.data(withJSONObject: object)))
-        XCTAssertEqual(result.topology?.nodes.first { $0.key == ResilienceFixture.billingAgent }?.detached, true)
+        var result = HostRefresh(machine: ResilienceFixture.machine(), following: "tmux", topology: topology { panes in
+            for index in panes.indices where panes[index].target == ResilienceFixture.billingAgent { panes[index].detached = true }
+        })
+        XCTAssertEqual(result.topology?.panes.values.first { $0.target == ResilienceFixture.billingAgent }?.detached, true)
         result.conversations = [ResilienceFixture.docsAgent: summary(busy: true)]
         let cache = cacheWithBothWorking()
         let posted = await run(settings: settings(), cache: cache, result: result, notifier: FakeNotifier())
@@ -172,7 +177,7 @@ final class AgentAlertsTests: XCTestCase {
         var waiting = ResilienceFixture.entry()
         waiting.conversations[ResilienceFixture.billingAgent] = .init(summary(waiting: true))
         cache.replace(waiting, for: offline.id)
-        var result = HostRefresh(hello: ResilienceFixture.hello(), following: "tmux", topology: HostFixture.topology())
+        var result = HostRefresh(machine: ResilienceFixture.machine(), following: "tmux", topology: HostFixture.topology())
         result.conversations = [ResilienceFixture.billingAgent: summary(waiting: true)]
         let notifier = FakeNotifier(), now = now, studio = studio
         let refresh = BackgroundRefresh(identifier: "yachts.dispatch.mobile.refresh", scheduler: RecordingScheduler(), notifier: notifier,
@@ -193,7 +198,7 @@ final class AgentAlertsTests: XCTestCase {
 
     /// A row the helper left out while the agent is still on its terminal is no stop.
     func testARowLeftOutIsNoStop() async throws {
-        var result = HostRefresh(hello: ResilienceFixture.hello(), following: "tmux", topology: HostFixture.topology())
+        var result = HostRefresh(machine: ResilienceFixture.machine(), following: "tmux", topology: HostFixture.topology())
         result.conversations = [ResilienceFixture.docsAgent: summary(busy: true)]
         let posted = await run(settings: settings(), cache: cacheWithBothWorking(), result: result, notifier: FakeNotifier())
         XCTAssertTrue(posted.isEmpty)
@@ -203,7 +208,7 @@ final class AgentAlertsTests: XCTestCase {
         let settings = settings()
         settings.notifyNeedsYou = false
         settings.notificationText = false
-        var result = HostRefresh(hello: ResilienceFixture.hello(), following: "tmux", topology: HostFixture.topology())
+        var result = HostRefresh(machine: ResilienceFixture.machine(), following: "tmux", topology: HostFixture.topology())
         result.conversations = [ResilienceFixture.billingAgent: summary(waiting: true, preview: "Run the migration?"),
                                 ResilienceFixture.docsAgent: summary(attention: "permission")]
         let notifier = FakeNotifier()
@@ -245,7 +250,7 @@ final class AgentAlertsTests: XCTestCase {
         let settings = settings()
         settings.backgroundRefresh = false
         let alerts = AgentAlerts(notifier: notifier, settings: settings)
-        await alerts.arrived(ChatConversationKey(host: studio.id, node: "tmux:fixture:5"), tab: "docs", host: "studio",
+        await alerts.arrived(ChatConversationKey(host: studio.id, node: ResilienceFixture.docsAgent), tab: "docs", host: "studio",
                              previous: summary(), current: summary(waiting: true), muted: false)
         XCTAssertEqual(notifier.requests, 1)
         XCTAssertEqual(notifier.posted.count, 1)
@@ -259,7 +264,7 @@ final class AgentAlertsTests: XCTestCase {
         let notifier = FakeNotifier()
         let alerts = AgentAlerts(notifier: notifier, settings: settings())
         alerts.stopGrace = .zero
-        let key = ChatConversationKey(host: studio.id, node: "tmux:fixture:5")
+        let key = ChatConversationKey(host: studio.id, node: ResilienceFixture.docsAgent)
         var back = true
         alerts.stillGone = { _ in !back }
         await alerts.arrived(key, tab: "docs", host: "studio", previous: summary(busy: true), current: nil, muted: false)
@@ -268,7 +273,7 @@ final class AgentAlertsTests: XCTestCase {
         alerts.userClosed([key])
         await alerts.arrived(key, tab: "docs", host: "studio", previous: summary(busy: true), current: nil, muted: false)
         XCTAssertTrue(notifier.posted.isEmpty, "the user closed it from the phone")
-        let other = ChatConversationKey(host: studio.id, node: "tmux:fixture:10")
+        let other = ChatConversationKey(host: studio.id, node: ResilienceFixture.billingAgent)
         await alerts.arrived(other, tab: "billing", host: "studio", previous: summary(busy: true), current: nil, muted: false)
         XCTAssertEqual(notifier.posted.map(\.body), ["Stopped while working"])
     }
@@ -277,11 +282,11 @@ final class AgentAlertsTests: XCTestCase {
     /// when the host went offline or the tab was detached.
     func testArrivalsCompareLiveRowsOnly() throws {
         let topology = HostFixture.topology()
-        let node = try XCTUnwrap(topology.nodes.first { $0.key == ResilienceFixture.docsAgent })
-        let binding = try XCTUnwrap(node.agent)
+        let node = try XCTUnwrap(topology.order.first { $0.key == ResilienceFixture.docsAgent })
+        let chat = try XCTUnwrap(topology.panes[node.id]?.chat)
         func row(_ summary: ChatConversationSummary, stale: Bool = false) -> ChatConversation {
             ChatConversation(key: ChatConversationKey(host: studio.id, node: node.key), terminal: node.id, hostName: "studio", name: "docs",
-                             space: nil, spaceNode: nil, cwd: nil, binding: binding, summary: summary,
+                             space: nil, spaceNode: nil, cwd: nil, chat: chat, summary: summary,
                              urgency: .running, muted: false, unread: false, stale: stale)
         }
         let connected = [studio.id: ChatHostSnapshot(id: studio.id, name: "studio", link: .connected, topology: topology)]
@@ -305,12 +310,6 @@ final class AgentAlertsTests: XCTestCase {
         XCTAssertFalse(AgentAlerts.silenced(.finished, muted: false))
     }
 
-    private func topologyWithoutDocs() throws -> HelperTopology {
-        let data = try JSONEncoder().encode(HostFixture.topology())
-        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        object["nodes"] = (object["nodes"] as? [[String: Any]])?.filter { $0["key"] as? String != ResilienceFixture.docsAgent }
-        return try JSONDecoder().decode(HelperTopology.self, from: JSONSerialization.data(withJSONObject: object))
-    }
 }
 
 private extension URL {

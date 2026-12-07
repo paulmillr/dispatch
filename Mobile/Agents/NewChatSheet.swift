@@ -1,3 +1,4 @@
+import DispatchWire
 import SwiftUI
 
 /// A space a new chat can start in: a workspace (herdr workspace, tmux session) on a connected host, by its topology
@@ -14,8 +15,8 @@ struct ChatSpaceChoice: Identifiable, Hashable {
 extension ChatConversations {
     /// Every space on a connected host, by host then name.
     var spaces: [ChatSpaceChoice] {
-        hosts.values.filter { $0.client != nil }.flatMap { host in
-            (host.topology?.nodes ?? []).filter { $0.kind == .workspace && !$0.detached }
+        hosts.values.filter { $0.route != nil }.flatMap { host in
+            (host.topology?.order ?? []).filter { $0.kind == .session && !$0.detached }
                 .map { ChatSpaceChoice(host: host.id, hostName: host.name, key: $0.key, name: $0.name) }
         }
         .sorted { ($0.hostName, $0.name) < ($1.hostName, $1.name) }
@@ -23,30 +24,28 @@ extension ChatConversations {
 
     /// The space's node id on the host's current connection, nil when it is gone.
     func node(of space: ChatSpaceChoice) -> UInt64? {
-        hosts[space.host]?.topology?.nodes.first { $0.key == space.key && $0.kind == .workspace && !$0.detached }?.id
+        hosts[space.host]?.topology?.order.first { $0.key == space.key && $0.kind == .session && !$0.detached }?.id
     }
 
-    /// Starts `launch` in a new tab of `space` (`terminals.create` with `launch`) and returns the conversation once the
+    /// Starts `launch` in a new tab of `space` (mux.create with the launch's program) and returns the conversation once the
     /// topology shows its terminal. An optional integration (Pi's extension) not on the host or this connection yet is
     /// installed first, as every connection does (`MobileComposition.enableIntegrations`): a host connected before Chat
     /// was on, or one where the connection's install failed (the helper keeps the choice per connection, docs/ios.md,
     /// Helper contract).
-    func start(_ launch: HelperClient.Launch, in space: ChatSpaceChoice,
+    func start(_ launch: Api.ChatLaunch, in space: ChatSpaceChoice,
                settings: (model: String, effort: String?)?) async throws -> ChatConversationKey {
-        guard let client = hosts[space.host]?.client else {
+        guard let route = hosts[space.host]?.route else {
             throw HelperFailure(code: "connection_closed", message: "\(space.hostName) is not connected.")
         }
-        if let audit: HelperChat.Installation = try? await client.connection.request(
-            "installation.audit", params: HelperChat.Setup(launch: launch.launch, enabled: nil, terminal: nil)),
+        if let audit = try? await ChatLink.setup(route: route, key: launch.key, enabled: nil, terminal: nil),
            audit.optional == true, audit.installed != true || audit.status == "off" {
-            let _: HelperChat.Installation = try await client.connection.request(
-                "installation.install", params: HelperChat.Setup(launch: launch.launch, enabled: true, terminal: nil))
+            _ = try await ChatLink.setup(route: route, key: launch.key, enabled: true, terminal: nil)
         }
         // The id on this connection, read now: the sheet keeps the space by key across reconnects.
         guard let parent = node(of: space) else {
             throw HelperFailure(code: "not_found", message: "\(space.name) is no longer on \(space.hostName).")
         }
-        let terminal = try await client.create(.init(parent: parent, beside: nil, cwd: nil, launch: launch.launch))
+        let terminal = try await MobileParts.create(route, parent: parent, launch: launch)
         // The agent runs from here on: past the deadline it is not an error to try again (that started a second one),
         // only a tab still on its way, which Agents lists when it shows (`HelperFailure` code "started").
         let deadline = ContinuousClock.now.advanced(by: .seconds(30))
@@ -90,7 +89,7 @@ struct NewChatSheet: View {
     var started: (ChatConversationKey) -> Void
 
     @State private var space: ChatSpaceChoice?
-    @State private var launches: [HelperClient.Launch] = []
+    @State private var launches: [Api.ChatLaunch] = []
     /// A space being made for the chat: its host, then its key once made, until `spaces` lists it.
     @State private var making: (host: UUID, hostName: String, made: SpaceRef?)?
     @State private var showingForm = false
@@ -274,7 +273,7 @@ struct NewChatSheet: View {
         .task(id: space?.host) { await loadLaunches() }
     }
 
-    private var selectedLaunch: HelperClient.Launch? { launches.first { $0.key == agent } }
+    private var selectedLaunch: Api.ChatLaunch? { launches.first { $0.key == agent } }
 
     /// The host's glyph on its tinted disc, as the field shows a space's host.
     private func hostDisc(_ host: UUID) -> some View {
@@ -333,9 +332,9 @@ struct NewChatSheet: View {
     }
 
     private func loadLaunches() async {
-        guard let space, let client = conversations.hosts[space.host]?.client else { launches = []; return }
+        guard let space, let route = conversations.hosts[space.host]?.route else { launches = []; return }
         do {
-            launches = try await client.launches()
+            launches = try await ChatLink.launches(route: route)
             error = nil
         } catch is CancellationError {
             // Another space was picked or the sheet went away: that load's answer no longer matters, and the sheet

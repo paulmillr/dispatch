@@ -6,12 +6,12 @@ import XCTest
 /// vendored inputs (no Ghostty checkout needed), and the tables Term builds at first use equal
 /// Ghostty's (the oracle's `x11` and `break` lines in those inputs).
 @MainActor
-final class TermTablesTests: XCTestCase {
+final class TermTablesTests: RecordedCase {
     private let tables = CodexTestSupport.root.appendingPathComponent("Vendor/Term/tables")
 
     func testGeneratedTablesMatchTheirInputs() throws {
         let output = System.temporary.appendingPathComponent(UUID().uuidString + ".swift")
-        defer { try? FileManager.default.removeItem(at: output) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: output) } }
         let python = Process()
         python.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         python.arguments = ["-B", tables.appendingPathComponent("gen.py").path, tables.appendingPathComponent("inputs").path, output.path]

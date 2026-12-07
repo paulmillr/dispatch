@@ -264,11 +264,14 @@ public final class Surface {
                 min(Double(preedit * cell.width), Double(screen) - Double((c.x + 1) * cell.width)), Double(cell.height) / Double(scale.y))
     }
 
-    /// ghostty_surface_read_text over a whole region (its top left to bottom right corner).
+    /// ghostty_surface_read_text over a whole region (its top left to bottom right corner), whole rows: a viewport a
+    /// Find scrolled to its match starts at that match's row, not at its column (`scroll(.pin)` keeps the pin's x).
     public func readText(_ tag: PointTag) -> [UInt8] {
         let pages = screen.pages
         guard let br = pages.bottomRight(tag) else { return [] }
-        return screen.readText(Selection(pages.topLeft(tag), br)).text
+        var tl = pages.topLeft(tag)
+        tl.x = 0
+        return screen.readText(Selection(tl, br)).text
     }
 
     /// Marks the text written so far (Terminal.markRows), for `readUnmarkedText`.

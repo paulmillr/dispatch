@@ -1,8 +1,9 @@
+import DispatchLink
 import Foundation
 
-/// A host's files through its helper's `files.*` operations (helper/PROTOCOL.md): this Mac's bundled helper
-/// for a local tab, the SSH connection's helper for a remote one. One request per call and never a retry:
-/// a failed write or an unanswered commit may have happened, and only the caller knows whether repeating is safe.
+/// A host's files through its helper's files part (Dispatch/Helper/Files.swift): this Mac's helper for a local tab, the
+/// host's route for a remote one. One request per call and never a retry: a failed write or an unanswered commit may have
+/// happened, and only the caller knows whether repeating is safe.
 final class HelperFilesSource: FilesSource, Sendable {
     let endpoint: FilesEndpoint
     let home: String?
@@ -10,23 +11,9 @@ final class HelperFilesSource: FilesSource, Sendable {
     let hostIdentity: String?
     /// The connection's grant has Files without Copy files in: copies into this host are refused before they start.
     let readOnly: Bool
-    /// A fixed connection (a test's own helper), or nil to borrow the endpoint's from `HelperApp` per call:
-    /// the shared local helper may be restarted, and a remote connection's helper is lent only while it lives.
-    private let connection: HelperConnection?
-
-    init(endpoint: FilesEndpoint, connection: HelperConnection, home: String?, hostLabel: String?, readOnly: Bool = false,
-         hostIdentity: String? = nil) {
-        self.endpoint = endpoint
-        self.connection = connection
-        self.home = home
-        self.hostLabel = hostLabel
-        self.hostIdentity = hostIdentity
-        self.readOnly = readOnly
-    }
 
     init(endpoint: FilesEndpoint, home: String?, hostLabel: String?, readOnly: Bool = false, hostIdentity: String? = nil) {
         self.endpoint = endpoint
-        connection = nil
         self.home = home
         self.hostLabel = hostLabel
         self.hostIdentity = hostIdentity
@@ -47,12 +34,6 @@ final class HelperFilesSource: FilesSource, Sendable {
         /// still running, or a commit still moving entries in, as failed; a host that went away ends the
         /// connection, and with it the call.
         case job
-        /// A git command with this output bound (0: the helper's 2 MiB). The helper runs a command in up to three steps
-        /// of at most 20 s each (two filter probes on a repository's first command, then the command) and says when
-        /// one ran out; 65 s leaves it the time to, so a slow `status` fails in the helper's words rather than as an
-        /// uncertain timeout here. The output then crosses the connection like a read of that size (1 s per 64 KiB);
-        /// at most 10 minutes.
-        case git(UInt64)
 
         /// The timer's name in recordings: one per kind, so a replay matches whatever the byte count was.
         var name: String {
@@ -60,7 +41,6 @@ final class HelperFilesSource: FilesSource, Sendable {
             case .quick: "files.quick"
             case .bytes: "files.bytes"
             case .job: "files.job"
-            case .git: "files.git"
             }
         }
 
@@ -69,212 +49,81 @@ final class HelperFilesSource: FilesSource, Sendable {
             case .quick: .seconds(10)
             case .bytes(let count): .seconds(10 + Int64(min(count / (64 << 10), 590)))
             case .job: nil
-            case .git(let limit): .seconds(65 + Int64(min((limit == 0 ? 2 << 20 : limit) / (64 << 10), 535)))
             }
         }
     }
 
+    /// The route of this source's files and git parts; nil while its host's route is not open.
+    var route: UInt64? { endpoint.route }
+
     // MARK: FilesSource
 
+    /// One operation on the files part, its errors in the files views' words; a remote one has its bound (an uncertain
+    /// outcome past it).
+    private func part<R: Sendable>(_ path: String, _ bound: Bound, _ run: @escaping @Sendable (UInt64) async throws -> R) async throws -> R {
+        let host = endpoint.isLocal ? nil : hostLabel ?? "The host"
+        do {
+            guard let route else { throw HelperFailure(code: "unavailable", message: "The host is not connected.") }
+            guard !endpoint.isLocal, let duration = bound.duration else { return try await run(route) }
+            return try await SSHTimeout.run(duration, bound.name) { try await run(route) }
+        } catch { throw FilesSourceError(error, path: path, host: host) }
+    }
+
     func list(_ path: String, hidden: Bool) async throws -> FileListing {
-        let listing: FilesWire.Listing = try await call("files.list", FilesWire.List(path: path, hidden: hidden), .quick, path: path)
-        return listing.model
+        try await part(path, .quick) { try await FilesLink.list($0, path: path, hidden: hidden) }
     }
 
     func summary(_ path: String) async throws -> FolderSummary {
-        let summary: Wire.Summary = try await call("files.summary", Wire.Bounded(path: path), .quick, path: path)
-        return FolderSummary(files: summary.files, folders: summary.folders, bytes: summary.bytes, truncated: summary.truncated)
+        try await part(path, .quick) { try await FilesLink.summary($0, path: path) }
     }
 
     func read(_ path: String, offset: UInt64, length: UInt64?, revision: FileRevision?) async throws
         -> (data: Data, revision: FileRevision) {
-        let params = FilesWire.Read(path: path, offset: offset, length: length, revision: revision)
         // To the end: the file's size is not known here, so the longest bound.
-        let reply: (result: FilesWire.Metadata, bytes: Data) = try await perform(.bytes(length ?? .max), path: path) { connection in
-            try await connection.requestBinary("files.read", params: params)
-        }
-        return (reply.bytes, reply.result.model)
+        try await part(path, .bytes(length ?? .max)) { try await FilesLink.read($0, path: path, offset: offset, length: length, revision: revision) }
     }
 
     func write(_ path: String, data: Data, mode: UInt32?, replace: Bool, parent: FileIdentity,
                replaced: FileIdentity?) async throws -> FileRevision {
-        let params = Wire.Write(path: path, bytes: data, mode: mode.map(UInt64.init), replace: replace,
-                                parent: Wire.Identity(parent), replaced: replaced.map(Wire.Identity.init))
-        let metadata: FilesWire.Metadata = try await call("files.write", params, .bytes(UInt64(data.count)), path: path)
-        return metadata.model
+        try await part(path, .bytes(UInt64(data.count))) {
+            try await FilesLink.write($0, path: path, data: data, mode: mode, replace: replace, parent: parent, replaced: replaced)
+        }
     }
 
     func pack(transfer: String, base: String, paths: [String]) async throws -> PackedArchive {
-        let packed: Wire.Packed = try await call("files.pack", Wire.Pack(transfer: transfer, base: base, paths: paths), .job, path: base)
-        return PackedArchive(archive: packed.archive, entries: packed.entries, files: packed.files, folders: packed.folders,
-                             bytes: packed.bytes, size: packed.size, skipped: packed.skipped)
+        try await part(base, .job) { try await FilesLink.pack($0, transfer: transfer, base: base, paths: paths) }
     }
 
     func dropArchive(transfer: String) async throws {
-        let _: HelperClient.Ignored = try await call("files.pack.drop", Wire.Named(transfer: transfer), .quick, path: transfer)
+        try await part(transfer, .quick) { try await FilesLink.drop($0, transfer: transfer) }
     }
 
     func openUnpack(transfer: String, target: String, policy: ConflictPolicy, names: [String], parent: FileIdentity,
                     replacements: [String: FileIdentity]) async throws -> UnpackTransfer {
-        let guarded = replacements.map { Wire.Replacement(name: $0.key, device: $0.value.device, inode: $0.value.inode) }
-        let params = Wire.Open(transfer: transfer, target: target, policy: policy.rawValue, names: names,
-                               parent: Wire.Identity(parent), replacements: guarded)
-        let opened: Wire.Transfer = try await call("files.unpack.open", params, .quick, path: target)
-        return UnpackTransfer(transfer: opened.transfer, staging: opened.staging)
+        try await part(target, .quick) {
+            try await FilesLink.unpack($0, transfer: transfer, target: target, policy: policy, names: names, parent: parent, replacements: replacements)
+        }
     }
 
     func writeUnpack(transfer: String, data: Data) async throws -> UInt64 {
-        let progress: Wire.Progress = try await call("files.unpack.write", Wire.Append(transfer: transfer, bytes: data),
-                                                     .bytes(UInt64(data.count)), path: transfer)
-        return progress.bytes
+        try await part(transfer, .bytes(UInt64(data.count))) { try await FilesLink.append($0, transfer: transfer, data: data) }
     }
 
     func closeUnpack(transfer: String, commit: Bool) async throws -> UnpackResult {
-        let unpacked: Wire.Unpacked = try await call("files.unpack.close", Wire.Close(transfer: transfer, commit: commit),
-                                                     commit ? .job : .quick, path: transfer)
-        return UnpackResult(entries: unpacked.entries, bytes: unpacked.bytes, replaced: unpacked.replaced, kept: unpacked.kept,
-                            skipped: unpacked.skipped)
+        try await part(transfer, commit ? .job : .quick) { try await FilesLink.close($0, transfer: transfer, commit: commit) }
     }
 
-    func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput {
-        let answer: FilesWire.Git = try await call("files.git", FilesWire.GitRun(path: path, args: args, limit: limit), .git(limit), path: path)
-        return GitOutput(status: answer.status, output: answer.output, truncated: answer.truncated)
+    func createDirectory(_ path: String) async throws {
+        try await part(path, .quick) { try await FilesLink.mkdir($0, path: path) }
     }
 
-    // MARK: Calls
-
-    private func call<P: Encodable & Sendable, R: Decodable & Sendable>(_ method: String, _ params: P, _ bound: Bound,
-                                                                         path: String) async throws -> R {
-        try await perform(bound, path: path) { connection in try await connection.request(method, params: params) }
+    func moveItem(_ path: String, to target: String) async throws {
+        // A refusal names what is there.
+        try await part(target, .quick) { try await FilesLink.move($0, from: path, to: target) }
     }
 
-    private func perform<R: Sendable>(_ bound: Bound, path: String,
-                                      _ body: @escaping @Sendable (HelperConnection) async throws -> R) async throws -> R {
-        let fixed = connection, endpoint = endpoint
-        let run: @Sendable () async throws -> R = {
-            let connection: HelperConnection
-            if let fixed { connection = fixed } else {
-                switch endpoint {
-                case .local: connection = try await HelperApp.shared.connection(.local)
-                case .remote(let id): connection = try await HelperApp.shared.connection(.remote(id))
-                }
-            }
-            return try await body(connection)
-        }
-        do {
-            guard !endpoint.isLocal, let duration = bound.duration else { return try await run() }
-            return try await SSHTimeout.run(duration, bound.name, operation: run)
-        } catch {
-            throw Self.map(error, path: path, host: endpoint.isLocal ? nil : hostLabel ?? "The host")
-        }
-    }
-
-    /// The helper's codes as the files views word them. `path` names what the request was about; `host` is the
-    /// remote host's name, nil on this Mac (whose helper going away is a failure, not the host going offline).
-    static func map(_ error: any Error, path: String, host: String?) -> FilesSourceError {
-        if let error = error as? FilesSourceError { return error }
-        if error is CancellationError { return .cancelled }
-        // SSHTimeout's own failure: the request may still complete on the host.
-        if let timeout = error as? HerdrFailure { return .other(code: "uncertain", message: timeout.message) }
-        return FilesSourceFailure.map(error, path: path, context: .desktop(host: host))
-    }
-}
-
-/// Mac-only summary and copy payloads. The read-only wire contract is shared in `FilesWire`.
-private enum Wire {
-    struct Bounded: Encodable, Sendable {
-        let path: String
-        /// 0: the helper's own bound (100,000 entries visited).
-        var limit: UInt64 = 0
-    }
-
-    struct Write: Encodable, Sendable {
-        let path: String
-        let bytes: Data
-        /// Absent: 0o644 less the helper's umask.
-        let mode: UInt64?
-        let replace: Bool
-        let parent: Identity
-        let replaced: Identity?
-    }
-
-    struct Identity: Codable, Sendable {
-        let device: UInt64
-        let inode: UInt64
-
-        init(_ identity: FileIdentity) { (device, inode) = (identity.device, identity.inode) }
-    }
-
-    struct Replacement: Encodable, Sendable {
-        let name: String
-        let device: UInt64
-        let inode: UInt64
-    }
-
-    struct Pack: Encodable, Sendable {
-        let transfer: String
-        let base: String
-        let paths: [String]
-        /// 0: the helper's own bound (250,000 entries).
-        var limit: UInt64 = 0
-    }
-
-    struct Named: Encodable, Sendable {
-        let transfer: String
-    }
-
-    struct Open: Encodable, Sendable {
-        let transfer: String
-        let target: String
-        let policy: String
-        /// The archive's top-level names; the helper refuses any other.
-        let names: [String]
-        let parent: Identity
-        let replacements: [Replacement]
-    }
-
-    struct Append: Encodable, Sendable {
-        let transfer: String
-        let bytes: Data
-    }
-
-    struct Close: Encodable, Sendable {
-        let transfer: String
-        let commit: Bool
-    }
-
-    struct Summary: Decodable, Sendable {
-        let files: UInt64
-        let folders: UInt64
-        let bytes: UInt64
-        let truncated: Bool
-    }
-
-    struct Packed: Decodable, Sendable {
-        let archive: String
-        let entries: UInt64
-        let files: UInt64
-        let folders: UInt64
-        let bytes: UInt64
-        let size: UInt64
-        let skipped: UInt64
-    }
-
-    struct Transfer: Decodable, Sendable {
-        let transfer: String
-        let staging: String
-    }
-
-    struct Progress: Decodable, Sendable {
-        let bytes: UInt64
-    }
-
-    struct Unpacked: Decodable, Sendable {
-        let entries: UInt64
-        let bytes: UInt64
-        let replaced: UInt64
-        let kept: UInt64
-        let skipped: UInt64
+    func removeItem(_ path: String) async throws {
+        try await part(path, .quick) { try await FilesLink.remove($0, path: path) }
     }
 }
 

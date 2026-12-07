@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class PaneNavigationTests: XCTestCase {
+final class PaneNavigationTests: RecordedCase {
     private func fixture(_ workspace: Workspace, chat: ChatCoordinator? = nil) -> [UUID: ChatSession] {
         workspace.newLocalSpace()
         let labels = ["zsh", "vitest --watch", "cargo bench", "pnpm build"]
@@ -31,11 +31,11 @@ final class PaneNavigationTests: XCTestCase {
         XCTAssertEqual(all.map(\.title), ["pnpm build", "cargo bench", "vitest --watch", "zsh"])
     }
 
-    func testListsHiddenTmuxPanesAndEveryHerdrSurfaceOnce() {
+    func testListsHiddenTmuxPanesAndEveryHerdrSurfaceOnce() async {
         let workspace = Workspace()
         // A tmux session as the helper presents it: one window shown, one hidden.
         var space = Space(name: "tmux", directory: "/tmp")
-        space.structure([TerminalTab(directory: "/tmp"), TerminalTab(directory: "/tmp")], selected: 0)
+        await space.structure([TerminalTab(directory: "/tmp"), TerminalTab(directory: "/tmp")], selected: 0)
         space.containers[0].name = "first"; space.containers[1].name = "hidden"
         let first = space.containers[0].terminals[0], second = space.containers[1].terminals[0]
         workspace.spaces = [space]
@@ -54,7 +54,7 @@ final class PaneNavigationTests: XCTestCase {
         workspace.spaces = [space]
         // A herdr tab holding two panes.
         var herdr = Space(name: "herdr", directory: "/tmp")
-        herdr.structure([TerminalTab(directory: "/tmp")], selected: 0, backend: 2)
+        await herdr.structure([TerminalTab(directory: "/tmp")], selected: 0, backend: 2)
         var other = TerminalTab(directory: "/tmp"); other.terminal = 2
         herdr.containers[0].arrangement.panes.append(Pane(tabs: [other]))
         let surfaces = herdr.containers[0].terminals
@@ -71,7 +71,7 @@ final class PaneNavigationTests: XCTestCase {
         let workspace = controller.workspace
         let previousWorkspace = runtime.workspace, oldMenu = NSApp.mainMenu
         controller.settings.values = Preferences()
-        let answerer = CloseConfirmationAnswerer(); defer { answerer.stop() }
+        let answerer = CloseConfirmationAnswerer(); defer { AppReplay.retire { answerer.stop() } }
         controller.settings.values.hideSingleSpace = false
         let sessions = fixture(workspace, chat: runtime.chat)
         runtime.workspace = workspace
@@ -81,11 +81,11 @@ final class PaneNavigationTests: XCTestCase {
         controller.buildMenus()
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        defer {
+        defer { AppReplay.retire {
             window.close(); window.contentView = nil
             runtime.close(Array(sessions.keys))
             runtime.workspace = previousWorkspace; NSApp.mainMenu = oldMenu
-        }
+        } }
         try await TestSupport.eventually {
             NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
             NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
@@ -143,7 +143,7 @@ final class PaneNavigationTests: XCTestCase {
 
     func testRunningShellSurvivesMoveToNewSpace() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let controller = AppDelegate(), runtime = TerminalRuntime.shared
         let previousWorkspace = runtime.workspace
@@ -158,10 +158,10 @@ final class PaneNavigationTests: XCTestCase {
         window.contentView = NSHostingView(rootView: MainView(workspace: controller.workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        defer {
+        defer { AppReplay.retire {
             window.contentView = nil; window.close()
             runtime.stop(); runtime.workspace = previousWorkspace
-        }
+        } }
         try await TestSupport.eventually { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id])
         let surface = try XCTUnwrap(terminal.surface)

@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class TerminalScrollbarTests: XCTestCase {
+final class TerminalScrollbarTests: RecordedCase {
     /// App consumer fragment; native Herdr tests own moved-pane lookup.
     func testServerHistoryCoalescesDragRestoresRejectionAndStopsWhenHidden() async throws {
         var values: [TerminalScrollState] = [], offsets: [UInt64] = []
@@ -14,7 +14,7 @@ final class TerminalScrollbarTests: XCTestCase {
             offsets.append(offset)
             history.update(.init(total: 120, offset: 100 - offset, visible: 20))
         }, changed: { values.append($0) })
-        defer { history.setActive(false); history = nil }
+        defer { AppReplay.retire { history.setActive(false); history = nil } }
         history.setActive(true)
         history.update(.init(total: 120, offset: 100, visible: 20))
         history.scroll(to: 0); history.scroll(to: 50); history.scroll(to: 80)
@@ -46,12 +46,5 @@ final class TerminalScrollbarTests: XCTestCase {
         let huge = TerminalScrollState(total: .max, visible: 1)
         XCTAssertEqual(huge.row(at: 1), UInt64.max - 1)
         XCTAssertLessThan(huge.row(at: Double(1).nextDown), huge.maximum)
-        let history = HelperClient.History(terminal: 1, offset: .max, max: .max, viewport: 20)
-        let params = HelperBinary.Value.object([
-            "terminal": .unsigned(1), "offset": .unsigned(.max), "max": .unsigned(.max), "viewport": .unsigned(20)])
-        let update = try XCTUnwrap(HelperClient.Update.decode("terminal.scroll", params))
-        XCTAssertEqual(update, .history(history))
-        XCTAssertEqual(try HelperClient.Update.decode("terminal.scroll", update.encode()), update)
-        XCTAssertEqual(history.state, TerminalScrollState(total: .max, offset: 0, visible: 20))
     }
 }

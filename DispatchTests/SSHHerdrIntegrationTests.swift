@@ -4,18 +4,18 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHHerdrIntegrationTests: XCTestCase {
+final class SSHHerdrIntegrationTests: RecordedCase {
     func testQuitAndRelaunchRetainsHerdrUntilExplicitReconnect() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { _ = try? HerdrSocket(path: socket).request("server.stop") }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[source]?.surface != nil }
         let origin = try XCTUnwrap(app.runtime.views[source])
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: origin)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, source)
         }
         TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path)
             + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: origin)
@@ -71,18 +71,18 @@ final class SSHHerdrIntegrationTests: XCTestCase {
     }
 
     private func checkPermissionRecovery(grant: SSHIntegrationGrant, tmuxFirst: Bool? = nil) async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         // The origin shell later carries its own Chat context and launches tmux; only herdr keeps it.
         app.workspace.closeLaunching["herdr"] = false
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { _ = try? HerdrSocket(path: socket).request("server.stop") }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[source]?.surface != nil }
         let origin = try XCTUnwrap(app.runtime.views[source])
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: origin)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, source)
         }
         let login = try XCTUnwrap(app.runtime.ssh.links.values.first { $0.launch.tabID == source })
         TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path)
@@ -120,7 +120,7 @@ final class SSHHerdrIntegrationTests: XCTestCase {
             try await app.attach(); try await app.ready()
             let id = try XCTUnwrap(app.workspace.activeSurfaceID)
             tmuxSurface = id
-            tmuxProcesses = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+            tmuxProcesses = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
             let tmuxView = try XCTUnwrap(app.runtime.views[id])
             app.runtime.ssh.permissions.save(.init(helperEnabled: true,
                 features: Set(SSHIntegrationFeature.allCases).subtracting([tmuxFirst ? .tmux : .herdr])), for: login.scope)
@@ -176,22 +176,23 @@ final class SSHHerdrIntegrationTests: XCTestCase {
             XCTAssertNil(app.runtime.hosts.reconnect.state(for: tmuxSurface))
             app.workspace.selectSurface(tmuxSurface)
             try await app.ready()
-            XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), tmuxProcesses)
+            let got = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+            XCTAssertEqual(try got, tmuxProcesses)
             XCTAssertEqual(app.workspace.spaces.filter { $0.shows("tmux") }.count, 1)
         }
     }
 
     func testDisconnectDuringCreationRecoversConfirmedHerdrTerminals() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { _ = try? HerdrSocket(path: socket).request("server.stop") }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[source]?.surface != nil }
         let origin = try XCTUnwrap(app.runtime.views[source])
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: origin)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, source)
         }
         TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path)
             + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: origin)
@@ -225,15 +226,15 @@ final class SSHHerdrIntegrationTests: XCTestCase {
     }
 
     func testRemoteHerdrHandoffLayoutsScrollAndDetachKeepRemoteShell() async throws {
-        let app = try TmuxWalkthrough(autoClose: false); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: false); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { if let api = try? HerdrSocket(path: socket) { try? api.request("server.stop") } }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let source = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let original = try XCTUnwrap(app.runtime.views[source])
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
-        try await TestSupport.eventually(timeout: .seconds(20)) { app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil } }
+        try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(app.runtime, source) }
         let tint = try XCTUnwrap(app.runtime.ssh.tint(for: try XCTUnwrap(app.workspace.activeTab)))
         let launch = "export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path) + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr"
         TerminalTestSupport.send(launch, to: original)
@@ -272,6 +273,7 @@ final class SSHHerdrIntegrationTests: XCTestCase {
         // The remote server survives a native detach and can be reattached from
         // the same SSH prompt with the same stable backend identities.
         app.workspace.selectTab(source)
+        try await TerminalTestSupport.settle(original)
         TerminalTestSupport.send("herdr", to: original)
         try await TestSupport.eventually(timeout: .seconds(10), diagnostic: TerminalTestSupport.screen(terminal: original)) { app.workspace.current?.hostID == endpoint && app.workspace.current?.shows("herdr") == true }
         XCTAssertEqual(app.workspace.current?.name, "Remote workspace")
@@ -293,23 +295,86 @@ final class SSHHerdrIntegrationTests: XCTestCase {
         try await app.wait { !app.workspace.spaces.contains { $0.hostID == endpoint && $0.shows("herdr") } }
         struct Snapshot: Decodable { let snapshot: HerdrSnapshot }
         try await TestSupport.eventually {
-            let remaining = try JSONDecoder().decode(Snapshot.self, from: HerdrSocket(path: socket).request("session.snapshot"))
+            let remaining = try await JSONDecoder().decode(Snapshot.self, from: HerdrSocket(path: socket).request("session.snapshot"))
             return remaining.snapshot.workspaces.isEmpty
         }
     }
 
-    /// Like tmux -CC: the launching tab closes, and the herdr views keep its SSH connection until the last one detaches.
-    func testRemoteHerdrAutoCloseKeepsConnectionUntilLastViewDetaches() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let sidebar = app.sidebarShown()
-        let server = try await SSHTestServer(); defer { server.stop() }
+    /// Matrix R62 cells 13/16 (mosh) and 22/25 (SSH), H60 13/16/22/25: `herdr` typed in an SSH login hands the login off
+    /// (hidden: it carries the route); the next new local space brought it back as a space of the host ('mx61home', its
+    /// shell at a prompt). As testSSHTmuxHandoffLoginNeverReturnsAsASpace for tmux: it must not return.
+    func testSSHHerdrHandoffLoginNeverReturnsAsASpace() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { if let api = try? HerdrSocket(path: socket) { try? api.request("server.stop") } }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let source = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let original = try XCTUnwrap(app.runtime.views[source])
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
-        try await TestSupport.eventually(timeout: .seconds(20)) { app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil } }
+        try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(app.runtime, source) }
+        TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path)
+            + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr --session handoff", to: original)
+        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: original)) {
+            app.workspace.current?.shows("herdr") == true && !app.workspace.allTabIDs.contains(source)
+        }
+        let herdr = try XCTUnwrap(app.workspace.selectedSpace)
+        // The LOCAL header's '+' (NewSpaceControl.create for the local host).
+        app.workspace.newSpace(on: .local)
+        let created = try XCTUnwrap(app.workspace.selectedSpace)
+        // This Mac's helper adopts the space once its topology shows the new terminal.
+        try await app.wait { app.workspace.spaces.first { $0.id == created }?.backend != nil }
+        try await TestSupport.pause(for: .seconds(2))
+        XCTAssertEqual(app.workspace.spaces.map(\.id), [herdr, created], "The hidden SSH login must not return as a space")
+        XCTAssertFalse(app.workspace.allTabIDs.contains(source))
+    }
+
+    /// Live: after herdr's handoff over ssh hid the login (its route's carrier), an explicit
+    /// Disconnect brought each hidden login back as a LOCAL space (one row per herdr space over mosh),
+    /// its client ended and its local shell at a prompt. The Disconnect ends the carried login with its route (0.1.9
+    /// retires the launcher at the handoff): no space returns.
+    func testDisconnectAfterAnSSHHerdrHandoffBringsNoHiddenLoginBack() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        let socket = server.root.appendingPathComponent("herdr.sock").path
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
+        let source = try XCTUnwrap(app.workspace.activeTab?.id)
+        try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
+        let original = try XCTUnwrap(app.runtime.views[source])
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
+        try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(app.runtime, source) }
+        TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path)
+            + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr --session handoff", to: original)
+        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: original)) {
+            app.workspace.current?.shows("herdr") == true && !app.workspace.allTabIDs.contains(source)
+        }
+        let host = try XCTUnwrap(app.workspace.current?.hostID)
+        app.runtime.hosts.disconnect(host)
+        try await app.wait { !app.runtime.hosts.canDisconnect(host) }
+        try await TestSupport.pause(for: .seconds(3))
+        XCTAssertFalse(app.workspace.allTabIDs.contains(source), "The hidden SSH login must not return as a space")
+        XCTAssertFalse(app.workspace.spaces.contains { $0.hostID == .local }, "no local space appears: \(app.workspace.spaces.map { ($0.name, $0.hostID) })")
+    }
+
+    /// Like tmux -CC: the launching tab closes, and the herdr views keep its SSH connection until the last one detaches.
+    func testRemoteHerdrAutoCloseKeepsConnectionUntilLastViewDetaches() async throws { try await autoClose() }
+
+    /// The same on a route that stays on ssh (test/suites.json: "ssh", as a host UDP does not reach): the login tab
+    /// carries the route, so it is hidden rather than closed; the window keeps one space, and the login ends with the
+    /// last herdr view (upstream retires the launcher on any transport).
+    func testRemoteHerdrAutoCloseOnSSHKeepsOneSpaceUntilLastViewDetaches() async throws { try await autoClose() }
+
+    private func autoClose() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let sidebar = app.sidebarShown()
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        let socket = server.root.appendingPathComponent("herdr.sock").path
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
+        let source = try XCTUnwrap(app.workspace.activeTab?.id)
+        try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
+        let original = try XCTUnwrap(app.runtime.views[source])
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
+        try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(app.runtime, source) }
         let connection = try XCTUnwrap(app.runtime.ssh.links.first { $0.value.launch.tabID == source }?.key)
         TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path)
             + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: original)

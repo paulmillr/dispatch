@@ -17,8 +17,12 @@ import sys
 import time
 
 
-def keygen(path, kind="ed25519"):
-    subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", kind, "-N", "", "-f", str(path)], check=True)
+def keygen(path):
+    # Shared public test vector; the app imports it through its normal key path.
+    source = Path(__file__).resolve().parent.parent / "test/keys/dispatch-test-key"
+    shutil.copyfile(source, path)
+    path.chmod(0o600)
+    shutil.copyfile(source.with_suffix(".pub"), path.with_suffix(".pub"))
 
 
 def start(root):
@@ -29,18 +33,30 @@ def start(root):
     root.mkdir(mode=0o700)
     home = root / "home"
     home.mkdir(mode=0o700)
+    (root / "dt").mkdir(mode=0o700)
+    fixture_tmp = root.joinpath('tmp').resolve()
+    private_tmp = ''
+    if os.environ.get('DISPATCH_IOS_PILOT') == '1':
+        fixture_tmp.mkdir(mode=0o700)
+        private_tmp = f'TMPDIR={fixture_tmp} '
     keygen(root / "host_ed25519")
     keygen(root / "user_ed25519")
     (root / "authorized_keys").write_text((root / "user_ed25519.pub").read_text())
-    with socket.socket() as probe:
+    # One host key on two ports lets connection-edit tests change the port as a real user does.
+    with socket.socket() as probe, socket.socket() as other:
         probe.bind(("127.0.0.1", 0))
+        other.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
+        alternate = other.getsockname()[1]
     (root / "sshd_config").write_text("\n".join([
-        "ListenAddress 127.0.0.1", f"Port {port}", f"HostKey {root}/host_ed25519",
+        "ListenAddress 127.0.0.1", f"Port {port}", f"Port {alternate}", f"HostKey {root}/host_ed25519",
         f"AuthorizedKeysFile {root}/authorized_keys", f"PidFile {root}/sshd.pid", "StrictModes no", "UsePAM no",
         "PasswordAuthentication no", "KbdInteractiveAuthentication no", "PubkeyAuthentication yes",
+        # As the Mac's test sshd (DispatchTests/SSHTestServer.swift): a capturing helper on this host names it neutrally
+        # (DISPATCH_TESTING: "hostname" and fixed ids in its ssh.host), and shells show no host name in their prompts.
         f"SetEnv HOME={home} DISPATCH_TEST_ROOT={root}/dt TMUX_TMPDIR={root} HERDR_SOCKET_PATH={root}/herdr.sock "
-        "PATH=/usr/bin:/bin:/usr/sbin:/sbin TZ=UTC",
+        f"{private_tmp}PATH=/usr/bin:/bin:/usr/sbin:/sbin TZ=UTC LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 DISPATCH_TESTING=1 ZDOTDIR={home} "
+        f'ENV={home}/.shrc HOST=hostname "PS1=fixture%#"',
         "LogLevel ERROR", ""]))
     # Without -D sshd forks into the background and writes its pid file.
     subprocess.run(["/usr/sbin/sshd", "-f", str(root / "sshd_config"), "-E", str(root / "sshd.log")], check=True)
@@ -51,7 +67,7 @@ def start(root):
         except OSError:
             time.sleep(0.05)
     host_key = " ".join((root / "host_ed25519.pub").read_text().split()[:2])
-    profile = {"host": "127.0.0.1", "port": port, "user": os.environ.get("USER") or os.getlogin(),
+    profile = {"host": "127.0.0.1", "port": port, "alternatePort": alternate, "user": os.environ.get("USER") or os.getlogin(),
                "hostKey": host_key, "keyFile": str(root / "user_ed25519"),
                "helpers": str(Path(__file__).resolve().parent.parent / "build/helper-rust/bin"), "home": str(home)}
     (root / "profile.json").write_text(json.dumps(profile, indent=2))

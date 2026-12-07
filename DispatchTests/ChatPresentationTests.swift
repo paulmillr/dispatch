@@ -1,14 +1,15 @@
+import DispatchWire
 import XCTest
 import AppKit
 import SwiftUI
 @testable import DispatchApp
 
 @MainActor
-final class ChatPresentationTests: XCTestCase {
+final class ChatPresentationTests: RecordedCase {
     func testTmuxCompatibilityWarningKeepsComposerAvailable() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "legacy-tmux"; session.active = true; session.showChat = true
         session.helper = HelperChat(terminal: 0); session.draft = "Preserved draft"
@@ -18,7 +19,7 @@ final class ChatPresentationTests: XCTestCase {
             inline_reasoning: false)]), session: session)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 450), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(250))
@@ -139,9 +140,9 @@ final class ChatPresentationTests: XCTestCase {
 
     func testSplitComposerFocusPreservesEditorsDraftsAndReadingGeometry() async throws {
         let glass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = glass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = glass } }
         let restore = TestSupport.preserveRuntime()
-        defer { restore() }
+        defer { AppReplay.retire { restore() } }
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let runtime = TerminalRuntime.shared, oldChat = runtime.chat
         let coordinator = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
@@ -151,7 +152,7 @@ final class ChatPresentationTests: XCTestCase {
         controller.settings.values = Preferences.flat
         runtime.workspace = workspace
         runtime.start(preferences: controller.settings.values)
-        defer { runtime.stop(); runtime.chat = oldChat }
+        defer { AppReplay.retire { runtime.stop(); runtime.chat = oldChat } }
         coordinator.stop() // Keep process discovery from expiring the fixture's synthetic agents.
         workspace.onCloseTabs = { runtime.close($0) }
         workspace.newLocalSpace()
@@ -177,7 +178,7 @@ final class ChatPresentationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         try await TestSupport.eventually { (window.firstResponder as? ChatComposer.ComposerTextView)?.session === sessions[3] }
         try await Task.sleep(for: .milliseconds(500))
         let root = try XCTUnwrap(window.contentView)
@@ -235,7 +236,7 @@ final class ChatPresentationTests: XCTestCase {
     func testNewMessagesPillPreservesPositionAndJumpsByClickOrEmptyReturn() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "new-messages-pill"; session.showChat = true; session.active = true
         session.setPresented(true, by: System.uuid())
@@ -246,7 +247,7 @@ final class ChatPresentationTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 550),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { session.scrollPosition.disconnect(); window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { session.scrollPosition.disconnect(); window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: false))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(400))
@@ -318,17 +319,17 @@ final class ChatPresentationTests: XCTestCase {
     func testNarrowComposerKeepsModelAndDraftActions() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let previousTheme = ChatThemeStore.shared.current
-        defer { ChatThemeStore.shared.current = previousTheme }
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previousTheme } }
         ChatThemeStore.shared.current = .standard
         let coordinator = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "compact-composer"; session.active = true; session.showChat = true
         session.agentID = "codex"; session.model = "gpt-6-astra"; session.effort = "high"
         session.draft = "Ready to send"
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 450), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(NSSize(width: 300, height: 450))
@@ -418,9 +419,9 @@ final class ChatPresentationTests: XCTestCase {
     func testComposerFooterStatesShortcutsAndFirstQueueTip() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let domain = "dispatch-queue-tip-" + System.uuid().uuidString, tips = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { tips.removePersistentDomain(forName: domain) }
+        defer { AppReplay.retire { tips.removePersistentDomain(forName: domain) } }
         let coordinator = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()), defaults: tips)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "footer-states"; session.active = true; session.showChat = true
         session.model = "gpt-6-astra"; session.effort = "high"
@@ -430,7 +431,7 @@ final class ChatPresentationTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 400),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         func mount() {
             window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: false))
         }
@@ -506,11 +507,11 @@ final class ChatPresentationTests: XCTestCase {
         let state = CodeDocumentState()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         try "let source = true\n".write(to: directory.appendingPathComponent("fixture.swift"), atomically: true, encoding: .utf8)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 450), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         func view(_ diff: String) -> some View {
             CodeDocumentView(document: .init(path: "fixture.swift", diff: diff), directory: directory.path,
                              presentation: state, animatesChanges: true)
@@ -560,16 +561,16 @@ final class ChatPresentationTests: XCTestCase {
         let previousTheme = ChatThemeStore.shared.current
         var preferences = Preferences(); preferences.fontSize = 32
         ChatThemeStore.shared.current.typography = ChatTypography(preferences: preferences)
-        defer { ChatThemeStore.shared.current = previousTheme }
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previousTheme } }
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = chat.session(for: System.uuid())
         session.sessionID = "large-font"; session.active = true; session.showChat = true
         session.draft = "A large draft wraps across this narrow pane"
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 220),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: chat, focused: true, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(250))
@@ -637,7 +638,7 @@ final class ChatPresentationTests: XCTestCase {
     func testAttentionPreservesMountedComposerFocusSelectionAndDraft() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = chat.session(for: System.uuid())
         session.sessionID = "attention-ui"; session.active = true
         chat.chooseChat(true, session: session)
@@ -645,7 +646,7 @@ final class ChatPresentationTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 680),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: chat, focused: true, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(250))
@@ -669,7 +670,7 @@ final class ChatPresentationTests: XCTestCase {
     func testUserMessagesRenderMarkdownAndHighlightedCode() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let previous = ChatThemeStore.shared.current
-        defer { ChatThemeStore.shared.current = previous }
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previous } }
         var theme = ChatTheme.standard
         theme.keyword = Color(red: 1, green: 0, blue: 1)
         ChatThemeStore.shared.current = theme
@@ -680,7 +681,7 @@ final class ChatPresentationTests: XCTestCase {
             text: "# Message heading\n\n**Important** and `inline`.\n\n```swift\nlet amount = 42\n```\n\n- First entry"), turnID: "turn")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: chat, focused: false, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(250))
@@ -708,14 +709,14 @@ final class ChatPresentationTests: XCTestCase {
     func testModeSwitchDoesNotInheritChatFont() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let previous = ChatThemeStore.shared.current
-        defer { ChatThemeStore.shared.current = previous }
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previous } }
         ChatThemeStore.shared.current = .standard
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
         session.sessionID = "switch-font"; session.active = true
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 48), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatModeSwitch(session: session, coordinator: chat)
             .fixedSize().frame(width: 240, height: 48))
         window.makeKeyAndOrderFront(nil)
@@ -732,17 +733,17 @@ final class ChatPresentationTests: XCTestCase {
 
     func testChatUsesResolvedThemeAndUpdatesWithoutRemounting() async throws {
         let restore = TestSupport.preserveRuntime()
-        defer { restore() }
+        defer { AppReplay.retire { restore() } }
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let runtime = TerminalRuntime.shared
         let previousTheme = ChatThemeStore.shared.current
         let previousSidebar = SidebarThemeStore.shared.current
         var preferences = Preferences(); preferences.appTheme = .dark; preferences.theme = "Dracula"
         runtime.start(preferences: preferences)
-        defer { runtime.stop(); ChatThemeStore.shared.current = previousTheme; SidebarThemeStore.shared.current = previousSidebar }
+        defer { AppReplay.retire { runtime.stop(); ChatThemeStore.shared.current = previousTheme; SidebarThemeStore.shared.current = previousSidebar } }
         XCTAssertNil(runtime.error)
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "theme-test"; session.active = true; session.showChat = true
         session.draft = "A draft survives theme changes"
@@ -754,7 +755,7 @@ final class ChatPresentationTests: XCTestCase {
         session.expanded = Set(session.transcriptRows.filter { $0.item?.kind == .tool }.map(\.id))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(200))
@@ -825,7 +826,7 @@ final class ChatPresentationTests: XCTestCase {
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 740), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false)
             .foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
@@ -847,11 +848,11 @@ final class ChatPresentationTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let previousTheme = ChatThemeStore.shared.current
         let previousSidebar = SidebarThemeStore.shared.current
-        defer { ChatThemeStore.shared.current = previousTheme; SidebarThemeStore.shared.current = previousSidebar }
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previousTheme; SidebarThemeStore.shared.current = previousSidebar } }
         ChatThemeStore.shared.current = .standard
         SidebarThemeStore.shared.current = .dark
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "live-patch"; session.active = true; session.showChat = true
         session.busy = true; session.activeTurnID = "turn"; session.atBottom = false
@@ -860,11 +861,10 @@ final class ChatPresentationTests: XCTestCase {
             .init(id: "assistant", kind: .assistant, text: "Moving the check into a shared middleware so both routes use it."),
             .init(id: "read", kind: .tool, text: #"{"cmd":"cat src/invoices.swift"}"#, title: "exec_command", completed: true),
             .init(id: "patch", kind: .tool, text: "*** Begin Patch\n*** Update File: src/billing.swift\n@@\n-let key = attempt.id\n+let key = event.id\n*** End Patch", title: "apply_patch")])]
-        session.usage = ChatUsage(["info": ["total_token_usage": ["input_tokens": 142000, "output_tokens": 6940],
-                                          "last_token_usage": ["total_tokens": 19000], "model_context_window": 100000]])
+        session.usage = ChatUsage(Api.ChatUsage(input: 142000, output: 6940, last: 19000, window: 100000))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: false))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(500))
@@ -873,7 +873,7 @@ final class ChatPresentationTests: XCTestCase {
         XCTAssertTrue(text.contains("Diff"), text)
         XCTAssertTrue(text.contains("Source"), text)
         XCTAssertFalse(text.contains("142"), "Session statistics appear only in expanded activity")
-        session.goal = ChatGoal(["objective": "Cover invoice.paid", "status": "active", "timeUsedSeconds": 6240])
+        session.goal = ChatGoal(Api.ChatGoal(objective: "Cover invoice.paid", status: "active", seconds: 6240))
         session.goalUpdatedAt = .now
         try await Task.sleep(for: .milliseconds(250))
         text = try await PresentationTestSupport.capture(window, named: "goal-info", in: "chat-validation").text()
@@ -895,7 +895,7 @@ final class ChatPresentationTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         text = try await PresentationTestSupport.capture(window, named: "goal-pausing", in: "chat-validation").text()
         XCTAssertTrue(text.lowercased().contains("pausing"), text)
-        session.goal = ChatGoal(["objective": "Cover invoice.paid", "status": "paused", "timeUsedSeconds": 9])
+        session.goal = ChatGoal(Api.ChatGoal(objective: "Cover invoice.paid", status: "paused", seconds: 9))
         session.goalUpdatedAt = .now.addingTimeInterval(-60)
         session.command = nil
         session.draft = "Keep this draft"
@@ -950,7 +950,7 @@ final class ChatPresentationTests: XCTestCase {
         session.turns[0].ended = Date()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 916, height: 702), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         func mount(_ floating: Bool = false) {
             window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: floating)
                 .font(.system(size: 12, design: .monospaced)).foregroundStyle(Chrome.ink).preferredColorScheme(.dark)

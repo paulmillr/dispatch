@@ -45,8 +45,11 @@ public final class Session {
     var wide: WideColors?
     /// What changed since the last frame (the renderer rebuilds only that).
     var state = RenderState(), grid = (cols: 0, rows: 0)
-    /// The open search's refreshes while output comes, and whether a held-back one has a frame scheduled (under `lock`).
+    /// Copies the helper-fed render cache before shaping, under the surface lock.
     var snapshotCoordinator = SurfaceSnapshotCoordinator()
+    private var snapshotGeometry: (grid: (cols: Int, rows: Int), screen: (width: Int, height: Int))?
+    private var syncHold: (id: UInt64, deadline: DispatchTime)?
+    private var syncCheckPending = false
     /// A main-queue pump is on its way (under the lock); the scrollbar the last frame saw (drawLock).
     var posted = false, scrollbar: Scrollbar?
     /// Main-queue pumps output posted (under the lock).
@@ -143,6 +146,15 @@ public final class Session {
         return drawn
     }
 
+    /// Tests: the newest frame the layer shows, and the frame that shows what the terminal holds now: the next one
+    /// while a change waits for its refresh, else the newest drawn (which can still be on the GPU).
+    @_spi(Test) public var presentation: (shown: Int, holding: Int) {
+        let drawn = drawnFrames, pending = frames?.pending == true
+        shownLock.lock()
+        defer { shownLock.unlock() }
+        return (shown, drawn + (pending ? 1 : 0))
+    }
+
     public func locked<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock()
         defer { lock.unlock() }
@@ -184,6 +196,7 @@ public final class Session {
                 if self.surface.focused, now &- self.blink.reset > 500_000_000 { self.blink = (true, now, true) }
                 self.surface.feed(bytes)
                 self.surface.drain(reply: { pty.write($0) }, event: { _ in })
+                self.updateSyncHold()
                 guard !self.posted, self.blink.restart || !self.surface.stream.handler.surface.isEmpty else { return false }
                 (self.posted, self.wakes) = (true, self.wakes + 1)
                 return true
@@ -195,6 +208,38 @@ public final class Session {
         }, onExit: { [weak self] status in self?.onExit?(status) })
         if surface.focused { runBlink() }
         pump()
+    }
+
+    /// Parsing, pumping and drawing can each see a new hold first. Keep one scheduled check across holds.
+    private func updateSyncHold() {
+        guard let id = surface.terminal.synchronizedOutputID else {
+            syncHold = nil
+            return
+        }
+        guard syncHold?.id != id else { return }
+        let deadline = DispatchTime.now() + .seconds(1)
+        syncHold = (id, deadline)
+        if !syncCheckPending {
+            syncCheckPending = true
+            checkSync(at: deadline)
+        }
+    }
+
+    private func checkSync(at deadline: DispatchTime) {
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: deadline) { [weak self] in
+            guard let self else { return }
+            let expired = self.locked {
+                self.updateSyncHold()
+                if let next = self.syncHold?.deadline, next > .now() {
+                    self.checkSync(at: next)
+                    return false
+                }
+                self.syncCheckPending = false
+                self.syncHold = nil
+                return self.surface.terminal.expireSynchronizedOutput()
+            }
+            if expired { self.frames?.request() }
+        }
     }
 
     /// Ends the process (Ghostty's surface free): no exit callback.
@@ -224,7 +269,12 @@ public final class Session {
         if restart, blinkTimer != nil { runBlink() }
         locked {
             posted = false
-            SurfaceSessionCore.pump(surface, reply: { pty?.write($0) })
+            for _ in 0..<2 {   // handling messages can queue replies again
+                surface.drain(reply: { pty?.write($0) }, event: { _ in })
+                surface.takeMessages(surface.handle)
+            }
+            surface.reportScrollbar()
+            updateSyncHold()
             if surface.terminal.grid != grid {
                 grid = surface.terminal.grid
                 pty?.resize(winsize())
@@ -323,14 +373,23 @@ public final class Session {
     /// under the mutex, the cells rebuilt after it): the parse thread goes on while the frame is
     /// shaped and encoded. A changed scrollbar goes to the host through the main queue's pump. (drawLock)
     func frame(into target: MTLTexture, completed: (() -> Void)?) -> MTLCommandBuffer? {
-        let (preedit, size, bar, due) = demanded { () -> ([(cp: UInt32, wide: Bool)]?, RenderSize, Scrollbar, UInt64?) in
+        let (preedit, size, bar, due, held) = demanded { () -> ([(cp: UInt32, wide: Bool)]?, RenderSize, Scrollbar, UInt64?, Bool) in
             // Animations advance before the snapshot (a new frame changes what is drawn).
             let now = DispatchTime.now().uptimeNanoseconds
             let due = surface.terminal.animationTick((now - clock) / 1_000_000)
-            let snapshot = snapshotCoordinator.capture(surface, cells: &cells, look: look, blinkVisible: blink.visible, state: &state, now: now)
+            // Keep the previous complete cells and images until the application ends its frame.
+            // A new renderer or a new grid needs its first snapshot even during synchronized output.
+            let geometry = (grid: surface.terminal.grid, screen: surface.size.screen)
+            updateSyncHold()
+            if syncHold != nil, let previous = snapshotGeometry, previous.grid == geometry.grid, previous.screen == geometry.screen {
+                return (surface.preedit, surface.size, surface.terminal.scrollbar, due, true)
+            }
+            snapshotGeometry = geometry
+            let snapshot = snapshotCoordinator.capture(surface, cells: &cells, look: look, blinkVisible: blink.visible,
+                                                       state: &state, now: now)
             scheduleSearchRefresh(snapshot.searchRefreshDelay)
             metal.images.update(surface.terminal, cell: SurfaceSessionCore.cell(cells))
-            return (snapshot.preedit, snapshot.size, snapshot.scrollbar, due)
+            return (snapshot.preedit, snapshot.size, snapshot.scrollbar, due, false)
         }
         if let due {
             if animation == nil {
@@ -345,7 +404,7 @@ public final class Session {
             DispatchQueue.main.async { [weak self] in self?.pump(urgent: false) }
         }
         let c = cells.contents(preedit: preedit, state: &state)
-        state.dirty = .false
+        if !held { state.dirty = .false }
         var u = FrameUniforms(size: size, cell: SurfaceSessionCore.cell(cells), cols: c.cols, rows: c.rows, background: c.background, opacity: look.backgroundOpacity, block: c.block)
         u.minContrast = Float(config.minimumContrast)
         if config.displayP3 != wide?.theme { wide = config.displayP3.isEmpty ? nil : WideColors(config.displayP3) }
@@ -478,10 +537,19 @@ public final class Session {
     /// The config's colors and options (Termio.changeConfig: palette entries a program set stay).
     func apply() {
         let c = config
-        SurfaceSessionCore.apply(c, to: surface, look: &look)
-        // A translucent background needs a layer the window composites.
+        (look.selectionBackground, look.selectionForeground, look.cursorColor, look.cursorText) = (c.selectionBackground, c.selectionForeground, c.cursorColor, c.cursorText)
+        // A translucent background needs a layer the window composites rather than one it treats as covering.
         look.backgroundOpacity = c.backgroundOpacity
         surfaceLayer.isOpaque = c.backgroundOpacity >= 1
+        surface.config.optionAsAlt = OptionAsAlt(rawValue: (c.optionAsAlt ?? .false).rawValue)!
+        // The keybinds after `keybind = clear` (Ghostty's default bindings are not ported: Dispatch clears them).
+        surface.config.bindings = Bindings(c.keybinds)
+        surface.config.clipboardRead = HandlerOptions.ClipboardAccess(rawValue: c.clipboardRead.rawValue)!
+        surface.stream.handler.options.clipboardWrite = HandlerOptions.ClipboardAccess(rawValue: c.clipboardWrite.rawValue)!
+        surface.terminal.setKittyGraphicsLimit(c.imageStorageLimitBytes)
+        surface.terminal.changeCursorDefaults(style: c.cursorStyle, blink: c.cursorBlink)
+        let cursor: RGB? = if case .color(let rgb)? = c.cursorColor { rgb } else { nil }
+        surface.terminal.changeDefaults(foreground: c.foreground, background: c.background, cursor: cursor, palette: c.palette)
         state.dirty = .full
     }
 
@@ -489,9 +557,11 @@ public final class Session {
     func rebuild() {
         guard let next = try? SurfaceSessionCore.cells(config, scale) else { return }
         cells = next
+        snapshotGeometry = nil
         metal.invalidateTextures()
         surface.setCell(SurfaceSessionCore.cell(cells), padding: SurfaceSessionCore.padding(config, scale))
         state = RenderState()
     }
+
 }
 #endif

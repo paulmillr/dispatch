@@ -8,10 +8,10 @@ import XCTest
 /// Opt-in Release benchmark: counts distinct frame numbers in composited pixels.
 /// A display-link callback or a repeated capture does not count as a new frame.
 @MainActor
-final class TerminalFPSBenchmarkTests: XCTestCase {
+final class TerminalFPSBenchmarkTests: RecordedCase {
     func testCompositedTerminalFPS() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         let directory = CodexTestSupport.root.appendingPathComponent("build/terminal-fps-benchmark")
         let input = directory.appendingPathComponent("input.json")
         guard FileManager.default.fileExists(atPath: input.path) else {
@@ -30,7 +30,7 @@ final class TerminalFPSBenchmarkTests: XCTestCase {
         preferences.appTheme = .light
         preferences.lightTheme = "Ayu Light"
         runtime.start(preferences: preferences)
-        defer { runtime.stop() }
+        defer { AppReplay.retire { runtime.stop() } }
         XCTAssertNil(runtime.error)
 
         for mode in modes {

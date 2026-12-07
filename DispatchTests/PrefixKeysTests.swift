@@ -1,9 +1,10 @@
 import AppKit
+import DispatchWire
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class PrefixKeysTests: XCTestCase {
+final class PrefixKeysTests: RecordedCase {
     /// The indicator and the ⌘/ sheet name keys as the Mac writes them, the server's own prefix included.
     func testPrefixKeysAreNamedAndListedForTheSheet() throws {
         XCTAssertEqual(PrefixKey(tmux: "C-a")?.symbol, "⌃A")
@@ -187,8 +188,52 @@ final class PrefixKeysTests: XCTestCase {
     }
 }
 
-/// The 2026-10-31 tmux configuration audit (test/tmux-config-audit.py has the live-server side).
+/// The tmux configuration audit (test/tmux-config-audit.py has the live-server side).
 extension PrefixKeysTests {
+    /// T1/T4: both session prefixes arm the helper's table; unsupported bindings are refused and every ended sequence refreshes it.
+    func testServerTableArmsOnBothPrefixesAndRefusesUnsupportedBindings() throws {
+        let reply = Api.MuxPrefixTable(key: "C-a", repeatMs: 1234, bindings: [
+            .init(key: "c", command: "split-window -h", repeat: false),
+            .init(key: "h", command: #"new-window -n logs "tail -f /tmp/app.log""#, repeat: false),
+            .init(key: "\\%", command: "split-window -h", repeat: false),
+            .init(key: "Up", command: "select-pane -U", repeat: true),
+        ], prefix2: "F12")
+        let table = try XCTUnwrap(PrefixTable.tmux(server: reply))
+        XCTAssertEqual(table.prefix, PrefixKey("a", control: true))
+        XCTAssertEqual(table.prefix2, PrefixKey("F12"))
+        XCTAssertEqual(table.repeatTime, 1.234, accuracy: 0.0001)
+        XCTAssertEqual(table.bindings[PrefixKey("c")], PrefixBinding(action: .splitRight))
+        XCTAssertEqual(table.bindings[PrefixKey("%")], PrefixBinding(action: .splitRight))
+        XCTAssertEqual(table.bindings[PrefixKey("Up")], PrefixBinding(action: .tmux("select-pane -U"), repeats: true))
+        XCTAssertEqual(table.rejected, [PrefixKey("h"): #"new-window -n logs "tail -f /tmp/app.log""#])
+        XCTAssertNil(PrefixTable.tmux(server: .init(key: "None", repeatMs: 500, bindings: [], prefix2: nil)))
+        XCTAssertNil(PrefixTable.tmux(server: .init(key: "C-a", repeatMs: nil, bindings: [], prefix2: "None"))?.prefix2)
+
+        let keys = PrefixKeys(), surface = System.uuid()
+        var performed: [PrefixAction] = [], refused: [String] = []
+        keys.table = { _ in table }
+        keys.perform = { action, _ in performed.append(action) }
+        keys.reject = { command, _ in refused.append(command) }
+        var ended = 0
+        keys.finished = { _ in ended += 1 }
+        XCTAssertFalse(keys.handle(prefix, surface: surface), "⌃B is not this server's prefix")
+        XCTAssertTrue(keys.handle(key(0, "a", .control), surface: surface))
+        XCTAssertTrue(keys.handle(key(8, "c"), surface: surface))
+        XCTAssertTrue(keys.handle(key(111, "\u{F70F}"), surface: surface), "prefix2 arms the same table")
+        XCTAssertTrue(keys.claims(key(4, "h"), surface: surface))
+        XCTAssertTrue(keys.handle(key(4, "h"), surface: surface))
+        XCTAssertNil(keys.armed)
+        XCTAssertEqual(performed, [.splitRight])
+        XCTAssertEqual(refused, [#"new-window -n logs "tail -f /tmp/app.log""#])
+        XCTAssertTrue(keys.handle(key(111, "\u{F70F}"), surface: surface))
+        XCTAssertFalse(keys.handle(key(111, "\u{F70F}"), surface: surface), "prefix2 twice sends it to the terminal")
+        XCTAssertTrue(keys.handle(key(0, "a", .control), surface: surface))
+        XCTAssertTrue(keys.handle(key(53, "\u{1B}"), surface: surface))
+        XCTAssertTrue(keys.handle(key(0, "a", .control), surface: surface))
+        XCTAssertTrue(keys.handle(key(7, "y"), surface: surface), "An unbound key ends the sequence")
+        XCTAssertEqual(ended, 5, "Every ended sequence is reported, so the server's table is read again")
+    }
+
     /// T5: a server binding maps to Dispatch's action only when it does what tmux would; operands Dispatch has no
     /// equivalent for (a name, a program, a size, a target) leave the key refused, never mapped to something else.
     func testTmuxActionsMapOnlyEquivalentCommands() {
@@ -217,50 +262,5 @@ extension PrefixKeysTests {
         XCTAssertEqual(PrefixTable.tmuxDefaults.bindings.count, 59)
         XCTAssertEqual(PrefixTable.tmuxDefaults.bindings[PrefixKey(",")]?.action, .renameTab)
         XCTAssertEqual(PrefixTable.tmuxDefaults.bindings[PrefixKey("s")]?.action, .searchSpaces)
-    }
-
-    /// T1, T4: the helper's reply for a session (backends.prefix) becomes the table: its prefix and prefix2 arm it,
-    /// its bindings run, and a key bound to a command Dispatch cannot run ends the sequence refused.
-    func testServerTableArmsOnBothPrefixesAndRefusesUnsupportedBindings() throws {
-        let reply = HelperClient.Prefix(key: "C-a", repeatMilliseconds: 1234, bindings: [
-            .init(key: "c", command: "split-window -h", repeat: false),
-            .init(key: "h", command: #"new-window -n logs "tail -f /tmp/app.log""#, repeat: false),
-            .init(key: "\\%", command: "split-window -h", repeat: false),
-            .init(key: "Up", command: "select-pane -U", repeat: true),
-        ], prefix2: "F12")
-        let table = try XCTUnwrap(PrefixTable.tmux(server: reply))
-        XCTAssertEqual(table.prefix, PrefixKey("a", control: true))
-        XCTAssertEqual(table.prefix2, PrefixKey("F12"))
-        XCTAssertEqual(table.repeatTime, 1.234, accuracy: 0.0001)
-        XCTAssertEqual(table.bindings[PrefixKey("c")], PrefixBinding(action: .splitRight))
-        XCTAssertEqual(table.bindings[PrefixKey("%")], PrefixBinding(action: .splitRight))
-        XCTAssertEqual(table.bindings[PrefixKey("Up")], PrefixBinding(action: .tmux("select-pane -U"), repeats: true))
-        XCTAssertEqual(table.rejected, [PrefixKey("h"): #"new-window -n logs "tail -f /tmp/app.log""#])
-        XCTAssertNil(PrefixTable.tmux(server: .init(key: "None", repeatMilliseconds: 500, bindings: [], prefix2: nil)))
-        XCTAssertNil(PrefixTable.tmux(server: .init(key: "C-a", repeatMilliseconds: nil, bindings: [], prefix2: "None"))?.prefix2)
-
-        let keys = PrefixKeys(), surface = System.uuid()
-        var performed: [PrefixAction] = [], refused: [String] = []
-        keys.table = { _ in table }
-        keys.perform = { action, _ in performed.append(action) }
-        keys.reject = { command, _ in refused.append(command) }
-        var ended = 0
-        keys.finished = { _ in ended += 1 }
-        XCTAssertFalse(keys.handle(prefix, surface: surface), "⌃B is not this server's prefix")
-        XCTAssertTrue(keys.handle(key(0, "a", .control), surface: surface))
-        XCTAssertTrue(keys.handle(key(8, "c"), surface: surface))
-        XCTAssertTrue(keys.handle(key(111, "\u{F70F}"), surface: surface), "prefix2 arms the same table")
-        XCTAssertTrue(keys.claims(key(4, "h"), surface: surface))
-        XCTAssertTrue(keys.handle(key(4, "h"), surface: surface))
-        XCTAssertNil(keys.armed)
-        XCTAssertEqual(performed, [.splitRight])
-        XCTAssertEqual(refused, [#"new-window -n logs "tail -f /tmp/app.log""#])
-        XCTAssertTrue(keys.handle(key(111, "\u{F70F}"), surface: surface))
-        XCTAssertFalse(keys.handle(key(111, "\u{F70F}"), surface: surface), "prefix2 twice sends it to the terminal")
-        XCTAssertTrue(keys.handle(key(0, "a", .control), surface: surface))
-        XCTAssertTrue(keys.handle(key(53, "\u{1B}"), surface: surface))
-        XCTAssertTrue(keys.handle(key(0, "a", .control), surface: surface))
-        XCTAssertTrue(keys.handle(key(7, "y"), surface: surface), "An unbound key ends the sequence")
-        XCTAssertEqual(ended, 5, "Every ended sequence is reported, so the server's table is read again")
     }
 }

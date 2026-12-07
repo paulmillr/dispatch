@@ -1,0 +1,4776 @@
+case primary live wider enter47 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter47 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter47 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter47 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter47 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter47 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter47 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter47 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter1047 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter1047 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter1047 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter1047 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter1047 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter1047 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter1047 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter1047 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter1049 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter1049 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter1049 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter1049 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter1049 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter1049 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wider enter1049 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wider enter1049 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter47 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 3 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter47 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 3 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter47 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 3 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter47 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 3 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter47 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 3 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter47 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 3 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter47 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 3 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter47 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 3 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter1047 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 3 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter1047 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 3 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter1047 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 3 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter1047 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 3 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter1047 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 3 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter1047 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 3 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter1047 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 3 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter1047 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 3 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter1049 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 3 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter1049 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 3 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter1049 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 3 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter1049 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 3 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter1049 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 3 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter1049 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 3 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live narrower enter1049 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 3 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live narrower enter1049 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 3 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter47 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 2 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter47 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 2 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter47 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 2 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter47 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 2 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter47 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 2 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter47 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 2 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter47 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 2 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter47 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 2 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter1047 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 2 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter1047 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 2 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter1047 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 2 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter1047 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 2 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter1047 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 2 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter1047 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 2 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter1047 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 2 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter1047 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 2 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter1049 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 2 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter1049 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 2 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter1049 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 2 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter1049 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 2 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter1049 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 2 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter1049 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 2 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live still at edge enter1049 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 2 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live still at edge enter1049 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 2 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter47 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 4 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter47 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 4 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter47 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 4 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter47 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 4 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter47 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 4 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter47 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 4 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter47 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 4 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter47 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 9
+[?47h[H
+size 4 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter1047 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 4 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter1047 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 4 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter1047 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 4 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter1047 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 4 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter1047 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 4 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter1047 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 4 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter1047 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 4 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter1047 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1047h[H
+size 4 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter1049 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 4 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter1049 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 4 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter1049 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 4 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter1049 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 4 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter1049 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 4 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter1049 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 4 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live height only enter1049 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 4 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live height only enter1049 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 11
+[?1049h[H
+size 4 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter47 exit47 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 9
+[?47h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter47 exit1049 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 9
+[?47h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter47 exit47 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 9
+[?47h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter47 exit1049 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 9
+[?47h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter47 exit47 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 9
+[?47h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter47 exit1049 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 9
+[?47h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter47 exit47 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 9
+[?47h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter47 exit1049 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 9
+[?47h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter1047 exit47 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1047h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter1047 exit1049 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1047h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter1047 exit47 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1047h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter1047 exit1049 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1047h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter1047 exit47 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1047h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter1047 exit1049 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1047h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter1047 exit47 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1047h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter1047 exit1049 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1047h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter1049 exit47 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1049h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter1049 exit1049 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1049h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter1049 exit47 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1049h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter1049 exit1049 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1049h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter1049 exit47 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1049h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter1049 exit1049 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1049h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wrapped rows enter1049 exit47 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1049h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wrapped rows enter1049 exit1049 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 11
+[?1049h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter47 exit47 rows1
+size 4 5 0 0
+out 5
+AB界
+out 9
+[?47h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter47 exit1049 rows1
+size 4 5 0 0
+out 5
+AB界
+out 9
+[?47h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter47 exit47 rows2
+size 4 5 0 0
+out 5
+AB界
+out 9
+[?47h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter47 exit1049 rows2
+size 4 5 0 0
+out 5
+AB界
+out 9
+[?47h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter47 exit47 rows4
+size 4 5 0 0
+out 5
+AB界
+out 9
+[?47h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter47 exit1049 rows4
+size 4 5 0 0
+out 5
+AB界
+out 9
+[?47h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter47 exit47 rows6
+size 4 5 0 0
+out 5
+AB界
+out 9
+[?47h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter47 exit1049 rows6
+size 4 5 0 0
+out 5
+AB界
+out 9
+[?47h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter1047 exit47 rows1
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1047h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter1047 exit1049 rows1
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1047h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter1047 exit47 rows2
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1047h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter1047 exit1049 rows2
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1047h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter1047 exit47 rows4
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1047h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter1047 exit1049 rows4
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1047h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter1047 exit47 rows6
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1047h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter1047 exit1049 rows6
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1047h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter1049 exit47 rows1
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1049h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter1049 exit1049 rows1
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1049h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter1049 exit47 rows2
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1049h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter1049 exit1049 rows2
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1049h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter1049 exit47 rows4
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1049h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter1049 exit1049 rows4
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1049h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live wide character enter1049 exit47 rows6
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1049h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live wide character enter1049 exit1049 rows6
+size 4 5 0 0
+out 5
+AB界
+out 11
+[?1049h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter47 exit47 rows1
+size 4 5 0 0
+out 3
+ABC
+out 9
+[?47h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter47 exit1049 rows1
+size 4 5 0 0
+out 3
+ABC
+out 9
+[?47h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter47 exit47 rows2
+size 4 5 0 0
+out 3
+ABC
+out 9
+[?47h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter47 exit1049 rows2
+size 4 5 0 0
+out 3
+ABC
+out 9
+[?47h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter47 exit47 rows4
+size 4 5 0 0
+out 3
+ABC
+out 9
+[?47h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter47 exit1049 rows4
+size 4 5 0 0
+out 3
+ABC
+out 9
+[?47h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter47 exit47 rows6
+size 4 5 0 0
+out 3
+ABC
+out 9
+[?47h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter47 exit1049 rows6
+size 4 5 0 0
+out 3
+ABC
+out 9
+[?47h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter1047 exit47 rows1
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1047h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter1047 exit1049 rows1
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1047h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter1047 exit47 rows2
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1047h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter1047 exit1049 rows2
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1047h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter1047 exit47 rows4
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1047h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter1047 exit1049 rows4
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1047h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter1047 exit47 rows6
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1047h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter1047 exit1049 rows6
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1047h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter1049 exit47 rows1
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1049h[H
+size 6 1 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter1049 exit1049 rows1
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1049h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter1049 exit47 rows2
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1049h[H
+size 6 2 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter1049 exit1049 rows2
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1049h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter1049 exit47 rows4
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1049h[H
+size 6 4 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter1049 exit1049 rows4
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1049h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 1
+X
+case primary live ordinary cursor enter1049 exit47 rows6
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1049h[H
+size 6 6 0 0
+out 6
+[?47l
+out 1
+X
+case primary live ordinary cursor enter1049 exit1049 rows6
+size 4 5 0 0
+out 3
+ABC
+out 11
+[?1049h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 1
+X
+case primary saved wider enter47 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter47 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter47 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter47 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter47 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter47 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter47 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter47 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter1047 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter1047 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter1047 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter1047 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter1047 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter1047 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter1047 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter1047 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter1049 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter1049 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter1049 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter1049 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter1049 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter1049 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wider enter1049 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wider enter1049 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter47 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 3 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter47 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 3 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter47 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 3 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter47 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 3 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter47 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 3 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter47 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 3 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter47 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 3 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter47 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 3 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1047 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 3 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1047 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 3 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1047 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 3 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1047 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 3 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1047 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 3 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1047 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 3 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1047 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 3 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1047 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 3 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1049 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 3 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1049 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 3 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1049 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 3 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1049 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 3 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1049 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 3 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1049 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 3 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1049 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 3 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved narrower enter1049 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 3 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter47 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 2 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter47 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 2 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter47 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 2 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter47 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 2 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter47 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 2 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter47 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 2 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter47 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 2 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter47 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 2 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1047 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 2 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1047 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 2 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1047 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 2 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1047 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 2 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1047 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 2 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1047 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 2 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1047 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 2 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1047 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 2 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1049 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 2 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1049 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 2 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1049 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 2 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1049 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 2 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1049 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 2 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1049 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 2 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1049 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 2 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved still at edge enter1049 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 2 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter47 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 4 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter47 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 4 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter47 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 4 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter47 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 4 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter47 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 4 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter47 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 4 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter47 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 4 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter47 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 9
+[?47h[H
+size 4 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter1047 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 4 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter1047 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 4 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter1047 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 4 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter1047 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 4 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter1047 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 4 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter1047 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 4 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter1047 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 4 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter1047 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1047h[H
+size 4 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter1049 exit47 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 4 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter1049 exit1049 rows1
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 4 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter1049 exit47 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 4 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter1049 exit1049 rows2
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 4 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter1049 exit47 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 4 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter1049 exit1049 rows4
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 4 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved height only enter1049 exit47 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 4 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved height only enter1049 exit1049 rows6
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+out 11
+[?1049h[H
+size 4 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter47 exit47 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 9
+[?47h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter47 exit1049 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 9
+[?47h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter47 exit47 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 9
+[?47h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter47 exit1049 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 9
+[?47h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter47 exit47 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 9
+[?47h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter47 exit1049 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 9
+[?47h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter47 exit47 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 9
+[?47h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter47 exit1049 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 9
+[?47h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1047 exit47 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1047h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1047 exit1049 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1047h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1047 exit47 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1047h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1047 exit1049 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1047h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1047 exit47 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1047h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1047 exit1049 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1047h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1047 exit47 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1047h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1047 exit1049 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1047h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1049 exit47 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1049h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1049 exit1049 rows1
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1049h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1049 exit47 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1049h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1049 exit1049 rows2
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1049h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1049 exit47 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1049h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1049 exit1049 rows4
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1049h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1049 exit47 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1049h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wrapped rows enter1049 exit1049 rows6
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+out 11
+[?1049h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter47 exit47 rows1
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 9
+[?47h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter47 exit1049 rows1
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 9
+[?47h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter47 exit47 rows2
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 9
+[?47h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter47 exit1049 rows2
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 9
+[?47h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter47 exit47 rows4
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 9
+[?47h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter47 exit1049 rows4
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 9
+[?47h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter47 exit47 rows6
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 9
+[?47h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter47 exit1049 rows6
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 9
+[?47h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1047 exit47 rows1
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1047h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1047 exit1049 rows1
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1047h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1047 exit47 rows2
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1047h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1047 exit1049 rows2
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1047h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1047 exit47 rows4
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1047h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1047 exit1049 rows4
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1047h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1047 exit47 rows6
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1047h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1047 exit1049 rows6
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1047h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1049 exit47 rows1
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1049h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1049 exit1049 rows1
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1049h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1049 exit47 rows2
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1049h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1049 exit1049 rows2
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1049h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1049 exit47 rows4
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1049h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1049 exit1049 rows4
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1049h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1049 exit47 rows6
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1049h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved wide character enter1049 exit1049 rows6
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+out 11
+[?1049h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter47 exit47 rows1
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 9
+[?47h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter47 exit1049 rows1
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 9
+[?47h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter47 exit47 rows2
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 9
+[?47h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter47 exit1049 rows2
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 9
+[?47h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter47 exit47 rows4
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 9
+[?47h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter47 exit1049 rows4
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 9
+[?47h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter47 exit47 rows6
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 9
+[?47h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter47 exit1049 rows6
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 9
+[?47h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1047 exit47 rows1
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1047h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1047 exit1049 rows1
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1047h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1047 exit47 rows2
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1047h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1047 exit1049 rows2
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1047h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1047 exit47 rows4
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1047h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1047 exit1049 rows4
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1047h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1047 exit47 rows6
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1047h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1047 exit1049 rows6
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1047h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1049 exit47 rows1
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1049h[H
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1049 exit1049 rows1
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1049h[H
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1049 exit47 rows2
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1049h[H
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1049 exit1049 rows2
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1049h[H
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1049 exit47 rows4
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1049h[H
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1049 exit1049 rows4
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1049h[H
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1049 exit47 rows6
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1049h[H
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor enter1049 exit1049 rows6
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+out 11
+[?1049h[H
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter47 exit47 rows1
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 9
+[?47h[H
+size 5 1 0 0
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter47 exit1049 rows1
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 9
+[?47h[H
+size 5 1 0 0
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter47 exit47 rows2
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 9
+[?47h[H
+size 5 2 0 0
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter47 exit1049 rows2
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 9
+[?47h[H
+size 5 2 0 0
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter47 exit47 rows4
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 9
+[?47h[H
+size 5 4 0 0
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter47 exit1049 rows4
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 9
+[?47h[H
+size 5 4 0 0
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter47 exit47 rows6
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 9
+[?47h[H
+size 5 6 0 0
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter47 exit1049 rows6
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 9
+[?47h[H
+size 5 6 0 0
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1047 exit47 rows1
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1047h[H
+size 5 1 0 0
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1047 exit1049 rows1
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1047h[H
+size 5 1 0 0
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1047 exit47 rows2
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1047h[H
+size 5 2 0 0
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1047 exit1049 rows2
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1047h[H
+size 5 2 0 0
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1047 exit47 rows4
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1047h[H
+size 5 4 0 0
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1047 exit1049 rows4
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1047h[H
+size 5 4 0 0
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1047 exit47 rows6
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1047h[H
+size 5 6 0 0
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1047 exit1049 rows6
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1047h[H
+size 5 6 0 0
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1049 exit47 rows1
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1049h[H
+size 5 1 0 0
+size 6 1 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1049 exit1049 rows1
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1049h[H
+size 5 1 0 0
+size 6 1 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1049 exit47 rows2
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1049h[H
+size 5 2 0 0
+size 6 2 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1049 exit1049 rows2
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1049h[H
+size 5 2 0 0
+size 6 2 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1049 exit47 rows4
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1049h[H
+size 5 4 0 0
+size 6 4 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1049 exit1049 rows4
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1049h[H
+size 5 4 0 0
+size 6 4 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1049 exit47 rows6
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1049h[H
+size 5 6 0 0
+size 6 6 0 0
+out 6
+[?47l
+out 2
+8
+out 1
+X
+case primary saved repeated widening enter1049 exit1049 rows6
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+out 11
+[?1049h[H
+size 5 6 0 0
+size 6 6 0 0
+out 8
+[?1049l
+out 2
+8
+out 1
+X

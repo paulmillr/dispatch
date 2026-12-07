@@ -49,7 +49,7 @@ extension FilesCoordinator {
             panel.canCreateDirectories = true
             panel.message = session.hostLabel.map { "\(names[0]) from \($0)" } ?? names[0]
             Self.run(panel, window: window) {
-                if let url = panel.url { finish([url], [System.identity(url)]) }
+                if let url = panel.url { Task { @MainActor in finish([url], [await System.identity(url)]) } }
             }
         } else {
             let panel = NSOpenPanel()
@@ -63,7 +63,7 @@ extension FilesCoordinator {
             panel.message = "Download \(paths.count) items" + (session.hostLabel.map { " from \($0)" } ?? "") + " into:"
             Self.run(panel, window: window) {
                 guard let folder = panel.url else { return }
-                let destinations = FilesDragController.destinations(for: names, folders: folders, in: folder, exists: System.exists)
+                let destinations = FilesDragController.destinations(for: names, folders: folders, in: folder, exists: { FileManager.default.fileExists(atPath: $0.path) })
                 finish(destinations, Array(repeating: nil, count: destinations.count))
             }
         }

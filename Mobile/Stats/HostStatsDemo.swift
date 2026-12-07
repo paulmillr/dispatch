@@ -1,7 +1,8 @@
 #if DEBUG
+import DispatchWire
 import SwiftUI
 
-/// The simulator demo's host stats (`DemoScenario`, `DemoHelper`): what each demo host's helper answers to `stats.*`,
+/// The simulator demo's host stats (`DemoScenario`): what each demo host's helper answers to `stats.*`,
 /// and the 15 minutes before launch, so the sheet's chart is full from the first frame. Fictional numbers.
 enum HostStatsDemo {
     struct Machine {
@@ -17,6 +18,28 @@ enum HostStatsDemo {
     }
 
     static let gib: Double = 1_073_741_824
+
+    /// Makes the demo hosts' routes push their machines' stats (`Stats.demo`), as 0.1.9's DemoHelper answered stats.sample,
+    /// stats.processes and stats.disks: a demo host's numbers are live, not the seeded history gone stale.
+    static func install() {
+        Stats.demo = { route, after in DemoHelper.host(route: route).map { pushed(host: $0.record.name, after: after) } }
+    }
+
+    /// A demo host's push: its machine's sample, processes and disk, newer than `after`.
+    static func pushed(host: String, after: Stats.Revision) -> Stats.Pushed {
+        let machine = machine(host)
+        var pushed = Stats.Pushed()
+        pushed.sample = Api.StatsSample(cpu: machine.cpu, load: machine.load,
+            memory: Api.StatsAmount(total: UInt64(machine.memoryTotal * gib), used: UInt64(machine.memoryUsed * gib)),
+            loads: [machine.load, machine.load * 0.9, machine.load * 0.8], uptime: 86_400.0 * 3)
+        pushed.processes = Api.StatsProcesses(rows: machine.processes.enumerated().map { index, row in
+            Api.StatsProcess(pid: UInt32(400 + index), name: row.0, cpu: row.1, rss: UInt64(row.2 * gib))
+        })
+        pushed.disk = Api.StatsDisk(total: UInt64(machine.diskTotal * gib), available: UInt64(machine.diskFree * gib))
+        pushed.epoch = after.epoch
+        for topic in [Stats.Topic.all, .sample, .processes, .disk] { pushed.versions[topic] = after.value + 1 }
+        return pushed
+    }
 
     static func machine(_ name: String) -> Machine {
         switch name {

@@ -35,12 +35,12 @@ struct ChatOutboxItem: Identifiable, Codable, Equatable, Sendable {
         let start: [UInt64]?
         let executable: String?
 
-        init?(_ binding: HelperTopology.Binding?) {
+        init?(_ binding: HelperChat.Binding?) {
             guard let binding, binding.pid != nil else { return nil }
             (pid, start, executable) = (binding.pid, binding.start, binding.executable)
         }
 
-        func matches(_ binding: HelperTopology.Binding?) -> Bool {
+        func matches(_ binding: HelperChat.Binding?) -> Bool {
             binding?.pid == pid && binding?.start == start && binding?.executable == executable
         }
     }

@@ -6,7 +6,7 @@ import XCTest
 /// The files view as the mockups draw it, hosted in a window and read back by
 /// OCR: the header and its tabs, rows, the footer and each unavailable state.
 @MainActor
-final class FilesPresentationTests: XCTestCase {
+final class FilesPresentationTests: RecordedCase {
     private let root = "/Users/ivan/src/api"
     /// The clock's now when the case starts (XCTest makes every case's instance before the run): the list measures its
     /// ages from the clock, so the mockup's tree is dated from it.
@@ -45,10 +45,10 @@ final class FilesPresentationTests: XCTestCase {
             .environment(\.appTypography, AppTypography())
             .preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
-        addTeardownBlock { @MainActor in
+        addTeardownBlock { @MainActor in try await AppReplay.retire {
             window.orderOut(nil)
             window.contentView = nil
-        }
+        } }
         return window
     }
 
@@ -142,7 +142,7 @@ final class FilesPresentationTests: XCTestCase {
         try XCTSkipUnless(LiquidGlassStore.supported, "Liquid Glass needs macOS 26")
         let original = LiquidGlassStore.shared.enabled
         LiquidGlassStore.shared.enabled = true
-        defer { LiquidGlassStore.shared.enabled = original }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = original } }
         let (session, _) = try await mockupSession()
         repository(session)
         let window = window(session)
@@ -410,10 +410,10 @@ final class FilesPresentationTests: XCTestCase {
         workspace.selectedSpace = workspace.spaces.first?.id
         runtime.workspace = workspace
         let menus = (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu)
-        defer {
+        defer { AppReplay.retire {
             runtime.files.forget(tab.id); runtime.chat.close(tab.id); runtime.workspace = previous
             NSApp.mainMenu = menus.0; NSApp.windowsMenu = menus.1; NSApp.helpMenu = menus.2
-        }
+        } }
         // The runtime's session, as the menus reach it. Its loader idles: no TerminalContentView presents it.
         let (session, _) = try await mockupSession(runtime.files.session(for: tab.id))
         repository(session)
@@ -547,7 +547,7 @@ final class FilesPresentationTests: XCTestCase {
         let (session, _) = try await mockupSession()
         let files = TerminalRuntime.shared.files
         let remembered = files.lastPreviewWidth
-        addTeardownBlock { @MainActor in files.lastPreviewWidth = remembered }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { files.lastPreviewWidth = remembered } }
         let window = window(session)
         let outline = try await outlineView(in: window)
         // 1,180 pt: the default 560 pt preview, its line at the list's trailing edge.

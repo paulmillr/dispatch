@@ -1,6 +1,20 @@
+# The helper and its crates (upstream's helper/ workspace): `cargo build` here builds the helper (bin); the tools beside
+# it (replay, captures, ...) build when named. helper/linked (the iPhone's static library, its own release profile),
+# helper/ssh (ssh.open's in-process transport over the app's Swift SSH engine) and the oracles/recorders under the crates are workspaces of their own.
 [workspace]
-members = ["core", "bin", "harnesses/*", "multiplexers/*", "plugins/*"]
+members = ["bin", "captures", "interop", "isolation", "multiplexers", "plugins/*", "predict", "protocol/codegen", "protocol/derive",
+           "protocol/messages", "protocol/ssp", "protocol/state", "protocol/swift/conformance", "protocol/zstd", "replay",
+           "term"]
+exclude = ["ssh"]
+default-members = ["bin"]
 resolver = "3"
+
+# As the helper's own workspace builds them: json-heavy tests and corpus scans are 6x slower unoptimized.
+[profile.dev.package.dispatch-helper]
+opt-level = 2
+# The payload's SHA-256 (bootstrap.rs): a debug helper is hundreds of MB.
+[profile.dev.package.dispatch-protocol-messages]
+opt-level = 2
 
 # Archives and `./build.sh --release`: the bundled helpers are most of the download. Fat LTO with one
 # unit and opt-level "s" (one LLVM thread per target, ~2x the thin-LTO build time) is ~30% smaller
@@ -13,7 +27,6 @@ opt-level = "s"
 strip = true
 panic = "abort"
 
-# Everyday Xcode builds (scripts/build-ssh-helper.py): incremental, so an edit rebuilds in seconds.
 [profile.local]
 inherits = "release"
 lto = false
@@ -21,10 +34,32 @@ codegen-units = 256
 incremental = true
 opt-level = 2
 
-# json is pure Rust now (yyjson used to be built -O2 even in dev); keeps json-heavy tests fast.
-[profile.dev.package.dispatch-helper-core]
+# Live tests publish the helper as an executable. Keep DWARF available in a sidecar
+# instead of reading, hashing and syncing it with each freshly published image.
+[profile.test]
+split-debuginfo = "packed"
+
+# Preserve the capture crate's optimized test code under the shared owner.
+[profile.test.package.dispatch-protocol-captures]
 opt-level = 2
 
-# The capture tool (bin/src/capture.rs) scans whole corpora: unoptimized, grep took 6x as long.
-[profile.dev.package.dispatch-helper]
+# Each crate's own test build was optimized when it was a workspace of its own: json-heavy and corpus tests.
+[profile.test.package.dispatch-protocol-chat]
 opt-level = 2
+[profile.test.package.dispatch-protocol-files]
+opt-level = 2
+[profile.test.package.dispatch-protocol-interop]
+opt-level = 2
+[profile.test.package.dispatch-protocol-mux]
+opt-level = 2
+[profile.test.package.dispatch-protocol-predict]
+opt-level = 2
+[profile.test.package.dispatch-protocol-ssp]
+opt-level = 2
+[profile.test.package.dispatch-protocol-state]
+opt-level = 2
+[profile.test.package.dispatch-protocol-term]
+opt-level = 2
+
+[profile.bench]
+debug = false

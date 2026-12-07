@@ -59,6 +59,13 @@ public final class FrameDemand: @unchecked Sendable {
         return draw
     }
 
+    /// Whether a change of a shown terminal waits for a refresh to draw it.
+    public var pending: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return changed && shown
+    }
+
     /// What the refresh at `now` does: draws a change, waits (output drawn less than an interval ago keeps its
     /// change for a later refresh) or pauses (nothing changed, or hidden).
     public func frame(at now: Double) -> Refresh {

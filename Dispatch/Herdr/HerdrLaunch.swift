@@ -21,7 +21,7 @@ final class HerdrLaunch {
     /// The programs behind the wrappers' variables; the helper's only where its launches are wrapped.
     private var executables: [String: String] {
         var programs = ["DISPATCH_EXECUTABLE": System.executable.path]
-        programs["DISPATCH_HELPER_EXECUTABLE"] = HelperApp.executable?.path ?? ""
+        programs["DISPATCH_HELPER_EXECUTABLE"] = AppHelper.executable.path
         return programs
     }
     var sshHandler: ((SSHLaunchRequest) -> Void)?
@@ -31,11 +31,25 @@ final class HerdrLaunch {
     /// A reconnect login's ssh asking through `dispatch-askpass` (`SSHAskpassCommand`).
     var sshAskpass: ((SSHAskpassRequest) -> Void)?
 
+    /// A new private folder for the runtime's SSH control masters (SSHCoordinator's `s-` folders), named and made as the
+    /// runtime starts: a case's folder is named in its case, not when the shared runtime was first made (a replay types
+    /// what the recording typed), and `stop(after:)` retires it. The app mailbox in it is no longer started: the helper
+    /// owns shell startup.
+    func renew() {
+        stop()
+        directory = URL(fileURLWithPath: "/tmp/dispatch-herdr-\(System.uuid().uuidString)")
+        let directory = directory
+        activeDirectory = directory
+        _ = AppReplay.made(kind: "launch.folder", input: directory.path) {
+            (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])) != nil
+        }
+    }
+
     func start() throws {
         stop()
         // Named outside the recorded start: a failed start's directory is still the recorded one.
         directory = URL(fileURLWithPath: "/tmp/dispatch-herdr-\(System.uuid().uuidString)")
-        let data = try AppReplay.query(kind: "launch.start", input: .null) {
+        do {
             let directory = directory
             activeDirectory = directory
             var ready = false
@@ -45,27 +59,39 @@ final class HerdrLaunch {
             let bin = directory.appendingPathComponent("bin")
             try fm.createDirectory(at: bin, withIntermediateDirectories: false)
             try install(functions)
-            let descriptor = open(directory.path, O_EVTONLY)
-            guard descriptor >= 0 else { throw HerdrFailure("The launch mailbox could not be watched.") }
-            let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
-            watcher.setEventHandler { [weak self] in
-                MainActor.assumeIsolated {
-                    guard self?.activeDirectory?.path == directory.path else { return }
-                    self?.consume()
-                }
-            }
-            watcher.setCancelHandler { Darwin.close(descriptor) }
-            watcher.resume()
-            self.watcher = watcher
+            try watch(directory)
             ready = true
-            return .string(directory.path)
         }
-        directory = URL(fileURLWithPath: try AppReplay.decode(String.self, data))
-        activeDirectory = directory
-        mailbox = try AppReplay.open(kind: "launch.mailbox", input: .string(directory.path))
+    }
+
+    /// A Reconnect's own login asks through askpass (`SSHReconnectLogin.authenticate`): its program, and the mailbox its
+    /// prompts come to, made the first time one runs (the helper's terminals need neither).
+    func listen() throws {
+        guard watcher == nil, let directory = activeDirectory else { return }
+        let bin = directory.appendingPathComponent("bin")
+        if !FileManager.default.fileExists(atPath: bin.path) { try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: false) }
+        let askpass = bin.appendingPathComponent(SSHAskpass.program)
+        try SSHAskpass.script(executable: System.executable.path).write(to: askpass, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: askpass.path)
+        try watch(directory)
+    }
+
+    /// Wakes on the mailbox's changes, as the journal records them (or hands them back in a replay).
+    private func watch(_ directory: URL) throws {
+        let descriptor = open(directory.path, O_EVTONLY)
+        guard descriptor >= 0 else { throw HerdrFailure("The launch mailbox could not be watched.") }
+        let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+        watcher.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard self?.activeDirectory?.path == directory.path else { return }
+                self?.consume()
+            }
+        }
+        watcher.setCancelHandler { Darwin.close(descriptor) }
+        watcher.resume()
+        self.watcher = watcher
+        mailbox = try AppReplay.open(kind: "launch.mailbox", input: AppReplay.value(directory.path))
         if let mailbox, mailbox.replaying {
-            // The app's own sockets (an SSH login's renderer) go here in replay too.
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try mailbox.listen({ [weak self] event in
                 guard event.kind == "in.file", let file = try? AppReplay.decode(File.self, event.value) else { return }
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(URL(fileURLWithPath: file.path), file.data) } }
@@ -75,7 +101,7 @@ final class HerdrLaunch {
 
     func environment(for id: UUID) -> [String: String] {
         do {
-            let identity = try AppReplay.identity(kind: "terminal", value: id)
+            let identity = AppReplay.identity(kind: "terminal", value: id)
             // A value the app makes for this terminal, like its ids.
             let token = tokens[id]?.token ?? System.uuid(for: identity.uuidString).uuidString
             tokens[id] = (identity, token)
@@ -92,8 +118,7 @@ final class HerdrLaunch {
     /// Writes the PATH shims and native shell functions for ssh plus these programs.
     func install(_ programs: [ShellCommandWrapper]) throws {
         functions = [.ssh, .helper(program: "herdr", key: "herdr")] + programs.filter { $0 != .ssh && $0 != .helper(program: "herdr", key: "herdr") }
-        let input = try HelperBinary.value(functions.map { ["name": $0.name, "arguments": $0.arguments, "variable": $0.variable] as [String: Any] })
-        _ = try AppReplay.query(kind: "launch.install", input: input) {
+        do {
             let bin = directory.appendingPathComponent("bin")
             for command in shims {
                 guard let executable = executables[command.variable], FileManager.default.isExecutableFile(atPath: executable) else {
@@ -107,7 +132,6 @@ final class HerdrLaunch {
             let askpass = bin.appendingPathComponent(SSHAskpass.program)
             try SSHAskpass.script(executable: System.executable.path).write(to: askpass, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: askpass.path)
-            return .null
         }
     }
     func nativeEnvironment(for scope: UUID, inheriting environment: [String: String] = System.inherited) -> [String: String] {
@@ -127,7 +151,6 @@ final class HerdrLaunch {
                 retirements[retired] = Task { [weak self] in
                     await cleanup.value
                     do {
-                        _ = try await AppReplay.run(kind: "launch.retire", input: .string(retired.path)) {
                             // OpenSSH keeps a ControlPersist master running after its socket
                             // is deleted, unreachable. A launch the app has not taken over yet
                             // (its mailbox request unread at stop) still has one listening
@@ -139,14 +162,11 @@ final class HerdrLaunch {
                                 }
                             }
                             Self.remove(retired)
-                            return .null
-                        }
-                    } catch { AppReplay.fail(error) }
+                    }
                     self?.retirements[retired] = nil
                 }
             } else {
-                do { _ = try AppReplay.query(kind: "launch.retire", input: .string(retired.path)) { Self.remove(retired); return .null } }
-                catch { AppReplay.fail(error) }
+                Self.remove(retired)
             }
         }
         let pending = Array(retirements.values)
@@ -179,12 +199,12 @@ final class HerdrLaunch {
                   let request = try? JSONDecoder().decode(SSHConsentRequest.self, from: data),
                   request.id.uuidString == url.deletingPathExtension().lastPathComponent else { return }
             guard tokens.values.contains(where: { $0 == (request.tabID, request.token) }) else {
-                print("SSH consent rejected: inactive launcher scope=\(request.tabID)")
+                diagnostic("SSH consent rejected: inactive launcher scope=\(request.tabID)")
                 return
             }
             guard request.origin.alive,
                   request.origin.executable == System.resolve(System.executable).path else {
-                print("SSH consent rejected: origin identity changed, scope=\(request.tabID)")
+                diagnostic("SSH consent rejected: origin identity changed, scope=\(request.tabID)")
                 return
             }
             sshConsent?(request, url.deletingPathExtension().appendingPathExtension("sshchoice"))
@@ -195,12 +215,12 @@ final class HerdrLaunch {
                   let request = try? JSONDecoder().decode(SSHAskpassRequest.self, from: data),
                   request.id.uuidString == url.deletingPathExtension().lastPathComponent else { return }
             guard tokens.values.contains(where: { $0 == (request.tabID, request.token) }) else {
-                print("SSH askpass rejected: inactive launcher scope=\(request.tabID)")
+                diagnostic("SSH askpass rejected: inactive launcher scope=\(request.tabID)")
                 SSHAskpass.reply(request, directory: directory, answer: nil)
                 return
             }
             guard request.hasValidRequester else {
-                print("SSH askpass rejected: requester is not a live child of ssh, scope=\(request.tabID)")
+                diagnostic("SSH askpass rejected: requester is not a live child of ssh, scope=\(request.tabID)")
                 SSHAskpass.reply(request, directory: directory, answer: nil)
                 return
             }
@@ -220,7 +240,7 @@ final class HerdrLaunch {
                   let request = try? JSONDecoder().decode(SSHLaunchRequest.self, from: data),
                   tokens.values.contains(where: { $0 == (request.tabID, request.token) }),
                   UUID(uuidString: request.credential) != nil,
-                  request.master.controlPath.hasPrefix(directory.path + "/s-") else { return }
+                  let master = request.master, master.controlPath.hasPrefix(directory.path + "/s-") else { return }
             if url.pathExtension == "sshconnecting" { sshConnecting?(request) }
             else { sshHandler?(request) }
         }

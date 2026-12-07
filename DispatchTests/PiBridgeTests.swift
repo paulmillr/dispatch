@@ -3,10 +3,10 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class PiBridgeTests: XCTestCase {
+final class PiBridgeTests: RecordedCase {
     func testNativeDialogBlocksInputEvenWithoutATitleOrActiveModelTurn() throws {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = chat.session(for: System.uuid())
         session.sessionID = System.uuid().uuidString; session.helper = HelperChat(terminal: 0)
         session.active = true; session.busy = false

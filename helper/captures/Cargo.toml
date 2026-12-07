@@ -1,0 +1,38 @@
+[package]
+name = "dispatch-protocol-captures"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+
+[dependencies]
+codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
+messages = { package = "dispatch-protocol-messages", path = "../protocol/messages" }
+ssp = { package = "dispatch-protocol-ssp", path = "../protocol/ssp" }
+state = { package = "dispatch-protocol-state", path = "../protocol/state" }
+
+trace = { package = "dispatch-capture-trace", path = "trace" }
+
+[[bin]]
+name = "capture"
+path = "src/bin/capture.rs"
+required-features = ["reader"]
+
+[[bin]]
+name = "capture-edit"
+path = "src/bin/capture-edit.rs"
+required-features = ["reader"]
+
+[dev-dependencies]
+interop = { package = "dispatch-protocol-interop", path = "../interop" }
+
+[build-dependencies]
+codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
+
+[features]
+default = ["mosh", "reader"]
+reader = []
+mosh = ["ssp/observe"]
+
+[lints.rust]
+unsafe_code = "deny"

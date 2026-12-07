@@ -5,7 +5,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class InterfaceMotionTests: XCTestCase {
+final class InterfaceMotionTests: RecordedCase {
     func testChatArrivalsExcludeHistoryStreamingAndAcknowledgedPrompts() throws {
         let session = ChatSession(id: System.uuid())
         session.showChat = true
@@ -146,7 +146,7 @@ final class InterfaceMotionTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: Color.black)
         window.orderFront(nil)
         try await Task.sleep(for: .milliseconds(100))
@@ -209,7 +209,7 @@ final class InterfaceMotionTests: XCTestCase {
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view; window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         view.layoutSubtreeIfNeeded()
         let host = view.host
         view.update(AnyView(Text("Destination")), identity: "second", spaceID: second, layout: .pane(pane), animated: true)
@@ -242,7 +242,7 @@ final class InterfaceMotionTests: XCTestCase {
         root.addSubview(view)
         let window = NSWindow(contentRect: root.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = root; window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         try await Task.sleep(for: .milliseconds(100))
         let shareable = try await SCShareableContent.currentProcess
         let ownWindow = try XCTUnwrap(shareable.windows.first { $0.windowID == CGWindowID(window.windowNumber) })
@@ -298,7 +298,7 @@ final class InterfaceMotionTests: XCTestCase {
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view; window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         view.layoutSubtreeIfNeeded()
         let replacement = PaneLayout.split(splitID, .columns, .pane(System.uuid()), .pane(shared))
         view.update(AnyView(Text("Second tab")), identity: "second", spaceID: space,
@@ -320,7 +320,7 @@ final class InterfaceMotionTests: XCTestCase {
     func testConnectingArcRemainsVisibleAndStillWithReducedMotion() async throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 50), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: SSHConnectingIndicator(reduceMotion: true)
             .frame(width: 80, height: 50).background(Color.black))
         window.orderFront(nil)
@@ -343,7 +343,7 @@ final class InterfaceMotionTests: XCTestCase {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         let window = NSWindow(contentRect: root.bounds, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = root; window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         let workspace = Workspace(); workspace.newLocalSpace(); workspace.newTab()
         let original = try XCTUnwrap(workspace.current)
         let terminal = try XCTUnwrap(original.activeTab)
@@ -386,7 +386,7 @@ final class InterfaceMotionTests: XCTestCase {
 
     func testHostMovesUseRealSidebarAndTabMarkers() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
         let workspace = controller.workspace
@@ -406,7 +406,7 @@ final class InterfaceMotionTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() } }
         for mode in [SpaceOrder.flat, .tree] {
             controller.settings.values.spaceOrder = mode
             try await Task.sleep(for: .milliseconds(350))
@@ -454,7 +454,7 @@ final class InterfaceMotionTests: XCTestCase {
 
     func testClosingSecondSpaceLeavesNoSidebarDivider() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         guard #available(macOS 14.4, *) else { throw XCTSkip("Composited capture of the test process requires macOS 14.4") }
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
@@ -471,7 +471,7 @@ final class InterfaceMotionTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-        defer { window.delegate = nil; window.orderOut(nil); window.contentView = nil; runtime.stop() }
+        defer { AppReplay.retire { window.delegate = nil; window.orderOut(nil); window.contentView = nil; runtime.stop() } }
         func capture(_ name: String) async throws -> PresentationTestSupport.Snapshot {
             try await PresentationTestSupport.capture(window, named: name, in: "motion-validation")
         }
@@ -558,7 +558,7 @@ final class InterfaceMotionTests: XCTestCase {
         split.addArrangedSubview(clip); split.addArrangedSubview(NSView())
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = split; window.makeKeyAndOrderFront(nil)
-        defer { window.close() }
+        defer { AppReplay.retire { window.close() } }
         split.resizeSubviews(withOldSize: .zero)
         split.setPosition(300, ofDividerAt: 0)
         let first = split.arrangedSubviews[0], second = split.arrangedSubviews[1]
@@ -596,7 +596,7 @@ final class InterfaceMotionTests: XCTestCase {
         session.draft = "Retain this draft"
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         func capture(_ name: String) async throws -> PresentationTestSupport.Snapshot {
             try await PresentationTestSupport.capture(window, named: name, in: "motion-validation")
         }

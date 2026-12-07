@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SplitSizingTests: XCTestCase {
+final class SplitSizingTests: RecordedCase {
     func testTypographyUpdatesAcrossNativeSplitsAndMotionHosts() async throws {
         let space = System.uuid(), pane = System.uuid()
         func tree(size: CGFloat) -> some View {
@@ -20,7 +20,7 @@ final class SplitSizingTests: XCTestCase {
         let host = NSHostingView(rootView: tree(size: 12.5))
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         for size: CGFloat in [12.5, 22, 8] {
             host.rootView = tree(size: size)
             let expected = AppFont.native(size: size)

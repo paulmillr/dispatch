@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import DispatchApp
 
-final class TerminalMachineTests: XCTestCase {
+final class TerminalMachineTests: RecordedCase {
     func testSSHConnectionCloningPreservesHostAuthenticationAndQuoting() throws {
         let args = ["ssh", "-tt", "-p2222", "-J", "jump", "-i", "/tmp/key with ' quote", "-L8080:localhost:80", "user@server", "tmux", "-CC"]
         let shell = try XCTUnwrap(SSHShell.parse(executable: "/usr/bin/ssh", arguments: args))

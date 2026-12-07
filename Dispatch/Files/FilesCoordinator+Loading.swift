@@ -220,7 +220,7 @@ extension FilesCoordinator {
             watch.root = root
         }
         if let root {
-            let expanded = session.expanded.filter { Self.path($0, isInside: root) }
+            let expanded = session.expanded.filter { FilesPath.path($0, isInside: root) }
             if expanded != session.expanded { session.expanded = expanded }
         }
         let hidden = session.showsHidden(default: preferences.showHidden)
@@ -266,11 +266,11 @@ extension FilesCoordinator {
 
     /// The root moved: what is outside it goes, and a shell `cd` clears the selection.
     private func retarget(_ session: FilesSession, to root: String, shellMoved: Bool) {
-        let listings = session.listings.filter { Self.path($0.key, isInside: root) }
+        let listings = session.listings.filter { FilesPath.path($0.key, isInside: root) }
         if listings.count != session.listings.count { session.listings = listings }
-        let selection: Set<String> = shellMoved ? [] : session.selection.filter { Self.path($0, isInside: root) }
+        let selection: Set<String> = shellMoved ? [] : session.selection.filter { FilesPath.path($0, isInside: root) }
         if selection != session.selection { session.selection = selection }
-        if let anchor = session.anchor, shellMoved || !Self.path(anchor, isInside: root) { session.anchor = nil }
+        if let anchor = session.anchor, shellMoved || !FilesPath.path(anchor, isInside: root) { session.anchor = nil }
     }
 
     private func load(_ plan: Plan, _ session: FilesSession, _ watch: Watch) async {
@@ -306,7 +306,7 @@ extension FilesCoordinator {
         let now = environment.now()
         var listings = session.listings
         var listed = false, offline = false
-        for (path, result) in results where Self.path(path, isInside: plan.root) {
+        for (path, result) in results where FilesPath.path(path, isInside: plan.root) {
             let previous = listings[path]
             switch result {
             case .success(let listing):
@@ -376,7 +376,7 @@ extension FilesCoordinator {
     }
 
     private nonisolated static func failure(_ error: any Error, source: any FilesSource, path: String) -> FilesSourceError {
-        HelperFilesSource.map(error, path: path, host: source.endpoint.isLocal ? nil : source.hostLabel ?? "The host")
+        FilesSourceError(error, path: path, host: source.endpoint.isLocal ? nil : source.hostLabel ?? "The host")
     }
 
     // MARK: Paths and comparisons
@@ -387,10 +387,6 @@ extension FilesCoordinator {
         var path = path
         while path.count > 1, path.hasSuffix("/") { path.removeLast() }
         return path
-    }
-
-    nonisolated static func path(_ path: String, isInside root: String) -> Bool {
-        path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
     }
 
     static func same(_ a: FilesAvailability, _ b: FilesAvailability) -> Bool {

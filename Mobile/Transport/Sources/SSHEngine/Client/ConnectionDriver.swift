@@ -57,6 +57,8 @@ actor ConnectionDriver {
   private let tuning: DriverTuning
   private let core: ClientCore
   private var stream: (any ByteStream)?
+  /// The address the stream reached (`SSHSession.peerAddress`).
+  var peerAddress: String? { stream?.peerAddress }
   private let clock = ContinuousClock()
 
   /// Why the connection ended, decided once.

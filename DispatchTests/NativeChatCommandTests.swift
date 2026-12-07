@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class NativeChatCommandTests: XCTestCase {
+final class NativeChatCommandTests: RecordedCase {
     func testShellCompletionRequiresMatchingResultAndRestoredComposer() {
         // The completed command's output comes from the harness (chat.command outcome); shellCommandAndExit checks it end to end.
         XCTAssertEqual(ChatCommand("!ls"), .shell("ls"))
@@ -14,7 +14,7 @@ final class NativeChatCommandTests: XCTestCase {
         let output = "first  \n  second\n"
         let chat = ChatCoordinator(enabled: true)
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         session.observedCommand = (title: "!ls", output: nil)
         let record = HelperChat.Record(id: "execution", turn: "turn", kind: "output", text: output,
             title: "", output: "", blocks: [], completed: true, exit_code: 0, patch: nil,
@@ -44,7 +44,7 @@ final class NativeChatCommandTests: XCTestCase {
         let session = chat.session(for: System.uuid())
         session.active = true
         session.process = try XCTUnwrap(AgentProcess.capture(System.pid))
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         for text in ["!echo hello", "!!pwd", "  !pwd"] {
             XCTAssertTrue(AgentInput.isCommand(text))
             session.draft = text
@@ -78,16 +78,16 @@ final class NativeChatCommandTests: XCTestCase {
     }
 
     private func closeChatTab(backend: String) async throws {
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-close-chat-", delay: 0.01, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-close-chat-", delay: 0.01, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let server = backend == "ssh-tmux" ? try await SSHTestServer(grant: .init(profile: .full, hooks: false)) : nil
-        defer { server?.stop() }
+        defer { await AppReplay.retire { await server?.stop() } }
         if let server {
             let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
             try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
@@ -105,13 +105,17 @@ final class NativeChatCommandTests: XCTestCase {
             }
         }
         else {
-            _ = try app.server(["new-window", "-d", "-n", "keeper", "/bin/sh"])
+            _ = try await app.server(["new-window", "-d", "-n", "keeper", "/bin/sh"])
             try await app.attach(); try await app.ready()
         }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
-        TerminalTestSupport.send((backend == "local-exec" ? "exec " : "")
+        // This fixture's tmux server starts outside Dispatch, as in CodexMainThreadTests: supply the managed
+        // terminal's launch context so the fixture uses the shipping launcher rather than standalone --no-daemon.
+        let launchContext = backend.hasPrefix("local") ? "" : "env DISPATCH_HELPER_EXECUTABLE="
+            + HerdrLaunch.quote(AppHelper.executable.path) + " "
+        TerminalTestSupport.send((backend == "local-exec" ? "exec " : "") + launchContext
             + CodexTestSupport.command(state: fixture.state, binary: fixture.binary), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) {
             runtime.chat.quitCommand(session) != nil && terminal.agentMenuScreen.contains("dispatch-fixture default")
@@ -136,21 +140,21 @@ final class NativeChatCommandTests: XCTestCase {
     }
 
     func testRemoteTmuxExitLatency() async throws {
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-exit-timing-", delay: 0.01, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-exit-timing-", delay: 0.01, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: .init(profile: .full, hooks: false)); defer { server.stop() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(profile: .full, hooks: false)); defer { await AppReplay.retire { await server.stop() } }
         let origin = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let original = try XCTUnwrap(runtime.views[origin])
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(runtime, origin)
         }
         try await app.attach(command: "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge")
         try await app.ready()
@@ -213,15 +217,15 @@ final class NativeChatCommandTests: XCTestCase {
     }
 
     private func shellCommandAndExit() async throws {
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-bang-command-", delay: 0.01, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-bang-command-", delay: 0.01, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         try await app.attach()
         try await app.ready()
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)

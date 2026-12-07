@@ -1,7 +1,8 @@
 #if DEBUG
+import DispatchWire
 import SwiftUI
 
-/// A compact way to write a helper topology (previews, the screenshot sample, tests): spaces of tabs of panes, ids
+/// A compact way to write a helper tree (previews, the screenshot sample, tests): spaces of tabs of panes, ids
 /// numbered in order from `first`, each window's layout splitting its panes in columns and focusing `focus`.
 struct TopologySketch {
     struct Pane {
@@ -46,48 +47,37 @@ struct TopologySketch {
         return ids
     }
 
-    var topology: HelperTopology {
+    /// The tree: each key a node's target, an agent pane with a chat (its id) bound.
+    var topology: Mux.Tree {
         var next = first
-        var nodes: [[String: Any]] = [], layouts: [[String: Any]] = []
-        func node(_ id: UInt64, _ parent: UInt64?, _ key: String, _ kind: String, _ name: String, cwd: String? = nil,
-                  renamed: Bool? = nil, agent: String? = nil, detached: Bool = false) -> [String: Any] {
-            var object: [String: Any] = ["id": id, "key": key, "kind": kind, "name": name, "detached": detached,
-                                         "parent": parent.map { $0 as Any } ?? NSNull()]
-            if let cwd { object["cwd"] = cwd }
-            if let renamed { object["renamed"] = renamed }
-            if let agent {
-                object["agent"] = ["session": agent, "transcript": NSNull(), "pid": NSNull(), "start": NSNull(), "executable": NSNull()]
-            }
-            return object
-        }
+        func id() -> UInt16 { defer { next += 1 }; return UInt16(next) }
+        var sessions: [Api.MuxSession] = [], retained: [Api.MuxWindow] = []
         for space in spaces {
-            let spaceID = next; next += 1
-            nodes.append(node(spaceID, space.detached ? backend : nil, space.key, "workspace", space.name, cwd: space.cwd,
-                              detached: space.detached))
+            let session = id()
+            var windows: [Api.MuxWindow] = []
             for tab in space.tabs {
-                let tabID = next; next += 1
-                nodes.append(node(tabID, tab.retained ? nil : spaceID, tab.key, "tab", tab.name, renamed: tab.renamed,
-                                  detached: tab.detached || tab.retained))
-                var paneIDs: [UInt64] = []
-                for pane in tab.panes {
-                    paneIDs.append(next)
-                    nodes.append(node(next, tabID, pane.key, "terminal", pane.name, cwd: pane.cwd, agent: pane.agent))
-                    next += 1
+                let window = id()
+                let panes = tab.panes.map { pane -> Api.MuxPane in
+                    let pid = id()
+                    return Api.MuxPane(id: pid, title: pane.name, directory: pane.cwd.map { Array($0.utf8) }, cols: 80, rows: 24,
+                                       agent: pane.agent.map { _ in Api.MuxAgent(app: pane.name) }, chat: pane.agent.map { _ in UInt32(pid) },
+                                       target: pane.key)
                 }
-                let split: [String: Any]
-                if paneIDs.count > 1 {
-                    split = ["id": next, "axis": "columns", "children": paneIDs.map { ["weight": 1, "split": ["terminal": $0]] }]
-                    next += 1
+                let cells = panes.map { Api.MuxLayout(cols: 80, rows: 24, cell: .pane(.init(id: $0.id))) }
+                let layout: Api.MuxLayout
+                if cells.count > 1 {
+                    layout = Api.MuxLayout(cols: 80, rows: 24, cell: .split(.init(axis: .columns, children: cells)), divider: UInt32(id()))
                 } else {
-                    split = ["terminal": paneIDs.first ?? 0]
+                    layout = cells.first ?? Api.MuxLayout()
                 }
-                layouts.append(["container": tabID, "full": split, "visible": split,
-                                "focus": paneIDs.indices.contains(tab.focus) ? paneIDs[tab.focus] : NSNull()])
+                let value = Api.MuxWindow(id: window, name: tab.name, renamed: tab.renamed,
+                                          active: panes.indices.contains(tab.focus) ? panes[tab.focus].id : nil,
+                                          detached: tab.detached || tab.retained, layout: layout, panes: panes, target: tab.key)
+                if tab.retained { retained.append(value) } else { windows.append(value) }
             }
+            sessions.append(Api.MuxSession(id: session, name: space.name, detached: space.detached, windows: windows, target: space.key))
         }
-        let object: [String: Any] = ["backend": backend, "nodes": nodes, "layouts": layouts, "focus": NSNull()]
-        let data = try! JSONSerialization.data(withJSONObject: object)
-        return try! JSONDecoder().decode(HelperTopology.self, from: data)
+        return Mux.Tree(Api.MuxTree(sessions: sessions, detached: retained), backend: UInt16(backend))
     }
 }
 
@@ -109,10 +99,7 @@ enum TabsSample {
 
     /// The sample's multiplexers: herdr shown where its keys say so, tmux beside it on mba2 and ai.
     static func multiplexers(_ names: [String]) -> [MultiplexerChoice] {
-        names.map { name in
-            let mux: UInt64 = name == "herdr" ? 2 : 0
-            return MultiplexerChoice(mux: mux, name: name, route: .init(mux: mux, key: name), version: name == "herdr" ? "0.9.5" : "3.7")
-        }
+        names.map { name in MultiplexerChoice(name: name, backend: 1, version: name == "herdr" ? "0.9.5" : "3.7") }
     }
 
     static func model(now: Date = Date(), emptyHost: Bool = UserDefaults.standard.bool(forKey: "DispatchTabsEmptyHost")) -> MobileTabs {
@@ -187,8 +174,7 @@ enum TabsSample {
                 }
             }
             host.multiplexer = sample.id == studio.id || sample.id == vps.id ? "tmux" : "herdr"
-            let workspace = MobileWorkspace(host: host, client: sampleClient, activity: store, now: { now })
-            workspace.features = ["projects.recent", "multiplexers.versions"]
+            let workspace = MobileWorkspace(host: host, route: route, activity: store, now: { now })
             workspace.multiplexers = multiplexers(installed[host.id] ?? [])
             workspace.choice = workspace.multiplexers.first { $0.name == host.multiplexer }
             workspace.apply(sketch.topology)
@@ -200,35 +186,9 @@ enum TabsSample {
         return model
     }
 
-    /// A client answered in process: the sample's hosts count as connected, so the screens offer their actions;
-    /// `projects.recent` gives the mockup's folders (M7a), anything else an "unavailable" error.
-    static let sampleClient: HelperClient = {
-        let incoming = Pipe(), outgoing = Pipe()
-        let peer = HelperTransport(read: outgoing.fileHandleForReading, write: incoming.fileHandleForWriting)
-        nonisolated(unsafe) var decoder = HelperWire.Decoder()
-        let now = UInt64(Date().timeIntervalSince1970 * 1000)
-        peer.start(receive: { bytes in
-            try? decoder.feed(bytes) { message in
-                guard message.kind == .request,
-                      case .object(let request) = try HelperBinary.decode(message.body) else { return }
-                let reply: HelperBinary.Value
-                if request["method"] == .string("projects.recent") {
-                    let rows: [(String, UInt64)] = [("/home/alex/src/api", 2 * 3600_000), ("/home/alex/src/web", 26 * 3600_000),
-                                                    ("/home/alex/notes", 5 * 86400_000)]
-                    reply = .object(["result": .array(rows.map { path, age in
-                        .object(["path": .string(path), "time_ms": .unsigned(now - age), "agents": .array([.string("claude")]),
-                                 "exists": .bool(true)])
-                    })])
-                } else {
-                    reply = .object(["error": .object(["code": .string("unavailable"), "message": .string("Sample host")])])
-                }
-                peer.send(try HelperWire.encode(.init(kind: .response, id: message.id, body: try HelperBinary.encode(reply))))
-            }
-        }, closed: { _ in })
-        sampleTransport = peer
-        return HelperClient(HelperConnection(read: incoming.fileHandleForReading, write: outgoing.fileHandleForWriting))
-    }()
-    nonisolated(unsafe) private static var sampleTransport: HelperTransport?
+    /// The sample's hosts' route: they count as connected, so the screens offer their actions; it names no host on
+    /// the linked helper, so a command fails.
+    static let route = UInt64.max
 
     /// The sample's repositories: every tab's folder under `~/src` is one, on the branch `dark-mode` (H1, H2, H3); the
     /// spaces' folders are on the mockup's branches (`spaceBranches`, P1).

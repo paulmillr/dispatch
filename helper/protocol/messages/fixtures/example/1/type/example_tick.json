@@ -1,0 +1,1 @@
+{"name": "example_tick", "kind": "message", "fields": [{"name": "at", "type": "u64"}, {"name": "colors", "type": "[example_color]"}, {"name": "data", "type": "bytes"}, {"name": "file", "type": "path"}, {"name": "names", "type": "[name]?"}]}

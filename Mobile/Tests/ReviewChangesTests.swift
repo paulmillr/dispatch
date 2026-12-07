@@ -7,7 +7,7 @@ import XCTest
 /// with its counts folded in, untracked diffs and errors; `ReviewChanges`' one read at a time, kept status and cadence;
 /// H2's rows, bar and accessory (S4).
 @MainActor
-final class ReviewChangesTests: XCTestCase {
+final class ReviewChangesTests: RecordedCase {
     nonisolated private static let root = "/Users/alex/src/app"
     nonisolated private static let hash = String(repeating: "a", count: 40)
 
@@ -32,73 +32,50 @@ final class ReviewChangesTests: XCTestCase {
         ].map { $0 + "\0" }.joined()
     }
 
-    /// A helper answering the fixture's git commands, `files.read` for the untracked files and `files.text`.
-    nonisolated private static func gitHelper(status: Int64 = 0, words: String? = nil, refuse: String? = nil) -> ScriptedHelper {
-        // Sendable: the script answers on the transport's queue.
-        ScriptedHelper.scripted { request in
-            if let refuse { return .failure(code: refuse, message: "") }
-            switch request.method {
-            case "files.git":
-                let args = request.params["args"] as? [String] ?? []
-                func git(_ output: String) -> ScriptedHelper.Reply {
-                    .result(["status": Int(status), "output": words ?? output, "truncated": false])
-                }
-                switch args {
-                case ["status", "--porcelain=v2", "--branch", "-z", "--ignored", "--untracked-files=normal"]: return git(porcelain)
-                // Sidebar.tsx's counts; the binary's dashes; a stat-dirty file the status does not list.
-                case ["diff", "--numstat", "-z"]:
-                    return git("14\t6\tsrc/components/Sidebar.tsx\0-\t-\tassets/logo.png\0" + "3\t1\tsrc/stale.ts\0")
-                case ["diff", "--cached", "--numstat", "-z"]:
-                    return git("31\t0\tsrc/theme.ts\0" + "2\t1\t\0src/frame.ts\0src/layout.ts\0")
-                case ["diff", "--stat", "--", "assets/logo.png"]:
-                    return git(" assets/logo.png | Bin 49152 -> 52224 bytes\n 1 file changed\n")
-                case ["diff", "-U3", "--", "src/components/Sidebar.tsx"]:
-                    return git("diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx\n--- a/src/components/Sidebar.tsx\n"
-                               + "+++ b/src/components/Sidebar.tsx\n@@ -1 +1 @@\n-old\n+new\n")
-                default: return git("")
-                }
-            case "files.read":
-                let path = request.params["path"] as? String ?? ""
-                let data: Data = path.hasSuffix("theming.md") ? Data("# Theming\n\nTokens.\nLast line".utf8)
-                    : Data([0x89, 0x50, 0x00, 0x01, 0x02])
-                return .bytes(.object(["kind": .string("file"), "size": .unsigned(UInt64(data.count))]), data)
-            case "files.text":
-                let path = request.params["path"] as? String ?? ""
-                return path.hasSuffix(".bin") ? .failure(code: "unsupported", message: "") : .result("one\ntwo\n")
-            default:
-                return .failure(code: "unsupported", message: "")
-            }
-        }
-    }
-
     // MARK: The helper reader
 
-    /// The status is the Mac's three commands at the repository's root with the 8 MiB bound; the counts fold in where
-    /// the status lists the file; untracked files are counted from a bounded `files.read`, a binary's sizes come from
-    /// `diff --stat`.
-    func testTheHelperReaderFoldsTheMacsStatusCommands() async throws {
-        let helper = Self.gitHelper()
-        try await helper.configureChunks()
-        let reader = ReviewGitReader.helper(helper.client)
-        let status = try await reader.status(Self.root)
-
-        let git = helper.requests("files.git")
-        XCTAssertEqual(Set(git.prefix(3).compactMap { $0.params["args"] as? [String] }), [
-            ["status", "--porcelain=v2", "--branch", "-z", "--ignored", "--untracked-files=normal"],
-            ["diff", "--numstat", "-z"], ["diff", "--cached", "--numstat", "-z"]])
-        for request in git.prefix(3) {
-            XCTAssertEqual(request.params["path"] as? String, Self.root)
-            XCTAssertEqual(request.params["limit"] as? UInt64 ?? UInt64(request.params["limit"] as? Int ?? 0), 8 << 20)
-            XCTAssertNil(request.params["plugin"], "as SpaceGitFacts sends files.git")
+    /// Review's errors in the Mac's words, from real refusals (upstream testErrorsAreWordedAsTheMacs): a folder in no
+    /// repository, git's own failure, a grant without git. A git that outlives its deadline is the helper's to run
+    /// again (helper/plugins/git `Read::Again`), and a host without git is the git part's (its tests): neither reaches
+    /// the app as a failure.
+    func testErrorsAreWordedAsTheMacs() async throws {
+        let work = try await TestSupport.work()
+        func failure(_ folder: String, capabilities: [String] = HelperGrant.capabilities) async throws -> ReviewGitError? {
+            let reader = TestSupport.reviewReader(try await TestSupport.open(capabilities: capabilities).route)
+            do {
+                _ = try await reader.status(work + "/files/" + folder)
+                return nil
+            } catch {
+                return error as? ReviewGitError
+            }
         }
-        XCTAssertEqual(git.last?.params["args"] as? [String], ["diff", "--stat", "--", "assets/logo.png"])
-        let reads = helper.requests("files.read")
-        XCTAssertEqual(Set(reads.compactMap { $0.params["path"] as? String }),
-                       [Self.root + "/docs/theming.md", Self.root + "/assets/icon.bin"])
-        XCTAssertEqual(reads.first?.params["length"] as? UInt64 ?? UInt64(reads.first?.params["length"] as? Int ?? 0), 256 << 10)
+        let outside = try await failure("status-outside")
+        XCTAssertEqual(outside, .notRepository)
+        let broken = try await failure("status-broken")
+        XCTAssertEqual(broken, .failed("fatal: bad object HEAD"))
+        XCTAssertEqual(broken?.transient, false)
+        let denied = try await failure("status", capabilities: HelperGrant.capabilities.filter { $0 != "git.read" })
+        XCTAssertEqual(denied, .unavailable("Git isn’t allowed on this host: turn on Files & git for it"))
+        XCTAssertEqual(denied?.transient, false)
+    }
+
+    /// The status with the Mac's folds, on upstream's porcelain made by real git (scripts/files_fixture.py
+    /// files/status): both sides' counts, the rename, the binary's sizes, the conflict, the untracked files' line counts
+    /// and nothing ignored; the counts and sizes are kept until a forget (upstream
+    /// testTheHelperReaderFoldsTheMacsStatusCommands; git's own arguments are the helper's git part's now).
+    func testTheHelperReaderFoldsTheMacsStatusCommands() async throws {
+        let root = try await TestSupport.work() + "/files/status"
+        let route = try await TestSupport.open().route
+        let reader = TestSupport.reviewReader(route)
+        func asked(_ match: (Api.Command) -> Bool) -> Int { AppHelper.asked.withLock { $0 }.filter { $0.route == route && match($0.command) }.count }
+        let reads = { asked { if case .files(.read) = $0 { true } else { false } } }
+        let sizes = { asked { if case .git(.open(let params)) = $0, case .change = params.key.item { true } else { false } } }
+        let status = try await reader.status(root)
+        XCTAssertEqual(reads(), 2, "the two untracked files, read for their counts")
+        XCTAssertEqual(sizes(), 1, "the binary's sizes")
 
         XCTAssertEqual(status.branch, "dark-mode")
-        XCTAssertEqual(status.head, "3f2c1a0")
+        XCTAssertEqual(status.head?.count, 7)
         XCTAssertEqual(status.ahead, 2)
         XCTAssertEqual(status.behind, 1)
         func change(_ path: String, _ area: GitChangeArea) -> GitChange? { status.changes.first { $0.path == path && $0.area == area } }
@@ -108,6 +85,7 @@ final class ReviewChangesTests: XCTestCase {
         XCTAssertEqual(renamed.kind, .renamed)
         XCTAssertEqual(renamed.oldPath, "src/frame.ts")
         XCTAssertEqual(renamed.additions, 2)
+        XCTAssertEqual(renamed.deletions, 1)
         let binary = try XCTUnwrap(change("assets/logo.png", .unstaged))
         XCTAssertTrue(binary.binary)
         XCTAssertEqual(binary.oldSize, 49152)
@@ -119,17 +97,16 @@ final class ReviewChangesTests: XCTestCase {
         XCTAssertTrue(icon.binary)
         XCTAssertNil(icon.additions)
         XCTAssertEqual(icon.newSize, 5)
-        XCTAssertFalse(status.changes.contains { $0.path == "src/stale.ts" }, "only what the status lists takes counts")
         XCTAssertFalse(status.changes.contains { $0.path.hasPrefix("node_modules") }, "ignored files are not changes")
 
         // The next status keeps the counts and sizes; a forget (an explicit refresh) reads them again.
-        _ = try await reader.status(Self.root)
-        XCTAssertEqual(helper.requests("files.read").count, 2)
-        XCTAssertEqual(helper.requests("files.git").count, 7)
-        reader.forget(Self.root)
-        _ = try await reader.status(Self.root)
-        XCTAssertEqual(helper.requests("files.read").count, 4)
-        XCTAssertEqual(helper.requests("files.git").count, 11)
+        _ = try await reader.status(root)
+        XCTAssertEqual(reads(), 2)
+        XCTAssertEqual(sizes(), 1)
+        reader.forget(root)
+        _ = try await reader.status(root)
+        XCTAssertEqual(reads(), 4)
+        XCTAssertEqual(sizes(), 2)
 
         // The rows' grammar for a rename and a binary.
         XCTAssertEqual(ReviewChangeRow.lead(renamed), "src/frame.ts → src/")
@@ -140,101 +117,24 @@ final class ReviewChangesTests: XCTestCase {
                        "src/layout.ts, Renamed, renamed from src/frame.ts, 2 added, 1 deleted, 1 comment")
     }
 
-    /// A tracked change's diff is git's (`--cached` for a staged one, both paths for a rename); an untracked file is its
-    /// text as one added hunk, a binary one its size; `text` is `files.text` and nil for what it refuses.
-    func testDiffsAndText() async throws {
-        let helper = Self.gitHelper()
-        try await helper.configureChunks()
-        let reader = ReviewGitReader.helper(helper.client)
-
-        let sidebar = try await reader.diff(Self.root, GitChange(path: "src/components/Sidebar.tsx", kind: .modified, area: .unstaged))
-        XCTAssertTrue(sidebar.text.contains("+new"))
-        _ = try await reader.diff(Self.root, GitChange(path: "src/layout.ts", oldPath: "src/frame.ts", kind: .renamed, area: .staged))
-        XCTAssertEqual(helper.requests("files.git").last?.params["args"] as? [String],
-                       ["diff", "--cached", "-U3", "--", "src/frame.ts", "src/layout.ts"])
-        _ = try await reader.diff(Self.root, GitChange(path: "src/[id].ts", kind: .modified, area: .unstaged))
-        XCTAssertEqual(helper.requests("files.git").last?.params["args"] as? [String], ["diff", "-U3", "--", ":(literal)src/[id].ts"])
-
-        let notes = try await reader.diff(Self.root, GitChange(path: "docs/theming.md", kind: .untracked, area: .untracked))
-        XCTAssertEqual(notes.text, """
-            diff --git a/docs/theming.md b/docs/theming.md
-            new file mode 100644
-            --- /dev/null
-            +++ b/docs/theming.md
-            @@ -0,0 +1,4 @@
-            +# Theming
-            +
-            +Tokens.
-            +Last line
-            \\ No newline at end of file
-
-            """)
-        XCTAssertEqual(helper.requests("files.read").last?.params["length"] as? UInt64
-                       ?? UInt64(helper.requests("files.read").last?.params["length"] as? Int ?? 0), 2 << 20)
-        let icon = try await reader.diff(Self.root, GitChange(path: "assets/icon.bin", kind: .untracked, area: .untracked))
-        XCTAssertTrue(icon.binary)
-        XCTAssertEqual(icon.newSize, 5)
-
-        let text = try await reader.text(Self.root + "/src/theme.ts")
-        XCTAssertEqual(text, "one\ntwo\n")
-        XCTAssertEqual(helper.requests("files.text").first?.params["plugin"] as? String, "files")
-        XCTAssertEqual(helper.requests("files.text").first?.params["path"] as? String, Self.root + "/src/theme.ts")
-        let refused = try await reader.text(Self.root + "/assets/icon.bin")
-        XCTAssertNil(refused, "binary or too large: nothing to show")
-    }
-
-    /// Exercise the production helper adapter: its typed missing-file failure must survive `files.text` until
-    /// Create review decides whether a quote is gone or merely unreadable. A direct scripted reader hid this bug.
-    func testWholeFileFailuresKeepGoneDistinctFromUnknownThroughTheHelper() async throws {
-        for code in ["not_found", "not_directory", "permission_denied", "unavailable", "unsupported"] {
-            let helper = ScriptedHelper.scripted { request in
-                guard request.method == "files.text" else { return .failure(code: "unsupported", message: "") }
-                return .failure(code: code, message: "")
-            }
-            try await helper.configureChunks()
-            let reader = ReviewGitReader.helper(helper.client)
-            let file = await MobileReview.read("a.swift", root: Self.root, reader: reader)
-            XCTAssertEqual(file, code == "not_found" || code == "not_directory" ? .gone : .unknown, code)
-            if code == "not_found" || code == "not_directory" {
-                do {
-                    _ = try await reader.text(Self.root + "/a.swift")
-                    XCTFail("a missing file answered")
-                } catch let failure as ReviewGitError {
-                    XCTAssertEqual(failure, code == "not_found" ? .notFound("The file does not exist")
-                                   : .notDirectory("The folder does not exist"))
-                }
-            }
-        }
-    }
-
-    /// git's failures in the Mac's words: outside a repository, the helper's deadline, git's own message, and the
-    /// helper's refusals as unavailable.
-    func testErrorsAreWordedAsTheMacs() async throws {
-        func failure(_ helper: ScriptedHelper) async -> ReviewGitError? {
-            do {
-                _ = try await ReviewGitReader.helper(helper.client).status(Self.root)
-                return nil
-            } catch {
-                return error as? ReviewGitError
-            }
-        }
-        let outside = await failure(Self.gitHelper(status: 128, words: "fatal: not a git repository (or any of the parent directories): .git"))
-        XCTAssertEqual(outside, .notRepository)
-        let deadline = await failure(Self.gitHelper(status: -1, words: "git took longer than 20 s"))
-        XCTAssertEqual(deadline, .source("git took longer than 20 s"))
-        XCTAssertEqual(deadline?.transient, true)
-        let broken = await failure(Self.gitHelper(status: 128, words: "fatal: bad object HEAD\n"))
-        XCTAssertEqual(broken, .failed("fatal: bad object HEAD"))
-        let denied = await failure(Self.gitHelper(refuse: "permission_denied"))
-        XCTAssertEqual(denied, .unavailable("Git isn’t allowed on this host: turn on Files & git for it"))
-        let missing = await failure(Self.gitHelper(refuse: "unsupported"))
-        XCTAssertEqual(missing, .unavailable("The helper can’t run git on this host"))
-        XCTAssertEqual(missing?.transient, false)
-    }
-
     // MARK: ReviewChanges
 
     private static let place = ReviewPlace(host: UUID(uuidString: "00000000-0000-0000-0000-00000000A001")!, root: root)
+
+    private func status() async throws -> ScriptedStatus {
+        let root = try await TestSupport.work() + "/files/review"
+        _ = try await AppReplay.call("test.review.files", root) {
+            for change in ReviewSample.changes {
+                let url = URL(fileURLWithPath: root + "/" + change.path)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try ReviewSample.text(change.path)!.write(to: url, atomically: true, encoding: .utf8)
+            }
+            return AppReplay.Nothing()
+        }
+        for name in ["src", "docs", "tests"] { TestSupport.temporary(root + "/" + name) }
+        let source = TestSupport.reviewReader(try await TestSupport.open().route)
+        return ScriptedStatus(source: source, root: root)
+    }
 
     private func review(_ script: ScriptedStatus?) -> MobileReview {
         let review = MobileReview(repository: ReviewRepository(store: ReviewMemoryStore()), clock: { Date(timeIntervalSince1970: 0) })
@@ -245,7 +145,10 @@ final class ReviewChangesTests: XCTestCase {
     /// One read at a time: refreshes asked during a read make one more read after it; an explicit refresh forgets the
     /// reader's counts first.
     func testOneReadAtATime() async throws {
-        let script = ScriptedStatus()
+        let script = try await status()
+        // List each of the eight actual files, rather than Git's three untracked directory rows.
+        try await TestSupport.ask("review-index", text: "intent")
+        addTeardownBlock { try? await TestSupport.ask("review-index", text: "reset") }
         let review = review(script)
         let changes = review.changes(Self.place)
         script.hold = true
@@ -273,7 +176,7 @@ final class ReviewChangesTests: XCTestCase {
     /// A failed read keeps the last status and says why; the next answer clears it. Without a reader (offline, no
     /// grant) nothing is read.
     func testAFailedReadKeepsTheLastStatus() async throws {
-        let script = ScriptedStatus()
+        let script = try await status()
         let review = review(script)
         let changes = review.changes(Self.place)
         await changes.refresh()
@@ -298,7 +201,7 @@ final class ReviewChangesTests: XCTestCase {
     /// The watch reads on appear and after every interval; `MobileReview.changed(host:)` refreshes the host's shown
     /// lists (recounting) and no others; an ended watch reads no more.
     func testTheWatchCadence() async throws {
-        let script = ScriptedStatus()
+        let script = try await status()
         let review = review(script)
         let changes = review.changes(Self.place)
         let steps = Steps()
@@ -374,7 +277,7 @@ final class ReviewChangesTests: XCTestCase {
         let review = sampleReview()
         var pushed: [FilesRoute] = []
         let (window, host) = try show(ReviewChangesScreen(context: context(review, pushed: { pushed.append($0) })))
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         var labels: [String] = []
         try await TestSupport.eventually {
             labels = AccessibilityLabelTests.elements(in: host.view).compactMap(\.accessibilityLabel)
@@ -404,7 +307,7 @@ final class ReviewChangesTests: XCTestCase {
         let changes = review.changes(Self.place)
         await changes.refresh()
         let (window, host) = try show(ReviewBar(context: context(review)).padding(.horizontal, 16), height: 80)
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         var elements: [NSObject] = []
         try await TestSupport.eventually {
             elements = AccessibilityLabelTests.elements(in: host.view)
@@ -470,6 +373,13 @@ final class ReviewChangesTests: XCTestCase {
 
 /// A status reader whose reads can be held, failed, and counted.
 private final class ScriptedStatus: @unchecked Sendable {
+    private let source: ReviewGitReader?
+    private let root: String
+    init(source: ReviewGitReader? = nil, root: String = "") {
+        self.source = source
+        self.root = root
+    }
+
     private let lock = NSLock()
     private var count = 0
     private var forgets = 0
@@ -490,8 +400,11 @@ private final class ScriptedStatus: @unchecked Sendable {
     }
 
     var reader: ReviewGitReader {
-        ReviewGitReader(status: { _ in try await self.read() }, diff: { _, change in ReviewSample.diff(change) },
-                        text: { _ in nil }, forget: { _ in self.lock.withLock { self.forgets += 1 } })
+        ReviewGitReader(status: { _ in try await self.read() }, diff: { _, change in try await self.source?.diff(self.root, change) ?? ReviewSample.diff(change) },
+                        text: { try await self.source?.text($0) }, forget: { _ in
+                            self.lock.withLock { self.forgets += 1 }
+                            self.source?.forget(self.root)
+                        })
     }
 
     func release() {
@@ -506,7 +419,7 @@ private final class ScriptedStatus: @unchecked Sendable {
         let hold = lock.withLock { count += 1; return held }
         if hold { await withCheckedContinuation { continuation in lock.withLock { waiting.append(continuation) } } }
         if let failure = fail { throw failure }
-        return ReviewSample.status(now: Date(timeIntervalSince1970: 0))
+        return try await source?.status(root) ?? ReviewSample.status(now: Date(timeIntervalSince1970: 0))
     }
 }
 
@@ -527,5 +440,101 @@ private final class Steps: @unchecked Sendable {
             return waiting
         }
         for continuation in resumed { continuation.resume() }
+    }
+}
+
+import DispatchWire
+
+extension ReviewChangesTests {
+    func testDiffsAndText() async throws {
+        let root = try await TestSupport.work() + "/files/reader"
+        let route = try await TestSupport.open().route
+        let reader = TestSupport.reviewReader(route)
+        let start = AppHelper.asked.withLock { $0.count }
+        func git() -> [Api.GitOpenParams] {
+            AppHelper.asked.withLock { Array($0.dropFirst(start)) }.compactMap {
+                if $0.route == route, case .git(.open(let params)) = $0.command { return params }
+                return nil
+            }
+        }
+        func reads() -> [Api.FilesReadParams] {
+            AppHelper.asked.withLock { Array($0.dropFirst(start)) }.compactMap {
+                if $0.route == route, case .files(.read(let params)) = $0.command { return params }
+                return nil
+            }
+        }
+        let sidebar = try await reader.diff(root, GitChange(path: "src/components/Sidebar.tsx", kind: .modified, area: .unstaged))
+        XCTAssertTrue(sidebar.text.contains("+new"))
+        _ = try await reader.diff(root, GitChange(path: "src/layout.ts", oldPath: "src/frame.ts", kind: .renamed, area: .staged))
+        XCTAssertEqual(git().last?.key.item, .change(.init(cached: true, paths: .init(path: "src/layout.ts", old: "src/frame.ts"))))
+        _ = try await reader.diff(root, GitChange(path: "src/[id].ts", kind: .modified, area: .unstaged))
+        XCTAssertEqual(git().last?.key.item, .change(.init(cached: false, paths: .init(path: "src/[id].ts", old: nil))))
+
+        let notes = try await reader.diff(root, GitChange(path: "docs/theming.md", kind: .untracked, area: .untracked))
+        XCTAssertEqual(notes.text, """
+            diff --git a/docs/theming.md b/docs/theming.md
+            new file mode 100644
+            --- /dev/null
+            +++ b/docs/theming.md
+            @@ -0,0 +1,4 @@
+            +# Theming
+            +
+            +Tokens.
+            +Last line
+            \\ No newline at end of file
+
+            """)
+        XCTAssertEqual(reads().last?.length, 2 << 20)
+        let icon = try await reader.diff(root, GitChange(path: "assets/icon.bin", kind: .untracked, area: .untracked))
+        XCTAssertTrue(icon.binary)
+        XCTAssertEqual(icon.newSize, 5)
+        let text = try await reader.text(root + "/src/theme.ts")
+        XCTAssertEqual(text, "one\ntwo\n")
+        XCTAssertEqual(reads().last?.path, Array((root + "/src/theme.ts").utf8))
+        let refused = try await reader.text(root + "/assets/icon.bin")
+        XCTAssertNil(refused, "binary or too large: nothing to show")
+    }
+}
+
+extension ReviewChangesTests {
+    func testWholeFileFailuresKeepGoneDistinctFromUnknownThroughTheHelper() async throws {
+        let root = try await TestSupport.work() + "/review-failures-" + System.uuid().uuidString
+        TestSupport.temporary(root)
+        _ = try await AppReplay.call("test.review.failure-files", root) {
+            try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+            try Data("a file, not a directory".utf8).write(to: URL(fileURLWithPath: root + "/not-directory"))
+            try Data("private".utf8).write(to: URL(fileURLWithPath: root + "/denied"))
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: root + "/denied")
+            try Data([0xff]).write(to: URL(fileURLWithPath: root + "/binary"))
+            return AppReplay.Nothing()
+        }
+        let route = try await TestSupport.open().route
+        let reader = TestSupport.reviewReader(route)
+        for (code, path) in [("not_found", "missing/a.swift"), ("not_directory", "not-directory/a.swift"),
+                             ("permission_denied", "denied"), ("unsupported", "binary")] {
+            let file = await MobileReview.read(path, root: root, reader: reader)
+            XCTAssertEqual(file, code == "not_found" || code == "not_directory" ? .gone : .unknown, code)
+            if code == "not_found" || code == "not_directory" {
+                var message: String?
+                do {
+                    _ = try await MobileParts.text(root + "/" + path, route: route)
+                    XCTFail("a missing file answered")
+                } catch let failure as HelperFailure {
+                    XCTAssertEqual(failure.code, code)
+                    message = failure.message
+                }
+                let reason = try XCTUnwrap(message)
+                do {
+                    _ = try await reader.text(root + "/" + path)
+                    XCTFail("a missing file answered")
+                } catch let failure as ReviewGitError {
+                    XCTAssertEqual(failure, code == "not_found" ? .notFound(reason) : .notDirectory(reason))
+                }
+            }
+        }
+        _ = try await AppHelper.call(Api.Commands.PermissionSet.self,
+                                     .init(capabilities: HelperGrant.capabilities(chat: true, files: false)), route: route)
+        let unavailable = await MobileReview.read("denied", root: root, reader: reader)
+        XCTAssertEqual(unavailable, .unknown, "an unavailable files grant never says the path is gone")
     }
 }

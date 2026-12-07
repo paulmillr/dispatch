@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from codex_fixture import FixtureServer, prepare, environment
+from codex_fixture import FixtureServer, prepare, environment, ready
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--codex', required=True)
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix='hd-diff-', dir='/tmp') as sockets:
     socket = str(Path(sockets) / 'server.sock')
     with (state / 'server.log').open('w') as log:
         daemon = subprocess.Popen([args.codex, 'app-server', '--listen', 'unix://' + socket,
-                                   '--enable', 'apply_patch_streaming_events'], env=env,
+                                   '--enable', 'apply_patch_streaming_events', '--disable', 'hooks'], env=env,
                                   stdout=log, stderr=log)
         proxy = None
         agent = None
@@ -131,6 +131,7 @@ with tempfile.TemporaryDirectory(prefix='hd-diff-', dir='/tmp') as sockets:
                 if agent.poll() is not None:
                     raise RuntimeError('Codex TUI exited; see ' + str(state / 'agent.log'))
                 metadata['agent'] = str(agent.pid)
+            ready(state, server.server_port, home, work)
             (state / 'ready.json').write_text(json.dumps(metadata))
             # XCTest attaches the shipping observer before releasing the turn.
             while not (state / 'go').exists():

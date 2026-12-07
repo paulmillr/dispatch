@@ -5,7 +5,7 @@ import XCTest
 /// The Review tab's pure side: where comments land among a diff's rows (and find their line again once the file
 /// changed), the words of a comment's place, the review Create review copies, and the repository that keeps them.
 @MainActor
-final class ReviewTests: XCTestCase {
+final class ReviewTests: RecordedCase {
     private let created = Date(timeIntervalSince1970: 1_760_700_000)
 
     private func comment(_ path: String, _ start: ReviewLine?, _ end: ReviewLine?, _ quote: [ReviewQuote], _ text: String,
@@ -134,7 +134,7 @@ final class ReviewTests: XCTestCase {
 
     /// Among the diff's rows: a comment under its line, one whose line is gone and one on the file above the rows,
     /// the draft under its last line with its lines tinted, and a fold holding a commented line open.
-    func testDiffRowsPlaceCommentsTheComposerAndOpenTheirFolds() throws {
+    func testDiffRowsPlaceCommentsTheComposerAndOpenTheirFolds() async throws {
         let model = GitDiffLines()
         let theme = ChatThemeStore.shared.current
         model.prepare(GitDiff(path: "src/routes/billing.ts", text: GitChangesPresentationTests.billingDiff), theme: theme)
@@ -395,7 +395,7 @@ final class ReviewTests: XCTestCase {
     /// The file round-trips, is owner-only, and is not written while nothing was ever reviewed.
     func testFileStoreWritesAPrivateFile() throws {
         let directory = System.temporary.appendingPathComponent("review-\(System.uuid().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let store = ReviewFileStore(url: directory.appendingPathComponent("reviews.json"))
         try store.save([:])
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.url.path))

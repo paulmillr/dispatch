@@ -9,7 +9,7 @@ import XCTest
 /// OSC 7501 program status: the engine keeps each terminal's records as the protocol defines them,
 /// and Dispatch shows what they ask of the user.
 @MainActor
-final class ProgramStatusTests: XCTestCase {
+final class ProgramStatusTests: RecordedCase {
     private func surface() -> Surface {
         Surface(terminal: Terminal(TerminalOptions(cols: 20, rows: 6)), options: HandlerOptions(),
                 size: RenderSize(screen: (200, 120), cell: (10, 20)), now: { 0 }, entropy: { [UInt8](repeating: 0, count: $0) })

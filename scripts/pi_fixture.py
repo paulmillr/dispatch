@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import uuid
 from urllib.request import ProxyHandler, build_opener
 
 from claude_fixture import API_KEY, MODEL, environment as claude_environment, prepare
@@ -64,7 +65,7 @@ def main():
                 parser.error('The fixture server is not running at this endpoint')
         home = (args.home or state / 'pi-home').resolve()
         configure(state, port, home)
-        extra = ['--session', args.session] if args.session else []
+        extra = ['--session', args.session or str(home / 'sessions' / f'session-{uuid.uuid4()}.jsonl')]
         for extension in args.extension or []:
             extra += ['--extension', str(extension.resolve())]
         os.chdir(state / 'work')

@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "frames": [
+    {
+      "id": 1,
+      "name": "ack",
+      "ack": true,
+      "doc": "Datagram sequence numbers received: the largest, and the set below it (set.rs); how long (ms) the largest waited for this ack (the sender takes it off its round trip, as QUIC does).",
+      "fields": [
+        {
+          "name": "largest",
+          "type": "varint"
+        },
+        {
+          "name": "set",
+          "type": "bytes"
+        },
+        {
+          "name": "delay",
+          "type": "varint"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "stream",
+      "doc": "Stream bytes at an offset (kind 0 typed input, 3 a transfer).",
+      "fields": [
+        {
+          "name": "object",
+          "type": "u16"
+        },
+        {
+          "name": "kind",
+          "type": "u8"
+        },
+        {
+          "name": "offset",
+          "type": "varint"
+        },
+        {
+          "name": "data",
+          "type": "bytes"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "ping",
+      "doc": "Asks for an ack (probes, heartbeats).",
+      "fields": []
+    },
+    {
+      "id": 9,
+      "name": "bye",
+      "doc": "The session ends: 0 the program exited, 1 the viewer quit.",
+      "fields": [
+        {
+          "name": "reason",
+          "type": "u8"
+        }
+      ]
+    }
+  ],
+  "types": []
+}

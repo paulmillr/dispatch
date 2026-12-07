@@ -112,7 +112,7 @@ struct ChatColors {
 
 /// Liquid Glass does not draw offscreen, so glass surfaces are drawn as the app's capture shows them over a dark or
 /// light window: opaque tones, sampled from build/ui-audit/main-sidebar-*.png (MainMockupPresentationTests, macOS 26.6
-/// in the test VM, 2026-11-06) as ColorSync renders them into sRGB (a CGContext in sRGB, as a browser shows the PNG; the
+/// in the test VM) as ColorSync renders them into sRGB (a CGContext in sRGB, as a browser shows the PNG; the
 /// capture carries the VM display's profile). Another macOS draws its glass in other tones: sample a new capture again.
 @MainActor enum GlassTone {
     static var dark: Bool { Chrome.palette.isDark }
@@ -150,7 +150,7 @@ extension Color {
     static var typography: AppTypography { AppTypography(contentSize: contentSize) }
     static var contentSize: CGFloat = 14
     /// The window's controlsInset (the zoom button's end + 16, AppDelegate), where the title row's controls start:
-    /// measured from the app's captures, 85 on glass (main-sidebar-dark.png, 2026-11-06), 82 flat.
+    /// measured from the app's captures, 85 on glass (main-sidebar-dark.png), 82 flat.
     static var controlsInset: CGFloat { glass ? 85 : 82 }
     /// `--scheme`: a bundled terminal scheme (Vendor/Term/Resources/ghostty/themes, extras/ghostty) in place of
     /// dispatch-black.

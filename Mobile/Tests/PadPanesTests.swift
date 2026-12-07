@@ -220,7 +220,7 @@ final class PadPanesTests: XCTestCase {
             let sketch = TopologySketch(spaces: [.init(key: "herdr:app", name: "app", tabs: keys.map { key in
                 .init(key: key, name: "zsh", panes: [.init(key: "p:" + key, cwd: "/Users/alex/src/app")])
             })])
-            model.sync([TabsHostInput(host: TabsFixtures.host, client: nil, topology: sketch.topology)])
+            model.sync([TabsHostInput(host: TabsFixtures.host, route: nil, topology: sketch.topology)])
         }
         sync(["herdr:app:1", "herdr:app:2", "herdr:app:3", "herdr:app:4"])
         let navigator = navigator(model)

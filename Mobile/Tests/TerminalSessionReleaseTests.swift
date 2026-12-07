@@ -6,7 +6,7 @@ import XCTest
 /// A hidden phone terminal gives back its renderer's GPU memory after the retention (HiddenResources, as on the Mac)
 /// and draws again when shown; its layer keeps the last frame meanwhile.
 @MainActor
-final class TerminalSessionReleaseTests: XCTestCase {
+final class TerminalSessionReleaseTests: RecordedCase {
     func testHiddenSessionReleasesItsRendererAndDrawsAgainWhenShown() async throws {
         let retention = HiddenResources.retention
         defer { HiddenResources.retention = retention }

@@ -1,4 +1,5 @@
 import BackgroundTasks
+import DispatchWire
 import Foundation
 import UserNotifications
 
@@ -136,11 +137,10 @@ extension RefreshNotification {
 
 /// What one host's refresh found: its live state for the cache, and its agent conversations by topology key.
 struct HostRefresh: Sendable {
-    var hello: HelperSession.Info?
-    var multiplexers: [HelperClient.Multiplexer] = []
-    var versions: [String: String] = [:]
+    var machine: Api.SshHost?
+    var multiplexers: [Api.MuxMultiplexer] = []
     var following: String?
-    var topology: HelperTopology?
+    var topology: Mux.Tree?
     var conversations: [String: ChatConversationSummary] = [:]
     /// The newest agent text as the helper gave it (lines kept), by topology key: the notification's last line.
     var texts: [String: String] = [:]
@@ -153,7 +153,7 @@ struct HostRefresh: Sendable {
 }
 
 /// The background refresh (plan 3.8): a `BGAppRefreshTask` at most every 15 minutes, as the system allows. Each run
-/// connects to the hosts with Chat on, reads their conversations (`chat.list`, else `chat.state` per conversation),
+/// connects to the hosts with Chat on, reads their conversations (the host's chat list),
 /// posts a local notification for each conversation that newly needs the user, finished its turn or stopped while
 /// working, as Settings' Notifications allow (`AgentAlerts`: title its tab and host, body the last line; tapping opens
 /// the thread), sets the badge, updates the launch cache and disconnects, all within `budget`. It never marks anything
@@ -245,8 +245,8 @@ final class BackgroundRefresh {
         var machines: Set<String> = []
         for record in records {
             guard let result = results[record.id], let record = current[record.id], Self.refreshes(record) else { continue }
-            let machine = result.hello.flatMap { hello in
-                hello.identity.flatMap { identity in hello.account.map { identity.host + ":" + String($0.uid) } }
+            let machine = result.machine.flatMap { machine in
+                machine.identity.flatMap { identity in machine.account.map { identity.host + ":" + String($0.uid) } }
             }
             let duplicate = machine.map { !machines.insert($0).inserted } ?? false
             for notification in apply(result, to: record) where !duplicate {
@@ -270,35 +270,34 @@ final class BackgroundRefresh {
         let previous = cache.entry(record.id)
         var notifications: [RefreshNotification] = []
         let policy = settings.alertPolicy
-        let nodes = Dictionary((result.topology?.nodes ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // Without a live topology a missing row says nothing: only the rows read are compared.
         let keys = Set(result.conversations.keys).union(result.topology == nil ? [] : previous?.conversations.keys.map { $0 } ?? [])
+        // The terminals that keep an agent, a detached tab's included (the refresh reads only shown ones).
+        let bound = result.topology.map(ChatConversations.bound)
         for key in keys.sorted() {
             let before = previous?.conversations[key]?.summary, now = result.conversations[key]
             // Gone means no agent on that terminal any more: not a row the helper left out, nor a detached tab's agent
             // (the refresh reads no detached terminal), whose agent goes on working.
-            if now == nil, result.topology?.nodes.contains(where: { $0.key == key && $0.agent != nil }) != false { continue }
+            if now == nil, bound?.contains(key) != false { continue }
             guard let event = AgentAlerts.event(previous: before, current: now), AgentAlerts.notifies(event, policy),
                   !AgentAlerts.silenced(event, muted: markers.muted(host: record.id, node: key)) else { continue }
-            let node = result.topology?.nodes.first { $0.key == key }
-            let tab = node.flatMap { $0.parent.flatMap { nodes[$0] }?.name ?? $0.name } ?? before?.title ?? "Agent"
+            let node = result.topology?.order.first { $0.key == key }
+            let tab = node.flatMap { $0.parent.flatMap { result.topology?.nodes[$0] }?.name ?? $0.name } ?? before?.title ?? "Agent"
             let text = Self.lastLine(result.texts[key]) ?? Self.lastLine(now?.preview) ?? now?.attention
             notifications.append(AgentAlerts.notification(event, key: ChatConversationKey(host: record.id, node: key), tab: tab,
                                                           host: record.name, text: text, policy: policy))
         }
         var entry = previous ?? HostCacheEntry(saved: clock())
-        if let hello = result.hello {
-            entry.hello = hello
+        if let machine = result.machine {
+            entry.machine = machine
             entry.heard = clock()
         }
-        if !result.multiplexers.isEmpty { entry.multiplexers = result.multiplexers.map(HostCacheEntry.Multiplexer.init) }
-        if !result.versions.isEmpty { entry.versions = result.versions }
+        if !result.multiplexers.isEmpty { entry.multiplexers = result.multiplexers }
         if let following = result.following { entry.following = following }
         if let topology = result.topology { entry.topology = topology }
         // A row stays while its terminal keeps an agent; one whose agent left goes, so its stop notifies once and a
         // new agent there starts afresh.
-        let bound = Set((result.topology?.nodes ?? []).filter { $0.agent != nil }.map(\.key))
-        var conversations = entry.conversations.filter { result.topology == nil || bound.contains($0.key) }
+        var conversations = entry.conversations.filter { bound?.contains($0.key) != false }
         for (key, summary) in result.conversations { conversations[key] = HostCacheEntry.Conversation(summary) }
         entry.conversations = conversations
         cache.replace(entry, for: record.id)
@@ -316,8 +315,6 @@ final class BackgroundRefresh {
 @MainActor
 final class HostSessionsRefreshSource: RefreshSource {
     let hosts: HostSessions
-    /// For helpers without the `chat.list` feature.
-    var probe: any ChatConversationSource = ChatStateProbe()
 
     init(hosts: HostSessions) { self.hosts = hosts }
 
@@ -353,25 +350,20 @@ final class HostSessionsRefreshSource: RefreshSource {
             return first
         }
         // A connection that fell back to plain SSH has no helper to read: nothing to refresh.
-        guard connected, !session.isPlain, let client = session.client, let hello = session.hello else { return nil }
+        guard connected, !session.isPlain, let route = session.route else { return nil }
         // Node ids only from this connection's helper (a background session restores nothing, but never trust a kept one).
         let topology = session.topologyIsLive ? session.topology : nil
-        var result = HostRefresh(hello: hello, multiplexers: session.multiplexers, versions: session.multiplexerVersions,
-                                 following: session.following, topology: topology)
-        let agents = topology?.nodes.filter { $0.kind == .terminal && $0.agent != nil && !$0.detached } ?? []
+        var result = HostRefresh(machine: session.machine, multiplexers: session.multiplexers, following: session.following,
+                                 topology: topology)
+        let agents = topology.map(ChatConversations.agents) ?? []
         guard !agents.isEmpty else { return result }
-        if Set(hello.features ?? []).contains("chat.list") {
-            // One request: the rows' summaries, and their previews with lines for the notification's last line.
-            let rows = Dictionary((await ChatListOperation.rows(client) ?? []).map { ($0.terminal, $0) },
-                                  uniquingKeysWith: { first, _ in first })
-            for node in agents {
-                guard let row = rows[node.id] else { continue }
-                result.conversations[node.key] = row.summary
-                result.texts[node.key] = row.preview
-            }
-        } else {
-            let fetched = await probe.summaries(agents.map(\.id), client: client)
-            for node in agents { result.conversations[node.key] = fetched[node.id] }
+        // One list: the rows' summaries, and their previews with lines for the notification's last line.
+        let rows = Dictionary((await ChatListOperation.rows(route) ?? []).compactMap { row in row.terminal.map { (UInt64($0), row) } },
+                              uniquingKeysWith: { first, _ in first })
+        for node in agents {
+            guard let row = rows[node.id] else { continue }
+            result.conversations[node.key] = row.summary
+            result.texts[node.key] = row.preview
         }
         return result
     }

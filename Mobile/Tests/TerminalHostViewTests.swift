@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 import UIKit
 import XCTest
@@ -8,15 +9,15 @@ import XCTest
 /// (rotation, keyboard, zoom), keys from the software keyboard, the capsule and hardware keyboards encoded for the
 /// program, selection and copy, and finger scrolling through the local scrollback into the server's history.
 @MainActor
-final class TerminalHostViewTests: XCTestCase {
+final class TerminalHostViewTests: RecordedCase {
     private var windows: [UIWindow] = []
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         for window in windows { window.isHidden = true }
         windows.removeAll()
         for controller in controllers { controller.disappear() }
         controllers.removeAll()
-    }
+    } }
 
     private var controllers: [TerminalController] = []
 
@@ -44,11 +45,28 @@ final class TerminalHostViewTests: XCTestCase {
         }
     }
 
+    private func real(_ terminal: TestSupport.Terminal, size: CGSize = CGSize(width: 402, height: 600)) async throws -> TerminalController {
+        let controller = TerminalController(feed: terminal.feed, configuration: TerminalConfiguration())
+        controller.hardwareKeyboard = HardwareKeyboard(attached: false)
+        controllers.append(controller)
+        windows.append(TerminalTestWindow.show(controller.hostView, size: size))
+        controller.appear()
+        try await TestSupport.eventually { terminal.sizes.last == controller.hostView.session.currentSize }
+        try await terminal.output(Data("\u{1B}[?1l\u{1B}[?2004l\u{1B}[2J\u{1B}[H".utf8) + terminal.initial)
+        return controller
+    }
+
+    private func received(_ terminal: TestSupport.Terminal, _ expected: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await TestSupport.eventually(file: file, line: line) {
+            String(decoding: try await terminal.input(), as: UTF8.self) == expected
+        }
+    }
+
     func testAttachShowsTheOutputAtTheViewsGrid() async throws {
-        let feed = ScriptedTerminalFeed(output: TerminalFixtures.viteDev)
-        let view = try await host(feed)
+        let feed = try await TestSupport.fixtureTerminal(TerminalFixtures.viteDev)
+        let view = try await real(feed).hostView
         try await TestSupport.eventually { view.visibleText().contains("~/src/app $ pnpm dev") }
-        let size = try XCTUnwrap(feed.record.attachments.first)
+        let size = try XCTUnwrap(feed.sizes.first)
         XCTAssertEqual(size, view.session.currentSize)
         // 402 points less 2 x 14 padding, in cells of 12 point JetBrains Mono drawn at Source Code Pro's apparent size
         // (10.67 points, `TerminalFontScale`): about 58 columns.
@@ -59,36 +77,36 @@ final class TerminalHostViewTests: XCTestCase {
 
     /// Rotation and the keyboard change the view's size: the new grid goes through the feed once per change.
     func testSizeChangesResizeThroughTheFeed() async throws {
-        let feed = ScriptedTerminalFeed(output: TerminalFixtures.viteDev)
-        let view = try await host(feed)
+        let feed = try await TestSupport.fixtureTerminal(TerminalFixtures.viteDev)
+        let view = try await real(feed).hostView
         let portrait = view.session.currentSize
         view.window?.frame = CGRect(x: 0, y: 0, width: 874, height: 402)
         view.window?.layoutIfNeeded()
-        try await TestSupport.eventually { feed.record.resizes.last?.columns ?? 0 > portrait.columns }
-        let landscape = try XCTUnwrap(feed.record.resizes.last)
+        try await TestSupport.eventually { feed.sizes.last?.columns ?? 0 > portrait.columns }
+        let landscape = try XCTUnwrap(feed.sizes.last)
         XCTAssertLessThan(landscape.rows, portrait.rows)
         XCTAssertEqual(landscape, view.session.currentSize)
-        let count = feed.record.resizes.count
+        let count = feed.sizes.count
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        XCTAssertEqual(feed.record.resizes.count, count, "An unchanged grid is not sent again")
+        XCTAssertEqual(feed.sizes.count, count, "An unchanged grid is not sent again")
         // The keyboard takes the bottom: fewer rows, the same columns.
         view.window?.frame = CGRect(x: 0, y: 0, width: 874, height: 250)
         view.window?.layoutIfNeeded()
-        try await TestSupport.eventually { feed.record.resizes.last?.rows ?? 0 < landscape.rows }
-        XCTAssertEqual(feed.record.resizes.last?.columns, landscape.columns)
+        try await TestSupport.eventually { feed.sizes.last?.rows ?? 0 < landscape.rows }
+        XCTAssertEqual(feed.sizes.last?.columns, landscape.columns)
     }
 
     /// Pinch zoom: a larger font means fewer cells, sent through the feed; sizes stay in half points within bounds.
     func testZoomChangesTheFontAndResizes() async throws {
-        let feed = ScriptedTerminalFeed(output: TerminalFixtures.viteDev)
-        let view = try await host(feed)
+        let feed = try await TestSupport.fixtureTerminal(TerminalFixtures.viteDev)
+        let view = try await real(feed).hostView
         let before = view.session.currentSize
         var bigger = view.configuration
         bigger.fontSize = 18
         view.configure(bigger)
-        try await TestSupport.eventually { (feed.record.resizes.last?.columns ?? .max) < before.columns }
-        XCTAssertGreaterThan(feed.record.resizes.last!.cellHeight, before.cellHeight)
+        try await TestSupport.eventually { (feed.sizes.last?.columns ?? .max) < before.columns }
+        XCTAssertGreaterThan(feed.sizes.last!.cellHeight, before.cellHeight)
         XCTAssertEqual(TerminalConfiguration.zoomed(12, scale: 1.5), 18)
         XCTAssertEqual(TerminalConfiguration.zoomed(12, scale: 1.13), 13.5)
         XCTAssertEqual(TerminalConfiguration.zoomed(12, scale: 0.1), 7)
@@ -97,32 +115,33 @@ final class TerminalHostViewTests: XCTestCase {
     }
 
     func testSoftwareKeyboardTextReturnAndBackspace() async throws {
-        let feed = ScriptedTerminalFeed(output: Data())
-        let view = try await host(feed)
+        let feed = try await TestSupport.fixtureTerminal(Data())
+        let view = try await real(feed).hostView
         view.insertText("ls -la")
         view.insertText("\n")
         view.deleteBackward()
         view.insertText("\t")
-        try await sent(feed, "ls -la\r\u{7F}\t")
+        try await received(feed, "ls -la\r\u{7F}\t")
     }
 
     func testInputMethodPreeditIsSentWhenCommitted() async throws {
-        let feed = ScriptedTerminalFeed(output: Data())
-        let view = try await host(feed)
+        let feed = try await TestSupport.fixtureTerminal(Data())
+        let view = try await real(feed).hostView
         view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
         XCTAssertNotNil(view.markedTextRange)
         XCTAssertEqual(view.text(in: view.markedTextRange!), "に")
         view.deleteBackward()
-        XCTAssertTrue(feed.record.sent.isEmpty, "Nothing reaches the program while composing")
+        let input = try await feed.input()
+        XCTAssertTrue(input.isEmpty, "Nothing reaches the program while composing")
         view.insertText("日本")
         XCTAssertNil(view.markedTextRange)
-        try await sent(feed, "日本")
+        try await received(feed, "日本")
     }
 
     /// The capsule's Ctrl and Alt apply to the next key typed on the software keyboard, then release.
     func testCapsuleModifiersApplyToTheNextKey() async throws {
-        let feed = ScriptedTerminalFeed(output: Data())
-        let controller = try await makeController(feed)
+        let feed = try await TestSupport.fixtureTerminal(Data())
+        let controller = try await real(feed)
         let view = controller.hostView
         controller.tap(.ctrl)
         view.insertText("c")
@@ -132,29 +151,31 @@ final class TerminalHostViewTests: XCTestCase {
         view.insertText("y")
         controller.press(.escape)
         controller.press(.tab)
-        try await sent(feed, "\u{3}\u{1B}xy\u{1B}\t")
+        try await received(feed, "\u{3}\u{1B}xy\u{1B}\t")
     }
 
     func testArrowKeysFollowTheCursorKeyMode() async throws {
-        let feed = ScriptedTerminalFeed(output: Data())
-        let controller = try await makeController(feed)
+        let feed = try await TestSupport.fixtureTerminal(Data())
+        let controller = try await real(feed)
+        let view = controller.hostView
+        try await feed.output(Data("\u{1B}[?1l\u{1B}[?2004l\u{1B}[>0u".utf8), size: view.session.currentSize) { !$0.cursorKeys && !$0.bracketedPaste && $0.kitty == 0 }
         controller.dpadDown()
         controller.dpadUp()
         controller.clusterKeyDown(.up)
         controller.clusterKeyUp()
-        try await sent(feed, "\u{1B}[A")
+        try await received(feed, "\u{1B}[A")
         // vim and htop switch to application cursor keys.
-        controller.hostView.session.feed("\u{1B}[?1h")
+        try await feed.output(Data("\u{1B}[?1h".utf8), size: view.session.currentSize) { $0.cursorKeys }
         controller.clusterKeyDown(.left)
         controller.clusterKeyUp()
         controller.clusterKeyDown(.enter)
         controller.clusterKeyUp()
-        try await sent(feed, "\u{1B}[A\u{1B}OD\r")
+        try await received(feed, "\u{1B}[A\u{1B}OD\r")
     }
 
     func testHardwareKeyCommands() async throws {
-        let feed = ScriptedTerminalFeed(output: Data())
-        let view = try await host(feed)
+        let feed = try await TestSupport.fixtureTerminal(Data())
+        let view = try await real(feed).hostView
         let command = { (input: String, flags: UIKeyModifierFlags) in
             view.keyCommand(UIKeyCommand(input: input, modifierFlags: flags, action: #selector(TerminalHostView.keyCommand(_:))))
         }
@@ -165,16 +186,16 @@ final class TerminalHostViewTests: XCTestCase {
         command(UIKeyCommand.inputEscape, [])
         command(UIKeyCommand.f1, [])
         command("\t", .shift)
-        try await sent(feed, "\u{3}\u{1B}b\u{1B}[A\u{1B}[1;3C\u{1B}\u{1B}OP\u{1B}[Z")
+        try await received(feed, "\u{3}\u{1B}b\u{1B}[A\u{1B}[1;3C\u{1B}\u{1B}OP\u{1B}[Z")
         XCTAssertGreaterThan(view.keyCommands?.count ?? 0, 100)
     }
 
     func testPasteIsBracketedWhenTheProgramAsks() async throws {
-        let feed = ScriptedTerminalFeed(output: Data("\u{1B}[?2004h".utf8))
-        let view = try await host(feed)
-        try await TestSupport.eventually { view.session.locked { true } && feedParsed(view, "\u{1B}[?2004h") }
+        let feed = try await TestSupport.fixtureTerminal(Data("\u{1B}[?2004h".utf8))
+        let view = try await real(feed).hostView
+        try await TestSupport.eventually { feed.feed.safe("\n") }
         view.paste(text: "echo hi")
-        try await sent(feed, "\u{1B}[200~echo hi\u{1B}[201~")
+        try await received(feed, "\u{1B}[200~echo hi\u{1B}[201~")
     }
 
     func testUnsafePasteSettingPromptsButAllowsBracketedMultiline() async throws {
@@ -182,18 +203,20 @@ final class TerminalHostViewTests: XCTestCase {
         let previous = defaults.object(forKey: key)
         defer { defaults.set(previous, forKey: key) }
         defaults.set(false, forKey: key)
-        let feed = ScriptedTerminalFeed(output: Data())
-        let view = try await host(feed)
-        view.session.locked { Array("\u{1B}[?2004h".utf8).withUnsafeBufferPointer { view.session.surface.feed($0) } }
+        let feed = try await TestSupport.fixtureTerminal(Data())
+        let view = try await real(feed).hostView
+        try await feed.output(Data("\u{1B}[?1l\u{1B}[?2004l\u{1B}[>0u".utf8), size: view.session.currentSize) { !$0.cursorKeys && !$0.bracketedPaste && $0.kitty == 0 }
+        try await feed.output(Data("\u{1B}[?2004h".utf8), size: view.session.currentSize) { $0.bracketedPaste }
         view.paste(text: "echo one\necho two")
-        try await sent(feed, "\u{1B}[200~echo one\necho two\u{1B}[201~")
+        try await received(feed, "\u{1B}[200~echo one\necho two\u{1B}[201~")
         XCTAssertNil(view.pasteConfirmation)
-        view.session.locked { Array("\u{1B}[?2004l".utf8).withUnsafeBufferPointer { view.session.surface.feed($0) } }
+        try await feed.output(Data("\u{1B}[?2004l".utf8), size: view.session.currentSize) { !$0.bracketedPaste }
         view.paste(text: "echo three\r")
         let alert = try XCTUnwrap(view.pasteConfirmation)
         XCTAssertEqual(alert.title, "Paste text that could run commands?")
         XCTAssertEqual(alert.preferredAction?.title, "Cancel")
-        XCTAssertEqual(String(decoding: feed.record.sent, as: UTF8.self), "\u{1B}[200~echo one\necho two\u{1B}[201~")
+        let sent = try await feed.input()
+        XCTAssertEqual(String(decoding: sent, as: UTF8.self), "\u{1B}[200~echo one\necho two\u{1B}[201~")
         alert.dismiss(animated: false)
     }
 
@@ -202,18 +225,40 @@ final class TerminalHostViewTests: XCTestCase {
         let previous = defaults.object(forKey: key)
         defer { defaults.set(previous, forKey: key) }
         defaults.set(true, forKey: key)
-        let feed = ScriptedTerminalFeed(output: Data())
-        let view = try await host(feed)
+        let feed = try await TestSupport.fixtureTerminal(Data())
+        let view = try await real(feed).hostView
         view.paste(text: "echo one\necho two\r")
-        try await sent(feed, "echo one\recho two\r")
+        try await received(feed, "echo one\recho two\r")
         XCTAssertNil(view.pasteConfirmation)
+    }
+
+    /// A helper pane's paste asks exactly when the surface's would: MobilePaneFeed.safe against the surface itself, for
+    /// pastes with and without line breaks, control sequences and the bracketed-paste end marker, in both modes.
+    func testHelperPanePasteProtectionIsTheSurfaces() async throws {
+        let defaults = UserDefaults.standard, key = MobileSettings.autoApproveUnsafePastesKey
+        let previous = defaults.object(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        defaults.set(false, forKey: key)
+        let texts = ["echo one", "echo one\n", "echo one\r", "a\r\nb", "\u{1B}[201~", "x\u{1B}[201~\nrm", "tab\there", "\u{1B}[A"]
+        for bracketed in [false, true] {
+            let feed = try await TestSupport.fixtureTerminal(Data())
+            let view = try await real(feed).hostView
+            let mode = bracketed ? "\u{1B}[?2004h" : "\u{1B}[?2004l"
+            view.session.locked { Array(mode.utf8).withUnsafeBufferPointer { view.session.surface.feed($0) } }
+            for text in texts {
+                let completion = ClipboardCompletion(contents: [ClipboardContent(mime: Array("text/plain".utf8), data: Array(text.utf8))])
+                var refused = false
+                do { try view.session.locked { try view.session.surface.completeClipboard(.paste(.standard), completion) } } catch ClipboardError.unsafePaste { refused = true }
+                XCTAssertEqual(MobilePaneFeed.safe(Array(text.utf8), bracketed: bracketed), !refused, "\(text.debugDescription) bracketed \(bracketed)")
+            }
+        }
     }
 
     /// Long press selects the word under the finger without a click reaching the program; Copy puts it on the
     /// pasteboard; the handles extend it.
     func testSelectionCopyAndHandles() async throws {
-        let feed = ScriptedTerminalFeed(output: TerminalFixtures.viteDev)
-        let view = try await host(feed)
+        let feed = try await TestSupport.fixtureTerminal(TerminalFixtures.viteDev)
+        let view = try await real(feed).hostView
         try await TestSupport.eventually { view.visibleText().contains("localhost") }
         let session = view.session
         // "http://localhost:5173/" starts at column 14 of row 3; Ghostty's word boundaries include ":", so the word
@@ -236,7 +281,8 @@ final class TerminalHostViewTests: XCTestCase {
         view.copy(nil)
         XCTAssertEqual(UIPasteboard.general.string, "vite v6.1.0  ready in 412 ms\n  ➜  Local:   http:/")
         XCTAssertFalse(session.locked { session.surface.hasSelection })
-        XCTAssertTrue(feed.record.sent.isEmpty, "Selecting sends nothing to the program")
+        let input = try await feed.input()
+        XCTAssertTrue(input.isEmpty, "Selecting sends nothing to the program")
     }
 
     /// Scrolling up uses the local scrollback to its top, then asks the server; tmux answers app-owned, after
@@ -294,19 +340,21 @@ final class TerminalHostViewTests: XCTestCase {
 
     /// A new attachment (a reconnect) clears what the previous one showed before its own output repaints.
     func testReattachStartsFromAnEmptyScreen() async throws {
-        let first = ScriptedTerminalFeed(output: Data("first attachment".utf8))
-        let view = try await host(first)
+        let first = try await TestSupport.fixtureTerminal(Data("first attachment".utf8))
+        let view = try await real(first).hostView
         try await TestSupport.eventually { view.visibleText().contains("first attachment") }
-        let second = ScriptedTerminalFeed(output: Data("second".utf8))
-        view.presence.reattach(second)
+        let second = try await TestSupport.fixtureTerminal(Data("second".utf8))
+        let before = AppHelper.asked.withLock { $0.count }
+        view.presence.reattach(second.feed)
+        try await second.output(Data("\u{1B}[2J\u{1B}[H".utf8) + second.initial)
         try await TestSupport.eventually { view.visibleText().contains("second") }
         XCTAssertFalse(view.visibleText().contains("first attachment"))
-        XCTAssertEqual(first.record.detaches, 1)
+        XCTAssertEqual(AppHelper.asked.withLock { $0.dropFirst(before).filter { if case .pty(.close) = $0.command { true } else { false } }.count }, 1)
     }
 
     func testProcessExitReachesTheController() async throws {
-        let feed = ScriptedTerminalFeed([.output(Data("bye".utf8)), .exit(3)])
-        let controller = try await makeController(feed)
+        let feed = try await TestSupport.exitingTerminal(status: 3)
+        let controller = nativeController(feed)
         try await TestSupport.eventually { controller.ended == .exited(3) }
     }
 
@@ -327,4 +375,43 @@ final class TerminalHostViewTests: XCTestCase {
 /// arrival shows in the bytes the session counted.
 @MainActor private func feedParsed(_ view: TerminalHostView, _ bytes: String) -> Bool {
     view.session.frameStats().bytesFed >= bytes.utf8.count
+}
+
+
+extension TestSupport.Terminal {
+    /// A program changes its keyboard mode on the host; return once the helper publishes that state.
+    @MainActor
+    func output(_ bytes: Data, size: TerminalFeedSize, until matches: (Api.PtyState) -> Bool) async throws {
+        let observer = MobilePaneFeed(route: feed.route, terminal: feed.terminal)
+        let events = observer.attach(size)
+        var latest: Api.PtyState?
+        var failure: String?
+        let reader = Task { @MainActor in
+            for await event in events {
+                switch event {
+                case .state(let state): latest = state
+                case .failed(let message): failure = message
+                case .exited: failure = "The fixture terminal exited before its mode was published"
+                default: break
+                }
+            }
+        }
+        defer { reader.cancel(); observer.detach() }
+        try await output(bytes)
+        try await TestSupport.eventually {
+            failure != nil || latest.map(matches) == true
+        }
+        if let failure { throw HelperFailure(code: "fixture_terminal", message: failure) }
+    }
+}
+
+extension TerminalHostViewTests {
+    private func nativeController(_ feed: MobilePaneFeed) -> TerminalController {
+        let controller = TerminalController(feed: feed, configuration: TerminalConfiguration())
+        controller.hardwareKeyboard = HardwareKeyboard(attached: false)
+        controllers.append(controller)
+        windows.append(TerminalTestWindow.show(controller.hostView, size: CGSize(width: 402, height: 600)))
+        controller.appear()
+        return controller
+    }
 }

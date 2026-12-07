@@ -1,56 +1,32 @@
+import DispatchLink
+import DispatchWire
 import Foundation
 
 /// The common chat wire. Native transcript and control formats stay in the helper.
 @MainActor
 final class HelperChat {
-  struct Route: Encodable, Equatable {
+  struct Route: Equatable {
     let terminal: UInt64
     var session: String?
   }
 
-  struct Input: Encodable {
-    var terminal: UInt64?
-    let session: String?
-    var text: String?
-    var mode: String?
-    var command: Bool?
-    var earlier: String?
-    var model: String?
-    var effort: String?
-    var record: String?
-    var interaction: String?
-    var answers: [String: Answer]?
-    var question: String?
-    var read_only: Bool?
-    /// `chat.limits.rows`: the extension to read.
-    var read: String?
-    var item: String?
-    var revision: UInt64?
-    var items: [String]?
-    var held: Bool?
-    var transcript: Transcript?
-    /// Host paths `attachments.put` answered with, sent with `chat.send`/`queue.add` (feature `chat.attachments`).
-    var attachments: [String]?
-
-    init(_ route: Route) {
-      terminal = route.terminal
-      session = route.session
-    }
-  }
-
-  enum Answer: Encodable, Equatable {
+  enum Answer: Equatable {
     case options([Int])
     case text(String)
     case skip
+  }
 
-    func encode(to encoder: any Encoder) throws {
-      var value = encoder.singleValueContainer()
-      switch self {
-      case .options(let indices): try value.encode(indices)
-      case .text(let text): try value.encode(text)
-      case .skip: try value.encodeNil()
-      }
-    }
+  /// A result with nothing in it.
+  struct Empty: Codable, Equatable, Sendable {}
+
+  /// The agent session a terminal runs: its session, transcript and process (pid, start [seconds, microseconds],
+  /// executable).
+  struct Binding: Codable, Equatable, Sendable {
+    let session: String
+    let transcript: String?
+    let pid: UInt64?
+    let start: [UInt64]?
+    let executable: String?
   }
 
   struct Record: Codable, Equatable, Sendable {
@@ -68,6 +44,7 @@ final class HelperChat {
     var documents: [Document]
     var tool: Tool?
     let inline_reasoning: Bool
+    var activity_ms: Int64? = nil
 
     var display: ChatRecord? { display(at: Date(timeIntervalSince1970: 0)) }
 
@@ -135,19 +112,19 @@ final class HelperChat {
       let key = ChatRecord.contentKey((try? encoder.encode(self)) ?? Data())
       return ChatRecord(
         key: "\(key):\(id)", turnID: turn ?? "history",
-        date: time_ms.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? date,
-        action: action)
+        date: (activity_ms ?? time_ms).map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? date,
+        action: action, durableEnd: activity_ms.flatMap { _ in time_ms }.map { Date(timeIntervalSince1970: Double($0) / 1000) })
     }
   }
 
-  struct Page: Decodable, Sendable {
+  struct Page: Sendable {
     let records: [Record]
     let earlier: String?
     /// What the transcript says about its conversation (an archive's title).
     let state: State?
     /// The read itself; nil where the reply has none (a live chat's replaced records).
     let snapshot: Snapshot?
-    struct Snapshot: Decodable, Sendable {
+    struct Snapshot: Sendable {
       /// The transcript has no conversation metadata yet (an agent before its first save).
       let awaiting_creation: Bool
       /// A fresh read of the file (first, or the file was replaced), not records appended since the last.
@@ -238,8 +215,8 @@ final class HelperChat {
     let deletions: Int
   }
 
-  struct Installation: Decodable {
-    struct Edit: Decodable, Identifiable {
+  struct Installation {
+    struct Edit: Identifiable {
       let path: String
       let before: Data?
       let after: Data?
@@ -257,12 +234,6 @@ final class HelperChat {
     let status: String?
   }
 
-  struct Setup: Encodable {
-    let launch: UInt64
-    let enabled: Bool?
-    let terminal: UInt64?
-  }
-
   #if canImport(AppKit)
   /// Audits (`enabled` nil) or installs/removes one harness integration on a helper's host, for the
   /// account or (`terminal`) for the agent running there, in its own config root (core 87af25a7);
@@ -270,21 +241,15 @@ final class HelperChat {
   static func setup(
     _ endpoint: HelperWorkspace.Endpoint, key: String, enabled: Bool?, terminal: UInt64?
   ) async throws -> Installation? {
-    if enabled == true, let connection = endpoint.connection, await TerminalRuntime.shared.ssh.helperOutsideHome(connection) {
-      throw HelperFailure(code: "unsupported", message: SSHSetupFailure.hooksUnavailable)
-    }
-    let client = HelperClient(try await HelperApp.shared.connection(endpoint))
-    await TerminalRuntime.shared.helpers[endpoint]?.discovering()
-    guard let launch = try await client.launches().first(where: { $0.key == key }) else { return nil }
-    return try await client.connection.request(
-      enabled == nil ? "installation.audit" : "installation.install",
-      params: Setup(launch: launch.launch, enabled: enabled, terminal: terminal))
+    guard let route = ChatLink.route(endpoint) else { throw HelperFailure(code: "unavailable", message: "The host is not connected.") }
+    guard try await ChatLink.launches(route: route).contains(where: { $0.key == key }) else { return nil }
+    return try await ChatLink.setup(route: route, key: key, enabled: enabled, terminal: terminal)
   }
   #endif
 
-  struct History: Decodable {
+  struct History {
     let terminal: UInt64
-    let binding: HelperTopology.Binding
+    let binding: HelperChat.Binding
     let session: String
     let key: String
     let label: String
@@ -299,25 +264,27 @@ final class HelperChat {
     let capabilities: [String]
   }
 
-  struct State: Decodable, Sendable {
+  struct State: Sendable {
     var version: String? = nil
     let busy: Bool
-    let activity: String?
-    let model: String?
-    let model_label: String?
-    let effort: String?
-    /// The harness's ChatUsage and goal objects, as values.
-    let usage: HelperBinary.Value?
-    let goal: HelperBinary.Value?
-    let draft: String?
-    let attention: String?
+    var activity: String? = nil
+    var model: String? = nil
+    var model_label: String? = nil
+    var effort: String? = nil
+    /// The harness's token usage and goal.
+    var usage: Api.ChatUsage? = nil
+    var goal: Api.ChatGoal? = nil
+    var draft: String? = nil
+    var attention: String? = nil
+    /// The native conversation tree's leaf the agent is at (pi's), when it says one.
+    var leaf: String? = nil
     var dialog: String? = nil
     /// Native session title (absent from older helpers).
-    let title: String?
+    var title: String? = nil
     /// The agent is compacting its context (its own caption, as the terminal shows it).
     let compacting: Bool
     /// The agent's service tier ("priority" is Codex's /fast), when it reports one.
-    let service_tier: String?
+    var service_tier: String? = nil
     var mode: String? = nil
     /// Running subagents, oldest first; they can outlive their turn (absent from older helpers).
     var agents: [Agent]? = nil
@@ -432,13 +399,13 @@ final class HelperChat {
     }
   }
 
-  struct Menu: Decodable, Sendable {
+  struct Menu: Sendable {
     let choices: [Choice]
     let current: String?
     var `default`: String? = nil
   }
 
-  struct Sent: Decodable {
+  struct Sent: Sendable {
     let written: Bool
     let may_have_sent: Bool
     let reason: String?
@@ -453,7 +420,7 @@ final class HelperChat {
   }
 
   /// chat.command result; captions are the app's (c1654cc ChatCommands shell/stop results).
-  struct Outcome: Decodable {
+  struct Outcome: Sendable {
     let kind: String
     let sent: Sent?
     let command: String?
@@ -483,53 +450,13 @@ final class HelperChat {
     let uncertain: Bool
   }
 
-  struct Transcript: Encodable, Sendable {
+  struct Transcript: Sendable {
     let key: String
     let path: String
     let session: String
     var earlier: String?
-
-    enum CodingKeys: String, CodingKey { case key, path, session, earlier }
-
-    /// `earlier` is "string or null" on the wire: the first page sends null, not an absent field.
-    func encode(to encoder: any Encoder) throws {
-      var fields = encoder.container(keyedBy: CodingKeys.self)
-      try fields.encode(key, forKey: .key)
-      try fields.encode(path, forKey: .path)
-      try fields.encode(session, forKey: .session)
-      try fields.encode(earlier, forKey: .earlier)
-    }
   }
 
-
-  /// Live records, or with `replace` the newest history page.
-  struct Records: Decodable {
-    let terminal: UInt64
-    let session: String
-    let records: [Record]
-    let replace: Bool?
-    let earlier: String?
-  }
-
-  struct Items: Decodable {
-    let terminal: UInt64
-    let session: String
-    let items: [Queued]
-    /// A queue operation the producer could not complete (absent from older helpers).
-    let error: HelperFailure?
-  }
-
-  struct Status: Decodable {
-    let terminal: UInt64
-    let session: String
-    let state: State
-  }
-
-  struct Opened: Decodable {
-    let terminal: UInt64
-    let session: String
-    let interaction: Interaction
-  }
 
   enum Event {
     case history(History)
@@ -545,220 +472,72 @@ final class HelperChat {
     case exit
   }
 
-  // The Mac app's live chat client, which reaches helpers through HelperApp's endpoints.
+  // The Mac app's live chat client, on its helper's chat part.
   #if canImport(AppKit)
   private(set) var route: Route
-  private let selector: String?
   /// Set for an archived conversation read from its transcript without a live terminal.
   let transcript: Transcript?
   let endpoint: HelperWorkspace.Endpoint
-  private var connection: HelperConnection?
-  private var observation: UInt64?
-  private var pending: (stream: UUID, id: UInt64?)?
-  private var opening = false
-  private var generation = System.uuid()
-  private var stream = System.uuid()
   var receive: ((Event) -> Void)?
   var failed: ((any Error) -> Void)?
+  /// The chat on its helper's chat part (Dispatch/Helper/Chat.swift); nil while its host's route is not open.
+  private let link: ChatLink?
+  var operations: ChatOperations?
+  private var closed = false
 
   init(
     terminal: UInt64, session: String? = nil, endpoint: HelperWorkspace.Endpoint = .local
   ) {
     route = Route(terminal: terminal, session: session)
-    selector = session
     self.endpoint = endpoint
     transcript = nil
+    link = ChatLink.route(endpoint).map { ChatLink(route: $0, pane: session == nil ? UInt16(exactly: terminal) : nil, chat: session.flatMap { UInt32($0) }) }
   }
 
-  /// A transcript the harness reads directly (chat.page transcript): pages only, no live updates.
+  /// A transcript the harness reads directly: its archive selector (chat_key.transcript) unchanged.
   init(archive: Transcript, endpoint: HelperWorkspace.Endpoint = .local) {
     route = Route(terminal: 0, session: archive.session)
-    selector = archive.session
     self.endpoint = endpoint
     transcript = archive
+    link = ChatLink.route(endpoint).map { ChatLink(route: $0, transcript: .init(key: archive.key, path: Array(archive.path.utf8), session: archive.session)) }
+  }
+
+  /// The chat part's commands for this chat (send, answer, the queue, ...); lost while its host is not connected.
+  func linked() throws -> ChatLink {
+    guard !closed, let link, ChatLink.route(endpoint) == link.route else { throw LinkError.lost }
+    return link
   }
 
   /// One history page before `earlier` (nil: the newest), live or archived.
-  func page(earlier: String?) async throws -> Page {
-    var input = Input(route)
-    if var source = transcript {
-      // A file-only read carries no terminal: core rejects transcript + terminal.
-      source.earlier = earlier
-      input.terminal = nil
-      input.transcript = source
-    } else {
-      input.earlier = earlier
-    }
-    return try await call("chat.page", input: input)
-  }
+  func page(earlier: String?) async throws -> Page { try await linked().page(earlier: earlier) }
 
   func open(refresh: Bool = false) async throws {
-    guard !opening, pending == nil, observation == nil || refresh else { return }
-    let generation = generation
-    let connection = try await client()
-    guard self.generation == generation else { throw CancellationError() }
-    try await open(connection: connection, refresh: refresh)
-  }
-
-  func open(connection: HelperConnection, refresh: Bool = false) async throws {
-    guard !opening, pending == nil, observation == nil || refresh else { return }
-    self.connection = connection
-    let next = System.uuid()
-    pending = (next, nil)
-    opening = true
-    defer { opening = false }
-    var archive = Input(route)
-    archive.terminal = nil
-    archive.transcript = transcript
-    // One main-queue hop per burst of notifications (`batch`): a helper read publishes a turn's records and its
-    // state as several frames at once, and each hop would wake the main thread and lay the transcript out once
-    // more. The chat's one batch keeps the order across an old and a new watch, and the `ended` callback below
-    // still follows the hop scheduled before it.
-    let batch = batch
-    func subscribe<P: Encodable & Sendable>(_ params: P) async throws -> UInt64 {
-      try await connection.subscribe(
-      "chat.open", params: params,
-      notify: { [weak self] method, data in
-        batch.add { [weak self] in
-          guard let self, self.stream == next || self.pending?.stream == next else { return }
-          if self.pending?.stream == next {
-            // Both watches decode on one transport queue and deliver on the main queue.
-            // The first new notification follows every earlier old callback, including
-            // question closures. Retiring the old watch before this barrier loses events.
-            if let observation = self.observation { connection.cancel(observation) }
-            self.observation = self.pending?.id
-            self.pending = nil
-            self.stream = next
-          }
-          self.notify(method, data: data)
-        }
-      },
-      ended: { [weak self] result in
-        DispatchQueue.main.async {
-          guard let self, self.stream == next || self.pending?.stream == next else { return }
-          if self.pending?.stream == next { self.pending = nil }
-          else { self.observation = nil; self.stream = System.uuid() }
-          if case .failure(let error) = result, !(error is CancellationError) {
-            self.failed?(error)
-          }
-        }
-      })
-    }
-    do {
-      let id = transcript == nil ? try await subscribe(Route(terminal: route.terminal, session: selector)) : try await subscribe(archive)
-      if pending?.stream == next { pending?.id = id }
-      else if stream == next { observation = id }
-      else { connection.cancel(id) }
-    } catch {
-      if pending?.stream == next { pending = nil }
-      throw error
-    }
-  }
-
-  func call<R: Decodable>(_ method: String, input: Input) async throws -> R {
-    let generation = generation
-    // The helper acts on the native screen as the app shows it now, not on an older (throttled) publication.
-    await TerminalRuntime.shared.helpers[endpoint]?.current(route.terminal)
-    let connection = try await client()
     try Task.checkCancellation()
-    guard self.generation == generation else { throw CancellationError() }
-    let result: R = try await connection.request(
-      method, params: input,
-      notify: { [weak self] method, data in
-        DispatchQueue.main.async {
-          guard let self, self.generation == generation else { return }
-          self.notify(method, data: data)
-        }
-      })
-    guard self.generation == generation else { throw CancellationError() }
-    return result
+    let link = try linked()
+    link.receive = { [weak self] event in self?.receive?(event) }
+    link.failed = { [weak self] error in self?.failed?(error) }
+    try await link.open(refresh: refresh)
   }
 
-  func close() {
-    generation = System.uuid()
-    stream = System.uuid()
-    opening = false
-    if let observation { connection?.cancel(observation) }
-    if let id = pending?.id { connection?.cancel(id) }
-    pending = nil
-    observation = nil
+
+  @discardableResult
+  func close() -> [Task<Void, Never>] {
+    closed = true
+    var pending = operations?.cancel(owner: self) ?? []
+    pending += link?.close() ?? []
     receive = nil
     failed = nil
+    return pending
   }
 
   func side(question: String, readOnly: Bool) async throws -> HelperChat {
-    var input = Input(route)
-    input.question = question
-    input.read_only = readOnly
-    let binding: HelperTopology.Binding = try await call("chat.side", input: input)
-    return HelperChat(terminal: route.terminal, session: binding.session, endpoint: endpoint)
-  }
-
-  private func client() async throws -> HelperConnection {
-    let connection = try await HelperApp.shared.connection(endpoint)
-    self.connection = connection
-    return connection
-  }
-
-  /// This chat's watch notifications, taken off the transport queue and run on the main queue in one hop per burst,
-  /// in the order they arrived.
-  private let batch = Batch()
-
-  final class Batch: @unchecked Sendable {
-    private let lock = NSLock()
-    private var items: [@MainActor () -> Void] = []
-    private var scheduled = false
-
-    /// Queues `deliver`; the first of a burst schedules the drain on the main queue.
-    func add(_ deliver: @escaping @MainActor () -> Void) {
-      lock.lock()
-      items.append(deliver)
-      let schedule = !scheduled
-      scheduled = true
-      lock.unlock()
-      if schedule { DispatchQueue.main.async { MainActor.assumeIsolated { self.drain() } } }
-    }
-
-    /// Runs everything queued so far, in order; what arrives from now on schedules its own drain.
-    @MainActor private func drain() {
-      lock.lock()
-      scheduled = false
-      let taken = items
-      items.removeAll(keepingCapacity: true)
-      lock.unlock()
-      for deliver in taken { deliver() }
-    }
-  }
-
-  private func notify(_ method: String, data: HelperBinary.Value) {
-    do {
-      guard let notification = try Notification.decode(method, from: data) else { return }
-      if case .history(let value) = notification,
-         selector == nil, value.terminal == route.terminal, route.session != value.session {
-        if route.session?.isEmpty == false { generation = System.uuid() }
-        route.session = value.session
-      }
-      guard notification.matches(route) else { return }
-      if let session = notification.address?.session { route.session = session }
-      switch notification {
-      case .history(let value): receive?(.history(value))
-      case .archive(let value): receive?(.archive(value))
-      case .records(let value):
-        receive?(value.replace == true
-          ? .replacement(Page(records: value.records, earlier: value.earlier, state: nil, snapshot: nil))
-          : .records(value.records))
-      case .queue(let value): receive?(.queue(value.items, value.error))
-      case .state(let value): receive?(.state(value.state))
-      case .interaction(let value): receive?(.interaction(value.interaction))
-      case .exit: receive?(.exit)
-      }
-    } catch { failed?(error) }
+    HelperChat(terminal: route.terminal, session: String(try await linked().side(question: question, readOnly: readOnly)), endpoint: endpoint)
   }
   #endif
 }
 
 #if canImport(AppKit)
-extension HelperTopology.Binding {
+extension HelperChat.Binding {
   var process: AgentProcess? {
     guard let pid, let start, start.count == 2, let executable else { return nil }
     return AgentProcess(

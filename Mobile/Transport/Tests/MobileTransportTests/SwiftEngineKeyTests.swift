@@ -14,11 +14,7 @@ final class SwiftEngineKeyTests: XCTestCase {
   static let swift = SwiftEngine(connector: ScriptedConnector { _, _ throws(SSHError) in throw .closed(.alreadyEnded) })
   /// Every engine this build has.
   static var engines: [any EngineBackend] {
-    #if DISPATCH_RUSSH
-    [swift, RusshEngine.shared]
-    #else
     [swift]
-    #endif
   }
 
   struct Made: Sendable {
@@ -65,21 +61,8 @@ final class SwiftEngineKeyTests: XCTestCase {
 
   func testBothEnginesReadEveryFormatAlike() throws {
     XCTAssertEqual(Self.made.count, 2 + 5 * 4)
-    #if DISPATCH_RUSSH
-    var russhCannot: [String] = []
-    #endif
     for key in Self.made {
       let swift = try Self.parse(Self.swift, key.file, key.encrypted ? Self.passphrase : nil)
-      #if DISPATCH_RUSSH
-      do {
-        let russh = try Self.parse(RusshEngine.shared, key.file, key.encrypted ? Self.passphrase : nil)
-        XCTAssertEqual(swift.algorithm, russh.algorithm, key.name)
-        XCTAssertEqual(swift.publicKey, russh.publicKey, key.name)
-        XCTAssertEqual(swift.fingerprint, russh.fingerprint, key.name)
-      } catch {
-        russhCannot.append("\(key.name) (\(error))")
-      }
-      #endif
       XCTAssertEqual(swift.fingerprint, key.fingerprint, "\(key.name): as ssh-keygen -lf prints it")
       let parts = key.line.split(separator: " ", maxSplits: 2)
       XCTAssertEqual(swift.algorithm, String(parts[0]), key.name)
@@ -87,10 +70,6 @@ final class SwiftEngineKeyTests: XCTestCase {
       XCTAssertNotNil(SSHKey.Kind(rawValue: swift.algorithm), key.name)
     }
     // Formats only the Swift engine reads are checked against ssh-keygen alone.
-    #if DISPATCH_RUSSH
-    report("swift engine keys: russh cannot read \(russhCannot.isEmpty ? "none" : russhCannot.joined(separator: ", "))")
-    XCTAssertTrue(russhCannot.allSatisfy { $0.contains("pkcs8") }, "\(russhCannot)")
-    #endif
   }
 
   func testAMissingOrWrongPassphrase() throws {
@@ -199,9 +178,6 @@ final class SwiftEngineKeyTests: XCTestCase {
       let cases: [(URL, String?, KeyFileRefusal)] = [(small, nil, .rsaKeySize), (rounds, Self.passphrase, .bcryptRounds)]
       for (file, passphrase, refusal) in cases {
         let data = try Data(contentsOf: file)
-        #if DISPATCH_RUSSH
-        XCTAssertNoThrow(try Self.parse(RusshEngine.shared, data, passphrase), file.lastPathComponent)
-        #endif
         XCTAssertThrowsError(try Self.parse(Self.swift, data, passphrase)) {
           XCTAssertEqual($0 as? SSHTransportError, refusal.transportError, file.lastPathComponent)
         }

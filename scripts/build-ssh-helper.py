@@ -20,7 +20,7 @@ import tempfile
 
 ROOT = Path(os.environ.get("SRCROOT", Path(__file__).resolve().parent.parent))
 NAMES = ("darwin-arm64", "linux-aarch64", "linux-x86_64")
-ARTIFACTS = (*NAMES, "version", "protocol-version")
+ARTIFACTS = (*NAMES, "version")
 # Bundled gzipped in the Mac app (Dispatch/SSH/SSHHelperArchive.swift): only uploaded, and a host with gzip expands
 # them itself. darwin-arm64 is also the app's own helper, kept as is. The iPhone app gzips all three (GzipMember):
 # App Store Connect refuses a Mach-O file that is not a bundle's executable.
@@ -28,12 +28,12 @@ COMPRESSED = ("linux-aarch64", "linux-x86_64")
 # Remote helpers bundled for SSH hosts: protocol marker the app checks (helper: its generated wire schema
 # version).
 HELPERS = {
-    "helper": {"protocol": None, "codec": ROOT / "Dispatch/Helper/HelperBinary.swift"},
+    "helper": {"protocol": None, "codec": None},
 }
 # What a helper build reads besides the crate itself, Cargo's caches and the pinned toolchain.
 INPUTS = ("Vendor/Zstd", "scripts/build-ssh-helper.py", "scripts/setup-ssh-rust.py")
 # The apps' shared version (scripts/release.sh keeps every MARKETING_VERSION in step), stamped into the helper: on a
-# host, the stable hook command never moves from a newer version's build to an older one's (helper/core/src/system/
+# host, the stable hook command never moves from a newer version's build to an older one's (helper/bin/src/
 # executable.rs), whichever app, Mac or iPhone, and whichever device set the host up.
 VERSION_FILES = ("project.yml", "project-mobile.yml")
 
@@ -41,14 +41,18 @@ VERSION_FILES = ("project.yml", "project-mobile.yml")
 def release():
     versions = set()
     for name in VERSION_FILES:
+        # The Mac test VM synchronizes only the Mac project spec (test/vm.py SOURCES).
+        if not (ROOT / name).exists():
+            continue
         versions |= set(re.findall(r'(?m)^\s*MARKETING_VERSION:\s*"([0-9]+(?:\.[0-9]+){0,3})"\s*$',
                                    (ROOT / name).read_text()))
     if len(versions) != 1:
         raise SystemExit(f"{', '.join(VERSION_FILES)}: expected one MARKETING_VERSION for every app, "
                          f"found {sorted(versions) or 'none'}")
     return versions.pop()
-# The wire registry: the build appends to it (helper/core/build/schema.rs `registered`), so it may differ after a build.
-REGISTRY = "helper/core/src/wire/registry.txt"
+# The generated Swift API: the messages build rewrites it when the definitions change it (helper/protocol/messages
+# build.rs), so it may differ after a build.
+REGISTRY = "helper/protocol/swift/Sources/DispatchWire/Api.swift"
 # The last corpus replay that passed (verify): the helper and corpus it passed on.
 REPLAY_STAMP = "replay-verified.json"
 
@@ -161,6 +165,10 @@ def codec(messages, committed):
 def build(profile, target_dir, helper="helper", dry_run=False, capture=None):
     settings = HELPERS[helper]
     capture = default_capture() if capture is None else capture
+    # Debug test runs: recorded cases replay through the replay crate's peer (DISPATCH_REPLAY_PEER); `capture replace`
+    # (test/scrub.py) replays native captures in the worker beside the helper.
+    tools = ("replay-peer", "replay-worker", "replay-parent-worker") if capture else ()
+    artifacts = ARTIFACTS + tools
     toolchain = ROOT / "build/rust"
     # Validate every required target without installing or fetching anything.
     if not dry_run:
@@ -202,6 +210,8 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None):
         command = [cargo, "build", "--offline", "--frozen", "--profile", profile, "--message-format=json-render-diagnostics"]
         if capture:
             command += ["--features", "dispatch-" + helper + "/capture"]
+        if symbols():
+            command += ["--config", "profile." + profile + ".strip=false"]
         # Global rustflags override target-specific flags. Preserve caller flags
         # for macOS while keeping the existing static Linux linker configuration.
         encoded_flags = env.pop("CARGO_ENCODED_RUSTFLAGS", None)
@@ -225,19 +235,30 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None):
             return
         # Each variant keeps its last build, published to bin/ from there: switching between Debug and Release, or
         # building unchanged sources (a Swift edit, a VM given the host's build), runs no Cargo.
-        variant = target_dir / "variants" / (profile + ("-capture" if capture else ""))
+        variant = target_dir / "variants" / (profile + ("-capture" if capture else "") + ("-symbols" if symbols() else ""))
         stamp = variant / "inputs"
-        parameters = [helper, profile, capture, darwin, mac_flags, rustc, app_version]
+        parameters = [helper, profile, capture, symbols(), darwin, mac_flags, rustc, app_version]
         before = sources(helper, settings.get("codec"))
         if (stamp.is_file() and stamp.read_text() == inputs_key(parameters, before)
-                and all((variant / name).is_file() for name in ARTIFACTS)):
+                and all((variant / name).is_file() for name in artifacts)):
             print("Reusing the " + variant.name + " helper build: its inputs are unchanged", flush=True)
-            publish(variant, output)
+            publish(variant, output, artifacts)
             return
         stamp.unlink(missing_ok=True)
         messages = run(*command, cwd=crate, env=env, stdout=subprocess.PIPE, text=True).stdout
         if settings.get("codec"):
             protocol = codec(messages, settings["codec"])
+        if capture:
+            # Cargo features unify within one invocation: build the linked app's graph separately, then keep its
+            # worker beside the native worker so capture replay can select the recorded build.
+            run(cargo, "build", "--offline", "--frozen", "--profile", profile, "--target", host, "-p", "dispatch-protocol-replay",
+                "--no-default-features", "--bin", "replay-worker", "--features", "parent", cwd=crate, env=env)
+            variant.mkdir(parents=True, exist_ok=True)
+            replace_if_changed(cache / host / profile / "replay-worker", variant / "replay-parent-worker")
+            # The worker's helper graph is the packaged helper's (its default features).
+            run(cargo, "build", "--offline", "--frozen", "--profile", profile, "--target", host, "-p", "dispatch-protocol-replay",
+                "-p", "dispatch-helper", "--no-default-features", "--bin", "replay-peer", "--bin", "replay-worker",
+                "--features", "dispatch-protocol-replay/local,dispatch-helper/default", cwd=crate, env=env)
         variant.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="package-", dir=target_dir) as directory:
             stage = Path(directory)
@@ -251,9 +272,11 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None):
                 replace_if_changed(stage / name, variant / name)
             version = hashlib.sha256(b"".join(hashlib.sha256((variant / name).read_bytes()).digest() for name in NAMES)).hexdigest()
             write_if_changed(variant / "version", version + "\n")
-            write_if_changed(variant / "protocol-version", protocol)
-        publish(variant, output)
-        # Sources edited during the build may not be in it; only the registry's own appends are.
+        for name in tools:
+            if name != "replay-parent-worker":
+                replace_if_changed(cache / host / profile / name, variant / name)
+        publish(variant, output, artifacts)
+        # Sources edited during the build may not be in it; only the generated API's own rewrite is.
         after = sources(helper, settings.get("codec"))
         changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
         if set(changed) <= {REGISTRY}:
@@ -262,9 +285,9 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None):
             print("Helper inputs changed during the build (" + ", ".join(changed[:3]) + "): the next build runs Cargo again", flush=True)
 
 
-def publish(variant, output):
+def publish(variant, output, artifacts):
     output.mkdir(parents=True, exist_ok=True)
-    for name in ARTIFACTS:
+    for name in artifacts:
         replace_if_changed(variant / name, output / name)
 
 
@@ -291,6 +314,15 @@ def install(target_dir, helper="helper"):
                 (directory / name).unlink(missing_ok=True)
                 continue
             replace_if_changed(output / name, directory / name)
+    # ssh.open's payloads are named by platform: a macOS host takes darwin-universal (this Mac's signed helper).
+    alias = destination / ("darwin-universal" + (".gz" if phone else ""))
+    staging = alias.with_name(alias.name + ".next")
+    staging.unlink(missing_ok=True)
+    staging.symlink_to("darwin-arm64.gz" if phone else "../dispatch-helper")
+    staging.replace(alias)
+    for name in ("replay-peer", "replay-worker", "replay-parent-worker") if default_capture() and not phone else ():
+        if (output / name).is_file():
+            replace_if_changed(output / name, destination.parent / name)
 
 
 def verify(target_dir):
@@ -303,8 +335,7 @@ def verify(target_dir):
         return
     output = target_dir / ("replay-results-" + str(os.getpid()))
     helper = target_dir / "bin/darwin-arm64"
-    # The corpus first comes up to the code (docs/replay.md, Migrations): what a change did to recordings ships as a
-    # migration in test/replay-migrations, applied here once; the corpus's own git status shows it, ledger included.
+    # Migrations are N/A for the moved helper (ruling19696; mosh.md:123-124).
     migrations = ROOT / "test/replay-migrations"
     # The same helper on the same corpus replays alike: a build that changed neither (a Swift edit) skips the replay.
     # A VM gets the host's stamp with its helper (test/vm.py) and matches it by content.
@@ -323,13 +354,6 @@ def verify(target_dir):
         print("Corpus replay skipped: neither the helper nor replays/ changed since it passed (" + passed.get("summary", "") + ")", flush=True)
         return
     stamp.unlink(missing_ok=True)
-    if migrations.is_dir():
-        migrated = subprocess.run([str(helper), "capture", "migrate", str(corpus), str(migrations)], stdout=subprocess.PIPE, text=True)
-        for line in migrated.stdout.splitlines():
-            if line.startswith(("migration\t", "rerecord\t", "error\t")):
-                print("replay corpus " + line.replace("\t", ": ", 1), flush=True)
-        if migrated.returncode != 0:
-            raise SystemExit("A replay migration did not apply (" + str(migrations) + "): fix it before the corpus replays")
     state = corpus_state(corpus, migrations, version, content=False)
     # The per-capture timeout catches a hung replay, not a slow one: the large herdr session
     # (HerdrTests/testLargeSession…) replays in 20-23 s of CPU here. 60 s is also the tool's default (REPLAY_TIMEOUT),
@@ -362,6 +386,12 @@ def default_capture():
     # DISPATCH_REPLAY runs a trace; `dispatch-helper capture` is the tool for captures). Debug builds and
     # direct runs keep it for the test runners; Xcode Release builds and archives leave it out.
     return os.environ.get("CONFIGURATION") != "Release" and os.environ.get("ACTION") != "install"
+
+
+def symbols():
+    # DISPATCH_HELPER_SYMBOLS=1 keeps the helper's symbol table (its profile's strip off), so a sample or spindump of a
+    # hung test names the helper's functions. Off by default: every profile ships stripped, as before.
+    return os.environ.get("DISPATCH_HELPER_SYMBOLS") == "1"
 
 
 def default_profile():

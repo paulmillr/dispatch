@@ -1,17 +1,15 @@
+import DispatchWire
 import Foundation
-
-typealias TabsMultiplexer = HelperClient.Multiplexer
 
 /// The multiplexer a host's new spaces go to (plan 3.2): herdr when the host has it (its workspaces and tabs map one to
 /// one onto spaces and tabs), else tmux, unless the host's record overrides it by name. Only server-owned multiplexers
-/// count (`external`), installed (when the helper says) and with a backend: the helper's native one dies with the SSH
-/// connection.
+/// count (`external`), installed and with a backend: the helper's native one dies with the SSH connection.
 struct MultiplexerChoice: Equatable, Sendable {
-    let mux: UInt64
-    /// "herdr" or "tmux", as `multiplexers.list` names it (the host sheet's Multiplexer row, the per-host override).
+    /// "herdr" or "tmux", as the mux part names it (Host detail's line, the per-host override).
     let name: String
-    let route: HelperBackend.Route
-    /// "0.9.3", "3.7" when the helper reports versions (the host sheet's "herdr 0.9.3").
+    /// The backend new spaces are made in (its node id).
+    let backend: UInt16
+    /// "0.9.3", "3.7" (Host detail's "herdr 0.9.3" line).
     var version: String? = nil
     /// The Mac's warning for a tmux older than 3.7, else nil.
     var warning: String? = nil
@@ -21,24 +19,26 @@ struct MultiplexerChoice: Equatable, Sendable {
     /// The text the helper gives (and the Mac's Chat shows) when a tmux server cannot report bracketed-paste state.
     static let tmuxWarning = "This tmux server cannot report bracketed-paste state. Use the terminal to send input."
 
-    static func choose(multiplexers: [TabsMultiplexer], backends: [HelperBackend], override: String? = nil) -> MultiplexerChoice? {
-        let ranked = available(multiplexers: multiplexers, backends: backends)
+    static func ranked(_ multiplexers: [TabsMultiplexer]) -> [TabsMultiplexer] {
+        multiplexers.filter { $0.external && $0.installed != false }.sorted { rank($0.name) < rank($1.name) }
+    }
+
+    static func choose(_ value: Api.MuxBackends, override: String? = nil) -> MultiplexerChoice? {
+        let ranked = available(value)
         return override.flatMap { name in ranked.first { $0.name == name } } ?? ranked.first
     }
 
     /// Every multiplexer a new space can go to (New space's Multiplexer), herdr first. The helper's native one is never
     /// offered: its sessions belong to the helper, which ends with the phone's connection (every trip to the
     /// background), and Spaces never lists them.
-    static func available(multiplexers: [TabsMultiplexer], backends: [HelperBackend]) -> [MultiplexerChoice] {
-        multiplexers.filter { $0.external && $0.installed != false }
+    static func available(_ value: Api.MuxBackends) -> [MultiplexerChoice] {
+        value.multiplexers.filter { $0.external }
             .sorted { rank($0.name) < rank($1.name) }
             .compactMap { kind in
-                let candidates = backends.filter { $0.mux == kind.mux }
-                guard let backend = candidates.first(where: { $0.isDefault == true }) ?? candidates.first else { return nil }
-                // The helper's own answer first; a version alone (older feature rows) is read the same way.
-                let pasteState = kind.paste_state ?? kind.version.map(tmuxSupported)
-                let warning = kind.name == "tmux" && pasteState == false ? tmuxWarning : nil
-                return MultiplexerChoice(mux: kind.mux, name: kind.name, route: backend.route, version: kind.version, warning: warning)
+                let candidates = value.backends.filter { $0.kind == kind.kind }
+                guard let backend = candidates.first(where: \.default) ?? candidates.first else { return nil }
+                let warning = kind.kind == .tmux && kind.version.map(tmuxSupported) == false ? tmuxWarning : nil
+                return MultiplexerChoice(name: kind.name, backend: backend.id, version: kind.version, warning: warning)
             }
     }
 
@@ -55,32 +55,14 @@ struct MultiplexerChoice: Equatable, Sendable {
     }
 }
 
-/// A `projects.recent` row (the `projects.recent` hello feature): a folder the host's agents worked in, newest first,
-/// from their own session stores. Fields beyond the path are optional so an older reply still parses.
-struct TabsRecentProject: Decodable, Equatable, Sendable {
+/// A folder the host's agents worked in, newest first (New space's recent folders): a `chat.projects` row (upstream 0.1.6
+/// `projects.recent`), from the agents' own session stores.
+struct TabsRecentProject: Equatable, Sendable {
     let path: String
-    var time_ms: UInt64? = nil
-    var agents: [String]? = nil
-    var exists: Bool? = nil
-
-    enum CodingKeys: String, CodingKey { case path, time_ms, agents, exists }
-
-    init(path: String, time_ms: UInt64? = nil, agents: [String]? = nil, exists: Bool? = nil) {
-        self.path = path
-        self.time_ms = time_ms
-        self.agents = agents
-        self.exists = exists
-    }
-
-    init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        path = try fields.decode(String.self, forKey: .path)
-        time_ms = try? fields.decodeIfPresent(UInt64.self, forKey: .time_ms)
-        agents = try? fields.decodeIfPresent([String].self, forKey: .agents)
-        exists = try? fields.decodeIfPresent(Bool.self, forKey: .exists)
-    }
-
-    var time: Date? { time_ms.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+    var time: Date? = nil
+    var agents: [String] = []
+    /// Whether the folder exists on the host now (a gone one is not offered).
+    var exists: Bool = true
 }
 
 /// The three ways to close, with the Mac's names (its tab and space menus: Close Tab, Detach, Terminate…).
@@ -133,76 +115,48 @@ enum TabsCloseCopy {
     }
 }
 
-/// The Tabs area's operations on a host's helper. Stateless: each call is one or a few requests on `client`.
+/// The Tabs area's operations on a host's route. Stateless: each call is one mux command, in the order made.
 struct TabCommands: Sendable {
-    let client: HelperClient
+    let route: UInt64
 
-    /// `multiplexers.list` and `backends.list`, enqueued together.
-    func detect() async throws -> (multiplexers: [TabsMultiplexer], backends: [HelperBackend]) {
-        async let kinds = client.multiplexers()
-        async let backends = client.backends()
-        return try await (kinds, backends)
-    }
-
-    /// `backends.open`: the backend's id; its `topology` updates go to `topology` until the request is cancelled.
-    func open(_ route: HelperBackend.Route, topology: @escaping @Sendable (HelperTopology) -> Void,
-              ended: @escaping @Sendable (any Error) -> Void = { _ in }) async throws -> UInt64 {
-        try await client.open(route) { result in
-            switch result {
-            case .success(.topology(let value)): topology(value)
-            case .success: break
-            case .failure(let error): ended(error)
-            }
-        }
-    }
-
-    /// `projects.recent {limit}` (needs the `projects.recent` hello feature).
-    func recentProjects(limit: Int = 30) async throws -> [TabsRecentProject] {
-        struct Limit: Encodable { let limit: Int }
-        return try await client.connection.request("projects.recent", params: Limit(limit: limit))
-    }
-
-    /// `backends.create`: makes sure the multiplexer's server is up and returns its backend id.
-    func createBackend(_ route: HelperBackend.Route) async throws -> UInt64 {
-        try await client.create(route)
-    }
-
-    /// `terminals.create` under `parent`: a backend id makes a new space (herdr workspace, tmux session), a space node
-    /// a new tab in it. The phone never creates splits (`beside` stays nil).
+    /// A new pane under `parent`: a backend id makes a new space (herdr workspace, tmux session), a space node a new tab
+    /// in it. The phone never creates splits.
     func createTerminal(parent: UInt64, cwd: String?) async throws -> UInt64 {
-        try await client.create(HelperClient.Create(parent: parent, beside: nil, cwd: cwd, launch: nil))
+        let directory = cwd.map { Array($0.utf8) }
+        return UInt64(try await Mux.send(Api.Commands.MuxCreate.self, .init(parent: try Mux.node(parent), directory: directory), route: route).pane)
     }
 
-    /// `memberships.place` of a new terminal's tab into a new space labelled `space`, once the topology shows the tab.
-    @MainActor
-    func place(terminal: UInt64, space: String, in workspace: MobileWorkspace, timeout: Duration) async throws {
-        guard let tab = await workspace.tab(for: terminal, timeout: timeout) else {
-            throw TabsFailure(message: "The space was created, but the host has not shown it yet.")
+    /// `chat.projects`: the folders the host's agents worked in, newest first.
+    func recentProjects(limit: Int = 30) async throws -> [TabsRecentProject] {
+        try await AppHelper.call(Api.Commands.ChatProjects.self, .init(limit: UInt16(clamping: limit)), route: route).projects.map {
+            TabsRecentProject(path: String(decoding: $0.path, as: UTF8.self), time: Date(timeIntervalSince1970: Double($0.timeMs) / 1000),
+                              agents: $0.agents, exists: $0.exists)
         }
-        try await client.place(HelperClient.Placement(node: tab.node, place: .init(kind: "workspace", label: space)))
     }
 
     /// `memberships.move` of a tab within its space (P2d's reorder) or into another (Move to), or of detached work back
     /// under its parent.
     func move(_ node: UInt64, parent: UInt64, before: UInt64?) async throws {
-        try await client.move(HelperClient.Membership(node: node, parent: parent, before: before))
+        try await Mux.send(Api.Commands.MuxMove.self, .init(node: try Mux.node(node), parent: try Mux.node(parent),
+                                                            before: try before.map(Mux.node)), route: route)
     }
 
-    /// `memberships.place` of detached work (a tmux retained view) back into its session.
-    func place(_ node: UInt64, label: String) async throws {
-        try await client.place(HelperClient.Placement(node: node, place: .init(kind: "workspace", label: label)))
+    /// Detached work (a tmux retained view) shown again.
+    func restore(_ node: UInt64) async throws {
+        try await Mux.send(Api.Commands.MuxDetach.self, .init(node: try Mux.node(node), detached: false), route: route)
     }
 
-    /// `entities.rename` of a space or tab.
     func rename(_ node: UInt64, to name: String) async throws {
-        try await client.rename(HelperClient.Rename(node: node, name: name))
+        try await Mux.send(Api.Commands.MuxRename.self, .init(node: try Mux.node(node), name: name), route: route)
     }
 
-    /// Whether every pane of `node` is verified idle (`close.request` `check`: nothing changes). An unavailable
-    /// inspection (an older multiplexer, a lost server) counts as busy: the user is asked.
+    /// The Mac's policy. Closing a space detaches it. Closing a tab dismisses it: idle work closes, busy work is
+    /// detached and keeps running.
+    /// Verify idle on the helper without changing the tab. Unavailable inspection asks the user.
     func idle(_ node: UInt64) async throws -> Bool {
         do {
-            let checked = try await client.close(.init(node: node, policy: .prompt, check: true))
+            let checked = try await Mux.send(Api.Commands.MuxDismiss.self,
+                                            .init(node: try Mux.node(node), check: true), route: route)
             return !checked.closed && !checked.confirmation
         } catch is CancellationError {
             throw CancellationError()
@@ -211,19 +165,18 @@ struct TabCommands: Sendable {
         }
     }
 
-    /// `close.request`. Closing a space detaches it, as the Mac's does. Closing a tab (after `idle` said so) goes
-    /// through `prompt`, which re-verifies on the server: a tab that turned busy in between is left as it is (`busy`).
     func close(_ node: UInt64, _ how: TabsClose, space: Bool = false) async throws -> TabsCloseOutcome {
+        let id = try Mux.node(node)
         switch how {
         case .close where space, .detach:
-            _ = try await client.close(.init(node: node, policy: .detach))
+            try await Mux.send(Api.Commands.MuxDetach.self, .init(node: id, detached: true), route: route)
             return .detached
         case .terminate:
-            _ = try await client.close(.init(node: node, policy: .terminate))
+            try await Mux.send(Api.Commands.MuxKill.self, .init(node: id), route: route)
             return .terminated
         case .close:
-            let closed = try await client.close(.init(node: node, policy: .prompt))
-            return closed.confirmation ? .busy : .terminated
+            let dismissed = try await Mux.send(Api.Commands.MuxDismiss.self, .init(node: id), route: route)
+            return dismissed.confirmation ? .busy : .terminated
         }
     }
 }
@@ -242,63 +195,59 @@ extension MobileWorkspace {
     /// The commands on this connection; `nodes`: the request names node ids from the spaces shown, which must then be
     /// this connection's (`TabsHost.live`).
     func commands(nodes: Bool = true) throws -> TabCommands {
-        guard let client else { throw TabsFailure.disconnected }
+        guard let route else { throw TabsFailure.disconnected }
         if nodes, !host.live { throw TabsFailure.loading }
-        return TabCommands(client: client)
+        return TabCommands(route: route)
     }
 
-    /// Detects the host's multiplexers and picks where new spaces go (`override` is the host's own choice, by name).
+    /// M7a's recent project folders (`chat.projects`): existing ones, newest first; on a failed request the ones known
+    /// before (none at first: the sheet then shows Home and Other folder… only). Kept in `recents`, which the sheet shows
+    /// at once (fetched when the host connects) and refreshes (upstream 0.1.6 MobileWorkspace.recentProjects).
+    @discardableResult
+    func recentProjects(limit: Int = 30) async -> [TabsRecentProject] {
+        guard let commands = try? commands(nodes: false) else { return [] }
+        guard let rows = try? await commands.recentProjects(limit: limit) else { return recents }
+        let found = rows.filter(\.exists)
+        if recents != found { recents = found }
+        return found
+    }
+
+    /// The host's multiplexers and where new spaces go (`override` is the host's own choice, by name).
     @discardableResult
     func detect(override: String? = nil) async throws -> MultiplexerChoice? {
-        let found = try await commands(nodes: false).detect()
-        let available = MultiplexerChoice.available(multiplexers: found.multiplexers, backends: found.backends)
+        guard let route else { throw TabsFailure.disconnected }
+        var value = try await Mux.backends(route: route)
+        // An installed server-owned multiplexer the host does not follow has no backend until asked for: find its running
+        // server (a blank key never starts one), so it is offered too (a herdr workspace another client made).
+        let unfound = value.multiplexers.filter { kind in
+            kind.external && kind.kind != .native && (kind.program != nil || kind.version != nil)
+                && !value.backends.contains { $0.kind == kind.kind }
+        }
+        if !unfound.isEmpty {
+            for kind in unfound { _ = try? await AppHelper.call(Api.Commands.MuxFind.self, .init(kind: kind.kind, key: ""), route: route) }
+            value = try await Mux.backends(route: route)
+        }
+        let available = MultiplexerChoice.available(value)
         if multiplexers != available { multiplexers = available }
         let chosen = override.flatMap { name in available.first { $0.name == name } } ?? available.first
         if choice != chosen { choice = chosen }
         return chosen
     }
 
-    /// M7a's recent project folders: existing ones, newest first; none when the helper lacks the `projects.recent`
-    /// feature (the sheet then shows Home and Other folder… only) or the request fails. Kept in `recents`, which the
-    /// sheet shows at once (fetched when the host connects) and refreshes.
-    @discardableResult
-    func recentProjects(limit: Int = 30) async -> [TabsRecentProject] {
-        guard features.contains("projects.recent"), let commands = try? commands(nodes: false) else { return [] }
-        guard let rows = try? await commands.recentProjects(limit: limit) else { return recents }
-        let found = rows.filter { $0.exists != false }
-        if recents != found { recents = found }
-        return found
-    }
-
-    /// Opens the chosen backend and keeps this workspace on its topology (for a host session that does not open it
-    /// itself). Returns the subscription's request id; cancel it on the connection to stop.
-    func open(_ route: HelperBackend.Route) async throws -> UInt64 {
-        let commands = try commands(nodes: false)
-        return try await commands.open(route, topology: { topology in
-            Task { @MainActor [weak self] in self?.apply(topology) }
-        })
-    }
-
-    /// M7a: a new space in `directory` (absolute or `~/…`) on `multiplexer` (nil: `choice`, the followed one):
-    /// `backends.create` for it (its server starts when none runs), a first terminal under that backend as the new
-    /// herdr workspace or tmux space, then, when `name` is not empty, `entities.rename` once the topology shows it.
-    /// Without a name the server names it as the Mac's new spaces are named (`NewSpaceName`): after its folder, following
-    /// it until renamed. Returns its first tab, which Create opens, only once it sits in a space that was not there
-    /// before: a space with the same folder or name is never reused, and a window left in an existing space (a refused
-    /// or lost placement) is closed again rather than opened as the new space. The host shows one multiplexer's spaces
-    /// at a time: on another one, `follow` switches the host to it (its saved preference) once its server runs, so the
-    /// new space shows up.
+    /// M7a: a new space in `directory` (absolute or `~/…`) on `multiplexer` (nil: `choice`, the followed one): a first
+    /// terminal under that backend as the new herdr workspace or tmux space, then, when `name` is not empty, mux.rename
+    /// once the tree shows it.
+    /// Without a name the server names it after its folder, following
+    /// it until renamed. Returns its first tab, which Create opens. The host shows one multiplexer's spaces at a time: on
+    /// another one, `follow` switches the host to it (its saved preference) once its server runs, so the new space shows
+    /// up.
     func createSpace(name: String, directory: String?, on multiplexer: MultiplexerChoice? = nil,
-                     follow: @MainActor (String) -> Void = { _ in }, started: @MainActor () -> Void = {},
-                     timeout: Duration = .seconds(10)) async throws -> MobileTab {
+                     follow: @MainActor (String) -> Void = { _ in }, timeout: Duration = .seconds(10)) async throws -> MobileTab {
         let commands = try commands(nodes: false)
-        /// The spaces before: the new one is none of them. After a switch the target's own arrive later, and join it.
-        var before = Set(spaces.map(\.ref.key))
+        let before = Set(spaces.map(\.ref.key))
         guard let target = multiplexer ?? choice else { throw TabsFailure.noMultiplexer }
-        // The backend's id whether its server already runs or starts now; the host session's open of the same route
-        // brings the new space's topology, at once even while it waits out its backoff for a server (`started`).
-        let backend = try await commands.createBackend(target.route)
-        started()
+        // The host session's open of the same backend brings the new space's tree.
+        let backend = UInt64(target.backend)
         let switching = target.name != choice?.name
         if switching {
             follow(target.name)
@@ -306,52 +255,17 @@ extension MobileWorkspace {
         }
         let cwd = directory.map(host.expand).flatMap { $0.isEmpty ? nil : $0 }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let terminal: UInt64
-        /// The space the first window was made in before it was placed into its own.
-        var placedFrom: SpaceRef?
-        do {
-            terminal = try await commands.createTerminal(parent: backend, cwd: cwd)
-        } catch let failure as HelperFailure {
-            // tmux makes a new space under its backend only while one session is attached ("needs an unambiguous
-            // session"). Otherwise: a window in one of its spaces, placed into a new space. The helper names a placed
-            // space after its folder too (the label only while the folder is unknown), so a name the user gave is set
-            // after. After a switch its spaces arrive with the first snapshot of the newly followed multiplexer.
-            if switching { await waitForSpaces(on: backend, timeout: timeout) }
-            guard host.live, let anchor = spaces.first(where: { $0.backend == backend }) else { throw failure }
-            // Every space there now is "before", the anchor first among them, whichever backend it came with.
-            before.formUnion(spaces.map(\.ref.key))
-            terminal = try await commands.createTerminal(parent: anchor.node, cwd: cwd)
-            placedFrom = anchor.ref
-            let label = trimmed.isEmpty ? NewSpaceName.automatic(directory, host: host) ?? "space" : trimmed
-            do {
-                try await commands.place(terminal: terminal, space: label, in: self, timeout: timeout)
-            } catch {
-                // Refused, or never shown: the window would stay a stray tab in the anchor's space. Closed again
-                // (a fresh shell is idle, so it ends).
-                _ = try? await commands.close(terminal, .close)
-                throw error
-            }
-        }
+        let terminal = try await commands.createTerminal(parent: backend, cwd: cwd)
         guard let tab = await tab(for: terminal, timeout: timeout) else {
             throw TabsFailure(message: "The space was created, but the host has not shown it yet.")
         }
-        // In a space of its own: a placed window moves a snapshot or more after it showed in its anchor's space (by key:
-        // the move may land later), and nothing but a new space counts.
-        let fresh = { (tab: MobileTab) in !before.contains(tab.space.key) && tab.space != placedFrom }
-        await waitUntil(timeout: timeout) { fresh(tab) && space(of: tab) != nil }
-        guard let space = space(of: tab), fresh(tab) else {
-            if placedFrom != nil, self.tab(tab.ref.key) != nil {
-                // Still in the space it was made in: not a new space, so not left there as a stray tab.
-                _ = try? await close(tab: tab, .close)
-            }
+        // The helper creates the space: never open a terminal still in a space that existed before.
+        await waitUntil(timeout: timeout) { !before.contains(tab.space.key) && space(of: tab) != nil }
+        guard let space = space(of: tab), !before.contains(tab.space.key) else {
+            if self.tab(tab.ref.key) != nil { _ = try? await close(tab: tab, .close) }
             throw TabsFailure(message: "The space was created, but the host has not shown it yet.")
         }
-        guard !trimmed.isEmpty else { return tab }
-        // A placed window's space is renamed even when its label already reads the same: the rename is what stops it
-        // following the folder.
-        if placedFrom != nil || trimmed != space.name {
-            try await commands.rename(space.node, to: trimmed)
-        }
+        if !trimmed.isEmpty { try await commands.rename(space.node, to: trimmed) }
         return tab
     }
 
@@ -361,11 +275,6 @@ extension MobileWorkspace {
         while !(host.live && done()), ContinuousClock.now < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(100))
         }
-    }
-
-    /// Until a live snapshot lists spaces of `backend`, at most `timeout`.
-    private func waitForSpaces(on backend: UInt64, timeout: Duration) async {
-        await waitUntil(timeout: timeout) { spaces.contains { $0.backend == backend } }
     }
 
     /// New tab in a space: a new window (tmux) or tab (herdr) in the directory the space's active tab is in. No `cwd`,

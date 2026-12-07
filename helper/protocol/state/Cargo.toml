@@ -1,0 +1,18 @@
+[package]
+name = "dispatch-protocol-state"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+
+[lib]
+name = "state"
+path = "src/lib.rs"
+
+# SHA-256 and the ranges type come from the protocol's runtime.
+[dependencies]
+messages = { package = "dispatch-protocol-messages", path = "../messages" }
+
+[lints.rust]
+unsafe_code = "deny"

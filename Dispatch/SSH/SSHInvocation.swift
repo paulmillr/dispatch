@@ -297,4 +297,13 @@ struct SSHMaster: Codable, Sendable {
         }
     }
 }
+
+/// A launch's master where only it will do (bootstrap commands): a login on ssh's channel has one; a UDP login's ended
+/// once UDP was up (DISPATCH_TRANSPORT=ssh keeps it), a helper-owned connection never had one.
+extension Optional where Wrapped == SSHMaster {
+    func get() throws -> SSHMaster {
+        guard let master = self else { throw HerdrFailure("This helper-owned connection has no OpenSSH master.") }
+        return master
+    }
+}
 #endif

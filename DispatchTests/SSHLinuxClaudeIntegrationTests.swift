@@ -4,7 +4,7 @@ import XCTest
 
 /// Real Linux CLI/PTY, rendered by the macOS app through authenticated SSH.
 @MainActor
-final class SSHLinuxClaudeIntegrationTests: XCTestCase {
+final class SSHLinuxClaudeIntegrationTests: RecordedCase {
     func testLinuxPlainClaudeChat() async throws { try await walkthrough("plain") }
     func testLinuxTmuxClaudeChat() async throws { try await walkthrough("tmux") }
     func testLinuxHerdrClaudeChat() async throws { try await walkthrough("herdr") }
@@ -19,20 +19,20 @@ final class SSHLinuxClaudeIntegrationTests: XCTestCase {
         let phaseTimings = WalkthroughTimings(test: name, agent: "claude", transport: "linux-" + backend)
         phaseTimings.begin("SSH_setup")
         var passed = false
-        defer { phaseTimings.save(passed: passed && testRun?.failureCount == 0) }
-        let profile = try SSHLinuxTestProfile.load()
+        defer { AppReplay.retire { phaseTimings.save(passed: passed && testRun?.failureCount == 0) } }
+        let profile = try await SSHLinuxTestProfile.load()
         let claude = try XCTUnwrap(profile.claude, "Pair the Linux runner with --agent claude --claude PATH")
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[origin])
         try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: .init(profile: .full, hooks: hooks))
         TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25), diagnostic: "Linux SSH bootstrap: " + TerminalTestSupport.screen(terminal: terminal)) {
-            runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(runtime, origin)
         }
         let ssh = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == origin })
         let root = "/tmp/dispatch-claude-linux-" + System.uuid().uuidString
@@ -40,7 +40,7 @@ final class SSHLinuxClaudeIntegrationTests: XCTestCase {
         let socket = root + "/" + backend + ".sock"
         @discardableResult
         func remote(_ argv: [String], input: Data = Data()) async throws -> Data {
-            let result = try await SSHTestCommand.run(master: ssh.launch.master, argv: argv, input: input)
+            let result = try await SSHTestCommand.run(destination: ssh.launch.shell.destination, argv: argv, input: input)
             guard result.status == 0 else { throw HerdrFailure("Linux fixture command failed: " + String(decoding: result.output, as: UTF8.self)) }
             return result.output
         }
@@ -49,13 +49,13 @@ final class SSHLinuxClaudeIntegrationTests: XCTestCase {
         try await remote(["/usr/bin/tee", script], input: Data(contentsOf: CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py")))
         try await remote(["/usr/bin/tee", root + "/fixture_barriers.py"],
             input: Data(contentsOf: CodexTestSupport.root.appendingPathComponent("scripts/fixture_barriers.py")))
-        let fixture = try SSHTestDaemon(master: ssh.launch.master,
+        let fixture = try await SSHTestDaemon(destination: ssh.launch.shell.destination,
             argv: ["/usr/bin/python3", script, "serve", "--state", state, "--delay", (transportOnly || hooks) ? "0" : "0.025"], pidFile: root + "/fixture.pid")
         func cleanup() async {
             // Ending tmux control mode closes this SSH session: stop the fixture first.
             await fixture.stop()
             if backend == "herdr" {
-                do { try await SSHTestCommand.stopHerdr(master: ssh.launch.master, socket: socket) }
+                do { try await SSHTestCommand.stopHerdr(destination: ssh.launch.shell.destination, socket: socket) }
                 catch { XCTFail("Cannot stop isolated Linux herdr fixture: " + error.localizedDescription) }
             }
             if backend == "tmux" { _ = try? await remote([profile.supportedTmuxPath, "-S", socket, "kill-server"]) }
@@ -81,24 +81,24 @@ final class SSHLinuxClaudeIntegrationTests: XCTestCase {
                 runtime.chat = ChatCoordinator(enabled: true)
                 runtime.chat.start()
                 try await TestSupport.integrations(["claude"], enabled: true, chat: runtime.chat)
-                try await exerciseHooks(app: app, launch: launch, state: state, config: state + "/claude-home", master: ssh.launch.master)
+                try await exerciseHooks(app: app, launch: launch, state: state, config: state + "/claude-home", destination: ssh.launch.shell.destination)
             } else { try await SSHClaudeIntegrationTests.exercise(backend, app: app, launch: launch, transportOnly: transportOnly, timings: phaseTimings, settings: {
-                let result = try await SSHTestCommand.run(master: ssh.launch.master, argv: ["/bin/cat", state + "/claude-home/settings.json"])
+                let result = try await SSHTestCommand.run(destination: ssh.launch.shell.destination, argv: ["/bin/cat", state + "/claude-home/settings.json"])
                 return result.status == 0 ? result.output : nil
             }, requests: { try await remote(["/bin/cat", state + "/requests.jsonl"]) }) }
             phaseTimings.begin("teardown")
             await cleanup()
             if backend == "tmux" { try await app.settleControlExit() }
-            await app.close().value
+            await AppReplay.retire { await app.close().value }
             passed = testRun?.failureCount == 0
         } catch {
             phaseTimings.begin("teardown")
-            await cleanup(); await app.close().value
+            await cleanup(); await AppReplay.retire { await app.close().value }
             throw error
         }
     }
 
-    private func exerciseHooks(app: TmuxWalkthrough, launch: String, state: String, config: String, master: SSHMaster) async throws {
+    private func exerciseHooks(app: TmuxWalkthrough, launch: String, state: String, config: String, destination: String) async throws {
         let runtime = TerminalRuntime.shared
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait {
@@ -116,13 +116,13 @@ final class SSHLinuxClaudeIntegrationTests: XCTestCase {
         var lastRead = "Settings have not been read."
         let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         while ContinuousClock.now < deadline {
-            let read = try await SSHTestCommand.run(master: master, argv: ["/bin/cat", settings])
+            let read = try await SSHTestCommand.run(destination: destination, argv: ["/bin/cat", settings])
             lastRead = "status=\(read.status) " + String(decoding: read.output, as: UTF8.self)
             if read.status == 0, String(decoding: read.output, as: UTF8.self).contains("AskUserQuestion") { installed = read.output; break }
             try await Task.sleep(for: .milliseconds(100))
         }
         guard !installed.isEmpty else {
-            let metadata = try await SSHTestCommand.run(master: master, argv: ["/usr/bin/stat", "-c", "%a %n", settings])
+            let metadata = try await SSHTestCommand.run(destination: destination, argv: ["/usr/bin/stat", "-c", "%a %n", settings])
             throw HerdrFailure("Discovery must install hooks in the isolated Claude profile: "
                 + (runtime.chat.error ?? "no setup error") + "; " + lastRead + "; "
                 + String(decoding: metadata.output, as: UTF8.self))
@@ -148,7 +148,7 @@ final class SSHLinuxClaudeIntegrationTests: XCTestCase {
             try await TestSupport.eventually(timeout: .seconds(25)) {
                 !session.busy && session.turns.last?.items.contains { $0.kind == .assistant && $0.text.contains("Tool result received:") } == true
             }
-            let read = try await SSHTestCommand.run(master: master, argv: ["/bin/cat", marker])
+            let read = try await SSHTestCommand.run(destination: destination, argv: ["/bin/cat", marker])
             XCTAssertEqual(read.status == 0, decision == .allow)
             if decision == .allow { XCTAssertEqual(String(decoding: read.output, as: UTF8.self), "approved") }
         }
@@ -179,7 +179,7 @@ final class SSHLinuxClaudeIntegrationTests: XCTestCase {
         revoked.answer(["How much detail should the reply include?": "Compact"])
         XCTAssertNil(revoked.answers)
         try await TestSupport.eventually(timeout: .seconds(15)) { ClaudeScreen.question(terminal.agentMenuScreen) }
-        let read = try await SSHTestCommand.run(master: master, argv: ["/bin/cat", settings])
+        let read = try await SSHTestCommand.run(destination: destination, argv: ["/bin/cat", settings])
         XCTAssertEqual(read.status, 0); XCTAssertEqual(read.output, installed)
         _ = try await PresentationTestSupport.capture(app.window, named: "linux-claude-questions", in: "claude-chat-audit")
     }

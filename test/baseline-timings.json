@@ -431,7 +431,7 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatHistoricalMergeTests/testTimestampCorrectionsRetainThePreviousStableTieOrder",
+      "identifier": "DispatchTests/ChatHistoricalMergeTests/testTimestampCorrectionsKeepTheArrivalOrder",
       "seconds": 0.0013849735260009766,
       "outcome": "Passed"
     },

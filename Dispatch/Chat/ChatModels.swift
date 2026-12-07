@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 #if canImport(AppKit)
 import AppKit
@@ -138,17 +139,30 @@ struct ChatTurn: Identifiable, Sendable {
     var id: String { didSet { invalidatePresentation() } }
     var started = Date() { didSet { invalidatePresentation() } }
     var ended: Date? { didSet { invalidatePresentation() } }
+    /// A native duration confirms a turn that the assistant already ended. It is not another visible ending.
+    var durableEnd: Date?
     var fileOffset: UInt64? { didSet { invalidatePresentation() } }
     var items: [ChatItem] = [] { didSet { itemsRevision = System.uuid(); invalidatePresentation() } }
     private(set) var itemsRevision = System.uuid()
     private(set) var presentationRevision = System.uuid()
+
+    /// Returns true only for the presentation of this end, not a later revision of its persistence time.
+    @discardableResult
+    mutating func finish(_ record: ChatRecord) -> Bool {
+        if let durable = record.durableEnd {
+            durableEnd = max(durableEnd ?? durable, durable)
+            if ended == record.date { return false }
+        }
+        ended = record.date
+        return true
+    }
 
     mutating func invalidatePresentation() { presentationRevision = System.uuid() }
 }
 
 /// Saved at quit with history on (`SavedChats`): the turn and its items, not their view revisions.
 extension ChatTurn: Codable {
-    private enum CodingKeys: String, CodingKey { case id, started, ended, fileOffset, items }
+    private enum CodingKeys: String, CodingKey { case id, started, ended, durableEnd, fileOffset, items }
 }
 
 @MainActor @Observable
@@ -517,7 +531,7 @@ struct ChatQueuedMessage: Identifiable {
     #if canImport(AppKit)
     var process: AgentProcess?
     #endif
-    var binding: HelperTopology.Binding? = nil
+    var binding: HelperChat.Binding? = nil
     var host: String? = nil
     var delivery: ChatDraftDelivery? = nil
     var isCommand = false
@@ -751,7 +765,7 @@ final class ChatSession: Identifiable {
     /// The bound agent on this Mac (nil for an agent on an SSH host).
     var process: AgentProcess?
     /// The helper's binding: the agent's process identity on whichever host runs it.
-    var binding: HelperTopology.Binding?
+    var binding: HelperChat.Binding?
     @ObservationIgnored var helper: HelperChat?
     @ObservationIgnored var helperTask: Task<Void, Never>?
     /// The upload of a held row to the host's queue, while it runs: Stop waits for it, so the
@@ -1888,20 +1902,13 @@ struct ChatUsage: Sendable, Equatable {
     /// The model is used through a subscription (Pi): the cost is what the tokens would have cost, not a charge.
     var subscription = false
 
-    init?(_ payload: [String: Any]) {
-        guard let info = payload["info"] as? [String: Any] else { return nil }
-        let total = info["total_token_usage"] as? [String: Any] ?? [:]
-        let last = info["last_token_usage"] as? [String: Any] ?? [:]
-        func counter(_ value: Any?) -> Int? {
-            guard let value = value as? Int, value >= 0 else { return nil }
-            return value
-        }
-        input = counter(total["input_tokens"])
-        output = counter(total["output_tokens"])
-        contextTokens = counter(last["total_tokens"])
-        contextWindow = counter(info["model_context_window"])
-        if let cost = info["total_cost_usd"] as? Double, cost.isFinite, cost >= 0 { costUSD = cost }
-        subscription = info["subscription"] as? Bool ?? false
+    init?(_ usage: Api.ChatUsage) {
+        input = usage.input.map { Int(clamping: $0) }
+        output = usage.output.map { Int(clamping: $0) }
+        contextTokens = usage.last.map { Int($0) }
+        contextWindow = usage.window.map { Int($0) }
+        if let cost = usage.costUsd, cost.isFinite, cost >= 0 { costUSD = cost }
+        subscription = usage.subscription ?? false
         guard input != nil || output != nil || contextTokens != nil || contextWindow != nil || costUSD != nil else { return nil }
     }
     var contextRemaining: Double? {
@@ -1938,6 +1945,7 @@ struct ChatRecord: Sendable {
     let action: Action
     var fileOffset: UInt64? = nil
     var reviewing: Bool? = nil
+    var durableEnd: Date? = nil
 
     /// Stable, lowercase SHA-256 keys without 32 printf/NSString allocations.
     static func contentKey(_ bytes: Data) -> String {
@@ -1985,7 +1993,7 @@ enum AgentInput {
 
     static func records(_ item: ChatItem, prompt: String, attachments: Int = 0) -> Bool {
         guard item.kind == .user else { return false }
-        // The helper takes attachment references out of a user record's text (helper/PROTOCOL.md, Attachments); a
+        // The helper takes attachment references out of a user record's text (helper/bin/src/parts/chat/attachments.rs); a
         // record that names some must name as many as were sent. One that names none is an agent that kept only text.
         guard item.attachments.isEmpty ? attachments == 0 || !prompt.isEmpty : item.attachments.count == attachments else { return false }
         let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)

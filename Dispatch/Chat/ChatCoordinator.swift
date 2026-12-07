@@ -1,4 +1,5 @@
 import AppKit
+import DispatchWire
 import Foundation
 import Observation
 import SwiftUI
@@ -18,7 +19,7 @@ final class ChatCoordinator {
         didSet { error = installationFailures.isEmpty ? nil : installationFailures.values.sorted().joined(separator: "\n") }
     }
     /// Agent names the helper can launch; nil until loaded.
-    var helperLaunches: [HelperClient.Launch]?
+    var helperLaunches: [Api.ChatLaunch]?
     /// Latest helper installation facts by opaque launch key.
     var helperInstalls: [String: HelperChat.Installation] = [:]
     /// Launch keys whose CLI this Mac's login shell runs (`LocalAgentsConsent.installedAgents`), asked when Hosts
@@ -429,6 +430,11 @@ final class ChatCoordinator {
                     session.awaitingPromptAck = false; session.promptBoundary = nil
                 }
             case .ended:
+                if record.durableEnd != nil,
+                   let index = session.turns.firstIndex(where: { $0.id == record.turnID && $0.ended == record.date }) {
+                    session.turns[index].finish(record)
+                    continue
+                }
                 if !earlier {
                     session.activityCheck = nil; session.starting = false
                     session.activityNeedsRefresh = false; session.activityRetryAfter = nil
@@ -437,7 +443,7 @@ final class ChatCoordinator {
                 else {
                     let index = session.turn(record.turnID, at: record.date, fileOffset: record.fileOffset)
                     session.noteTurnEnded(record.turnID)
-                    session.turns[index].ended = record.date
+                    session.turns[index].finish(record)
                 }
                 if !earlier && session.activeTurnID == record.turnID && !session.awaitingPromptAck && session.helper == nil { session.busy = false }
             case .compacted:

@@ -6,13 +6,13 @@ import XCTest
 /// M5e: the composer's Markdown (chips, fences, language tags), its keys, its growth, and the
 /// styling that happens in place, in the same editing pass as each keystroke.
 @MainActor
-final class CodeComposerTests: XCTestCase {
+final class CodeComposerTests: RecordedCase {
     private var window: UIWindow?
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         window?.isHidden = true
         window = nil
-    }
+    } }
 
     /// An editor 300 points wide in a key window, first responder (undo and input traits need one).
     private func editor(_ text: String = "") -> CodeTextView {
@@ -240,7 +240,7 @@ final class CodeComposerTests: XCTestCase {
     func testAPastedImageAttachesAndLeavesTheText() async throws {
         let view = editor("Look")
         let board = try XCTUnwrap(UIPasteboard(name: UIPasteboard.Name("composer-\(UUID().uuidString)"), create: true))
-        defer { UIPasteboard.remove(withName: board.name) }
+        defer { AppReplay.retire { UIPasteboard.remove(withName: board.name) } }
         view.pasteboard = board
         let png = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 10)).pngData { context in
             UIColor.systemTeal.setFill()

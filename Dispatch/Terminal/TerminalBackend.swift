@@ -8,6 +8,8 @@ protocol TerminalEngine: AnyObject {
     /// Dispatch's config text (`dark`: the scheme a light:/dark: theme follows); throws the
     /// config's diagnostics.
     func configure(_ text: String, dark: Bool) throws
+    /// Every renderer follows settings changes, including helper-owned panes. The registration is weak.
+    func register(_ backend: any TerminalBackend)
     func setActive(_ active: Bool)
     /// A terminal drawing into `renderer` for `view`; `environment`: key, value, key, value...;
     /// `allowHostMedia`: Kitty file/shared-memory transports may access this Mac; `history`: output
@@ -36,6 +38,9 @@ protocol TerminalBackend: AnyObject {
     var alternateScreen: Bool { get }
     /// The grid and its pixel sizes (cols, rows, cell size, the surface's size in pixels).
     var grid: TerminalGrid { get }
+
+    /// Updates the existing renderer and its viewer settings without replacing its session.
+    func configure(_ config: Config)
 
     /// Ends the terminal now (its process, IO and frames); nothing may be called after it.
     func close()
@@ -67,18 +72,12 @@ protocol TerminalBackend: AnyObject {
     func bindingAction(_ action: String) -> Bool
 
     func readText(_ region: PointTag) -> String
-    /// Marks the text shown so far (Surface.markRows): an SSH session starting here never reads it.
-    func markRows()
-    /// The active screen's text with marked rows blank (Surface.readUnmarkedText).
-    func readUnmarkedText() -> String
     /// The shell's own screen (not a full-screen program's) with its scrollback, as plain text.
     func readHistory() -> String
     /// The selection's text; nil: no selection.
     func readSelection() -> String?
     /// The cursor, and whether the text after it on its row is all faint (a shell's suggestion).
     func cursorFaintTail() -> (column: UInt32, row: UInt32, faint: Bool)
-    /// tmux control session `session` was refused: leave control mode and read `bytes` as output.
-    func plain(_ bytes: Data, session: Int)
 }
 
 struct TerminalGrid: Equatable {
@@ -93,9 +92,6 @@ struct TerminalKey {
 
 /// What a terminal tells Dispatch (the embedding actions Dispatch handles).
 enum TerminalEvent {
-    case screen
-    /// `session`: which DCS 1000p session of this terminal (the id Surface.control events carry).
-    case control(HelperClient.Control.Event, Data?, session: Int)
     case title(String), tabTitle(String), pwd(String?), childExited
     case scrollbar(TerminalScrollState), background(r: UInt8, g: UInt8, b: UInt8)
     case startSearch(String), endSearch, searchTotal(Int?), searchSelected(Int?)
@@ -118,20 +114,6 @@ extension TerminalView {
             guard let self else { return }
             let runtime = TerminalRuntime.shared
             switch event {
-            case .control(let event, let bytes, let session):
-                guard runtime.views[self.id] === self else { return }
-                // A control session keeps its owner if an SSH observer arrives after its start.
-                // Only a fresh session may choose that observer using its remote process facts.
-                let owner = runtime.helpers.values.first { $0.controls(self.id, session: session) }
-                    ?? runtime.helpers.values.first { $0.observes(self.id) && $0.allowsControl }
-                    ?? runtime.helpers.values.first { $0.controls(self.id) }
-                    ?? runtime.workspace?.helper(containing: self.id)
-                if event != .data {
-                    print("Helper control dispatch: tab=\(self.id), session=\(session), event=\(event), owner=\(String(describing: owner?.endpoint))")
-                }
-                owner?.control(self.id, event: event, bytes: bytes, session: session)
-            case .screen:
-                self.publishScreen()
             case .startSearch(let query):
                 guard runtime.views[self.id] === self, let search = runtime.chat.sessions[self.id]?.terminalSearch else { return }
                 if !query.isEmpty { search.query = query }
@@ -146,6 +128,7 @@ extension TerminalView {
             case .pwd(let path): runtime.workspace?.updateTab(self.id, directory: path)
             case .childExited: self.didExit()
             case .commandFinished:
+                self.endHerdrLaunchHold()
                 guard runtime.views[self.id] === self else { return }
                 runtime.files.shellPrompted(self.id)
             case .bell:
@@ -162,61 +145,6 @@ extension TerminalView {
         }
     }
 
-    /// Output batches arrive hundreds of times a second under load, and a helper needs only the latest screen.
-    /// At most one read waits on the main queue per terminal, about 30 a second, and the last batch is always read.
-    /// None while nobody reads this terminal's screen from here (`ScreenPublication.silent`).
-    nonisolated func screenChanged() {
-        let delay: TimeInterval? = screenPublication.withLock { state in
-            guard !state.pending, !state.silent else { return nil }
-            state.pending = true
-            return max(0, state.last + ScreenPublication.interval - ProcessInfo.processInfo.systemUptime)
-        }
-        guard let delay else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            MainActor.assumeIsolated { self?.publishScreen() }
-        }
-    }
-
-    /// Sends the active screen to the helpers that act on this terminal.
-    func publishScreen() {
-        // Cleared before reading: output during the read schedules the next publication.
-        screenPublication.withLock { $0.pending = false; $0.last = ProcessInfo.processInfo.systemUptime }
-        let runtime = TerminalRuntime.shared
-        guard runtime.views[self.id] === self, let surface = self.surface else { return }
-        let targets = ScreenPublication.targets(of: id, workspace: runtime.workspace, helpers: runtime.helpers.values)
-        // Nobody reads it from here (a tmux or herdr tab of a screens.host helper, no SSH login observed in it): its
-        // output schedules no read until that changes (`wakeScreens`).
-        guard !targets.isEmpty else {
-            screenPublication.withLock { $0.silent = true }
-            return
-        }
-        let cursor = surface.cursorFaintTail()
-        func screen(_ terminal: UInt64, _ text: String) -> HelperClient.Screen {
-            .init(terminal: terminal, text: text, cursor: .init(column: cursor.column, row: cursor.row), faint_tail: cursor.faint)
-        }
-        // The observer gets only what its session wrote, never the tab's earlier local text (observedText).
-        for target in targets {
-            if target.observed {
-                if let text = target.helper.observedText(target.terminal, surface: surface) {
-                    target.helper.publish(screen(target.terminal, text))
-                }
-            } else {
-                target.helper.publish(screen(target.terminal, surface.readText(.active)))
-            }
-        }
-    }
-
-    /// Who reads screens may have changed (a helper's hello and multiplexer kinds, a topology, an SSH login observed):
-    /// terminals that published to nobody look again.
-    static func wakeScreens() {
-        for view in TerminalRuntime.shared.views.values {
-            let silent = view.screenPublication.withLock { state in
-                defer { state.silent = false }
-                return state.silent
-            }
-            if silent { view.screenChanged() }
-        }
-    }
 }
 
 /// Dispatch's clipboard policy: the standard clipboard only, plain text; a paste
@@ -254,32 +182,3 @@ enum TerminalClipboard {
     static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 }
 
-struct ScreenPublication {
-    static let interval: TimeInterval = 1.0 / 30
-    var pending = false
-    var last: TimeInterval = 0
-    /// The last read found nobody to publish to: output schedules nothing until `TerminalView.wakeScreens`.
-    var silent = false
-
-    /// A helper acting on a terminal's screen under its own terminal id; `observed`: an SSH login it observes in the tab.
-    struct Target {
-        let helper: HelperWorkspace
-        let terminal: UInt64
-        let observed: Bool
-    }
-
-    /// Where `tab`'s screen goes: the helper running it unless that helper reads it from its multiplexer itself
-    /// (`HelperWorkspace.publishes`: tmux and herdr terminals of a screens.host helper), and every helper observing an
-    /// SSH login in it (a remote send waits for that screen).
-    @MainActor static func targets(of tab: UUID, workspace: Workspace?, helpers: some Sequence<HelperWorkspace>) -> [Target] {
-        var targets: [Target] = []
-        if let workspace, let terminal = workspace.space(containingTab: tab)?.tabs.first(where: { $0.id == tab })?.terminal,
-           let helper = workspace.helper(containing: tab), helper.publishes(tab) {
-            targets.append(.init(helper: helper, terminal: terminal, observed: false))
-        }
-        for helper in helpers {
-            if let terminal = helper.observedTerminal(tab) { targets.append(.init(helper: helper, terminal: terminal, observed: true)) }
-        }
-        return targets
-    }
-}

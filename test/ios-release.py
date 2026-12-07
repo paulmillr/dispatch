@@ -6,7 +6,7 @@ usage: python3 test/ios-release.py [--simulator NAME] [--helper-profile release|
 
 Builds Release for the simulator and for devices (unsigned, CODE_SIGNING_ALLOWED=NO, with a link map), into
 build/dd, then checks both bundles: the three helper binaries, gzipped (none bundled as is: App Store Connect refuses
-that), with their architectures, `version` (the hash of the three) and `protocol-version` (HelperBinary.version); Info.plist's device keys (the prompts, background refresh, iPhone
+that), with their architectures, `version` (the hash of the three); Info.plist's device keys (the prompts, background refresh, iPhone
 and iPad families and orientations); the privacy manifest's form, and that every required-reason API the device
 executable imports is declared there; and the same for the embedded watch app (docs/watch.md) against
 Watch/App/PrivacyInfo.xcprivacy, which it needs only once it uses such an API. It launches the Release simulator build
@@ -14,9 +14,8 @@ once (it must still run after five seconds; a screenshot lands in build/release-
 
 The fast suite cannot run against Release: the tests import the app with @testable (Release has no testability) and
 use the Debug-only demos (ChatDemo, CodeDemo, TabsSample). --with-fast-suite runs it on the same simulator in Debug
-(test/ios.py) after the Release checks. Offline after setup: the helper and the project generator are local, the SSH
-engine is Swift (with DISPATCH_RUSSH=1 also russh, from scripts/setup_mobile.py --offline) and the Swift package has
-no remote dependency.
+(test/ios.py) after the Release checks. Offline after setup: the helper, the SSH engine and the project generator
+are local (scripts/setup_mobile.py --offline) and the Swift package has no remote dependency.
 """
 import argparse
 import gzip
@@ -86,11 +85,11 @@ def elf_machine(header):
     return int.from_bytes(header[18:20], 'little' if header[5] == 1 else 'big')
 
 
-def helper_problems(app, protocol, mac_archs, built_version=None):
+def helper_problems(app, mac_archs, built_version=None):
     """What is wrong with the bundled helpers, `helper/<name>.gz` (App Store Connect refuses a Mach-O file that is not a
     bundle's executable, so none is bundled as is): `mac_archs(path)` gives the Mac helper's slices (lipo)."""
     directory = app / 'helper'
-    problems = [f'missing helper/{name}' for name in (*[name + '.gz' for name in HELPERS], 'version', 'protocol-version')
+    problems = [f'missing helper/{name}' for name in (*[name + '.gz' for name in HELPERS], 'version')
                 if not (directory / name).is_file()]
     problems += [f'helper/{name} is bundled as is; App Store Connect refuses it (bundle it gzipped)'
                  for name in HELPERS if (directory / name).exists()]
@@ -119,14 +118,7 @@ def helper_problems(app, protocol, mac_archs, built_version=None):
         problems.append('helper/version is not the hash of the bundled binaries')
     if built_version is not None and version != built_version:
         problems.append('helper/version differs from build/helper-rust/bin/version')
-    if (directory / 'protocol-version').read_text().strip() != str(protocol):
-        problems.append(f'helper/protocol-version is not HelperBinary.version ({protocol})')
     return problems
-
-
-def protocol_version(source):
-    match = re.search(r'static let version: UInt64 = (\d+)', source)
-    return int(match[1]) if match else None
 
 
 def privacy_problems(manifest):
@@ -336,8 +328,8 @@ def launch(app, simulator, log):
     return [] if EXECUTABLE in alive else [f'the Release app (pid {pid}) is not running five seconds after launch']
 
 
-def check_bundle(app, protocol, built_version, log_name):
-    problems = [f'{log_name}: {problem}' for problem in helper_problems(app, protocol, lipo_archs, built_version)]
+def check_bundle(app, built_version, log_name):
+    problems = [f'{log_name}: {problem}' for problem in helper_problems(app, lipo_archs, built_version)]
     info = plistlib.loads((app / 'Info.plist').read_bytes())
     problems += [f'{log_name}: {problem}' for problem in info_problems(info)]
     bundled = app / 'PrivacyInfo.xcprivacy'
@@ -390,14 +382,13 @@ def main(arguments=None):
             # Absolute: every target links with this setting, and a package target's SRCROOT is its package.
             f'LD_MAP_FILE_PATH={MAPS}/$(TARGET_NAME)-$(CURRENT_VARIANT)-$(CURRENT_ARCH).txt'])
         print(f'Built Release for devices (unsigned) in {seconds:.0f}s', flush=True)
-    protocol = protocol_version((ROOT / 'Dispatch/Helper/HelperBinary.swift').read_text())
     version_file = ROOT / 'build/helper-rust/bin/version'
     built_version = version_file.read_text().strip() if version_file.is_file() else None
     for app, name in ((simulator_app, 'simulator'), (device_app, 'device')):
         if not app.is_dir():
             problems.append(f'{name}: no Release build at {os.path.relpath(app, ROOT)}')
             continue
-        problems += check_bundle(app, protocol, built_version, name)
+        problems += check_bundle(app, built_version, name)
     executable = device_app / EXECUTABLE
     if executable.is_file():
         used = used_categories(imported_symbols(executable), selectors(executable))

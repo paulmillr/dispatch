@@ -2,38 +2,28 @@ import Foundation
 import XCTest
 @testable import DispatchApp
 
-/// The git data layer against this Mac's helper (`files.git`) on a repository made with the real git in a temporary
-/// folder: the argument lists pass the helper's allowlist, and what git prints there parses into the models. A helper
-/// without `files.git` answers `unsupported`; these cases check that mapping and stop, so they need no change once it
-/// does.
-final class GitEndToEndTests: XCTestCase {
-    private var session: HelperSession!
+/// The git data layer against this Mac's helper (its git part) on a repository made with the real git in a temporary
+/// folder: what git says there arrives in the models. A helper without git answers `unsupported`; these cases check
+/// that mapping and stop, so they need no change once it does.
+final class GitEndToEndTests: RecordedCase {
     private var root: URL!
     private var source: HelperFilesSource!
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         root = URL(fileURLWithPath: try XCTUnwrap(System.environment("TMPDIR")))
-            .appendingPathComponent("g" + System.uuid().uuidString.prefix(8))
+            .appendingPathComponent("g" + System.uuid(#fileID, "setUp()").uuidString.prefix(8))
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        // The helper's git reads the home's ~/.gitconfig (and the system's): an empty home of its own, so the
-        // developer's settings (log.decorate, diff.renames, status.showUntrackedFiles…) cannot change what git prints.
-        let home = root.appendingPathComponent("home")
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
-        let process = Process()
-        process.executableURL = try XCTUnwrap(HelperApp.executable)
-        process.arguments = ["--stdio"]
-        process.environment = System.inherited.merging(["HOME": home.path, "GIT_CONFIG_NOSYSTEM": "1"]) { _, new in new }
-        process.standardError = FileHandle.nullDevice
-        session = try await HelperSession(process: process)
-        // Closed in a teardown block, not tearDown(): those run first, so the helper ends inside the case's app
-        // journal (TestSupport's block finishes it), as a `defer { session.close() }` would.
-        addTeardownBlock { [session] in session?.close() }
-        source = HelperFilesSource(endpoint: .local, connection: session.connection, home: root.path, hostLabel: nil)
+        // This Mac's helper as the app reaches it (its git part on the local route). Its git reads the test home's
+        // ~/.gitconfig (a fresh home) and not the machine's: the developer's settings (log.decorate, diff.renames,
+        // status.showUntrackedFiles…) cannot change what git prints.
+        let restore = await TestSupport.helper(environment: ["GIT_CONFIG_NOSYSTEM": "1"])
+        addTeardownBlock { try await AppReplay.retire { await restore() } }
+        source = HelperFilesSource(endpoint: .local, home: root.path, hostLabel: nil)
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         if let root { try? FileManager.default.removeItem(at: root) }
-    }
+    } }
 
     // MARK: A repository made with git
 
@@ -155,11 +145,14 @@ final class GitEndToEndTests: XCTestCase {
         XCTAssertEqual(status.ignored, ["node_modules/"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: repo.appendingPathComponent(".git/index.lock").path))
 
-        let unstaged = try await queries.numstat(cached: false), staged = try await queries.numstat(cached: true)
-        XCTAssertEqual(unstaged.first { $0.path == "src/lib/db.ts" }, GitNumstat(path: "src/lib/db.ts", additions: 1, deletions: 0))
-        XCTAssertTrue(unstaged.first { $0.path == "logo.png" }?.binary == true)
-        XCTAssertEqual(staged.first { $0.path == "new.txt" }?.oldPath, "old.txt")
-        XCTAssertEqual(staged.first { $0.path == "src/routes/billing.ts" }, GitNumstat(path: "src/routes/billing.ts", additions: 1, deletions: 1))
+        // Each change's counts (git's numstat: the work tree against the index, the index against HEAD) come with the
+        // status from the git part.
+        func change(_ path: String, _ area: GitChangeArea) -> GitChange? { status.changes.first { $0.path == path && $0.area == area } }
+        XCTAssertEqual(change("src/lib/db.ts", .unstaged), GitChange(path: "src/lib/db.ts", kind: .modified, area: .unstaged, additions: 1, deletions: 0))
+        XCTAssertTrue(change("logo.png", .unstaged)?.binary == true)
+        XCTAssertEqual(change("new.txt", .staged)?.oldPath, "old.txt")
+        XCTAssertEqual(change("src/routes/billing.ts", .staged),
+                       GitChange(path: "src/routes/billing.ts", kind: .modified, area: .staged, additions: 1, deletions: 1))
 
         let billing = try await queries.diff(GitChange(path: "src/routes/billing.ts", kind: .modified, area: .staged))
         XCTAssertTrue(billing.text.contains("\n-b\n+B\n"), billing.text)
@@ -178,13 +171,12 @@ final class GitEndToEndTests: XCTestCase {
         XCTAssertEqual(log.commits.map(\.subject), ["Keep the retry queue bounded", "Initial billing route"])
         XCTAssertEqual(log.commits[0].body, "Bounded at a hundred.")
         XCTAssertEqual(log.commits[0].date, Date(timeIntervalSince1970: 1_760_003_600))
-        let refs = try await queries.refs()
+        let (refs, head) = try await queries.branches()
         let merged = GitRefs.merge(log.commits, refs: refs)
         XCTAssertEqual(Set(merged[0].refs.map(\.name)), ["main", "feat/webhook", "v1", "v2"])
         XCTAssertEqual(merged[0].refs.first { $0.current }?.name, "main")
         XCTAssertEqual(refs.first { $0.refname == "refs/tags/v2" }?.hash, log.commits[0].hash,
                        "The annotated tag peels to its commit")
-        let head = try await queries.head()
         XCTAssertEqual(head, log.commits[0].hash)
         let pinned = try await queries.log(scope: .branch, skip: 1, count: 200, from: log.commits[0].hash)
         XCTAssertEqual(pinned.commits.map(\.subject), ["Initial billing route"], "Paged from a pinned commit")
@@ -216,15 +208,9 @@ final class GitEndToEndTests: XCTestCase {
         guard let found = try await once({ () async throws(GitError) -> GitRepository? in
             try await GitQueries.repository(of: plain.path, source: source)
         }) else { return }
+        // The git part has no command that writes (no push or commit to refuse): only its reads cross.
         if let found {
-            XCTAssertFalse(FilesLoader.path(found.root, isInside: root.path), "Only a repository around the temporary folder")
-        }
-        do {
-            _ = try await GitQueries(source: source, root: plain.path).run(["push"])
-            XCTFail("The helper ran git push")
-        } catch {
-            guard case .source(.other(let code, _)) = error else { return XCTFail("\(error)") }
-            XCTAssertEqual(code, "invalid_request")
+            XCTAssertFalse(FilesPath.path(found.root, isInside: root.path), "Only a repository around the temporary folder")
         }
     }
 
@@ -241,7 +227,7 @@ final class GitEndToEndTests: XCTestCase {
             resolve: { _, _ in .available(source) }, directory: { _ in path }, track: { _ in }, preferences: { .init() },
             sleep: { try await System.sleep(for: $0, "files.refresh") }, now: { System.date() })
         coordinator.observe(session)
-        defer { coordinator.forget(session.id) }
+        defer { AppReplay.retire { coordinator.forget(session.id) } }
         try await TestSupport.eventually(timeout: .seconds(20)) { session.git != .loading }
         if case .unavailable(let message) = session.git {
             XCTAssertEqual(message, "This Mac’s helper can’t do this yet")
@@ -353,7 +339,7 @@ final class GitEndToEndTests: XCTestCase {
             resolve: { _, _ in .available(source) }, directory: { _ in path }, track: { _ in }, preferences: { .init() },
             sleep: { try await System.sleep(for: $0, "files.refresh") }, now: { System.date() })
         coordinator.observe(session)
-        defer { coordinator.forget(session.id) }
+        defer { AppReplay.retire { coordinator.forget(session.id) } }
 
         // Files: the repository resolved, the git tabs reachable, the listing without git on it.
         XCTAssertEqual(session.tab, .files)

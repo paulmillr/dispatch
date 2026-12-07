@@ -1,35 +1,12 @@
+import DispatchWire
 import Foundation
 
 /// The last-known state of one host, as the lists need it at launch before any host answers (plan 3.8, "instant
-/// launch from cache"): the helper's hello (identity, OS line, homes), the multiplexers and the one followed, the
-/// latest topology, Agents' rows (state, a preview no longer than the list shows, time), and a plain SSH host's shell
+/// launch from cache"): the host's identity and account, the multiplexers and the one followed, the latest tree,
+/// Agents' rows (state, a preview no longer than the list shows, time), and a plain SSH host's shell
 /// tabs (number, title, creation; never a screen). Nothing else of a transcript is kept, and no secret: what the lists
 /// already show.
 struct HostCacheEntry: Codable, Equatable, Sendable {
-    struct Multiplexer: Codable, Equatable, Sendable {
-        let mux: UInt64
-        let name: String
-        let external: Bool
-        let program: String?
-
-        init(from decoder: any Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            mux = try values.decode(UInt64.self, forKey: .mux)
-            name = try values.decode(String.self, forKey: .name)
-            external = values.lenient(Bool.self, forKey: .external, default: true)
-            program = values.lenient(String.self, forKey: .program)
-        }
-
-        init(_ multiplexer: HelperClient.Multiplexer) {
-            mux = multiplexer.mux
-            name = multiplexer.name
-            external = multiplexer.external
-            program = multiplexer.program
-        }
-
-        var multiplexer: HelperClient.Multiplexer { HelperClient.Multiplexer(mux: mux, name: name, external: external, program: program) }
-    }
-
     /// One row of Agents (M3a) as the list last showed it.
     struct Conversation: Codable, Equatable, Sendable {
         var busy: Bool
@@ -74,11 +51,13 @@ struct HostCacheEntry: Codable, Equatable, Sendable {
         }
     }
 
-    var hello: HelperSession.Info?
-    var multiplexers: [Multiplexer] = []
-    var versions: [String: String] = [:]
+    /// The helper's values as their wire bytes (`machine`, `multiplexers`, `topology` read them).
+    var host: Data?
+    var backends: Data?
+    var tree: Data?
+    /// The tree's backend.
+    var backend: UInt16?
     var following: String?
-    var topology: HelperTopology?
     /// By topology key.
     var conversations: [String: Conversation] = [:]
     /// When the live data was last written here.
@@ -92,19 +71,31 @@ struct HostCacheEntry: Codable, Equatable, Sendable {
 
     init(saved: Date) { self.saved = saved }
 
-    /// Every field on its own: a missing or unreadable one (another version's hello or topology) takes its default
-    /// and the rest of the entry stays.
+    /// Every field on its own: a missing or unreadable one takes its default and the rest of the entry stays.
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        hello = values.lenient(HelperSession.Info.self, forKey: .hello)
-        multiplexers = values.lenientArray(Multiplexer.self, forKey: .multiplexers)
-        versions = values.lenientDictionary(String.self, forKey: .versions)
+        host = values.lenient(Data.self, forKey: .host)
+        backends = values.lenient(Data.self, forKey: .backends)
+        tree = values.lenient(Data.self, forKey: .tree)
+        backend = values.lenient(UInt16.self, forKey: .backend)
         following = values.lenient(String.self, forKey: .following)
-        topology = values.lenient(HelperTopology.self, forKey: .topology)
         conversations = values.lenientDictionary(Conversation.self, forKey: .conversations)
         saved = values.lenient(Date.self, forKey: .saved, default: .distantPast)
         heard = values.lenient(Date.self, forKey: .heard)
         shells = values.lenientArray(ShellTabEntry.self, forKey: .shells)
+    }
+
+    var machine: Api.SshHost? {
+        get { host.flatMap { Api.SshHost.decode(Array($0)) } }
+        set { host = newValue.map { Data($0.encoded()) } }
+    }
+    var multiplexers: [Api.MuxMultiplexer] {
+        get { backends.flatMap { Api.MuxBackends.decode(Array($0)) }?.multiplexers ?? [] }
+        set { backends = Data(Api.MuxBackends(multiplexers: newValue).encoded()) }
+    }
+    var topology: Mux.Tree? {
+        get { backend.flatMap { backend in tree.flatMap { Api.MuxTree.decode(Array($0)) }.map { Mux.Tree($0, backend: backend) } } }
+        set { (tree, backend) = (newValue.map { Data($0.tree.encoded()) }, newValue.map { UInt16($0.backend) }) }
     }
 }
 
@@ -148,7 +139,7 @@ final class HostCache {
 
     func entry(_ host: UUID) -> HostCacheEntry? { entries[host] }
 
-    /// A connected session's live state (its hello, multiplexers and topology).
+    /// A connected session's live state (its host, multiplexers and tree).
     func record(_ session: HostSession) {
         guard session.link.isConnected else { return }
         if session.isPlain {
@@ -158,11 +149,10 @@ final class HostCache {
             write(entry, for: session.id)
             return
         }
-        guard let hello = session.hello else { return }
+        guard session.updated != nil else { return }
         var entry = entries[session.id] ?? HostCacheEntry(saved: now())
-        entry.hello = hello
-        entry.multiplexers = session.multiplexers.map(HostCacheEntry.Multiplexer.init)
-        entry.versions = session.multiplexerVersions
+        entry.machine = session.machine
+        entry.multiplexers = session.multiplexers
         entry.following = session.following
         // Only this connection's snapshot replaces the kept one; a live "no spaces" (no server) clears it.
         if session.topologyIsLive { entry.topology = session.topology }
@@ -181,8 +171,8 @@ final class HostCache {
     /// The last update a relaunch shows for `host`: when it last answered, else when its live data was last saved.
     func updated(_ host: UUID) -> Date? {
         guard let entry = entries[host] else { return nil }
-        // An entry without a hello (a plain host's shell tabs alone) was never a helper's answer.
-        return entry.heard ?? (entry.saved == .distantPast || entry.hello == nil ? nil : entry.saved)
+        // An entry without multiplexers (a plain host's shell tabs alone) was never a helper's answer.
+        return entry.heard ?? (entry.saved == .distantPast || entry.backends == nil ? nil : entry.saved)
     }
 
     /// A host's shell tabs (`ShellSessions.entries`), connected or not: a tab made or closed, a program's new title.

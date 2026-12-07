@@ -1,0 +1,1 @@
+{"name": "example_color", "kind": "enum", "width": "u8", "values": [{"id": 0, "name": "red"}, {"id": 1, "name": "green"}]}

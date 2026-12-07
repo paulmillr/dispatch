@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 
 /// A key on this phone (M8a's Key file list). The private half is in the Keychain under `KeyStore`; this record is
@@ -21,19 +22,42 @@ struct KeyRecord: Identifiable, Equatable, Codable, Sendable {
     let fingerprint: String
     let created: Date
 
-    init(id: UUID = UUID(), label: String, kind: Kind, blob: Data, created: Date = Date()) {
+    private struct Detail: Equatable, Codable, Sendable {
+        let blob: Data
+        let label: String
+    }
+    private var detail: Detail?
+
+    init(id: UUID = UUID(), label: String, kind: Kind, info: Api.SshKeyInfo, created: Date = Date()) {
         self.id = id
         self.label = label
         self.kind = kind
-        publicKey = SSHKeyEncoding.authorizedKey(blob, comment: label) ?? ""
-        fingerprint = SSHKeyEncoding.fingerprint(blob)
+        publicKey = info.publicLine
+        fingerprint = info.fingerprint
         self.created = created
+        detail = Detail(blob: Data(info.publicKey), label: info.typeLabel)
     }
 
-    var blob: Data? { SSHKeyEncoding.blob(authorizedKey: publicKey) }
+    /// Older records keep their public line; resolve display metadata before presenting the key UI.
+    func hydrated() async throws -> Self {
+        guard detail == nil else { return self }
+        let info = try await AppHelper.call(Api.Commands.SshKey.self, .init(source: .publicLine(.init(line: publicKey))))
+        var record = self
+        record.detail = Detail(blob: Data(info.publicKey), label: info.typeLabel)
+        return record
+    }
 
-    /// "ED25519", "ECDSA P-256", "RSA 4096".
-    var typeLabel: String { blob.map(SSHKeyEncoding.typeLabel) ?? "Unknown" }
+    static func == (a: Self, b: Self) -> Bool {
+        a.id == b.id && a.label == b.label && a.kind == b.kind && a.publicKey == b.publicKey && a.fingerprint == b.fingerprint && a.created == b.created
+    }
+
+    var blob: Data? { detail?.blob }
+
+    /// The key UI is presented only after its records have been hydrated.
+    var typeLabel: String {
+        precondition(detail != nil, "Key metadata must be loaded before presentation")
+        return detail!.label
+    }
 
     var isSecureEnclave: Bool { kind == .secureEnclaveP256 }
 }

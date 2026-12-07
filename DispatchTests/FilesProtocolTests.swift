@@ -2,38 +2,22 @@ import Foundation
 import XCTest
 @testable import DispatchApp
 
-final class FilesProtocolTests: XCTestCase {
-    /// Hello advertises the files vocabulary, the local helper's grant admits it (no permission_denied), and files.list
-    /// answers a listing.
+final class FilesProtocolTests: RecordedCase {
+    /// The local helper admits the files part (no permission_denied), and a listing of / answers: no dot-names
+    /// unless asked, folders there, entries in byte order. (Which commands exist is the generated vocabulary.)
     func testLocalHelperAdvertisesFilesOperationsAndAdmitsThem() async throws {
-        struct List: Encodable { let path: String }
-        struct Entry: Decodable { let name: String; let kind: String }
-        struct Listing: Decodable { let path: String; let entries: [Entry]; let truncated: Bool }
-        let process = Process()
-        process.executableURL = try XCTUnwrap(HelperApp.executable)
-        process.arguments = ["--stdio"]
-        process.standardError = FileHandle.nullDevice
-        let session = try await HelperSession(process: process)
-        defer { session.close() }
-        for operation in ["files.list", "files.summary", "files.write", "files.pack", "files.pack.drop",
-                          "files.unpack.open", "files.unpack.write", "files.unpack.close", "files.git"] {
-            XCTAssertTrue(session.info.ops.contains(operation), operation)
-        }
-        let listing: Listing = try await session.connection.request("files.list", params: List(path: "/"))
+        let listing = try await HelperFilesSource(endpoint: .local, home: nil, hostLabel: nil).list("/", hidden: false)
         XCTAssertEqual(listing.path, "/")
         XCTAssertFalse(listing.truncated)
-        // hidden defaults to false: no dot-names; / always holds folders.
         XCTAssertFalse(listing.entries.contains { $0.name.hasPrefix(".") })
-        XCTAssertTrue(listing.entries.contains { $0.kind == "directory" })
+        XCTAssertTrue(listing.entries.contains { $0.kind == .directory })
         XCTAssertEqual(listing.entries.map(\.name), listing.entries.map(\.name).sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) })
     }
 
-    /// files.git on the local helper, as the git tabs call it: in a repository made here, porcelain status
-    /// (NUL-separated, an untracked file and a staged one) and `rev-parse --show-toplevel`; git's own failure outside
-    /// a repository, and a command off the allow-list refused before git runs.
+    /// The local helper's git part, as the git tabs read it: in a repository made here, its top level and the status
+    /// (an untracked file and a staged one); outside a repository, none. (The part has no command that writes, so
+    /// there is nothing to refuse.)
     func testLocalHelperRunsReadOnlyGitAndRefusesTheRest() async throws {
-        struct Run: Encodable { let path: String; let args: [String]; let limit: UInt64 }
-        struct Git: Decodable { let status: Int64; let output: String; let truncated: Bool }
         func git(_ args: [String], in folder: URL) throws {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -42,14 +26,7 @@ final class FilesProtocolTests: XCTestCase {
             process.standardError = FileHandle.nullDevice
             XCTAssertEqual(try TestSupport.live(process).status, 0, "git \(args)")
         }
-        let process = Process()
-        process.executableURL = try XCTUnwrap(HelperApp.executable)
-        process.arguments = ["--stdio"]
-        process.standardError = FileHandle.nullDevice
-        let session = try await HelperSession(process: process)
-        defer { session.close() }
-        let connection = session.connection
-
+        let source = HelperFilesSource(endpoint: .local, home: nil, hostLabel: nil)
         let root = System.temporary.appendingPathComponent("dispatch-git-" + System.uuid().uuidString)
         let repo = root.appendingPathComponent("repo"), outside = root.appendingPathComponent("plain")
         // Made live, cleanup included: git runs live in replay too (TestSupport.live), in these folders and on these
@@ -57,7 +34,7 @@ final class FilesProtocolTests: XCTestCase {
         func write(_ text: String, _ name: String) throws { try Data(text.utf8).write(to: repo.appendingPathComponent(name)) }
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         try git(["init", "-q"], in: repo)
         try write("one\n", "tracked.txt")
         try git(["add", "tracked.txt"], in: repo)
@@ -66,151 +43,90 @@ final class FilesProtocolTests: XCTestCase {
         try git(["add", "tracked.txt"], in: repo)
         try write("new\n", "untracked.txt")
 
-        // From the repository and from a folder inside it, the same top level: the repository's real path (git names
-        // it; System.temporary may sit behind a link). Its own repository, not the checkout, which a VM's synchronized
-        // copy is not.
+        // From the repository and from a folder inside it, the same top level: the repository (git names its real
+        // path; System.temporary may sit behind a link). Its own repository, not the checkout, which a VM's
+        // synchronized copy is not.
         try FileManager.default.createDirectory(at: repo.appendingPathComponent("sub"), withIntermediateDirectories: true)
         var tops: [String] = []
         for folder in [repo, repo.appendingPathComponent("sub")] {
-            let top: Git = try await connection.request(
-                "files.git", params: Run(path: folder.path, args: ["rev-parse", "--show-toplevel"], limit: 0))
-            XCTAssertEqual(top.status, 0, top.output)
-            XCTAssertTrue(top.output.hasPrefix("/") && top.output.hasSuffix("/repo\n"), top.output)
-            tops.append(top.output)
+            let found = try await GitQueries.repository(of: folder.path, source: source)
+            let top = try XCTUnwrap(found)
+            XCTAssertTrue(top.root.hasPrefix("/") && top.root.hasSuffix("/repo"), top.root)
+            tops.append(top.root)
         }
         XCTAssertEqual(tops[0], tops[1])
-        let status: Git = try await connection.request(
-            "files.git", params: Run(path: repo.path, args: ["status", "--porcelain=v2", "-z"], limit: 0))
-        XCTAssertEqual(status.status, 0, status.output)
+        let status = try await GitQueries(source: source, root: tops[0]).status()
         XCTAssertFalse(status.truncated)
-        let records = status.output.split(separator: "\0", omittingEmptySubsequences: true)
-        XCTAssertEqual(records.count, 2, status.output)
-        XCTAssertTrue(records.contains { $0.hasPrefix("1 M. ") && $0.hasSuffix(" tracked.txt") }, status.output)
-        XCTAssertTrue(records.contains("? untracked.txt"), status.output)
-        XCTAssertFalse(System.exists(repo.appendingPathComponent(".git/index.lock")))
+        XCTAssertEqual(Set(status.changes.map { "\($0.area.rawValue) \($0.kind.rawValue) \($0.path)" }),
+                       ["staged M tracked.txt", "untracked U untracked.txt"])
+        let got = await System.exists(repo.appendingPathComponent(".git/index.lock"))
+        XCTAssertFalse(got)
 
         // System.temporary is outside any repository.
-        let none: Git = try await connection.request(
-            "files.git", params: Run(path: outside.path, args: ["rev-parse", "--show-toplevel"], limit: 0))
-        XCTAssertEqual(none.status, 128)
-        XCTAssertTrue(none.output.contains("not a git repository"), none.output)
-
-        for args in [["push"], ["commit", "-m", "x"], ["diff", "--output=x"], ["log", "-c", "x=y"]] {
-            do {
-                let _: Git = try await connection.request("files.git", params: Run(path: repo.path, args: args, limit: 0))
-                XCTFail("files.git ran \(args)")
-            } catch let failure as HelperFailure {
-                XCTAssertEqual(failure.code, "invalid_request", "\(args)")
-            }
-        }
+        let none = try await GitQueries.repository(of: outside.path, source: source)
+        XCTAssertNil(none)
     }
 
-    /// Copying out and in on the local helper, as the files tab does: files.write, files.pack and a files.read of
-    /// its archive, then files.unpack.* into a folder that holds a conflicting name. A transfer still open when its
-    /// client disconnects is removed, staging folder and all, before that helper exits.
+    /// Copying out and in on the local helper, as the files tab does: a write, a pack and a read of its archive, then
+    /// an unpack into a folder that holds a conflicting name. A transfer still open when its client (the app's link)
+    /// goes is removed, staging folder and all, before that helper exits.
     func testLocalHelperCopiesFilesOutAndInAndEndsTransfersItsClientLeftOpen() async throws {
-        struct Identity: Codable { let device: UInt64; let inode: UInt64 }
-        struct Entry: Decodable { let name: String; let device: UInt64; let inode: UInt64 }
-        struct Listing: Decodable { let entries: [Entry]; let device: UInt64; let inode: UInt64 }
-        struct List: Encodable { let path: String; let hidden = true; let limit: UInt64 = 0; let git = false }
-        struct Write: Encodable {
-            let path: String; let bytes: Data; let mode: UInt64?; let replace: Bool
-            let parent: Identity; let replaced: Identity?
-        }
-        struct Written: Decodable { let size: UInt64 }
-        struct Pack: Encodable { let transfer: String; let base: String; let paths: [String]; let limit: UInt64 }
-        struct Packed: Decodable {
-            let archive: String, entries: UInt64, files: UInt64, folders: UInt64, bytes: UInt64, size: UInt64, skipped: UInt64
-        }
-        struct Named: Encodable { let transfer: String }
-        struct Read: Encodable { let path: String; let offset: UInt64; let length: UInt64 }
-        struct Replacement: Encodable { let name: String; let device: UInt64; let inode: UInt64 }
-        struct Open: Encodable {
-            let transfer: String; let target: String; let policy: String; let names: [String]
-            let parent: Identity; let replacements: [Replacement]
-        }
-        struct Transfer: Decodable { let transfer: String; let staging: String }
-        struct Append: Encodable { let transfer: String; let bytes: Data }
-        struct Progress: Decodable { let bytes: UInt64 }
-        struct Close: Encodable { let transfer: String; let commit: Bool }
-        struct Unpacked: Decodable { let entries: UInt64; let bytes: UInt64; let replaced: UInt64; let kept: UInt64; let skipped: UInt64 }
-        func helper() async throws -> HelperSession {
-            let process = Process()
-            process.executableURL = try XCTUnwrap(HelperApp.executable)
-            process.arguments = ["--stdio"]
-            process.standardError = FileHandle.nullDevice
-            return try await HelperSession(process: process)
-        }
+        let files = HelperFilesSource(endpoint: .local, home: nil, hostLabel: nil)
         let root = System.temporary.appendingPathComponent("dispatch-files-" + System.uuid().uuidString)
         let source = root.appendingPathComponent("source"), target = root.appendingPathComponent("target")
-        try System.directory(source.appendingPathComponent("folder"))
-        try System.directory(target)
-        defer { try? System.remove(root) }
-        let session = try await helper()
-        defer { session.close() }
-        let connection = session.connection
+        try await System.directory(source.appendingPathComponent("folder"))
+        try await System.directory(target)
+        defer { await AppReplay.retire { try? await System.remove(root) } }
+        func identity(_ folder: URL) async throws -> FileIdentity {
+            let listing = try await files.list(folder.path, hidden: true)
+            return try XCTUnwrap(listing.identity)
+        }
 
         let file = source.appendingPathComponent("folder/alpha.txt"), notes = source.appendingPathComponent("notes.txt")
-        let folderListing: Listing = try await connection.request("files.list", params: List(path: file.deletingLastPathComponent().path))
-        let sourceListing: Listing = try await connection.request("files.list", params: List(path: source.path))
-        let folderIdentity = Identity(device: folderListing.device, inode: folderListing.inode)
-        let sourceIdentity = Identity(device: sourceListing.device, inode: sourceListing.inode)
-        let written: Written = try await connection.request(
-            "files.write", params: Write(path: file.path, bytes: Data("alpha".utf8), mode: nil, replace: false,
-                                          parent: folderIdentity, replaced: nil))
+        let folderIdentity = try await identity(file.deletingLastPathComponent())
+        let sourceIdentity = try await identity(source)
+        let written = try await files.write(file.path, data: Data("alpha".utf8), mode: nil, replace: false, parent: folderIdentity, replaced: nil)
         XCTAssertEqual(written.size, 5)
         do {
-            let _: Written = try await connection.request(
-                "files.write", params: Write(path: file.path, bytes: Data("again".utf8), mode: nil, replace: false,
-                                              parent: folderIdentity, replaced: nil))
+            _ = try await files.write(file.path, data: Data("again".utf8), mode: nil, replace: false, parent: folderIdentity, replaced: nil)
             XCTFail("files.write replaced a file without replace")
-        } catch let failure as HelperFailure {
-            XCTAssertEqual(failure.code, "exists")
-        }
-        let _: Written = try await connection.request(
-            "files.write", params: Write(path: notes.path, bytes: Data("new notes".utf8), mode: 0o600, replace: false,
-                                          parent: sourceIdentity, replaced: nil))
+        } catch FilesSourceError.exists {}
+        _ = try await files.write(notes.path, data: Data("new notes".utf8), mode: 0o600, replace: false, parent: sourceIdentity, replaced: nil)
 
         let out = System.uuid().uuidString
-        let packed: Packed = try await connection.request(
-            "files.pack", params: Pack(transfer: out, base: source.path, paths: [source.appendingPathComponent("folder").path, notes.path], limit: 0))
+        let packed = try await files.pack(transfer: out, base: source.path, paths: [source.appendingPathComponent("folder").path, notes.path])
         XCTAssertEqual([packed.entries, packed.files, packed.folders, packed.bytes, packed.skipped], [3, 2, 1, 14, 0])
-        let archive: (result: Written, bytes: Data) = try await connection.requestBinary(
-            "files.read", params: Read(path: packed.archive, offset: 0, length: packed.size))
-        XCTAssertEqual(UInt64(archive.bytes.count), packed.size)
-        let _: HelperClient.Ignored = try await connection.request("files.pack.drop", params: Named(transfer: out))
+        let archive = try await files.read(packed.archive, offset: 0, length: packed.size, revision: nil).data
+        XCTAssertEqual(UInt64(archive.count), packed.size)
+        try await files.dropArchive(transfer: out)
 
-        try System.write(Data("old notes".utf8), to: target.appendingPathComponent("notes.txt"))
+        try await System.write(Data("old notes".utf8), to: target.appendingPathComponent("notes.txt"))
         let copy = System.uuid().uuidString
-        let targetListing: Listing = try await connection.request("files.list", params: List(path: target.path))
-        let targetIdentity = Identity(device: targetListing.device, inode: targetListing.inode)
-        let opened: Transfer = try await connection.request(
-            "files.unpack.open", params: Open(transfer: copy, target: target.path, policy: "keep", names: ["folder", "notes.txt"],
-                                                parent: targetIdentity, replacements: []))
+        let opened = try await files.openUnpack(transfer: copy, target: target.path, policy: .keep, names: ["folder", "notes.txt"],
+                                                parent: try await identity(target), replacements: [:])
         XCTAssertEqual(opened.transfer, copy)
-        let progress: Progress = try await connection.request(
-            "files.unpack.write", params: Append(transfer: copy, bytes: archive.bytes))
-        XCTAssertEqual(progress.bytes, packed.size)
-        let unpacked: Unpacked = try await connection.request("files.unpack.close", params: Close(transfer: copy, commit: true))
+        let progress = try await files.writeUnpack(transfer: copy, data: archive)
+        XCTAssertEqual(progress, packed.size)
+        let unpacked = try await files.closeUnpack(transfer: copy, commit: true)
         XCTAssertEqual([unpacked.entries, unpacked.bytes, unpacked.replaced, unpacked.kept, unpacked.skipped], [3, 14, 0, 1, 0])
-        XCTAssertEqual(try System.list(target).sorted(), ["folder", "notes 2.txt", "notes.txt"])
-        XCTAssertEqual(try System.read(target.appendingPathComponent("notes 2.txt")), Data("new notes".utf8))
+        let got2 = try await System.list(target)
+        XCTAssertEqual(got2.sorted(), ["folder", "notes 2.txt", "notes.txt"])
+        let got3 = try await System.read(target.appendingPathComponent("notes 2.txt"))
+        XCTAssertEqual(got3, Data("new notes".utf8))
 
-        let leaving = try await helper()
         let left = System.uuid().uuidString
-        let replacementListing: Listing = try await leaving.connection.request("files.list", params: List(path: target.path))
-        let replacementIdentity = Identity(device: replacementListing.device, inode: replacementListing.inode)
-        let replacements = replacementListing.entries.filter { ["folder", "notes.txt"].contains($0.name) }
-            .map { Replacement(name: $0.name, device: $0.device, inode: $0.inode) }
-        let staged: Transfer = try await leaving.connection.request(
-            "files.unpack.open", params: Open(transfer: left, target: target.path, policy: "replace", names: ["folder", "notes.txt"],
-                                                parent: replacementIdentity, replacements: replacements))
-        let _: Progress = try await leaving.connection.request(
-            "files.unpack.write", params: Append(transfer: left, bytes: archive.bytes.prefix(100)))
-        XCTAssertTrue(System.exists(URL(fileURLWithPath: staged.staging)))
-        leaving.close()
-        for await _ in leaving.exited { break }
-        XCTAssertFalse(System.exists(URL(fileURLWithPath: staged.staging)), "the disconnected client's staging folder")
-        XCTAssertEqual(try System.list(target).sorted(), ["folder", "notes 2.txt", "notes.txt"])
+        let replacements = try await files.list(target.path, hidden: true).entries.filter { ["folder", "notes.txt"].contains($0.name) }
+        let staged = try await files.openUnpack(
+            transfer: left, target: target.path, policy: .replace, names: ["folder", "notes.txt"], parent: try await identity(target),
+            replacements: Dictionary(uniqueKeysWithValues: try replacements.map { ($0.name, try XCTUnwrap($0.identity)) }))
+        _ = try await files.writeUnpack(transfer: left, data: archive.prefix(100))
+        let got4 = await System.exists(URL(fileURLWithPath: staged.staging))
+        XCTAssertTrue(got4)
+        // The app's link goes (its helper exits once it has ended what that link left open); the next call starts another.
+        await AppHelper.shared.stop(rotate: true)
+        let got5 = await System.exists(URL(fileURLWithPath: staged.staging))
+        XCTAssertFalse(got5, "the disconnected client's staging folder")
+        let got6 = try await System.list(target)
+        XCTAssertEqual(got6.sorted(), ["folder", "notes 2.txt", "notes.txt"])
     }
 }

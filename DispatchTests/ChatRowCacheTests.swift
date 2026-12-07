@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatRowCacheTests: XCTestCase {
+final class ChatRowCacheTests: RecordedCase {
     private func tool(_ id: String) -> ChatItem {
         ChatItem(id: id, kind: .tool, text: #"{"cmd":"echo hello"}"#,
                  title: "exec_command", output: "hello", completed: true)
@@ -141,7 +141,7 @@ final class ChatRowCacheTests: XCTestCase {
         XCTAssertTrue(ChatPatch.isPatchOperation(ChatItem(id: "patch", kind: .tool, text: "", title: "tools.APPLY_PATCH")))
     }
 
-    func testTimingOnlyUpdatesPreserveProjectedToolFormattingIdentity() throws {
+    func testTimingOnlyUpdatesPreserveProjectedToolFormattingIdentity() async throws {
         let session = ChatSession(id: System.uuid()), start = Date(timeIntervalSince1970: 1_750_000_000)
         let wrapper = ChatItem(id: "wrapper", kind: .tool,
                                text: #"text(await tools.exec_command({cmd:"echo hello"}));"#,

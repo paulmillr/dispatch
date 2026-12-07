@@ -327,11 +327,7 @@ final class SwiftEngineSessionTests: XCTestCase {
     // russh's connection.
     let fake = ScriptedSession()
     let (session, _) = try await connected(fake)
-    #if DISPATCH_RUSSH
-    let foreign = try RusshEngine.shared.parseKey(file, passphrase: nil)
-    #else
     let foreign: any EngineKey = ForeignEngineKey()
-    #endif
     let done = LoginResult()
     session.authenticate(user: "sam", key: foreign, direct: false, done: done.done)
     XCTAssertEqual(done.results.value, [.failure(.invalidKey("the key was parsed by another SSH engine"))], "inside the call")
@@ -619,14 +615,12 @@ final class SwiftEngineSessionTests: XCTestCase {
   }
 }
 
-#if !DISPATCH_RUSSH
 /// A key file as another engine would hand it over (a build without russh has no other engine to parse one).
 private final class ForeignEngineKey: EngineKey {
   let algorithm = "ssh-ed25519"
   let publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
   let fingerprint = "SHA256:fictional"
 }
-#endif
 
 /// A host key decision given at once.
 private struct Decided: MobileTransport.HostKeyTrust {

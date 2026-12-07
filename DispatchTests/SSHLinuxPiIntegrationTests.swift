@@ -5,7 +5,7 @@ import XCTest
 /// The real Linux Pi process and its existing package remain on the separate
 /// SSH VM; only disposable fixture scripts are copied from the macOS client.
 @MainActor
-final class SSHLinuxPiIntegrationTests: XCTestCase {
+final class SSHLinuxPiIntegrationTests: RecordedCase {
     func testLinuxPlainPiChat() async throws { try await walkthrough("plain") }
     func testLinuxTmuxPiChat() async throws { try await walkthrough("tmux") }
     func testLinuxHerdrPiChat() async throws { try await walkthrough("herdr") }
@@ -18,27 +18,27 @@ final class SSHLinuxPiIntegrationTests: XCTestCase {
         let phaseTimings = WalkthroughTimings(test: name, agent: "pi", transport: "linux-" + backend)
         phaseTimings.begin("SSH_setup")
         var passed = false
-        defer { phaseTimings.save(passed: passed && testRun?.failureCount == 0) }
-        let profile = try SSHLinuxTestProfile.load()
+        defer { AppReplay.retire { phaseTimings.save(passed: passed && testRun?.failureCount == 0) } }
+        let profile = try await SSHLinuxTestProfile.load()
         let pi = try XCTUnwrap(profile.pi, "Add --pi PATH to the Linux test profile; no package is downloaded")
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[origin])
         try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: .init(profile: .full, hooks: true))
         TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25)) {
-            runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(runtime, origin)
         }
         let ssh = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == origin })
         let root = "/tmp/dispatch-pi-linux-" + System.uuid().uuidString, state = root + "/state"
         let socket = root + "/" + backend + ".sock"
         @discardableResult
         func remote(_ argv: [String], input: Data = Data()) async throws -> Data {
-            let result = try await SSHTestCommand.run(master: ssh.launch.master, argv: argv, input: input)
+            let result = try await SSHTestCommand.run(destination: ssh.launch.shell.destination, argv: argv, input: input)
             guard result.status == 0 else { throw HerdrFailure("Linux Pi fixture command failed: " + String(decoding: result.output, as: UTF8.self)) }
             return result.output
         }
@@ -46,16 +46,16 @@ final class SSHLinuxPiIntegrationTests: XCTestCase {
         try await remote(["/bin/mkdir", "-m", "700", root])
         for (source, destination) in [("scripts/claude_fixture.py", "claude_fixture.py"), ("scripts/pi_fixture.py", "pi_fixture.py"),
             ("scripts/fixture_barriers.py", "fixture_barriers.py"),
-            ("helper/harnesses/pi/resources/bridge.js", "pi-chat.js"), ("scripts/fixtures/pi-navigation.js", "pi-navigation.js")] {
+            ("helper/bin/src/parts/chat/pi.js", "pi-chat.js"), ("scripts/fixtures/pi-navigation.js", "pi-navigation.js")] {
             try await remote(["/usr/bin/tee", root + "/" + destination], input: Data(contentsOf: CodexTestSupport.root.appendingPathComponent(source)))
         }
-        let fixture = try SSHTestDaemon(master: ssh.launch.master,
+        let fixture = try await SSHTestDaemon(destination: ssh.launch.shell.destination,
             argv: ["/usr/bin/python3", root + "/claude_fixture.py", "serve", "--state", state, "--delay", transportOnly ? "0" : "0.035"], pidFile: root + "/fixture.pid")
         func cleanup() async {
             // Ending tmux control mode closes this SSH session: stop the fixture first.
             await fixture.stop()
             if backend == "herdr" {
-                do { try await SSHTestCommand.stopHerdr(master: ssh.launch.master, socket: socket) }
+                do { try await SSHTestCommand.stopHerdr(destination: ssh.launch.shell.destination, socket: socket) }
                 catch { XCTFail("Cannot stop isolated Linux Pi herdr fixture: " + error.localizedDescription) }
             }
             if backend == "tmux" { _ = try? await remote([profile.supportedTmuxPath, "-S", socket, "kill-server"]) }

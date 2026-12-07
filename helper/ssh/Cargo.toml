@@ -1,0 +1,96 @@
+[workspace]
+members = ["."]
+resolver = "3"
+
+[package]
+name = "dispatch-protocol-ssh"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobins = false
+autobenches = false
+
+[features]
+default = ["local"]
+# The helper's local processes (helper/bin `local`): OpenSSH beside the app's engine. Off in the iPhone app's linked helper.
+local = ["helper/local"]
+# ssh.open's in-process transport: the app's SSH engine (Mobile/Transport's Swift SSHEngine) behind the C ABI of
+# src/client/engine.rs (user 18 Nov: upstream 0.1.10's Swift engine in place of russh).
+swift = ["dep:ssh-key", "dep:signature", "dep:messages", "dep:interop"]
+# Test instrument: an engine table over OpenSSH (src/openssh-engine.rs) for the live tests where no app runs (Linux).
+openssh-engine = ["swift", "dep:isolation"]
+# Test instrument, as helper/bin's: the helper records (DISPATCH_CAPTURE), and the open test reads the records.
+capture = ["helper/capture", "dep:captures"]
+
+[lib]
+path = "src/lib.rs"
+
+# The helper (helper/bin's command line) with both ssh transports (the in-process one needs an engine registered).
+[[bin]]
+name = "dispatch-helper"
+path = "src/main.rs"
+required-features = ["swift"]
+test = false
+
+# The simulator's readback relay (scripts/mobile-live-fixture.py --readback-relay): real envelopes, no SSH of its own.
+[[example]]
+name = "mobile-ssh-fixture"
+path = "src/fixture-main.rs"
+required-features = ["swift"]
+test = false
+
+# ssh.open over both transports through the app's surface, to a private loopback sshd (the in-process one on
+# src/openssh-engine.rs, an engine table over OpenSSH: Linux has no Swift).
+[[test]]
+name = "open"
+path = "src/open.test.rs"
+required-features = ["swift", "openssh-engine"]
+
+[dependencies]
+# Key inspection (ssh.key), and an Ed25519 key material's seed as the file the engine reads.
+ssh-key = { version = "=0.7.0-rc.11", default-features = false, features = ["std", "ed25519", "p256", "p384", "p521", "rsa"], optional = true }
+# The possession check of an inspected key file (its own public encoding, signed and verified).
+signature = { version = "3", optional = true }
+helper = { package = "dispatch-helper", path = "../bin", default-features = false }
+interop = { package = "dispatch-protocol-interop", path = "../interop", optional = true }
+messages = { package = "dispatch-protocol-messages", path = "../protocol/messages", optional = true }
+captures = { package = "dispatch-protocol-captures", path = "../captures", optional = true }
+# The OpenSSH engine's control sockets below the run's short socket folder (sun_path).
+isolation = { package = "dispatch-protocol-isolation", path = "../isolation", optional = true }
+
+[dev-dependencies]
+# The live fixtures' namespace (src/fixture.rs).
+isolation = { package = "dispatch-protocol-isolation", path = "../isolation" }
+ssp = { package = "dispatch-protocol-ssp", path = "../protocol/ssp" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+# The same build profiles as the linked helper, also for its real SSH test fixtures.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = "debuginfo"
+
+[profile.dev]
+panic = "abort"
+# As the helper workspace builds them (helper/Cargo.toml): the open tests install this helper itself as the payload,
+# hundreds of MB unoptimized, hashed with messages' SHA-256 (bootstrap.rs) within their setup bounds.
+[profile.dev.package.dispatch-helper]
+opt-level = 2
+[profile.dev.package.dispatch-protocol-messages]
+opt-level = 2
+
+# The same everyday helper profile as helper/bin.
+[profile.local]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+opt-level = 2
+strip = true
+panic = "abort"

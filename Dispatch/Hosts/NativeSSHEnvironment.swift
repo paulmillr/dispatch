@@ -53,7 +53,7 @@ enum NativeSSHEnvironment {
         for name in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
             // macOS's /etc/zshrc, run before .zshrc while ZDOTDIR is still this launch's folder, points HISTFILE there:
             // history would start empty on every launch and never reach the user's file. The SSH wrapper does the same
-            // (helper/core/src/system/startup.rs); a HISTFILE the user's .zshrc sets still wins.
+            // (helper/bin/src/startup/shell.rs); a HISTFILE the user's .zshrc sets still wins.
             let history = name == ".zshrc"
                 ? "[[ ${HISTFILE-} == $DISPATCH_NATIVE_STARTUP/zsh/.zsh_history ]] && HISTFILE=$ZDOTDIR/.zsh_history\n" : ""
             var script = """

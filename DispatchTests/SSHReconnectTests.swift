@@ -5,12 +5,12 @@ import Observation
 @testable import DispatchApp
 
 @MainActor
-final class SSHReconnectTests: XCTestCase {
+final class SSHReconnectTests: RecordedCase {
     /// A reconnect logs in in a private terminal: no sheet, tab or space. ssh asks through askpass and the strip
     /// answers (a wrong password, asked again as a retry, then the right one); its output goes to the host's log.
     func testLoginAsksThroughTheStripWithoutSheetOrSpace() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
         let workspace = Workspace()
         runtime.workspace = workspace
@@ -19,7 +19,7 @@ final class SSHReconnectTests: XCTestCase {
         defer { runtime.stop(); runtime.workspace = previous }
         workspace.newLocalSpace()
         let surface = try XCTUnwrap(workspace.activeSurfaceID)
-        let fixture = try AppReplay.query(kind: "fixture.ssh.login", input: .null) {
+        let fixture = try await AppReplay.call("fixture.ssh.login", AppReplay.Nothing()) {
             let root = System.temporary.appendingPathComponent("reconnect-login-" + System.uuid().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let executable = root.appendingPathComponent("ssh-fixture"), control = root.appendingPathComponent("control")
@@ -46,10 +46,10 @@ final class SSHReconnectTests: XCTestCase {
             """
             try script.write(to: executable, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-            return .string(root.path)
+            return root.path
         }
-        let root = URL(fileURLWithPath: try AppReplay.decode(String.self, fixture))
-        defer { if !AppReplay.replaying { try? FileManager.default.removeItem(at: root) } }
+        let root = URL(fileURLWithPath: fixture)
+        defer { AppReplay.retire { if !AppReplay.replaying { try? FileManager.default.removeItem(at: root) } } }
         let executable = root.appendingPathComponent("ssh-fixture"), control = root.appendingPathComponent("control")
         let host = HostID.authenticated("fixture"), id = SSHConnectionID()
         workspace.hosts.associate(surface, context: .init(host: host, generation: id.rawValue, state: .disconnected, authenticated: true))
@@ -159,9 +159,9 @@ final class SSHReconnectTests: XCTestCase {
     }
     func testHostRetryCoalescesClicksAndKeepsHealthyConnectionsUntouched() async throws {
         let previous = TerminalRuntime.shared.workspace
-        defer { TerminalRuntime.shared.workspace = previous }
+        defer { AppReplay.retire { TerminalRuntime.shared.workspace = previous } }
         let (workspace, controller, recipes) = try fixture(3)
-        defer { controller.stop() }
+        defer { AppReplay.retire { controller.stop() } }
         let healthy = recipes[2]
         controller.forget(healthy.connection)
         workspace.hosts.setState(.connected, generation: healthy.connection.rawValue)
@@ -183,9 +183,9 @@ final class SSHReconnectTests: XCTestCase {
     }
     func testReplacementKeepsOnlyItsConsumersPendingUntilRestored() throws {
         let previous = TerminalRuntime.shared.workspace
-        defer { TerminalRuntime.shared.workspace = previous }
+        defer { AppReplay.retire { TerminalRuntime.shared.workspace = previous } }
         let (workspace, controller, recipes) = try fixture()
-        defer { controller.stop() }
+        defer { AppReplay.retire { controller.stop() } }
         let recipe = recipes[0], replacement = SSHConnectionID()
         let expected = try XCTUnwrap(controller.state(for: recipe.origin))
         let other = try XCTUnwrap(controller.state(for: recipes[1].origin))
@@ -207,10 +207,10 @@ final class SSHReconnectTests: XCTestCase {
     }
     func testPartialRecoveryRetainsOnlyFailuresForRetry() async throws {
         let previous = TerminalRuntime.shared.workspace
-        defer { TerminalRuntime.shared.workspace = previous }
+        defer { AppReplay.retire { TerminalRuntime.shared.workspace = previous } }
         let (workspace, controller, recipes) = try fixture()
-        defer { _ = workspace.spaces }
-        defer { controller.stop() }
+        defer { AppReplay.retire { _ = workspace.spaces } }
+        defer { AppReplay.retire { controller.stop() } }
         controller.attempt = { recipe in
             if recipe.connection == recipes[1].connection { throw HerdrFailure("Missing native session") }
         }
@@ -226,11 +226,11 @@ final class SSHReconnectTests: XCTestCase {
     }
     func testHostDisconnectCancelsReconnectWithoutCancellingAnotherHost() async throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
-        defer { runtime.workspace = previous }
+        defer { AppReplay.retire { runtime.workspace = previous } }
         let (workspace, fixtureController, recipes) = try fixture(2)
-        defer { fixtureController.stop() }
+        defer { AppReplay.retire { fixtureController.stop() } }
         let controller = runtime.hosts.reconnect, oldAttempt = controller.attempt
-        defer { controller.stop(); controller.attempt = oldAttempt }
+        defer { AppReplay.retire { controller.stop(); controller.attempt = oldAttempt } }
         let target = recipes[0]
         let other = SSHReconnectController.Recipe(connection: recipes[1].connection, host: .authenticated("other"),
             shell: recipes[1].shell, scope: recipes[1].scope, origin: recipes[1].origin, surfaces: recipes[1].surfaces)
@@ -255,9 +255,9 @@ final class SSHReconnectTests: XCTestCase {
 
     func testCancellationAndClosedTabsRejectLateCompletion() async throws {
         let previous = TerminalRuntime.shared.workspace
-        defer { TerminalRuntime.shared.workspace = previous }
+        defer { AppReplay.retire { TerminalRuntime.shared.workspace = previous } }
         let (workspace, controller, recipes) = try fixture(1)
-        defer { controller.stop() }
+        defer { AppReplay.retire { controller.stop() } }
         var completion: CheckedContinuation<Void, Never>?
         controller.attempt = { _ in await withCheckedContinuation { completion = $0 } }
         controller.reconnect(hostID: recipes[0].host, sourceSurfaceID: recipes[0].origin)
@@ -281,9 +281,9 @@ final class SSHReconnectTests: XCTestCase {
     }
     func testSuccessfulGenerationReplacementShowsConnectedThenClears() async throws {
         let previous = TerminalRuntime.shared.workspace
-        defer { TerminalRuntime.shared.workspace = previous }
+        defer { AppReplay.retire { TerminalRuntime.shared.workspace = previous } }
         let (workspace, controller, recipes) = try fixture(1)
-        defer { controller.stop() }
+        defer { AppReplay.retire { controller.stop() } }
         let recipe = recipes[0]
         controller.attempt = { recipe in
             workspace.hosts.associate(recipe.origin, context: .init(host: recipe.host, generation: System.uuid(), state: .connected, authenticated: true))
@@ -300,10 +300,10 @@ final class SSHReconnectTests: XCTestCase {
 
     func testOfflineTimestampAndAttemptCountSurviveFailure() async throws {
         let previous = TerminalRuntime.shared.workspace
-        defer { TerminalRuntime.shared.workspace = previous }
+        defer { AppReplay.retire { TerminalRuntime.shared.workspace = previous } }
         let (workspace, controller, recipes) = try fixture(1)
-        defer { _ = workspace.spaces }
-        defer { controller.stop() }
+        defer { AppReplay.retire { _ = workspace.spaces } }
+        defer { AppReplay.retire { controller.stop() } }
         let recipe = recipes[0]
         let disconnectedAt = controller.states[recipe.connection]?.disconnectedAt
         XCTAssertNotNil(disconnectedAt)
@@ -318,10 +318,10 @@ final class SSHReconnectTests: XCTestCase {
     /// Automatic reconnect retries a dropped host only while it is unreachable; OpenSSH refusing the login ends it.
     func testAutomaticReconnectRetriesUnreachableHostUntilRefused() async throws {
         let previous = TerminalRuntime.shared.workspace
-        defer { TerminalRuntime.shared.workspace = previous }
+        defer { AppReplay.retire { TerminalRuntime.shared.workspace = previous } }
         let (workspace, controller, recipes) = try fixture(1)
-        defer { _ = workspace.spaces }
-        defer { controller.stop() }
+        defer { AppReplay.retire { _ = workspace.spaces } }
+        defer { AppReplay.retire { controller.stop() } }
         let id = recipes[0].connection
         var outcomes: [SSHAutomaticFailure] = [.unreachable("Connection refused"), .refused("Permission denied (publickey).")]
         controller.attempt = { _ in if !outcomes.isEmpty { throw outcomes.removeFirst() } }
@@ -343,7 +343,7 @@ final class SSHReconnectTests: XCTestCase {
     /// An automatic login never prompts: BatchMode holds over the connection's own options, and only
     /// OpenSSH refusing the login, not an unreachable host, stops the retries.
     func testSilentLoginNeverPromptsAndTellsRefusalFromUnreachable() async throws {
-        let fixture = try AppReplay.query(kind: "fixture.ssh.silent", input: .null) {
+        let fixture = try await AppReplay.call("fixture.ssh.silent", AppReplay.Nothing()) {
             let root = System.temporary.appendingPathComponent("reconnect-silent-" + System.uuid().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let executable = root.appendingPathComponent("ssh-fixture")
@@ -368,10 +368,10 @@ final class SSHReconnectTests: XCTestCase {
             """
             try script.write(to: executable, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-            return .string(root.path)
+            return root.path
         }
-        let root = URL(fileURLWithPath: try AppReplay.decode(String.self, fixture))
-        defer { if !AppReplay.replaying { try? FileManager.default.removeItem(at: root) } }
+        let root = URL(fileURLWithPath: fixture)
+        defer { AppReplay.retire { if !AppReplay.replaying { try? FileManager.default.removeItem(at: root) } } }
         let executable = root.appendingPathComponent("ssh-fixture").path
         func login(_ destination: String) async -> (any Error)? {
             do {
@@ -395,13 +395,13 @@ final class SSHReconnectTests: XCTestCase {
 
     func testOfflineTerminalDiscardsCompositionAndReturnReconnects() async throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
-        defer { runtime.workspace = previous }
+        defer { AppReplay.retire { runtime.workspace = previous } }
         let (workspace, fixtureController, recipes) = try fixture(1)
-        defer { _ = workspace.spaces }
-        defer { fixtureController.stop() }
+        defer { AppReplay.retire { _ = workspace.spaces } }
+        defer { AppReplay.retire { fixtureController.stop() } }
         let recipe = recipes[0], controller = runtime.hosts.reconnect
         let previousAttempt = controller.attempt
-        defer { controller.close(recipe.origin); controller.attempt = previousAttempt }
+        defer { AppReplay.retire { controller.close(recipe.origin); controller.attempt = previousAttempt } }
         controller.retain(recipe)
         let terminal = TerminalView(id: recipe.origin, directory: "/tmp")
         XCTAssertTrue(terminal.inputParked)
@@ -450,7 +450,7 @@ final class SSHReconnectTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 34), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let control = SSHReconnectControl.Control(frame: NSRect(x: 0, y: 0, width: 820, height: 34))
         window.contentView = control; window.makeKeyAndOrderFront(nil)
         for (name, value) in [("offline", SSHReconnectController.State(error: "connection reset by peer", disconnectedAt: Date(), attempts: 3)),
@@ -519,7 +519,7 @@ final class SSHReconnectTests: XCTestCase {
     func testReconnectControlKeepsViewportAndForwardsWheel() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let previousTheme = ChatThemeStore.shared.current
-        defer { ChatThemeStore.shared.current = previousTheme }
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previousTheme } }
         for (width, dark) in [(CGFloat(240), true), (CGFloat(240), false), (CGFloat(440), true), (CGFloat(440), false)] {
             var theme = ChatTheme.standard
             theme.isDark = dark; theme.window = dark ? .black : .white; theme.ink = dark ? .white : .black

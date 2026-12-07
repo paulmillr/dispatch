@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class TmuxPresentationTests: XCTestCase {
+final class TmuxPresentationTests: RecordedCase {
     func testSSHReattachRemapsPresentationWindowsWithoutCrossingAccountOrServer() throws {
         // Reconciliation uses helper-issued window identities; account/server identity admission
         // is the helper's contract, before a window reaches this common presentation consumer.
@@ -27,8 +27,8 @@ final class TmuxPresentationTests: XCTestCase {
     }
 
     func testChatSwitchMovesBetweenTmuxTabBarPaneHeadersAndHiddenBar() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
         guard app.runtime.chat.enabled else { throw XCTSkip("Requires Agent chat") }
         try await app.attach(); try await app.ready()
         let first = try XCTUnwrap(app.workspace.activeTab)
@@ -84,7 +84,7 @@ final class TmuxPresentationTests: XCTestCase {
             throw error
         }
         try await setTabTestFullScreen(false, window: app.window)
-        _ = try app.server(["split-window", "-v", "-t", try XCTUnwrap(app.target(first)), "/bin/sh"])
+        _ = try await app.server(["split-window", "-v", "-t", try XCTUnwrap(app.target(first)), "/bin/sh"])
         try await app.wait { app.workspace.current?.activeWindow?.arrangement.panes.count == 2 }
         let second = try XCTUnwrap(app.workspace.current?.activeWindow?.terminals.first { $0.id != first.id })
         let secondSession = app.runtime.chat.session(for: second.id)
@@ -108,9 +108,11 @@ final class TmuxPresentationTests: XCTestCase {
     }
 
     func testSplitCreationPreservesTheOriginalWindow() async throws {
-        for axis in [SplitAxis.columns, .rows] {
-            let app = try TmuxWalkthrough()
-            defer { app.close() }
+        let iterations = [SplitAxis.columns, .rows]
+        for axis in iterations {
+            try await AppReplay.lifetime(axis == iterations.last) {
+            let app = try await TmuxWalkthrough()
+            defer { await AppReplay.retire { await app.close() } }
             try await app.attach(); try await app.ready()
             // Keep a non-last tab selected to verify the original pane retains it.
             let original = try XCTUnwrap(app.workspace.current?.activeWindow)
@@ -135,14 +137,15 @@ final class TmuxPresentationTests: XCTestCase {
             XCTAssertEqual(app.workspace.current?.activeWindow?.id, created)
             XCTAssertNil(app.runtime.helpers[.local]?.error)
         }
+        }
     }
 
     func testSSHTabNavigationDoesNotCaptureOutgoingPanes() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
         app.window.delegate = app.controller
         let server = try await SSHTestServer(transportOnly: true)
-        defer { server.stop() }
+        defer { await AppReplay.retire { await server.stop() } }
         let remote = "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge"
         let command = "TERM=xterm-256color /usr/bin/ssh " + (["-tt"] + server.options + [server.destination, remote])
             .map(HerdrLaunch.quote).joined(separator: " ")
@@ -212,8 +215,8 @@ final class TmuxPresentationTests: XCTestCase {
     }
 
     func testColumnsGiveEachWindowItsOwnTabBar() async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let first = try XCTUnwrap(app.workspace.activeTab)
         let firstView = try XCTUnwrap(app.runtime.views[first.id])
@@ -250,10 +253,10 @@ final class TmuxPresentationTests: XCTestCase {
     }
 
     func testInitialAttachRespectsAConstrainedServerGrid() async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
-        _ = try app.server(["set-option", "-w", "-t", "@0", "window-size", "manual"])
-        _ = try app.server(["resize-window", "-t", "@0", "-x", "60", "-y", "18"])
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["set-option", "-w", "-t", "@0", "window-size", "manual"])
+        _ = try await app.server(["resize-window", "-t", "@0", "-x", "60", "-y", "18"])
         try await app.attach(); try await app.ready()
         let view = try XCTUnwrap(app.runtime.views[try XCTUnwrap(app.workspace.activeTab?.id)])
         XCTAssertEqual(view.tmuxGrid, CGSize(width: 60, height: 18))
@@ -277,18 +280,18 @@ final class TmuxPresentationTests: XCTestCase {
     /// A new tab (Cmd+T) in the space a typed attach made becomes a tab there: never a space of its own, not even
     /// for a frame.
     private func newTabInAttachSpace(remote: Bool) async throws {
-        let app = try TmuxWalkthrough(autoClose: true, liquidGlass: false)
-        defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true, liquidGlass: false)
+        defer { await AppReplay.retire { await app.close() } }
         app.controller.settings.values = Preferences.flat
         let server = remote ? try await SSHTestServer() : nil
-        defer { server?.stop() }
+        defer { await AppReplay.retire { await server?.stop() } }
         let gateway = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[gateway].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let origin = try XCTUnwrap(app.runtime.views[gateway])
         if let server {
             TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: origin)
             try await TestSupport.eventually(timeout: .seconds(20)) {
-                app.runtime.ssh.links.values.contains { $0.launch.tabID == gateway && $0.shellPID != nil }
+                TerminalTestSupport.loggedIn(app.runtime, gateway)
             }
         }
         TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: origin)
@@ -317,32 +320,32 @@ final class TmuxPresentationTests: XCTestCase {
     }
 
     private func walkthrough(remote: Bool) async throws {
-        let app = try TmuxWalkthrough(autoClose: true, liquidGlass: false)
-        defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true, liquidGlass: false)
+        defer { await AppReplay.retire { await app.close() } }
         app.controller.settings.values = Preferences.flat // Fixed tab height and initial visibility, independent of local preferences.
         let server = remote ? try await SSHTestServer() : nil
-        defer { server?.stop() }
+        defer { await AppReplay.retire { await server?.stop() } }
         let gateway = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[gateway].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let origin = try XCTUnwrap(app.runtime.views[gateway])
         if let server {
             TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: origin)
             try await TestSupport.eventually(timeout: .seconds(20)) {
-                app.runtime.ssh.links.values.contains { $0.launch.tabID == gateway && $0.shellPID != nil }
+                TerminalTestSupport.loggedIn(app.runtime, gateway)
             }
         }
         TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: origin)
         // Each new screen (attach, new space, new window tab) gets the available size: tmux's own pane size
         // matches the renderer's grid for the view it shows in.
         var firstScreens: Set<String> = []
-        func checkSize() throws {
+        func checkSize() async throws {
             guard let tab = app.workspace.activeTab, let pane = app.target(tab), firstScreens.insert(pane).inserted,
                   let view = app.runtime.views[tab.id], let surface = view.surface else { return }
             let metrics = surface.grid, size = view.convertToBacking(view.bounds).size
             let scale = app.window.backingScaleFactor
             let width = Int((size.width - 20 * scale) / Double(metrics.cellWidth))
             let height = Int((size.height - 16 * scale) / Double(metrics.cellHeight))
-            let actual = try app.server(["display-message", "-p", "-t", pane, "#{pane_width} #{pane_height}"]).split(whereSeparator: \.isWhitespace)
+            let actual = try await app.server(["display-message", "-p", "-t", pane, "#{pane_width} #{pane_height}"]).split(whereSeparator: \.isWhitespace)
             XCTAssertEqual(actual.first.flatMap { Int($0) }, width, "The first screen must use the available width")
             XCTAssertEqual(actual.last.flatMap { Int($0) }, height, "The first screen must use the available height")
         }
@@ -352,7 +355,7 @@ final class TmuxPresentationTests: XCTestCase {
             try await app.wait {
                 app.window.contentView.map { PresentationTestSupport.views(of: TerminalSplitView.self, in: $0).allSatisfy { !$0.sidebarAnimating } } ?? true
             }
-            try checkSize()
+            try await checkSize()
         }
         try await app.wait { app.workspace.activeTab.flatMap { app.target($0) } != nil && app.runtime.views[app.workspace.activeTab!.id]?.surface != nil }
         _ = try await PresentationTestSupport.capture(app.window, named: remote ? "ssh-before-first-screen" : "local-before-first-screen", in: "tmux-presentation-audit")

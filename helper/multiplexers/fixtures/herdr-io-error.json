@@ -1,0 +1,14 @@
+[
+  [
+    "connect",
+    "{unix: b\"/home/user.guest/.cache/dispatch-tests/linux-7D3279EC-4559-440E-BB8D-50DC6EC00052/herdr.sock\"} -> 4"
+  ],
+  [
+    "write",
+    "{fd: 4, length: 53} -> b\"{\\\"id\\\":\\\"138\\\",\\\"method\\\":\\\"session.snapshot\\\",\\\"params\\\":{}}\\n\""
+  ],
+  [
+    "read",
+    "{fd: 4, length: 65536} -> {kind: \"error\", errno: 104, code: \"ConnectionReset\", message: \"Connection reset by peer (os error 104)\"} error=104"
+  ]
+]

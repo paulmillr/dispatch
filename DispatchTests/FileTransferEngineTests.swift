@@ -1,16 +1,17 @@
 import Foundation
+import DispatchLink
 import XCTest
 @testable import DispatchApp
 
 /// The transfer engine against two in-memory hosts: what it plans, what reaches the target, what a cancel or a
 /// failure leaves behind (nothing), and what the rows say. No helper, no window, no wall-clock sleeps.
 @MainActor
-final class FileTransferEngineTests: XCTestCase {
+final class FileTransferEngineTests: RecordedCase {
     private var coordinator = FilesCoordinator { nil }
     /// The dismissal sleeps the engine asked for, by name.
     private var sleeps: [(duration: Duration, name: String)] = []
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         coordinator = FilesCoordinator { nil }
         sleeps = []
     }
@@ -524,7 +525,7 @@ final class FileTransferEngineTests: XCTestCase {
     func testABrokenHelperStreamMidWindowCanBeRetried() async throws {
         let (source, target) = hosts()
         source.file("/src/tree/a.txt", "a")
-        source.thrown["read"] = HelperWire.Failure.truncated
+        source.thrown["read"] = LinkError.malformed
         let engine = engine()
         let transfer = engine.copy(items: ["/src/tree"], from: source, to: target, directory: "/dst",
                                    in: session(target), kind: .copyIn)
@@ -921,6 +922,21 @@ final class GatedFilesSource: FilesSource, @unchecked Sendable {
     func closeUnpack(transfer: String, commit: Bool) async throws -> UnpackResult {
         await gate("unpack.close")
         return try await inner.closeUnpack(transfer: transfer, commit: commit)
+    }
+
+    func createDirectory(_ path: String) async throws {
+        await gate("mkdir")
+        try await inner.createDirectory(path)
+    }
+
+    func moveItem(_ path: String, to target: String) async throws {
+        await gate("move")
+        try await inner.moveItem(path, to: target)
+    }
+
+    func removeItem(_ path: String) async throws {
+        await gate("remove")
+        try await inner.removeItem(path)
     }
 }
 

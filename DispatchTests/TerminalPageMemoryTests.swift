@@ -9,7 +9,8 @@ import Foundation
 /// History a terminal no longer holds stops counting in the process's footprint: page blocks waiting in a list's pool
 /// (cleared scrollback, reflowed pages) are given back to the system until reused, and reused blocks show only what
 /// is written to them.
-final class TerminalPageMemoryTests: XCTestCase {
+@MainActor
+final class TerminalPageMemoryTests: RecordedCase {
     private func footprint() -> Int {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)

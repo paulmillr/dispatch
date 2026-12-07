@@ -45,7 +45,8 @@ enum SSHIntegrationConsent {
                         activeGrants: [SSHIntegrationGrant]? = nil,
                         connectionState: (() -> ConnectionState)? = nil) async -> SSHIntegrationSelection? {
         let candidate = requestedWindow ?? NSApp.keyWindow?.sheetParent ?? NSApp.keyWindow ?? NSApp.mainWindow
-        guard !Task.isCancelled, let window = candidate else { return nil }
+        // A window put away (ordered out or closed) gets no sheet: attaching one would bring it back on screen.
+        guard !Task.isCancelled, let window = candidate, window.isVisible || window.isMiniaturized else { return nil }
         let sheet = ConsentSheet(scope: scope, current: current, agents: agents, status: status, allowsReconnect: reconnect != nil, reconnectRequirements: reconnectRequirements, activeGrants: activeGrants, connectionState: connectionState)
         let closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak sheet] _ in
             MainActor.assumeIsolated { sheet?.cancelOperation(nil) }
@@ -276,6 +277,7 @@ enum SSHIntegrationConsent {
             case .stats: "ssh-feature-statistics"
             case .files: "ssh-feature-files"
             case .filesWrite: "ssh-feature-files-write"
+            case .udp: "ssh-feature-udp"
             case .agent(let agent): "ssh-agent-" + agent.rawValue
             }
         }

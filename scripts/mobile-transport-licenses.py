@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""Write Mobile/Transport/Core/ThirdPartyLicenses/MobileTransport/Dependencies.txt: the crates linked into the iPhone's
-optional russh engine (Mobile/Transport/Core, from its Cargo.lock), with their declared licences and license files
-reproduced verbatim from build/cargo. Only a build with DISPATCH_RUSSH=1 links them, so only such a build bundles the
-file (project-mobile.yml, Bundle licences, as ThirdPartyLicenses/MobileTransport/Dependencies.txt); the default app,
-on the Swift engine alone, ships none of these crates. Needs the crates fetched
-(DISPATCH_RUSSH=1 bash scripts/setup.sh --mobile, or python3 scripts/build-mobile-ssh.py --fetch)."""
+"""Write Mobile/ThirdPartyLicenses/MobileTransport/Dependencies.txt: the crates linked into the iPhone app's helper
+library (helper/linked, from its Cargo.lock; Dispatch's own helper packages are not listed), with their declared
+licences and license files reproduced verbatim from build/cargo.
+Needs the crates fetched (python3 scripts/build-mobile-ssh.py --fetch)."""
 import os
 from pathlib import Path
 import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
-CRATE = ROOT / "Mobile/Transport/Core"
+CRATE = ROOT / "helper/linked"
 CARGO_HOME = ROOT / "build/cargo"
-OUTPUT = ROOT / "Mobile/Transport/Core/ThirdPartyLicenses/MobileTransport/Dependencies.txt"
+OUTPUT = ROOT / "Mobile/ThirdPartyLicenses/MobileTransport/Dependencies.txt"
 NOTICE = re.compile(r"^(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE|UNLICENSE)", re.I)
 
 
@@ -27,17 +25,15 @@ def crates():
     seen = {}
     for line in tree.splitlines():
         package, _, licence = line.partition("\t")
-        fields = package.replace(" (*)", "").split()
-        if len(fields) < 2 or fields[0] == "dispatch-mobile-ssh":
+        fields = package.replace(" (*)", "").replace(" (proc-macro)", "").split(maxsplit=2)
+        # A path package is Dispatch's own.
+        if len(fields) != 2:
             continue
         seen[(fields[0], fields[1].lstrip("v"))] = (licence.replace("(*)", "").strip(), "(proc-macro)" in package)
     return sorted((name, version, licence, macro) for (name, version), (licence, macro) in seen.items())
 
 
 def source(name, version):
-    vendored = ROOT / "build/mobile-ssh" / name
-    if (vendored / ".stamp").is_file() and f'\nversion = "{version}"\n' in (vendored / "Cargo.toml").read_text():
-        return vendored
     for index in sorted((CARGO_HOME / "registry/src").iterdir()):
         directory = index / f"{name}-{version}"
         if directory.is_dir():
@@ -47,8 +43,8 @@ def source(name, version):
 
 def main():
     listed = crates()
-    out = ["iPhone SSH engine (Mobile/Transport/Core) dependencies", "",
-           "Rust crates statically linked into DispatchMobileSSHCore (Cargo.lock), built with the pinned Rust",
+    out = ["iPhone helper library (helper/linked) dependencies", "",
+           "Rust crates statically linked into DispatchHelper (Cargo.lock), built with the pinned Rust",
            "toolchain, whose standard-library attribution is ThirdPartyLicenses/RustSSHHelper/COPYRIGHT-library.html.",
            "Procedural macros run only at build time and ship no code. Each crate's license files follow,",
            "reproduced from its published package.", "",
@@ -59,8 +55,6 @@ def main():
     for name, version, licence, macro in listed:
         directory = source(name, version)
         out += ["=" * 72, f"{name}-{version}", f"Declared license: {licence}", ""]
-        if directory.parent == ROOT / "build/mobile-ssh":
-            out += [f"Modified by Dispatch: Mobile/Transport/Core/{name}.patch (scripts/vendor-{name}.py).", ""]
         files = sorted(p for p in directory.iterdir() if p.is_file() and NOTICE.match(p.name))
         if not files:
             out += ["(the package ships no license file: used under Apache-2.0, whose text closes this file)", ""]

@@ -1,0 +1,103 @@
+command dash -i
+size 120 40 0
+out 17 368
+user@hostname:~$ 
+wait 1 461
+$
+key 1 751
+e
+out 1 791
+e
+key 1 121033
+c
+out 1 121077
+c
+key 1 241343
+h
+out 1 241365
+h
+key 1 361606
+o
+out 1 361630
+o
+key 1 481899
+ 
+out 1 481941
+ 
+key 1 602211
+d
+out 1 602236
+d
+key 1 722456
+a
+out 1 722499
+a
+key 1 842768
+s
+out 1 842812
+s
+key 1 963048
+h
+out 1 963088
+h
+key 1 1083350
+ 
+out 1 1083394
+ 
+key 1 1203631
+t
+out 1 1203673
+t
+key 1 1323910
+y
+out 1 1323933
+y
+key 1 1444196
+p
+out 1 1444238
+p
+key 1 1564507
+e
+out 1 1564534
+e
+key 1 1684751
+d
+out 1 1684769
+d
+key 1 1805012
+
+out 3 1805055
+ 
+key 1 1925292
+
+out 2 1925316
+
+
+out 11 1925372
+dash type
+
+out 17 1925380
+user@hostname:~$ 
+wait 9 2045793
+dash type
+key 1 2045815
+e
+out 1 2045845
+e
+key 1 2166072
+x
+out 1 2166087
+x
+key 1 2286313
+i
+out 1 2286392
+i
+key 1 2406601
+t
+out 1 2406677
+t
+key 1 2526939
+
+out 2 2526959
+
+

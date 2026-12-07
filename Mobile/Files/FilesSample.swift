@@ -2,7 +2,7 @@
 import Foundation
 
 /// The Spaces sample's files (`-DispatchTabsSample`; H1, F2, I6): a fictional web app under every sample tab's folder,
-/// answered in process with the mockup's names, sizes and ages, and git's status of its changes. `-DispatchFilesFolder
+/// answered in process with the mockup's names, sizes and ages (no git: that is the helper's git part). `-DispatchFilesFolder
 /// src` opens the listing in that folder below the tab's, `-DispatchFilesPreview src/theme.ts` pushes that file.
 final class FilesSample: MobileFilesSource, @unchecked Sendable {
     struct Node {
@@ -23,6 +23,8 @@ final class FilesSample: MobileFilesSource, @unchecked Sendable {
     }
 
     static let shared = FilesSample()
+    var route: UInt64? { nil }
+    var hostLabel: String? { "sample" }
 
     func list(_ path: String, hidden: Bool) async throws -> FileListing {
         guard let node = node(path) else { throw FilesSourceError.notFound(path) }
@@ -34,7 +36,7 @@ final class FilesSample: MobileFilesSource, @unchecked Sendable {
         return FileListing(path: path, entries: entries.sorted { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }, truncated: false)
     }
 
-    func read(_ path: String, offset: UInt64, length: UInt64, revision: FileRevision?) async throws -> (data: Data, revision: FileRevision) {
+    func read(_ path: String, offset: UInt64, length: UInt64?, revision: FileRevision?) async throws -> (data: Data, revision: FileRevision) {
         guard let node = node(path) else { throw FilesSourceError.notFound(path) }
         guard node.children == nil else { throw FilesSourceError.isDirectory(path) }
         let data = bytes(node)
@@ -42,22 +44,8 @@ final class FilesSample: MobileFilesSource, @unchecked Sendable {
         let current = FileRevision(kind: .file, size: UInt64(data.count), device: 1, inode: UInt64(abs(path.hashValue) % 100_000),
                                    modifiedNs: stamp, changedNs: stamp)
         let start = Int(min(offset, UInt64(data.count)))
-        let end = Int(min(UInt64(data.count), offset + length))
+        let end = Int(min(UInt64(data.count), length.map { offset + $0 } ?? UInt64(data.count)))
         return (data.subdata(in: start..<end), current)
-    }
-
-    func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput {
-        guard args.first == "status" else { return GitOutput(status: 128, output: "fatal: not supported here", truncated: false) }
-        // The mockup's review: theme.ts and ThemeToggle.tsx added, Sidebar, Header, tokens.css and main.tsx changed, two untracked.
-        let records = [
-            "1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 src/theme.ts",
-            "1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 2222222222222222222222222222222222222222 src/components/ThemeToggle.tsx",
-            "1 .M N... 100644 100644 100644 3333333333333333333333333333333333333333 3333333333333333333333333333333333333333 src/components/Sidebar.tsx",
-            "1 .M N... 100644 100644 100644 4444444444444444444444444444444444444444 4444444444444444444444444444444444444444 src/main.tsx",
-            "? tests/theme.test.ts",
-            "? docs/theming.md",
-        ]
-        return GitOutput(status: 0, output: records.joined(separator: "\0") + "\0", truncated: false)
     }
 
     private func node(_ path: String) -> Node? {

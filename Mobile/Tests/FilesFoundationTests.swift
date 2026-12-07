@@ -1,3 +1,4 @@
+import DispatchWire
 import SwiftUI
 import UIKit
 import XCTest
@@ -6,34 +7,80 @@ import XCTest
 /// The redesign's foundation for Files (docs/ios.md, Tab screen and Files): the capsule's segments, the Files & git
 /// grant and switch, Files' availability per host state, and the tabs' git facts.
 @MainActor
-final class FilesFoundationTests: XCTestCase {
-    // MARK: Segments
-
-    /// Every tab has Terminal · Chat · Files; a plain SSH shell tab has no Chat. Chat's glyph is the Mac's.
-    func testTheCapsuleOffersFilesOnEveryTab() throws {
-        let workspace = TabsFixtures.workspace()
-        workspace.apply(TabsFixtures.app().topology)
-        XCTAssertEqual(TabSegment.available(for: try XCTUnwrap(workspace.tab("herdr:app:1"))), [.terminal, .chat, .files])
-        XCTAssertEqual(TabSegment.available(for: try XCTUnwrap(workspace.tab("herdr:app:3"))), [.terminal, .chat, .files],
-                       "a tab without an agent keeps Chat")
-        XCTAssertEqual(TabSegment.chat.symbol, "dispatch.chat")
-        XCTAssertEqual(TabSegment.files.symbol, "folder")
-        XCTAssertEqual(FilesMode.allCases.map(\.symbol), ["folder", "pencil.and.list.clipboard", "clock.arrow.circlepath"])
-        XCTAssertEqual(FilesMode.available(repository: true), [.files, .review, .commits])
-        XCTAssertEqual(FilesMode.available(repository: false), [.files], "outside a repository only Files")
+final class FilesFoundationTests: RecordedCase {
+    func testTheTabPollsOnlyWhileFilesShows() async throws {
+        AccessibilityLabelTests.enableAccessibility()
+        let fixture = try await factsFixture("files/web")
+        let roots = gitAsks("repository").count, branches = gitAsks("branch").count
+        let ticks = Ticks()
+        let facts = SpaceGitFacts(interval: .seconds(2), sleep: { _ in try await ticks.next() })
+        facts.route = { _ in fixture.route }
+        let (model, ref) = tabModel()
+        var tree = TabsFixtures.app().topology.tree
+        for session in tree.sessions.indices {
+            for window in tree.sessions[session].windows.indices {
+                for pane in tree.sessions[session].windows[window].panes.indices {
+                    tree.sessions[session].windows[window].panes[pane].directory = Array(fixture.root.utf8)
+                }
+            }
+        }
+        model.sync([TabsHostInput(host: TabsFixtures.host, topology: Mux.Tree(tree, backend: 1))])
+        model.segments[ref] = .terminal
+        let screen = TabScreen(model: model, ref: ref, path: .constant([.tab(ref)]),
+                               terminal: { _, _ in Text("terminal-body") }, chat: { _, _ in Text("chat-body") }, gitFacts: facts)
+        let (window, host) = try show(NavigationStack { screen }, size: CGSize(width: 402, height: 874))
+        defer { window.isHidden = true }
+        try await TestSupport.eventually { self.gitAsks("branch").count - branches == 1 }
+        XCTAssertEqual(gitAsks("repository").count - roots, 1)
+        XCTAssertFalse(ticks.waiting, "no polling on Terminal")
+        // The phone's Files is in the mode button's menu: the View menu's request shows it, as a pick in the menu does.
+        try await TestSupport.eventually(timeout: .seconds(2)) {
+            accessibilityElements(host.view).contains { $0.accessibilityLabel == "Mode" }
+        }
+        TabSegment.requestSwitch(ref, to: TabSegment.files)
+        try await TestSupport.eventually { ticks.waiting }
+        XCTAssertEqual(gitAsks("repository").count - roots, 1, "the root is known")
+        ticks.tick()
+        try await TestSupport.eventually { self.gitAsks("branch").count - branches == 2 }
+        try await TestSupport.eventually { ticks.waiting }
+        TabSegment.requestSwitch(ref, to: TabSegment.terminal)
+        try await TestSupport.eventually { model.segments[ref] == .terminal }
+        ticks.tick()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(self.gitAsks("branch").count - branches, 2, "hidden: no more polling")
+        XCTAssertFalse(ticks.waiting)
+        XCTAssertEqual(gitAsks("repository").count - roots, 1)
     }
 
-    func testAPlainShellTabHasTerminalAndFiles() throws {
-        let shells = ShellFixtures.sessions()
-        XCTAssertNotNil(shells.newTab())
-        let model = ShellFixtures.model()
-        model.sync([ShellFixtures.input(shells)])
-        let tab = try XCTUnwrap(model.workspace(ShellFixtures.host.id)?.tabs.first { $0.isShell })
-        XCTAssertEqual(TabSegment.available(for: tab), [.terminal, .files])
+    func testGitFactsWatchPollsTheBranchOnly() async throws {
+        XCTAssertEqual(SpaceGitFacts().interval, .seconds(15))
+        XCTAssertEqual(SpaceGitFacts.branchInterval, HostTraffic.interval)
+        let fixture = try await factsFixture("files/web")
+        let roots = gitAsks("repository").count, branches = gitAsks("branch").count
+        let ticks = Ticks()
+        let facts = SpaceGitFacts(interval: .seconds(2), sleep: { _ in try await ticks.next() })
+        facts.route = { _ in fixture.route }
+        let key = SpaceGitFacts.Key(host: UUID(), key: "herdr:app:1")
+        let watch = Task { await facts.watch(key, directory: fixture.root) }
+        try await TestSupport.eventually { facts.facts(key)?.branch == "main" && ticks.waiting }
+        XCTAssertEqual(gitAsks("repository").count - roots, 1)
+        XCTAssertEqual(gitAsks("branch").count - branches, 1)
+        ticks.tick()
+        try await TestSupport.eventually { self.gitAsks("branch").count - branches == 2 }
+        XCTAssertEqual(gitAsks("repository").count - roots, 1, "the branch alone")
+        try await TestSupport.eventually { ticks.waiting }
+        facts.invalidate(host: key.host)
+        ticks.tick()
+        try await TestSupport.eventually { self.gitAsks("repository").count - roots == 2 }
+        try await TestSupport.eventually { ticks.waiting }
+        watch.cancel()
+        ticks.end()
+        await watch.value
+        XCTAssertEqual(gitAsks("repository").count - roots, 2, "an ended watch reads no more")
+        XCTAssertEqual(gitAsks("branch").count - branches, 3)
     }
 
-    /// The tab screen shows the Files segment's explanation for a plain SSH host (S1), the modes for a granted one, and
-    /// Not now returns to the segment shown before.
+
     func testFilesExplainsAPlainHostAndNotNowGoesBack() async throws {
         AccessibilityLabelTests.enableAccessibility()
         let (model, ref) = tabModel(plain: true)
@@ -62,47 +109,10 @@ final class FilesFoundationTests: XCTestCase {
         XCTAssertFalse(labels.contains("Install helper…"))
     }
 
-    // MARK: Availability
-
-    func testAvailabilityFollowsTheHost() {
-        var host = TabsFixtures.host
-        XCTAssertEqual(MobileFilesAvailability(host), .available)
-        host.files = false
-        XCTAssertEqual(MobileFilesAvailability(host), .notGranted(host: "mba2"))
-        host.plain = true
-        XCTAssertEqual(MobileFilesAvailability(host), .plainSSH(host: "mba2"), "plain SSH first: there is no helper to grant")
-        host.plain = false
-        host.files = true
-        let since = Date(timeIntervalSince1970: 1_800_000_000)
-        host.state = .offline
-        host.offlineSince = since
-        XCTAssertEqual(MobileFilesAvailability(host), .offline(host: "mba2", since: since))
-        XCTAssertTrue(MobileFilesAvailability(host).showsModes, "offline keeps the modes, dimmed")
-        XCTAssertFalse(MobileFilesAvailability.plainSSH(host: "mba2").showsModes)
-        XCTAssertFalse(MobileFilesAvailability.notGranted(host: "mba2").showsModes)
-        host.state = .connecting
-        XCTAssertEqual(MobileFilesAvailability(host), .available, "a connection being made is not offline (no dimmed frame)")
-        host.reconnecting = true
-        XCTAssertEqual(MobileFilesAvailability(host), .offline(host: "mba2", since: since), "reconnecting after a drop is")
-
-        XCTAssertEqual(FilesUnavailableView.copy(.plainSSH(host: "mba2"))?.title, "Files needs the helper on mba2")
-        XCTAssertEqual(FilesUnavailableView.copy(.plainSSH(host: "mba2"))?.action, "Install helper…")
-        XCTAssertEqual(FilesUnavailableView.copy(.notGranted(host: "mba2"))?.title, "Files is not allowed on mba2")
-        XCTAssertEqual(FilesUnavailableView.copy(.notGranted(host: "mba2"))?.action, "Change integration…")
-        XCTAssertNil(FilesUnavailableView.copy(.available))
-        let now = since.addingTimeInterval(125)
-        XCTAssertEqual(FilesOfflineAccessory.ago(since, now: now), "2m ago")
-        XCTAssertEqual(FilesOfflineAccessory.ago(since, now: since.addingTimeInterval(20)), "just now")
-        XCTAssertEqual(FilesOfflineAccessory.ago(since, now: since.addingTimeInterval(3 * 3600)), "3h ago")
-    }
-
-    /// The composition maps a session to the host Files sees: its switch, and when a reconnect started.
     func testTheCompositionMapsTheSwitchAndTheOutage() async throws {
         var quiet = ResilienceFixture.host("quiet")
         quiet.files = false
-        let helper = ScriptedHelper.scripted { _ in nil }
-        let driver = ClientDriver { _ in helper }
-        let hosts = ResilienceFixture.sessions([quiet], driver: driver)
+        let hosts = try await TestSupport.fixtureSessions([quiet], active: true)
         let app = ResilienceFixture.composition(hosts)
         try await TestSupport.eventually { app.tabs.workspace(quiet.id)?.host.state == .connected }
         let host = try XCTUnwrap(app.tabs.workspace(quiet.id)?.host)
@@ -110,6 +120,69 @@ final class FilesFoundationTests: XCTestCase {
         XCTAssertEqual(MobileFilesAvailability(host), .notGranted(host: "quiet"))
         XCTAssertNil(host.offlineSince)
     }
+
+
+    // MARK: Segments
+
+    /// Every tab has Terminal · Chat · Files; a plain SSH shell tab has no Chat. Chat's glyph is the Mac's.
+    /// The Files switch on a live connection (upstream testTheFilesSwitchOnALiveConnection, over the fixture's sshd): off,
+    /// the helper starts without git; on, a new connection with the whole grant; off again, the running helper's grant is
+    /// reduced with no reconnect, and the choice is saved.
+    func testTheFilesSwitchOnALiveConnection() async throws {
+        var studio = ResilienceFixture.host("studio")
+        studio.files = false
+        let start = AppHelper.asked.withLock { $0.count }
+        func opens() -> [Api.SshOpenParams] {
+            AppHelper.asked.withLock { $0.dropFirst(start).compactMap { if case .ssh(.open(let params)) = $0.command { params } else { nil } } }
+        }
+        func grants() -> [[String]] {
+            AppHelper.asked.withLock { $0.dropFirst(start).compactMap { if case .permission(.set(let grant)) = $0.command { grant.capabilities.sorted() } else { nil } } }
+        }
+        let hosts = try await TestSupport.fixtureSessions([studio], active: true)
+        let app = ResilienceFixture.composition(hosts)
+        try await TestSupport.eventually(timeout: .seconds(30)) { app.tabs.workspace(studio.id)?.host.state == .connected }
+        XCTAssertEqual(opens().count, 1)
+        XCTAssertEqual(opens().last?.permission?.capabilities?.sorted(), HelperGrant.capabilities(chat: true, files: false).sorted())
+
+        var record = try XCTUnwrap(hosts.store.record(studio.id))
+        record.files = true
+        hosts.update(record)
+        try await TestSupport.eventually(timeout: .seconds(30)) { opens().count == 2 }
+        XCTAssertEqual(opens().last?.permission?.capabilities?.sorted(), HelperGrant.capabilities.sorted())
+        try await TestSupport.eventually(timeout: .seconds(30)) { app.tabs.workspace(studio.id)?.host.state == .connected }
+
+        record.files = false
+        hosts.update(record)
+        try await TestSupport.eventually { !grants().isEmpty }
+        XCTAssertEqual(grants().first, HelperGrant.capabilities(chat: true, files: false).sorted())
+        XCTAssertEqual(opens().count, 2, "no reconnect")
+        XCTAssertEqual(hosts.store.record(studio.id)?.files, false, "saved")
+    }
+
+    func testTheCapsuleOffersFilesOnEveryTab() throws {
+        let workspace = TabsFixtures.workspace()
+        workspace.apply(TabsFixtures.app().topology)
+        XCTAssertEqual(TabSegment.available(for: try XCTUnwrap(workspace.tab("herdr:app:1"))), [.terminal, .chat, .files])
+        XCTAssertEqual(TabSegment.available(for: try XCTUnwrap(workspace.tab("herdr:app:3"))), [.terminal, .chat, .files],
+                       "a tab without an agent keeps Chat")
+        XCTAssertEqual(TabSegment.chat.symbol, "dispatch.chat")
+        XCTAssertEqual(TabSegment.files.symbol, "folder")
+        XCTAssertEqual(FilesMode.allCases.map(\.symbol), ["folder", "pencil.and.list.clipboard", "clock.arrow.circlepath"])
+        XCTAssertEqual(FilesMode.available(repository: true), [.files, .review, .commits])
+        XCTAssertEqual(FilesMode.available(repository: false), [.files], "outside a repository only Files")
+    }
+
+    func testAPlainShellTabHasTerminalAndFiles() async throws {
+        let shells = try await TestSupport.shell()
+        let made = try await shells.newTab()
+        XCTAssertNotNil(made)
+        let model = ShellFixtures.model()
+        model.sync([ShellFixtures.input(shells)])
+        let tab = try XCTUnwrap(model.workspace(ShellFixtures.host.id)?.tabs.first { $0.isShell })
+        XCTAssertEqual(TabSegment.available(for: tab), [.terminal, .files])
+    }
+
+    // MARK: Availability
 
     // MARK: Grant
 
@@ -131,270 +204,50 @@ final class FilesFoundationTests: XCTestCase {
         XCTAssertTrue(HelperGrant.statement.contains("git status, diffs and history"))
     }
 
-    func testTheFilesSwitchFollowsTheHelper() throws {
-        var record = HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password)
-        XCTAssertTrue(record.files, "on by default")
-        record.helper = false
-        XCTAssertFalse(record.files, "turning the helper off turns Files off")
-        record.files = true
-        XCTAssertFalse(record.files, "and keeps it off")
-        XCTAssertFalse(HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password, helper: false, files: true).files)
+    // MARK: Git facts
 
-        // Saved before the field existed: on; saved without the helper: off whatever the file says.
-        let old = try JSONSerialization.data(withJSONObject: ["id": UUID().uuidString, "name": "ai", "address": "ai.local",
-                                                              "user": "alex", "auth": ["password": [:]]])
-        XCTAssertTrue(try JSONDecoder().decode(HostRecord.self, from: old).files)
-        var off = HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password)
-        off.files = false
-        XCTAssertFalse(try JSONDecoder().decode(HostRecord.self, from: JSONEncoder().encode(off)).files)
-
-        var draft = HostFeatureDraft()
-        XCTAssertTrue(draft.files)
-        draft.files = false
-        var applied = HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password)
-        draft.apply(to: &applied)
-        XCTAssertFalse(applied.files)
-        draft.helper = false
-        draft.apply(to: &applied)
-        XCTAssertFalse(applied.files)
-        XCTAssertTrue(HostFeatureDraft(applied).files, "a host saved without the helper gets Files on with it")
-    }
-
-    /// Files & git off: the helper launches without `git.read`. Turned on, the host reconnects with the full grant;
-    /// turned off on a live connection, the running helper's grant shrinks without a reconnect.
-    func testTheFilesSwitchOnALiveConnection() async throws {
-        var studio = ResilienceFixture.host("studio")
-        studio.files = false
-        let helper = ScriptedHelper.scripted { $0.method == "permissions.reduce" ? .empty : nil }
-        let driver = ClientDriver { _ in helper }
-        let hosts = ResilienceFixture.sessions([studio], driver: driver)
-        let app = ResilienceFixture.composition(hosts)
-        try await TestSupport.eventually { app.tabs.workspace(studio.id)?.host.state == .connected }
-        XCTAssertEqual(driver.launches.first?.capabilities, HelperGrant.capabilityList(chat: true, files: false))
-
-        var record = studio
-        record.files = true
-        hosts.update(record)
-        try await TestSupport.eventually { driver.runs == 2 }
-        XCTAssertEqual(driver.launches.last?.capabilities, HelperGrant.capabilityList)
-        try await TestSupport.eventually { app.tabs.workspace(studio.id)?.host.state == .connected }
-
-        record.files = false
-        hosts.update(record)
-        try await TestSupport.eventually { !helper.requests("permissions.reduce").isEmpty }
-        let reduced = try XCTUnwrap(helper.requests("permissions.reduce").first?.params["capabilities"] as? [String])
-        XCTAssertEqual(reduced, HelperGrant.capabilities(chat: true, files: false).sorted())
-        XCTAssertEqual(driver.runs, 2, "no reconnect")
-        XCTAssertEqual(hosts.store.record(studio.id)?.files, false, "saved")
-    }
-
-    /// Install helper… on a host whose switch is off turns it on (Chat and Files with it); on one whose helper is on
-    /// already it connects again.
     func testInstallHelperTurnsTheHelperOn() async throws {
         let plain = HostRecord(name: "pi", address: "pi.local", user: "alex", auth: .password, helper: false, tintSeed: "pi")
-        let helper = ScriptedHelper.scripted { _ in nil }
-        let driver = ClientDriver { _ in helper }
-        let hosts = ResilienceFixture.sessions([plain], driver: driver)
+        let start = AppHelper.asked.withLock { $0.count }
+        func runs() -> Int {
+            AppHelper.asked.withLock { Array($0.dropFirst(start)) }.filter {
+                if case .ssh(.open) = $0.command { return true }
+                return false
+            }.count
+        }
+        let hosts = try await TestSupport.fixtureSessions([plain], active: true)
+        addTeardownBlock { @MainActor in
+            for session in hosts.all { await session.disconnect().value }
+        }
         hosts.useHelper(host: plain.id)
         let saved = try XCTUnwrap(hosts.store.record(plain.id))
         XCTAssertTrue(saved.helper)
         XCTAssertTrue(saved.chat)
         XCTAssertTrue(saved.files)
-        try await TestSupport.eventually { driver.runs >= 1 }
-        let runs = driver.runs
+        try await TestSupport.eventually { runs() >= 1 }
+        let opened = runs()
         hosts.useHelper(host: plain.id)
-        try await TestSupport.eventually { driver.runs == runs + 1 }
+        try await TestSupport.eventually { runs() == opened + 1 }
     }
 
-    // MARK: Git facts
-
-    private static func gitHelper(root: @escaping @Sendable (String?) -> String? = { _ in "/Users/alex/src/app" },
-                                  branch: String = "main") -> ScriptedHelper {
-        ScriptedHelper.scripted { request in
-            switch request.method {
-            case "files.git":
-                if let top = root(request.params["path"] as? String) {
-                    return .result(["status": 0, "output": top + "\n", "truncated": false])
-                }
-                return .result(["status": 128, "output": "fatal: not a git repository", "truncated": false])
-            case "files.branch": return .result(branch)
-            default: return nil
-            }
-        }
-    }
-
-    /// The facts come from the helper: the root by `files.git rev-parse --show-toplevel` in the folder, then the branch
-    /// by `files.branch`; outside a repository git's 128 gives no root and no branch question. The root is read once per
-    /// folder and connection.
-    func testGitFactsReadTheRootAndTheBranch() async throws {
-        let helper = Self.gitHelper(root: { $0 == "/Users/alex/src/web/src" ? "/Users/alex/src/web" : nil }, branch: "dark-mode")
-        let facts = SpaceGitFacts()
-        facts.client = { _ in helper.client }
-        let host = UUID()
-        let web = SpaceGitFacts.Key(host: host, key: "herdr:web:1")
-        await facts.resolve(web, directory: "/Users/alex/src/web/src")
-        XCTAssertEqual(facts.facts(web), SpaceGitFacts.Facts(directory: "/Users/alex/src/web/src", root: "/Users/alex/src/web",
-                                                              branch: "dark-mode"))
-        XCTAssertEqual(facts.isRepository(web), true)
-        let git = try XCTUnwrap(helper.requests("files.git").first)
-        XCTAssertEqual(git.params["args"] as? [String], ["rev-parse", "--show-toplevel"])
-        XCTAssertEqual(helper.requests("files.branch").first?.params["path"] as? String, "/Users/alex/src/web/src")
-        await facts.resolve(web, directory: "/Users/alex/src/web/src")
-        XCTAssertEqual(helper.requests("files.git").count, 1, "once per folder and connection")
-        facts.invalidate(host: host)
-        await facts.resolve(web, directory: "/Users/alex/src/web/src")
-        XCTAssertEqual(helper.requests("files.git").count, 2, "a new connection or grant reads it again")
-
-        let home = SpaceGitFacts.Key(host: host, key: "herdr:home:1")
-        await facts.resolve(home, directory: "/Users/alex")
-        XCTAssertEqual(facts.isRepository(home), false)
-        XCTAssertNil(facts.facts(home)?.branch)
-        XCTAssertEqual(helper.requests("files.branch").count, 2, "no branch outside a repository")
-        XCTAssertNil(facts.facts(web, directory: "/Users/alex"), "facts are for their folder")
-
-        facts.retain(host: host, keys: ["herdr:home:1"])
-        XCTAssertNil(facts.facts(web), "a closed tab's facts go")
-        XCTAssertNotNil(facts.facts(home))
-        facts.forget(host: host)
-        XCTAssertNil(facts.facts(home))
-    }
-
-    /// Without a granted helper nothing is asked; a failed read keeps what was known.
-    func testGitFactsNeedTheGrantAndKeepTheLastAnswer() async throws {
-        let helper = ScriptedHelper.scripted { request in
-            request.method == "files.git" ? .failure(code: "permission_denied", message: "git.read not granted") : nil
-        }
-        let facts = SpaceGitFacts()
-        let key = SpaceGitFacts.Key(host: UUID(), key: "tmux:docs:@1")
-        facts.client = { _ in nil }
-        await facts.resolve(key, directory: "/Users/alex/src/docs")
-        XCTAssertNil(facts.facts(key))
-        XCTAssertTrue(helper.requests.isEmpty)
-
-        let known = SpaceGitFacts.Facts(directory: "/Users/alex/src/docs", root: "/Users/alex/src/docs", branch: "main")
-        facts.seed(key, known)
-        facts.client = { _ in helper.client }
-        facts.invalidate(host: key.host)
-        await facts.resolve(key, directory: "/Users/alex/src/docs")
-        XCTAssertEqual(facts.facts(key), known, "a refused read keeps the last facts")
-        XCTAssertEqual(helper.requests("files.git").count, 1)
-        await facts.resolve(key, directory: "/Users/alex/src/docs")
-        XCTAssertEqual(helper.requests("files.git").count, 2, "a failed read is asked again")
-    }
-
-    /// A watch reads the root once, then only the branch every interval (15 s on the shared clock, `HostTraffic`) until
-    /// its task ends; a new connection reads the root again at the next tick.
-    func testGitFactsWatchPollsTheBranchOnly() async throws {
-        XCTAssertEqual(SpaceGitFacts().interval, .seconds(15))
-        XCTAssertEqual(SpaceGitFacts.branchInterval, HostTraffic.interval)
-        let helper = Self.gitHelper()
-        let ticks = Ticks()
-        let facts = SpaceGitFacts(interval: .seconds(2), sleep: { _ in try await ticks.next() })
-        facts.client = { _ in helper.client }
-        let key = SpaceGitFacts.Key(host: UUID(), key: "herdr:app:1")
-        let watch = Task { await facts.watch(key, directory: "/Users/alex/src/app") }
-        try await TestSupport.eventually { facts.facts(key)?.branch == "main" && ticks.waiting }
-        XCTAssertEqual(helper.requests("files.git").count, 1)
-        XCTAssertEqual(helper.requests("files.branch").count, 1)
-        ticks.tick()
-        _ = try await helper.wait(for: "files.branch", count: 2)
-        XCTAssertEqual(helper.requests("files.git").count, 1, "the branch alone")
-        try await TestSupport.eventually { ticks.waiting }
-        facts.invalidate(host: key.host)
-        ticks.tick()
-        _ = try await helper.wait(for: "files.git", count: 2)
-        try await TestSupport.eventually { ticks.waiting }
-        watch.cancel()
-        ticks.end()
-        await watch.value
-        XCTAssertEqual(helper.requests("files.git").count, 2, "an ended watch reads no more")
-        XCTAssertEqual(helper.requests("files.branch").count, 3)
-    }
-
-    /// A folder change keeps the previous facts until the new read answers, and a read asked meanwhile runs after it
-    /// with the latest folder.
-    func testGitFactsFollowTheLatestFolder() async throws {
-        let gate = Ticks()
-        let asked = Asked()
-        let reader = SpaceGitFacts.Reader(root: { _, directory in
-            await asked.add(directory)
-            try await gate.next()
-            return directory
-        }, branch: { _, _ in "main" })
-        let helper = ScriptedHelper.scripted { _ in nil }
-        let facts = SpaceGitFacts(reader: reader)
-        facts.client = { _ in helper.client }
-        let key = SpaceGitFacts.Key(host: UUID(), key: "herdr:app:1")
-        let previous = SpaceGitFacts.Facts(directory: "/a", root: "/a", branch: "main")
-        facts.seed(key, previous)
-        let first = Task { await facts.resolve(key, directory: "/b") }
-        try await TestSupport.eventually { gate.waiting }
-        XCTAssertEqual(facts.facts(key), previous, "the previous facts until the read answers")
-        await facts.resolve(key, directory: "/c")
-        gate.tick()
-        try await TestSupport.eventually { await asked.directories == ["/b", "/c"] && gate.waiting }
-        gate.tick()
-        await first.value
-        XCTAssertEqual(facts.facts(key)?.directory, "/c")
-        XCTAssertEqual(facts.facts(key)?.root, "/c")
-    }
-
-    /// The tab screen reads the root once on Terminal and polls the branch only while Files shows.
-    func testTheTabPollsOnlyWhileFilesShows() async throws {
-        AccessibilityLabelTests.enableAccessibility()
-        let helper = Self.gitHelper(root: { _ in "/Users/alex/src/app" })
-        let ticks = Ticks()
-        let facts = SpaceGitFacts(interval: .seconds(2), sleep: { _ in try await ticks.next() })
-        facts.client = { _ in helper.client }
-        let (model, ref) = tabModel()
-        model.segments[ref] = .terminal
-        let screen = TabScreen(model: model, ref: ref, path: .constant([.tab(ref)]),
-                               terminal: { _, _ in Text("terminal-body") }, chat: { _, _ in Text("chat-body") }, gitFacts: facts)
-        let (window, host) = try show(NavigationStack { screen }, size: CGSize(width: 402, height: 874))
-        defer { window.isHidden = true }
-        try await TestSupport.eventually { helper.requests("files.branch").count == 1 }
-        XCTAssertEqual(helper.requests("files.git").count, 1)
-        XCTAssertFalse(ticks.waiting, "no polling on Terminal")
-        // The phone's Files is in the mode button's menu: the View menu's request shows it, as a pick in the menu does.
-        try await TestSupport.eventually(timeout: .seconds(2)) {
-            accessibilityElements(host.view).contains { $0.accessibilityLabel == "Mode" }
-        }
-        TabSegment.requestSwitch(ref, to: TabSegment.files)
-        try await TestSupport.eventually { ticks.waiting }
-        XCTAssertEqual(helper.requests("files.git").count, 1, "the root is known")
-        ticks.tick()
-        _ = try await helper.wait(for: "files.branch", count: 2)
-        try await TestSupport.eventually { ticks.waiting }
-        TabSegment.requestSwitch(ref, to: TabSegment.terminal)
-        try await TestSupport.eventually { model.segments[ref] == .terminal }
-        ticks.tick()
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(helper.requests("files.branch").count, 2, "hidden: no more polling")
-        XCTAssertFalse(ticks.waiting)
-        XCTAssertEqual(helper.requests("files.git").count, 1)
-    }
-
-    /// The composition asks git only through a connected helper with the Files & git grant.
     func testGitFactsAskOnlyGrantedConnectedHelpers() async throws {
         let studio = ResilienceFixture.host("studio")
         var quiet = ResilienceFixture.host("quiet", order: 1)
         quiet.files = false
         let plain = HostRecord(name: "pi", address: "pi.local", user: "alex", auth: .password, helper: false, order: 2, tintSeed: "pi")
-        let helper = ScriptedHelper.scripted { _ in nil }
-        let driver = MixedDriver(helper: ClientDriver { _ in helper })
-        let hosts = ResilienceFixture.sessions([studio, quiet, plain], driver: driver)
+        let hosts = try await TestSupport.fixtureSessions([studio, quiet, plain], active: true)
         let app = ResilienceFixture.composition(hosts)
         try await TestSupport.eventually {
             [studio.id, quiet.id].allSatisfy { app.tabs.workspace($0)?.host.state == .connected }
                 && hosts.session(plain.id)?.isPlain == true
         }
-        XCTAssertNotNil(app.gitFacts.client(studio.id))
-        XCTAssertNil(app.gitFacts.client(quiet.id), "Files & git off")
-        XCTAssertNil(app.gitFacts.client(plain.id), "plain SSH")
+        XCTAssertNotNil(app.gitFacts.route(studio.id))
+        XCTAssertNil(app.gitFacts.route(quiet.id), "Files & git off")
+        XCTAssertNil(app.gitFacts.route(plain.id), "plain SSH")
         let generation = app.gitFacts.generation(studio.id)
         hosts.session(studio.id)?.disconnect()
         try await TestSupport.eventually { app.tabs.workspace(studio.id)?.host.state == .offline }
-        XCTAssertNil(app.gitFacts.client(studio.id), "disconnected")
+        XCTAssertNil(app.gitFacts.route(studio.id), "disconnected")
         XCTAssertGreaterThan(app.gitFacts.generation(studio.id), generation, "a new connection reads the roots again")
     }
 
@@ -437,7 +290,7 @@ final class FilesFoundationTests: XCTestCase {
         var host = TabsFixtures.host
         host.plain = plain
         host.files = files
-        model.sync([TabsHostInput(host: host, client: nil, topology: TabsFixtures.app().topology)])
+        model.sync([TabsHostInput(host: host, topology: TabsFixtures.app().topology)])
         return (model, TabRef(host: host.id, key: "herdr:app:1"))
     }
 
@@ -467,26 +320,152 @@ final class FilesFoundationTests: XCTestCase {
         let element = try XCTUnwrap(accessibilityElements(view).first { $0.accessibilityLabel == label }, "no \(label)")
         XCTAssertTrue(element.accessibilityActivate(), "\(label) did not activate")
     }
+
+    func testAvailabilityFollowsTheHost() {
+        var host = TabsFixtures.host
+        XCTAssertEqual(MobileFilesAvailability(host), .available)
+        host.files = false
+        XCTAssertEqual(MobileFilesAvailability(host), .notGranted(host: "mba2"))
+        host.plain = true
+        XCTAssertEqual(MobileFilesAvailability(host), .plainSSH(host: "mba2"), "plain SSH first: there is no helper to grant")
+        host.plain = false
+        host.files = true
+        let since = Date(timeIntervalSince1970: 1_800_000_000)
+        host.state = .offline
+        host.offlineSince = since
+        XCTAssertEqual(MobileFilesAvailability(host), .offline(host: "mba2", since: since))
+        XCTAssertTrue(MobileFilesAvailability(host).showsModes, "offline keeps the modes, dimmed")
+        XCTAssertFalse(MobileFilesAvailability.plainSSH(host: "mba2").showsModes)
+        XCTAssertFalse(MobileFilesAvailability.notGranted(host: "mba2").showsModes)
+        host.state = .connecting
+        XCTAssertEqual(MobileFilesAvailability(host), .available, "a connection being made is not offline (no dimmed frame)")
+        host.reconnecting = true
+        XCTAssertEqual(MobileFilesAvailability(host), .offline(host: "mba2", since: since), "reconnecting after a drop is")
+
+        XCTAssertEqual(FilesUnavailableView.copy(.plainSSH(host: "mba2"))?.title, "Files needs the helper on mba2")
+        XCTAssertEqual(FilesUnavailableView.copy(.plainSSH(host: "mba2"))?.action, "Install helper…")
+        XCTAssertEqual(FilesUnavailableView.copy(.notGranted(host: "mba2"))?.title, "Files is not allowed on mba2")
+        XCTAssertEqual(FilesUnavailableView.copy(.notGranted(host: "mba2"))?.action, "Change integration…")
+        XCTAssertNil(FilesUnavailableView.copy(.available))
+        let now = since.addingTimeInterval(125)
+        XCTAssertEqual(FilesOfflineAccessory.ago(since, now: now), "2m ago")
+        XCTAssertEqual(FilesOfflineAccessory.ago(since, now: since.addingTimeInterval(20)), "just now")
+        XCTAssertEqual(FilesOfflineAccessory.ago(since, now: since.addingTimeInterval(3 * 3600)), "3h ago")
+    }
+
+    func testTheFilesSwitchFollowsTheHelper() throws {
+        var record = HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password)
+        XCTAssertTrue(record.files, "on by default")
+        record.helper = false
+        XCTAssertFalse(record.files, "turning the helper off turns Files off")
+        record.files = true
+        XCTAssertFalse(record.files, "and keeps it off")
+        XCTAssertFalse(HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password, helper: false, files: true).files)
+
+        // Saved before the field existed: on; saved without the helper: off whatever the file says.
+        let old = try JSONSerialization.data(withJSONObject: ["id": UUID().uuidString, "name": "ai", "address": "ai.local",
+                                                              "user": "alex", "auth": ["password": [:]]])
+        XCTAssertTrue(try JSONDecoder().decode(HostRecord.self, from: old).files)
+        var off = HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password)
+        off.files = false
+        XCTAssertFalse(try JSONDecoder().decode(HostRecord.self, from: JSONEncoder().encode(off)).files)
+
+        var draft = HostFeatureDraft()
+        XCTAssertTrue(draft.files)
+        draft.files = false
+        var applied = HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password)
+        draft.apply(to: &applied)
+        XCTAssertFalse(applied.files)
+        draft.helper = false
+        draft.apply(to: &applied)
+        XCTAssertFalse(applied.files)
+        XCTAssertTrue(HostFeatureDraft(applied).files, "a host saved without the helper gets Files on with it")
+    }
+    private func factsFixture(_ folder: String) async throws -> (route: UInt64, root: String, home: String) {
+        let work = try await TestSupport.work()
+        let home = try await AppReplay.call("test.facts.path", work) {
+            URL(fileURLWithPath: work).resolvingSymlinksInPath().path
+        }
+        return (try await TestSupport.open().route, home + "/" + folder, home)
+    }
+
+    private func gitAsks(_ item: String) -> [String] {
+        AppHelper.asked.withLock { $0 }.compactMap { ask in
+            guard case .git(.open(let open)) = ask.command,
+                  String(describing: open.key.item).prefix(while: { $0 != "(" }) == item else { return nil }
+            return String(decoding: open.key.root, as: UTF8.self)
+        }
+    }
+
+    func testGitFactsReadTheRootAndTheBranch() async throws {
+        let fixture = try await factsFixture("files/review")
+        let directory = fixture.root + "/src"
+        _ = try await AppReplay.call("test.facts.folder", directory) {
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            return AppReplay.Nothing()
+        }
+        TestSupport.temporary(directory)
+        let facts = SpaceGitFacts()
+        facts.route = { _ in fixture.route }
+        let start = gitAsks("repository").count, branches = gitAsks("branch").count
+        let host = UUID()
+        let web = SpaceGitFacts.Key(host: host, key: "herdr:web:1")
+        await facts.resolve(web, directory: directory)
+        XCTAssertEqual(facts.facts(web), SpaceGitFacts.Facts(directory: directory, root: fixture.root, branch: "dark-mode"))
+        XCTAssertEqual(facts.isRepository(web), true)
+        XCTAssertEqual(gitAsks("repository").last, directory)
+        XCTAssertEqual(gitAsks("branch").last, directory)
+        await facts.resolve(web, directory: directory)
+        XCTAssertEqual(gitAsks("repository").count - start, 1, "once per folder and connection")
+        facts.invalidate(host: host)
+        await facts.resolve(web, directory: directory)
+        XCTAssertEqual(gitAsks("repository").count - start, 2, "a new connection or grant reads it again")
+        let home = SpaceGitFacts.Key(host: host, key: "herdr:home:1")
+        await facts.resolve(home, directory: fixture.home)
+        XCTAssertEqual(facts.isRepository(home), false)
+        XCTAssertNil(facts.facts(home)?.branch)
+        XCTAssertEqual(gitAsks("branch").count - branches, 2, "no branch outside a repository")
+        XCTAssertNil(facts.facts(web, directory: fixture.home), "facts are for their folder")
+        facts.retain(host: host, keys: ["herdr:home:1"])
+        XCTAssertNil(facts.facts(web), "a closed tab's facts go")
+        XCTAssertNotNil(facts.facts(home))
+        facts.forget(host: host)
+        XCTAssertNil(facts.facts(home))
+    }
+
+    func testGitFactsFollowTheLatestFolder() async throws {
+        let fixture = try await factsFixture("files/web")
+        let second = fixture.home + "/files/review", third = fixture.home + "/linear-450"
+        let gate = Ticks()
+        let asked = Asked()
+        let reader = SpaceGitFacts.Reader(root: { route, directory in
+            await asked.add(directory)
+            try await gate.next()
+            return try await SpaceGitFacts.helper.root(route, directory)
+        }, branch: SpaceGitFacts.helper.branch)
+        let facts = SpaceGitFacts(reader: reader)
+        facts.route = { _ in fixture.route }
+        let key = SpaceGitFacts.Key(host: UUID(), key: "herdr:app:1")
+        let previous = SpaceGitFacts.Facts(directory: fixture.root, root: fixture.root, branch: "main")
+        facts.seed(key, previous)
+        let first = Task { await facts.resolve(key, directory: second) }
+        defer { first.cancel(); gate.end() }
+        try await TestSupport.eventually { gate.waiting }
+        XCTAssertEqual(facts.facts(key), previous, "the previous facts until the read answers")
+        await facts.resolve(key, directory: third)
+        gate.tick()
+        try await TestSupport.eventually { await asked.directories == [second, third] && gate.waiting }
+        gate.tick()
+        await first.value
+        XCTAssertEqual(facts.facts(key)?.directory, third)
+        XCTAssertEqual(facts.facts(key)?.root, third)
+    }
 }
 
 /// The folders a reader was asked for, in order.
 private actor Asked {
     private(set) var directories: [String] = []
     func add(_ directory: String) { directories.append(directory) }
-}
-
-/// Helper hosts through `helper`; a host with its Helper switch off connects as plain SSH.
-private final class MixedDriver: HostSessionDriver, @unchecked Sendable {
-    let helper: ClientDriver
-    init(helper: ClientDriver) { self.helper = helper }
-
-    func run(_ host: HostRecord, context: HostSessionContext) -> AsyncStream<HostSessionEvent> {
-        guard !host.helper else { return helper.run(host, context: context) }
-        let (stream, continuation) = AsyncStream<HostSessionEvent>.makeStream()
-        continuation.yield(.link(.connecting))
-        continuation.yield(.plain(reason: nil, shells: ScriptedShellOpener()))
-        return stream
-    }
 }
 
 /// A test's clock for `SpaceGitFacts.watch`: each sleep waits for `tick`; `end` ends them all.
@@ -507,5 +486,29 @@ private final class Ticks {
         ended = true
         for sleeper in sleepers { sleeper.resume(throwing: CancellationError()) }
         sleepers = []
+    }
+}
+
+extension FilesFoundationTests {
+    func testGitFactsNeedTheGrantAndKeepTheLastAnswer() async throws {
+        let fixture = try await factsFixture("files/web")
+        let route = try await TestSupport.open(capabilities: HelperGrant.capabilities(chat: true, files: false)).route
+        let facts = SpaceGitFacts()
+        let key = SpaceGitFacts.Key(host: UUID(), key: "tmux:docs:@1")
+        let start = gitAsks("repository").count
+        facts.route = { _ in nil }
+        await facts.resolve(key, directory: fixture.root)
+        XCTAssertNil(facts.facts(key))
+        XCTAssertEqual(gitAsks("repository").count - start, 0)
+
+        let known = SpaceGitFacts.Facts(directory: fixture.root, root: fixture.root, branch: "main")
+        facts.seed(key, known)
+        facts.route = { _ in route }
+        facts.invalidate(host: key.host)
+        await facts.resolve(key, directory: fixture.root)
+        XCTAssertEqual(facts.facts(key), known, "a refused read keeps the last facts")
+        XCTAssertEqual(gitAsks("repository").count - start, 1)
+        await facts.resolve(key, directory: fixture.root)
+        XCTAssertEqual(gitAsks("repository").count - start, 2, "a failed read is asked again")
     }
 }

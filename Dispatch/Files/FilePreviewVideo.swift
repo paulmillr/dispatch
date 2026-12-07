@@ -16,7 +16,8 @@ import Observation
 
     private(set) var stage: Stage = .idle
     @ObservationIgnored private var transfer: FileTransfer?
-    @ObservationIgnored private var folder: URL?
+    /// The copy's folder on this Mac and the helper source that made it.
+    @ObservationIgnored private var folder: (url: URL, local: any FilesSource)?
     @ObservationIgnored private var stopped = false
 
     /// Videos the system player takes, by name: a binary otherwise shown by its kind and size.
@@ -34,35 +35,41 @@ import Observation
         }
         guard !stopped, let source = session.source else { return }
         if source.endpoint.isLocal { return start(URL(fileURLWithPath: path)) }
-        let folder = System.temporary.appendingPathComponent("dispatch-video-" + System.uuid().uuidString)
-        do {
-            try System.directory(folder)
-        } catch {
-            stage = .failed(error.localizedDescription)
-            return
-        }
-        self.folder = folder
         guard let local = local() else {
-            removeCopy()
             stage = .failed("This Mac’s helper is not running")
             return
         }
+        // Through this Mac's helper, as a file promise's folder is: the folder, the copy into it, its removal.
+        let folder = System.temporary.appendingPathComponent("dispatch-video-" + System.uuid().uuidString)
+        self.folder = (folder, local)
         stage = .copying
         let name = (path as NSString).lastPathComponent
-        transfer = engine.copy(items: [path], from: source, to: local, directory: folder.path, in: session,
-                               kind: .copyOut, label: "this Mac", retryable: false) { [weak self] transfer in
-            // The preview may be gone by now: its copy goes all the same.
-            guard let self, !self.stopped else { try? System.remove(folder); return }
-            self.transfer = nil
-            switch transfer.stage {
-            case .done:
-                self.start(folder.appendingPathComponent(name))
-            case .failed(let message, _):
-                self.removeCopy()
-                self.stage = .failed(message)
-            default:
-                self.removeCopy()
-                self.stage = .idle
+        FilesWork.start(cancellable: false) { [weak self] in
+            do {
+                try await local.createDirectory(folder.path)
+            } catch {
+                guard let self, self.folder?.url == folder else { return }
+                self.folder = nil
+                self.stage = .failed(error.localizedDescription)
+                return
+            }
+            // Left meanwhile: the folder goes at once.
+            guard let self, !self.stopped, self.folder?.url == folder else { try? await local.removeItem(folder.path); return }
+            self.transfer = engine.copy(items: [path], from: source, to: local, directory: folder.path, in: session,
+                                        kind: .copyOut, label: "this Mac", retryable: false) { [weak self] transfer in
+                // The preview may be gone by now: its copy goes all the same.
+                guard let self, !self.stopped else { FilesWork.start(cancellable: false) { try? await local.removeItem(folder.path) }; return }
+                self.transfer = nil
+                switch transfer.stage {
+                case .done:
+                    self.start(folder.appendingPathComponent(name))
+                case .failed(let message, _):
+                    self.removeCopy()
+                    self.stage = .failed(message)
+                default:
+                    self.removeCopy()
+                    self.stage = .idle
+                }
             }
         }
     }
@@ -84,8 +91,8 @@ import Observation
     }
 
     private func removeCopy() {
-        guard let folder else { return }
-        self.folder = nil
-        try? System.remove(folder)
+        guard let (url, local) = folder else { return }
+        folder = nil
+        FilesWork.start(cancellable: false) { try? await local.removeItem(url.path) }
     }
 }

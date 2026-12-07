@@ -1,281 +1,110 @@
-//! Stats Plugin. Each connection gets its own `Stats::new(local)`.
-//! Sampling happens only when the app requests it; every native effect uses system.rs.
-//!
-//! stats.host runs in the helper (Job::Native): only Mach, sysctl and getifaddrs calls (Linux: /proc reads), none
-//! of which can hang, and a process started per sample would cost more than its sample (about 1.6 of 1.75 ms of
-//! CPU). The other two run in isolated workers (1 s processes, 5 s disks): ps, and statfs on a hung mount.
-//! Their Native payloads take UTF-8 JSON `{local:bool}` and return Bytes JSON:
-//! - stats.host: {boot:string,monotonic:f64,cpu?:[{name:string,busy:u64,total:u64,
-//!   ticks?:[u32;4]}],network?:[{name:string,received:u64,sent:u64}],memoryTotal?:u64,
-//!   memoryUsed?:u64,swapTotal?:u64,swapUsed?:u64,load?:[f64],uptime?:f64}.
-//!   Clocks are seconds, capacities bytes. Local Darwin ticks use Mach USER/SYSTEM/IDLE/NICE
-//!   order and preserve UInt32 components. Native workers omit failed fields independently;
-//!   an empty successful network list is []. Loopback is excluded. Local memory keeps
-//!   HostSampler's physicalMemory/Mach reclaimable-page calculation and systemUptime.
-//! - stats.processes: {boot:string,monotonic:f64,truncated:bool,processes:[{pid:i32,
-//!   start?:string,name:string,cpu?:f64,cpuNanos?:u64,rss:u64}]}, local or not: one producer
-//!   per OS. macOS rows (/bin/ps) have cpu, a percentage; Linux rows (/proc) start and cpuNanos.
-//!   Keep c1654cc's birth verification, name sanitization, cross-user display and 4096/750ms
-//!   budgets. Denied/exited omissions are not truncation.
-//!   Every collector failure surfaces as an error for local and remote requests.
-//! - stats.disks: {disks:[{identity:string|u64,paths:[string],total:u64,free:u64}]}.
-//!   String identity is the two signed32 fsid words joined by colon; packing into u64 is
-//!   lossless. Remote workers merge root/passwd-home paths by fsid and use f_bavail.
-//!   Local workers keep home first, then existing visible/local mounted-volume filtering.
-//!
-//! Memory/swap tuples are (total,used). Remote CPU uses the aggregate ratio, local CPU the
-//! core mean. Process CPU is a percentage of one core, so it may exceed 100: macOS's is ps's
-//! running average, there at once; Linux's the growth of cpuNanos since the previous sample.
-pub mod native;
+//! Stats (spec "Stats"): a host's three reads (stats.sample, stats.processes, stats.disks: the part's notifications,
+//! `messages::api::notify::Stats`), sent from server to client without the client asking, each send all three. Pure:
+//! when to send (`Schedule`), which processes (`shown`), and a send as one value (`encode`, `decode`) that
+//! helper/protocol/state splits over UDP, where it may not fit one datagram, carried in the part's own notifications
+//! (`carry`, `carried`); the driver makes the reads, keeps the time and sends. A read is cheap and every send is a
+//! fresh one ("stats always re-read"), so a lost send is never sent again ("stale stats never retransmitted"): the next
+//! replaces it (state's `Recovery::Replace`).
 
-use dispatch_helper_core::{
-    api::{
-        Disk, Done, Error, Event, Io, Job, Output, Plugin, Row, Sample, Ui, Work, deferred,
-    },
-    json::Data,
-    wire::body::{self, Encoded},
-};
-use std::{io, path::PathBuf, time::Duration};
+use messages::api::{Envelope, EnvelopeNotify, Notify, StatsProcess, StatsProcesses, command, notify};
+use messages::wire::Cursor;
+/// The driver syncs its sends with it (`State::send`; `Replica::apply`, `state`).
+pub use state;
+use std::time::Duration;
 
-enum Call {
-    Sample(Done<Sample>),
-    Processes(Done<(Vec<Row>, bool)>),
-    Disks(Done<Vec<Disk>>),
-}
-impl Call {
-    fn index(&self) -> usize {
-        match self {
-            Self::Sample(_) => 0,
-            Self::Processes(_) => 1,
-            Self::Disks(_) => 2,
-        }
+/// The interval after the last `stats.get`, as (get younger than, interval): the spec's timings, <5 min 1 s, <15 min
+/// 10 s, <1 h 1 min, >= 1 h 5 min. Never opened counts as opened infinitely long ago (the user), so it is the last row.
+const TIMINGS: [(Duration, Duration); 4] = [(Duration::from_secs(5 * 60), Duration::from_secs(1)), (Duration::from_secs(15 * 60), Duration::from_secs(10)), (Duration::from_secs(60 * 60), Duration::from_secs(60)), (Duration::MAX, Duration::from_secs(5 * 60))];
+
+/// When one client gets a send. Times are since the protocol started (spec: never sent as is).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Schedule { opened: Option<Duration>, next: Duration, sent: Option<Duration> }
+
+impl Schedule {
+    /// `stats.get` (the app's stats tab opened; sent again once a minute to keep the rate): a send now, then by the
+    /// timings since this get. Never sooner than the fastest interval after the last send: that send is the current state
+    /// the client has, and one read a few ms after it measures rates over a window below the counters' resolution.
+    pub fn apply(&mut self, call: &command::Stats, now: Duration) {
+        match call { command::Stats::Get(_) => (self.opened, self.next) = (Some(now), self.sent.map_or(now, |at| now.max(at + TIMINGS[0].1))) }
     }
-    fn finish(
-        self,
-        io: &mut dyn Io,
-        rates: &mut native::Rates,
-        local: bool,
-        reset: bool,
-        fixture: bool,
-        result: Result<Encoded, Error>,
-    ) {
-        let slot = self.index();
-        match self {
-            Self::Sample(done) => {
-                let result = result.and_then(|v| {
-                    let value = &v.root();
-                    if fixture && let Some(time) = clock(value) {
-                        rates.host_at(value, local, time)
-                    } else {
-                        rates.host(value, local)
-                    }
-                });
-                if reset && result.is_err() {
-                    rates.failed(slot, local);
-                }
-                done(io, result);
-            }
-            Self::Processes(done) => {
-                let result = result.and_then(|v| {
-                    let value = &v.root();
-                    if fixture && let Some(time) = clock(value) {
-                        rates.processes_at(value, time)
-                    } else {
-                        rates.processes(value)
-                    }
-                });
-                if reset && result.is_err() {
-                    rates.failed(slot, local);
-                }
-                done(io, result);
-            }
-            Self::Disks(done) => done(io, result.and_then(|v| native::disks(&v.root()))),
-        }
+
+    /// When the next send is due (the first one at once).
+    pub fn next(&self) -> Duration { self.next }
+
+    /// Whether a send is due now. A late call sends once and counts from now (no catch-up).
+    pub fn poll(&mut self, now: Duration) -> bool {
+        if now < self.next { return false }
+        self.sent = Some(now);
+        let since = self.opened.map_or(Duration::MAX, |at| now - at);
+        self.next = now + TIMINGS.iter().find(|(within, _)| since < *within).map_or(TIMINGS[TIMINGS.len() - 1].1, |&(_, every)| every);
+        true
     }
 }
 
-struct Pending {
-    work: Work,
-    call: Call,
-    cancelled: bool,
+/// How many processes the app shows of each of its two lists (Dispatch/Views/HostStatsView.swift: 3 rows, of `topCPU`
+/// or `topMemory` (Dispatch/Stats/HostStatisticsStore.swift) as its metric is).
+pub const SHOWN: usize = 3;
+
+/// The processes the app shows: the top `SHOWN` by CPU (a finite one only, the higher first, then the lower pid), then
+/// the top `SHOWN` by memory not among them (the more first, then the lower pid). Either of its lists reads the same
+/// from these as from every row; `truncated` as read.
+pub fn shown(processes: StatsProcesses) -> StatsProcesses {
+    let mut cpu: Vec<StatsProcess> = processes.rows.iter().filter(|p| p.cpu.is_some_and(f64::is_finite)).cloned().collect();
+    cpu.sort_by(|a, b| b.cpu.unwrap_or(0.0).total_cmp(&a.cpu.unwrap_or(0.0)).then(a.pid.cmp(&b.pid)));
+    cpu.truncate(SHOWN);
+    let mut memory = processes.rows.clone();
+    memory.sort_by(|a, b| b.rss.unwrap_or(0).cmp(&a.rss.unwrap_or(0)).then(a.pid.cmp(&b.pid)));
+    memory.truncate(SHOWN);
+    let rows = cpu.iter().cloned().chain(memory.into_iter().filter(|p| !cpu.contains(p))).collect();
+    StatsProcesses { rows, ..processes }
 }
 
-pub struct Stats {
-    local: bool,
-    fixture: Option<PathBuf>,
-    rates: native::Rates,
-    jobs: [Option<Pending>; 3],
-    resets: Vec<([bool; 3], Done<()>)>,
+/// A send's value: its notifications framed as the link frames envelopes (each sized, route 0).
+pub fn encode(send: &[notify::Stats]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for value in send {
+        let value = Notify::Stats(value.clone());
+        let (part, id) = value.id();
+        messages::wire::sized(&mut out, |out| Envelope::Notify(EnvelopeNotify { route: 0, part, notify: id, data: value.encoded() }).write(out));
+    }
+    out
 }
-impl Stats {
-    pub fn new(local: bool) -> Self {
-        Self {
-            local,
-            fixture: None,
-            rates: native::Rates::default(),
-            jobs: [None, None, None],
-            resets: Vec::new(),
+
+/// A send's notifications from its value, as the link frames them (route 0), which its root vouches for: bytes that do
+/// not frame so are a broken sender's (a host's word, never a panic of the helper that hears it): none of that send.
+/// They pass as they are, read or not (one of a newer sender's is the app's to skip).
+pub fn decode(bytes: &[u8]) -> Vec<EnvelopeNotify> {
+    let mut cursor = Cursor::new(bytes);
+    let mut send = Vec::new();
+    for _ in 0..bytes.len() {
+        if !cursor.more() { break }
+        match cursor.bytes().and_then(Envelope::decode) {
+            Some(Envelope::Notify(n)) => send.push(n),
+            _ => return Vec::new(),
         }
     }
-    /// Existing app unit fixtures use real file jobs and the same projection policy.
-    pub fn fixture(directory: PathBuf, local: bool) -> Self {
-        let mut stats = Self::new(local);
-        stats.fixture = Some(directory);
-        stats
-    }
-    fn submit(&mut self, io: &mut dyn Io, call: Call) {
-        let slot = call.index();
-        let name = ["stats.host", "stats.processes", "stats.disks"][slot];
-        let result = if self.jobs[slot].is_some() {
-            Err(Error {
-                code: "stats_busy",
-                message: String::new(),
-            })
-        } else {
-            let job = match &self.fixture {
-                Some(directory) => Ok(Job::Read {
-                    // A fixture holds the native job's answer as recorded (an encoded plain value).
-                    path: directory.join(format!("{slot}.value")),
-                    offset: 0,
-                    length: u64::from(dispatch_helper_core::wire::LIMIT),
-                }),
-                None => body::encode_plain(&Data::Object(vec![("local", Data::Bool(self.local))]))
-                    .map(|input| match slot {
-                        0 => Job::Native { name, value: input },
-                        _ => Job::Isolated {
-                            name,
-                            value: input,
-                            deadline: io.now() + Duration::from_secs(if slot == 2 { 5 } else { 1 }),
-                        },
-                    }),
-            };
-            job.and_then(|job| io.submit(job).map_err(failure))
-        };
-        match result {
-            Ok(work) => {
-                self.jobs[slot] = Some(Pending {
-                    work,
-                    call,
-                    cancelled: false,
-                });
-            }
-            Err(error) => call.finish(
-                io,
-                &mut self.rates,
-                self.local,
-                false,
-                self.fixture.is_some(),
-                Err(error),
-            ),
-        }
-    }
-    fn finish(&mut self, io: &mut dyn Io) {
-        for (slots, done) in std::mem::take(&mut self.resets) {
-            if slots
-                .iter()
-                .zip(&self.jobs)
-                .any(|(selected, job)| *selected && job.is_some())
-            {
-                self.resets.push((slots, done));
-            } else {
-                done(io, Ok(()));
-            }
-        }
+    send
+}
+
+/// State's notification as the part's own: what a send of its value is (state's Replace: its root, then its chunks).
+pub fn carry(notify: state::Notify) -> notify::Stats {
+    match notify {
+        state::Notify::Root(root) => notify::Stats::Root(root),
+        state::Notify::Chunk(chunk) => notify::Stats::Chunk(chunk),
+        other => unreachable!("a stats send is a root, then chunks: {other:?}"),
     }
 }
 
-fn clock(value: &Data<'_>) -> Option<f64> {
-    value.get("monotonic")?.string()?.parse().ok()
-}
-
-fn failure(error: io::Error) -> Error {
-    Error {
-        code: match error.kind() {
-            io::ErrorKind::Interrupted => "cancelled",
-            io::ErrorKind::Unsupported => "unsupported",
-            _ => "io",
-        },
-        message: error.to_string(),
+/// The part's notification as state's, when it is a piece of a send (`stats.root`, `stats.chunk`); else as it is,
+/// whole.
+pub fn carried(value: notify::Stats) -> Result<state::Notify, notify::Stats> {
+    match value {
+        notify::Stats::Root(root) => Ok(state::Notify::Root(root)),
+        notify::Stats::Chunk(chunk) => Ok(state::Notify::Chunk(chunk)),
+        whole => Err(whole),
     }
 }
 
-impl Plugin for Stats {
-    fn name(&self) -> &str {
-        "stats"
-    }
-    /// Topics are sample, processes and disks; an empty list resets all three.
-    fn reset(&mut self, io: &mut dyn Io, topics: &[String], done: Done<()>) {
-        let names = ["sample", "processes", "disks"];
-        if topics.iter().any(|topic| !names.contains(&topic.as_str())) {
-            deferred(done)(
-                io,
-                Err(Error {
-                    code: "stats_invalid",
-                    message: String::new(),
-                }),
-            );
-            return;
-        }
-        let slots = names.map(|name| topics.is_empty() || topics.iter().any(|topic| topic == name));
-        for (slot, selected) in slots.into_iter().enumerate() {
-            if selected {
-                self.rates.reset(slot);
-                if let Some(job) = &mut self.jobs[slot] {
-                    job.cancelled = true;
-                    io.cancel(job.work);
-                }
-            }
-        }
-        self.resets.push((slots, deferred(done)));
-        self.finish(io);
-    }
-    fn sample(&mut self, io: &mut dyn Io, done: Done<Sample>) {
-        self.submit(io, Call::Sample(deferred(done)));
-    }
-    fn processes(&mut self, io: &mut dyn Io, done: Done<(Vec<Row>, bool)>) {
-        self.submit(io, Call::Processes(deferred(done)));
-    }
-    fn disks(&mut self, io: &mut dyn Io, done: Done<Vec<Disk>>) {
-        self.submit(io, Call::Disks(deferred(done)));
-    }
-    fn event(&mut self, io: &mut dyn Io, _ui: &mut dyn Ui, event: Event) {
-        let Event::Done { work, result } = event else {
-            return;
-        };
-        let Some(slot) = self
-            .jobs
-            .iter()
-            .position(|j| j.as_ref().is_some_and(|job| job.work == work))
-        else {
-            return;
-        };
-        let job = self.jobs[slot].take().unwrap();
-        let result = if job.cancelled {
-            Err(io::ErrorKind::Interrupted.into())
-        } else {
-            result
-        };
-        // Core delivers physical cancellation completion. Free the job slot, but
-        // do not advance or invalidate its last successful counter baseline.
-        let reset = !result
-            .as_ref()
-            .is_err_and(|e| e.kind() == io::ErrorKind::Interrupted);
-        let result = result.map_err(failure).and_then(|out| match out {
-            Output::Value(bytes) => Encoded::plain(&bytes),
-            Output::Read { bytes, .. } if self.fixture.is_some() => Encoded::plain(&bytes),
-            _ => Err(Error {
-                code: "stats_output",
-                message: String::new(),
-            }),
-        });
-        job.call.finish(
-            io,
-            &mut self.rates,
-            self.local,
-            reset,
-            self.fixture.is_some(),
-            result,
-        );
-        self.finish(io);
-    }
-}
+#[cfg(test)]
+#[path = "lib.test.rs"]
+mod tests;

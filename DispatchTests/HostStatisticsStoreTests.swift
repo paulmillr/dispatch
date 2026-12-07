@@ -1,8 +1,10 @@
+import DispatchWire
+import os
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class HostStatisticsStoreTests: XCTestCase {
+final class HostStatisticsStoreTests: RecordedCase {
     private final class Provider: SSHStatisticsSampling {
         let id = SSHConnectionID()
         let host = "remote-host"
@@ -35,7 +37,7 @@ final class HostStatisticsStoreTests: XCTestCase {
         XCTAssertNil(unknown.receivedPerSecond); XCTAssertNil(unknown.processes); XCTAssertNil(unknown.volumes)
         XCTAssertNil(unknown.peakCPU)
         let token = try XCTUnwrap(store.subscribe(.ssh(key)))
-        defer { store.unsubscribe(token) }
+        defer { AppReplay.retire { store.unsubscribe(token) } }
         try await TestSupport.pause(for: .milliseconds(30))
         let value = store.snapshot(.ssh(key))
         XCTAssertEqual(value.memoryPercent, 42)
@@ -64,7 +66,7 @@ final class HostStatisticsStoreTests: XCTestCase {
 
     func testDefaultSourceUsesAvailableConnectionsBeforeRetainedHistory() throws {
         let remote = SSHStatisticsStore(), store = HostStatisticsStore(local: HostStats(), remote: remote)
-        defer { remote.reset() }
+        defer { AppReplay.retire { remote.reset() } }
         let host = HostID.authenticated("shared-machine"), a = Provider(destination: "a"), b = Provider(destination: "b")
         let first = try XCTUnwrap(remote.register(a, grant: .init(profile: .statistics), hostID: host))
         let second = try XCTUnwrap(remote.register(b, grant: .init(profile: .statistics), hostID: host))
@@ -178,12 +180,15 @@ final class HostStatisticsStoreTests: XCTestCase {
 
     func testLocalBackgroundHistoryContinuesAfterLastViewerCloses() async throws {
         let local = HostStats()
-        defer { local.stop() }
+        defer { AppReplay.retire { local.stop() } }
         local.startBackgroundHistory()
         try await TestSupport.eventually { !local.history.isEmpty }
         XCTAssertTrue(local.latest.processes.isEmpty)
         XCTAssertTrue(local.disksStale)
+        // The view takes its sample (which its stats.get asked for) before it closes: unviewed, the helper pushes at its
+        // slow rate, which background history only reads (spec "Stats", mosh.md:218-229).
         let viewer = local.subscribe()
+        try await TestSupport.eventually { !local.latest.processes.isEmpty }
         local.unsubscribe(viewer)
         let count = local.history.count
         try await TestSupport.eventually(timeout: .seconds(8)) { local.history.count > count }
@@ -241,9 +246,11 @@ extension HostStatisticsStoreTests {
 // At the end of the file: replays mark test steps by source line, so lines added above a recorded step stall it.
 extension HostStatisticsStoreTests {
     /// The local background wait is up to a minute: the first viewer must not wait for it, nor lose the CPU baseline.
+    /// Upstream's, 2dc162c9 DispatchTests/HostStatisticsStoreTests.swift:240-257 (spec mosh.md:225: opening stats sends
+    /// current stats immediately).
     func testLocalFirstViewerSamplesAtOnceDuringALongBackgroundWait() async throws {
         let local = HostStats(backgroundCadence: { .seconds(3600) })
-        defer { local.stop() }
+        defer { AppReplay.retire { local.stop() } }
         local.startBackgroundHistory()
         try await TestSupport.eventually { local.history.count == 1 }
         XCTAssertTrue(local.latest.processes.isEmpty)
@@ -254,6 +261,48 @@ extension HostStatisticsStoreTests {
         XCTAssertTrue(local.latest.cpuAvailable, "Waking the sampler keeps its baseline")
         local.unsubscribe(viewer)
         XCTAssertTrue(local.disksStale)
+    }
+
+    /// Upstream testThisMacIsSampledEverySecondOnlyOnTheAdapter, on the spec's rule (mosh.md "Stats": 1 s while
+    /// viewed; low-power mode halves the rate) instead of upstream's power-adapter split.
+    func testViewedStatisticsSampleEverySecondUnlessLowPower() {
+        XCTAssertEqual(StatisticsCadence.viewed(lowPower: false), .seconds(1))
+        XCTAssertEqual(StatisticsCadence.viewed(lowPower: true), .seconds(2))
+    }
+
+    /// This Mac's stats.get asks so far (DEBUG's record of the app's calls).
+    private static func statsGets() -> Int {
+        AppHelper.asked.withLock { $0.filter { if case .stats(.get) = $0.command { return $0.route == 0 }; return false }.count }
+    }
+
+    /// Only an open stats view asks for the helper's faster rate (spec "Stats", mosh.md:218-229); the chart's history
+    /// reads what the helper pushes on its own, as upstream's background sampling skips what only a viewer needs
+    /// (upstream HostTrafficTests.testOnlyAViewerAsksForTheProcessList).
+    func testBackgroundStatsReadsDoNotAskForTheFasterRate() async throws {
+        let before = Self.statsGets()
+        let local = HostStats()
+        defer { AppReplay.retire { local.stop() } }
+        local.startBackgroundHistory()
+        try await TestSupport.eventually { !local.history.isEmpty }
+        XCTAssertEqual(Self.statsGets(), before, "Background history reads pushes without asking")
+        let viewer = local.subscribe()
+        try await TestSupport.eventually { Self.statsGets() == before + 1 }
+        local.unsubscribe(viewer)
+        try await TestSupport.pause(for: .milliseconds(100))
+        XCTAssertEqual(Self.statsGets(), before + 1, "A closed view asks no more")
+    }
+
+    /// A stats view asks at once, then once a minute to keep the rate (spec mosh.md:224), until it closes.
+    func testAStatsViewAsksAtOnceThenEveryMinuteUntilItCloses() async throws {
+        let before = Self.statsGets()
+        let waits = OSAllocatedUnfairLock(initialState: [Duration]())
+        // The second wait ends the view.
+        await Stats.viewing(sleep: { duration in
+            let count = waits.withLock { $0.append(duration); return $0.count }
+            if count > 1 { throw CancellationError() }
+        })
+        XCTAssertEqual(Self.statsGets(), before + 2)
+        XCTAssertEqual(waits.withLock { $0 }, [.seconds(60), .seconds(60)])
     }
 }
 

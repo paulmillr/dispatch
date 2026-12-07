@@ -33,7 +33,7 @@ private struct ResizingHostInformationPopoverFixture: View {
 }
 
 @MainActor
-final class SettingsStatsPresentationTests: XCTestCase {
+final class SettingsStatsPresentationTests: RecordedCase {
     func testMonospacedFontDiscoveryPreservesAvailableFamilies() throws {
         AppFont.register()
         let expected = NSFontManager.shared.availableFontFamilies.filter { family in
@@ -69,7 +69,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 356, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: HostStatsView(stats: stats, samplesAutomatically: false).preferredColorScheme(.dark))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -194,7 +194,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
         let host = HostRecord(id: .authenticated(provider.host), name: "Remote height fixture",
                               hostname: provider.host, destinations: ["fixture@" + provider.host], order: 0)
         let key = try XCTUnwrap(store.register(provider, grant: .init(profile: .statistics), hostID: host.id))
-        defer { store.remove(provider.id) }
+        defer { AppReplay.retire { store.remove(provider.id) } }
         let entry = try XCTUnwrap(store.series[key])
         entry.state = .ready
         entry.processes = (1...3).map {
@@ -209,7 +209,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
         window.contentView = NSHostingView(rootView: ResizingHostInformationPopoverFixture(host: host, preferred: provider.id))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         try await Task.sleep(for: .milliseconds(200))
         try PresentationTestSupport.click(window, at: NSPoint(x: 80, y: 25))
         var popover: NSWindow?
@@ -243,7 +243,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
         window.contentView = NSHostingView(rootView: HostInformationView(host: host, state: .connected, disconnect: {}))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let card = try await capture(window, "host-information")
         let text = try card.text()
         for label in ["homelab", "Ubuntu", "connected", "SSH", "ops@homelab.test", "BACKENDS", "HELPER", "unavailable", "COLOR", "Disconnect"] {
@@ -355,7 +355,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
         try click("Codex", in: editor)
         try await TestSupport.eventually { permissions.agentHooks(reached)[.codex] == true }
         let saved = try XCTUnwrap(permissions.remembered(reached))
-        XCTAssertEqual(saved.selectedFeatures, [.statistics, .chat, .tmux, .herdr, .hooks])
+        XCTAssertEqual(saved.selectedFeatures, [.statistics, .chat, .tmux, .herdr, .hooks, .udp])
         XCTAssertEqual(permissions.agentHooks(reached)[.claude], false)
     }
 
@@ -368,12 +368,12 @@ final class SettingsStatsPresentationTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 356, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         NSApp.activate(ignoringOtherApps: true)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         for (profile, title, size, width) in [
             (SSHIntegrationProfile.ordinary, "no helper", 12.5, 356.0),
             (.statistics, "stats only", 12.5, 356.0),
-            (.full, "7 features", 12.5, 280.0),
-            (.full, "7 features", 22.0, 626.0)
+            (.full, "8 features", 12.5, 280.0),
+            (.full, "8 features", 22.0, 626.0)
         ] {
             let typography = AppTypography(contentSize: size)
             let entry = SSHIntegrationPermissions.Entry(scope: scope, grant: .init(profile: profile))
@@ -468,11 +468,11 @@ final class SettingsStatsPresentationTests: XCTestCase {
         let root = NSHostingView(rootView: HostInformationView(host: host, state: .connected, disconnect: {}, preferred: provider.id))
         window.contentView = root
         window.makeKeyAndOrderFront(nil)
-        defer {
+        defer { AppReplay.retire {
             window.close(); window.contentView = nil
             store.remove(provider.id)
             provider.finish?.resume(); provider.finish = nil
-        }
+        } }
         // Opening during the first probe cancels and drains it before refreshing.
         try await TestSupport.eventually { provider.finish != nil }
         provider.finish?.resume(); provider.finish = nil
@@ -539,10 +539,10 @@ final class SettingsStatsPresentationTests: XCTestCase {
         let bobKey = try XCTUnwrap(store.register(bob, grant: .init(profile: .statistics), hostID: host.id))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 356, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer {
+        defer { AppReplay.retire {
             window.close(); window.contentView = nil
             store.remove(alice.id); store.remove(bob.id)
-        }
+        } }
         window.contentView = NSHostingView(rootView: HostStatsView(host: host, preferred: bob.id).preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
         let text = try await capture(window, "stats-remote-account").text()
@@ -561,25 +561,25 @@ final class SettingsStatsPresentationTests: XCTestCase {
     }
 
     func testDiagnosticsCheckboxShowsCopyableFullPathOnlyWhenEnabled() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
         let diagnostics = ChatViewportTrace(writer: ChatViewportTraceWriter(directory: directory.appendingPathComponent("Diagnostics")))
-        defer { diagnostics.setEnabled(false) }
+        defer { AppReplay.retire { diagnostics.setEnabled(false) } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 550), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let root = NSHostingView(rootView: SettingsView(store: store, workspace: app.workspace, diagnostics: diagnostics))
         window.contentView = root
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let pasteboard = NSPasteboard.general
         let originalClipboard = (pasteboard.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()
             for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
             return copy
         }
-        defer { pasteboard.clearContents(); pasteboard.writeObjects(originalClipboard) }
+        defer { AppReplay.retire { pasteboard.clearContents(); pasteboard.writeObjects(originalClipboard) } }
         func bottom() async throws {
             try await Task.sleep(for: .milliseconds(300))
             let scroll = try XCTUnwrap(PresentationTestSupport.views(of: NSScrollView.self, in: root).first { !$0.isHiddenOrHasHiddenAncestor })
@@ -640,13 +640,13 @@ final class SettingsStatsPresentationTests: XCTestCase {
         // back afterwards.
         let applied = TerminalRuntime.shared.preferences
         let glass = LiquidGlassStore.shared.enabled, chatTheme = ChatThemeStore.shared.current
-        defer {
+        defer { AppReplay.retire {
             try? TerminalRuntime.shared.apply(applied)
             LiquidGlassStore.shared.enabled = glass
             ChatThemeStore.shared.current = chatTheme
-        }
+        } }
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 550), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -654,7 +654,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
             sshPermissions: SSHIntegrationPermissions(defaults: nil)))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let root = try XCTUnwrap(window.contentView)
         func find(_ identifier: String) -> NSSlider? {
             PresentationTestSupport.views(of: NSSlider.self, in: root).first { $0.accessibilityIdentifier() == identifier }
@@ -708,13 +708,13 @@ final class SettingsStatsPresentationTests: XCTestCase {
         AppFont.register()
         let applied = TerminalRuntime.shared.preferences
         let glass = LiquidGlassStore.shared.enabled, chatTheme = ChatThemeStore.shared.current
-        defer {
+        defer { AppReplay.retire {
             try? TerminalRuntime.shared.apply(applied)
             LiquidGlassStore.shared.enabled = glass
             ChatThemeStore.shared.current = chatTheme
-        }
+        } }
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 550), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -722,7 +722,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
             sshPermissions: SSHIntegrationPermissions(defaults: nil)))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let root = try XCTUnwrap(window.contentView)
         // Line spacing is folded under Size's options button.
         try await TestSupport.eventually { !PresentationTestSupport.accessibilityFrames("settings-options-Size", in: window).isEmpty }
@@ -770,7 +770,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 550), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -778,7 +778,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
             sshPermissions: SSHIntegrationPermissions(defaults: nil)))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let root = try XCTUnwrap(window.contentView)
         for (tab, labels) in [
             ("General", ["Text", "Font", "Size", "line spacing", "Cursor", "Terminal",
@@ -861,7 +861,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
         let permissions = SSHIntegrationPermissions(defaults: nil)
         let scopes = [
@@ -887,7 +887,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
         window.contentView = root
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         func click(_ title: String, in snapshot: PresentationTestSupport.Snapshot) throws {
             // 40a2a2d variant-aware reading: same retries and tiles as Snapshot.reads.
             let box = try XCTUnwrap(snapshot.box(of: title), title)
@@ -949,12 +949,12 @@ final class SettingsStatsPresentationTests: XCTestCase {
     func testSettingsFitsGeneralPageAndPreservesVerticalResizing() async throws {
         try DesktopTestSupport.requireUnlocked()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let controller = AppDelegate(settings: SettingsStore(file: directory.appendingPathComponent("settings.json")))
         let existing = Set(NSApp.windows.map(\.windowNumber))
         controller.showSettings()
         let window = try XCTUnwrap(NSApp.windows.first { !existing.contains($0.windowNumber) && $0.title == "Settings" })
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         XCTAssertTrue(window.styleMask.contains(.resizable))
         XCTAssertEqual(window.minSize.width, 560)
         XCTAssertEqual(window.maxSize.width, 560)
@@ -994,19 +994,19 @@ final class SettingsStatsPresentationTests: XCTestCase {
     func testTypingNauticalCodeInSettingsUnlocksAndAppliesNautical() async throws {
         // Unlocking applies Nautical through Settings, which reaches the shared runtime and theme stores.
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let originalUnlock = SidebarThemeStore.shared.nauticalUnlocked
-        defer { SidebarThemeStore.shared.nauticalUnlocked = originalUnlock }
+        defer { AppReplay.retire { SidebarThemeStore.shared.nauticalUnlocked = originalUnlock } }
         SidebarThemeStore.shared.nauticalUnlocked = false
         let settings = SettingsStore(file: directory.appendingPathComponent("settings.json"))
         let controller = AppDelegate(settings: settings)
         let existing = Set(NSApp.windows.map(\.windowNumber))
         controller.showSettings()
         let window = try XCTUnwrap(NSApp.windows.first { !existing.contains($0.windowNumber) && $0.title == "Settings" })
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         // Follow system is on Theme's page; Nautical's switch shows only once unlocked.
         try await PresentationTestSupport.selectSettingsTab("Theme", in: window)
         func shows(_ identifier: String) -> Bool { !PresentationTestSupport.accessibilityFrames(identifier, in: window).isEmpty }
@@ -1020,7 +1020,7 @@ final class SettingsStatsPresentationTests: XCTestCase {
         // Another window's keystrokes and a near miss leave it hidden.
         let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
         other.isReleasedWhenClosed = false
-        defer { other.close() }
+        defer { AppReplay.retire { other.close() } }
         type(AppTheme.nauticalCode, in: other)
         window.makeKeyAndOrderFront(nil)
         type("dispatch.yacht", in: window)
@@ -1063,7 +1063,7 @@ extension SettingsStatsPresentationTests {
         let provider = RemoteProcessProvider(), store = SSHStatisticsStore.shared
         let record = HostRecord(id: .authenticated(provider.host), name: "Statistics test", destinations: [], order: 0)
         let key = try XCTUnwrap(store.register(provider, grant: .init(profile: .statistics), hostID: record.id))
-        defer { store.remove(provider.id) }
+        defer { AppReplay.retire { store.remove(provider.id) } }
         let entry = try XCTUnwrap(store.series[key])
         entry.state = .ready
         entry.processes = [.init(id: 1, name: "yes", cpu: 99.9, memory: 1024)]
@@ -1100,11 +1100,11 @@ extension SettingsStatsPresentationTests {
         let provider = RemoteProcessProvider(), store = SSHStatisticsStore.shared
         let record = HostRecord(id: .authenticated(provider.host), name: "Height fixture", destinations: [], order: 0)
         let key = try XCTUnwrap(store.register(provider, grant: .init(profile: .statistics), hostID: record.id))
-        defer { store.remove(provider.id) }
+        defer { AppReplay.retire { store.remove(provider.id) } }
         let entry = try XCTUnwrap(store.series[key]); entry.state = .ready
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 356, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         window.orderFront(nil)
         let rows: [HostProcess] = (1...3).map { .init(id: $0, name: "worker-\($0)", cpu: Double($0), memory: 1024) }
         let unknown: [HostProcess] = rows.map { .init(id: $0.id, name: $0.name, cpu: nil, memory: $0.memory) }
@@ -1139,13 +1139,13 @@ extension SettingsStatsPresentationTests {
         let provider = RemoteProcessProvider(), store = SSHStatisticsStore.shared
         let record = HostRecord(id: .authenticated(provider.host), name: "Remote fixture", destinations: [], order: 0)
         let key = try XCTUnwrap(store.register(provider, grant: .init(profile: .statistics), hostID: record.id))
-        defer { store.remove(provider.id) }
+        defer { AppReplay.retire { store.remove(provider.id) } }
         let entry = try XCTUnwrap(store.series[key])
         entry.state = .ready; entry.processesPartial = true
         entry.processes = (1...4).map { .init(id: $0, name: "memory-worker-\($0)", cpu: nil, memory: UInt64($0) * 1_073_741_824) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 440), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: HostStatsView(host: record, preferred: provider.id, samplesAutomatically: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(150))

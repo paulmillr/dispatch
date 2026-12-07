@@ -2,7 +2,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatHistoricalMergeTests: XCTestCase {
+final class ChatHistoricalMergeTests: RecordedCase {
     private func session() -> ChatSession {
         ChatSession(id: System.uuid(), draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
     }

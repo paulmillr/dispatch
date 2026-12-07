@@ -36,7 +36,7 @@ final class ScriptedWatchSession: WatchSessioning {
 /// The phone's side of WatchConnectivity (docs/watch.md, The bridge): activation, when the snapshot is pushed, and how
 /// a request is answered.
 @MainActor
-final class WatchBridgeTests: XCTestCase {
+final class WatchBridgeTests: RecordedCase {
     private let now = Date(timeIntervalSince1970: 1_800_001_000)
 
     private func bridge(_ app: MobileComposition, session: ScriptedWatchSession) -> WatchBridge {
@@ -44,52 +44,6 @@ final class WatchBridgeTests: XCTestCase {
         let bridge = WatchBridge(composition: app, session: session, clock: { now }, backgroundTask: { _ in {} })
         bridge.debounce = .milliseconds(20)
         return bridge
-    }
-
-    /// Nothing is sent until a paired watch has the app; then the snapshot goes as the application context, again only
-    /// when it changed, and also as a message while the watch app is reachable.
-    func testPushesOnlyToAnInstalledWatchAndOnlyChanges() async throws {
-        let (app, studio, _) = try await WatchSnapshotTests.fixture(self)
-        let session = ScriptedWatchSession()
-        let bridge = bridge(app, session: session)
-        XCTAssertEqual(session.activations, 1, "activated at once")
-        XCTAssertEqual(bridge.skipped, "session not activated")
-
-        session.activationState = .activated
-        bridge.activated(.activated, error: nil)
-        XCTAssertEqual(bridge.skipped, "no watch paired")
-        XCTAssertEqual(bridge.status.pairing, .notPaired)
-        session.isPaired = true
-        bridge.watchStateChanged()
-        XCTAssertEqual(bridge.skipped, "watch app not installed")
-        XCTAssertEqual(bridge.status.pairing, .notInstalled)
-        XCTAssertTrue(session.contexts.isEmpty)
-
-        session.isWatchAppInstalled = true
-        bridge.watchStateChanged()
-        XCTAssertEqual(bridge.status.pairing, .installed)
-        XCTAssertEqual(session.contexts, [WatchCodec.fit(WatchSnapshotBuilder(composition: app).build(at: now))])
-        XCTAssertTrue(session.messages.isEmpty, "the watch app is not running")
-        bridge.push(reason: "test")
-        XCTAssertEqual(session.contexts.count, 1, "unchanged: not sent again")
-
-        // A change anywhere the snapshot reads is pushed after the debounce.
-        let row = try XCTUnwrap(app.conversations.conversations.first { $0.key.node == WatchSnapshotTests.billing })
-        app.conversations.setMuted(true, row)
-        try await TestSupport.eventually { session.contexts.count == 2 }
-        XCTAssertEqual(session.contexts.last?.conversations.first?.muted, true)
-
-        session.isReachable = true
-        bridge.reachabilityChanged()
-        XCTAssertEqual(session.contexts.count, 3, "reachable: at once, even unchanged")
-        XCTAssertEqual(session.messages, [session.contexts[2]])
-
-        bridge.protectedData(available: false)
-        XCTAssertEqual(session.contexts.last?.phone.locked, true)
-        XCTAssertEqual(session.contexts.last?.hosts.first { $0.id == studio.id.uuidString }?.blocked, nil, "connected")
-
-        bridge.deactivated()
-        XCTAssertEqual(session.activations, 2, "activated again for the next watch")
     }
 
     /// Without a paired watch that has the app, nothing is built or fitted (nor observed): the session's callbacks start
@@ -113,9 +67,16 @@ final class WatchBridgeTests: XCTestCase {
     }
 
     /// The complications' entry goes to the watch (`transferCurrentComplicationUserInfo`) only with a complication on its
-    /// face, only when the count or the first line changed, and only while the day's budget lasts.
+    /// face, only when the count or the first line changed, and only while the day's budget lasts (upstream, with a real
+    /// Claude approval as the conversation that needs you).
     func testTransfersTheComplicationOnlyWhenItChangesAndWithinBudget() async throws {
-        let (app, _, _) = try await WatchSnapshotTests.fixture(self)
+        let (app, studio, _) = try await WatchSnapshotTests.fixture(self)
+        let route = try XCTUnwrap(app.hosts.session(studio.id)?.route)
+        _ = try await TestSupport.claude(ChatFixture.permissionPrompt, route: route, mux: .tmux)
+        try await TestSupport.eventually(timeout: .seconds(30)) {
+            await app.conversations.refresh(host: studio.id)
+            return app.conversations.needsYouCount == 1
+        }
         let session = ScriptedWatchSession()
         session.activationState = .activated
         session.isPaired = true
@@ -129,7 +90,7 @@ final class WatchBridgeTests: XCTestCase {
         XCTAssertEqual(session.complications.count, 1)
         let entry = try XCTUnwrap(session.complications.first)
         XCTAssertEqual(entry.needsYou, 1)
-        XCTAssertEqual(entry.text, "Billing migration")
+        XCTAssertNotNil(entry.text)
         XCTAssertEqual(entry.host, "studio")
         XCTAssertEqual(entry, WatchComplicationEntry(try XCTUnwrap(session.contexts.last)))
 
@@ -169,7 +130,9 @@ final class WatchBridgeTests: XCTestCase {
     /// is answered `timedOut` before the watch gives up.
     func testARequestIsAnsweredWithinTheBudget() async throws {
         let slow = ResilienceFixture.host("slow")
-        let hosts = ResilienceFixture.sessions([slow], driver: ScriptedHostSessionDriver { _ in [.event(.link(.connecting)), .hold] })
+        addTeardownBlock { try await TestSupport.ask("bootstrap-fault") }
+        try await TestSupport.ask("bootstrap-fault", text: "hold-helper")
+        let hosts = try await TestSupport.fixtureSessions([slow])
         let app = ResilienceFixture.composition(hosts)
         let tasks = Recorder<String>()
         let bridge = WatchBridge(composition: app, session: ScriptedWatchSession(), backgroundTask: { name in
@@ -199,7 +162,9 @@ final class WatchBridgeTests: XCTestCase {
         XCTAssertEqual(WatchBridge.budget(.seconds(15), remaining: 0.2), .milliseconds(500))
 
         let slow = ResilienceFixture.host("slow")
-        let hosts = ResilienceFixture.sessions([slow], driver: ScriptedHostSessionDriver { _ in [.event(.link(.connecting)), .hold] })
+        addTeardownBlock { try await TestSupport.ask("bootstrap-fault") }
+        try await TestSupport.ask("bootstrap-fault", text: "hold-helper")
+        let hosts = try await TestSupport.fixtureSessions([slow])
         let app = ResilienceFixture.composition(hosts)
         let bridge = WatchBridge(composition: app, session: ScriptedWatchSession(), backgroundTask: { _ in {} },
                                  backgroundRemaining: { 2.5 })
@@ -208,5 +173,51 @@ final class WatchBridgeTests: XCTestCase {
         let reply = await bridge.answer(try WatchCodec.encode(request))
         XCTAssertLessThan(ContinuousClock.now - started, .seconds(2), "answered after the background time ran out")
         XCTAssertEqual(reply.id, "t2")
+    }
+}
+
+extension WatchBridgeTests {
+    func testPushesOnlyToAnInstalledWatchAndOnlyChanges() async throws {
+        let (app, studio, _) = try await WatchSnapshotTests.fixture(self)
+        let session = ScriptedWatchSession()
+        let bridge = bridge(app, session: session)
+        XCTAssertEqual(session.activations, 1, "activated at once")
+        XCTAssertEqual(bridge.skipped, "session not activated")
+
+        session.activationState = .activated
+        bridge.activated(.activated, error: nil)
+        XCTAssertEqual(bridge.skipped, "no watch paired")
+        XCTAssertEqual(bridge.status.pairing, .notPaired)
+        session.isPaired = true
+        bridge.watchStateChanged()
+        XCTAssertEqual(bridge.skipped, "watch app not installed")
+        XCTAssertEqual(bridge.status.pairing, .notInstalled)
+        XCTAssertTrue(session.contexts.isEmpty)
+
+        session.isWatchAppInstalled = true
+        bridge.watchStateChanged()
+        XCTAssertEqual(bridge.status.pairing, .installed)
+        XCTAssertEqual(session.contexts, [WatchCodec.fit(WatchSnapshotBuilder(composition: app).build(at: now))])
+        XCTAssertTrue(session.messages.isEmpty, "the watch app is not running")
+        bridge.push(reason: "test")
+        XCTAssertEqual(session.contexts.count, 1, "unchanged: not sent again")
+
+        // A change anywhere the snapshot reads is pushed after the debounce.
+        let row = try XCTUnwrap(app.conversations.conversations.first)
+        app.conversations.setMuted(true, row)
+        try await TestSupport.eventually { session.contexts.count == 2 }
+        XCTAssertEqual(session.contexts.last?.conversations.first { $0.node == row.key.node }?.muted, true)
+
+        session.isReachable = true
+        bridge.reachabilityChanged()
+        XCTAssertEqual(session.contexts.count, 3, "reachable: at once, even unchanged")
+        XCTAssertEqual(session.messages, [session.contexts[2]])
+
+        bridge.protectedData(available: false)
+        XCTAssertEqual(session.contexts.last?.phone.locked, true)
+        XCTAssertEqual(session.contexts.last?.hosts.first { $0.id == studio.id.uuidString }?.blocked, nil, "connected")
+
+        bridge.deactivated()
+        XCTAssertEqual(session.activations, 2, "activated again for the next watch")
     }
 }

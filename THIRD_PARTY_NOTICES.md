@@ -135,19 +135,16 @@ copyright 2017 Facebook Inc. and Marat Dukhan, MIT). Which files, and what chang
 Whisper's model weights (OpenAI, MIT license) are not bundled: Settings downloads them on request from
 https://huggingface.co/ggerganov/whisper.cpp.
 
-## iPhone SSH transport (builds with russh enabled)
+## iPhone helper library
 
-This section applies only to a Dispatch for iPhone built with the optional russh SSH engine (`DISPATCH_RUSSH=1`,
-docs/ios.md); the default app, on the Swift SSH engine below, contains none of this code. Such a build's russh engine
-(`Mobile/Transport/Core`, static library `DispatchMobileSSHCore`) links
-russh 0.65.0 (Apache 2.0), modified by `Mobile/Transport/Core/russh.patch`, and its dependency tree, pinned in
-`Mobile/Transport/Core/Cargo.lock`: 125 crates
-under MIT, Apache 2.0, BSD-3-Clause, ISC, Unlicense and Unicode-3.0 terms, among them ring 0.17.14
-(Apache 2.0 and ISC, with BoringSSL-derived code), tokio, and the RustCrypto crates (ssh-key, rsa, p256,
-p384, p521, ed25519-dalek, aes, chacha20, bcrypt-pbkdf, Blowfish and others). Their license files are
-reproduced in `Mobile/Transport/Core/ThirdPartyLicenses/MobileTransport/Dependencies.txt`, written by
-`scripts/mobile-transport-licenses.py` and bundled only with such a build; the Rust standard library's attribution is
-the one in `ThirdPartyLicenses/RustSSHHelper/`.
+The helper linked into Dispatch for iPhone (`helper/linked`, static library `libdispatch_helper.a` in
+`DispatchHelper.xcframework`) has no SSH engine of its own: its SSH connections run on the Swift SSH engine below,
+which it calls through a C ABI. For key inspection (`ssh.key`) it links the RustCrypto crates ssh-key 0.7.0-rc.11 and
+signature 3 with their dependency tree, pinned in `helper/linked/Cargo.lock`: 46 crates under MIT, Apache 2.0 and
+BSD-3-Clause terms, among them rsa, p256, p384, p521, ed25519-dalek, curve25519-dalek, sha2 and subtle. Their license
+files are reproduced in `Mobile/ThirdPartyLicenses/MobileTransport/Dependencies.txt`, written by
+`scripts/mobile-transport-licenses.py`; the Rust standard library's attribution is the one in
+`ThirdPartyLicenses/RustSSHHelper/`.
 
 ## iPhone Swift SSH engine
 

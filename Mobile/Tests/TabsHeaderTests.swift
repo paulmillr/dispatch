@@ -9,7 +9,7 @@ import XCTest
 /// app's Chat header (`TabsContent.chatHeader`: `ChatHeaderControls` with the disc as the tab's menu) and the stack's
 /// navigator (`tabsNavigator`), as `MobileComposition` and `MobileRoot` give the tab screen.
 @MainActor
-final class TabsHeaderTests: XCTestCase {
+final class TabsHeaderTests: RecordedCase {
     /// The iPhone SE and mini (the narrowest), the iPhone 17 and 17 Pro, the Air, and the folded Duo's cover screen
     /// (466 points wide, `MobileSplit`).
     static let widths: [CGFloat] = [375, 402, 420, 466]
@@ -64,14 +64,14 @@ final class TabsHeaderTests: XCTestCase {
     /// The menu's pane picker offers the panes the segment can show: Chat shows a pane running an agent, so a split
     /// with one agent offers no pick on Chat and both panes on Terminal; with two agents the pick follows Chat.
     func testThePanePickerOffersThePanesTheSegmentShows() throws {
-        let model = MobileTabs(activity: TabActivityStore(url: nil), deviceState: SpacesDeviceState(url: nil))
+        let model = MobileTabs(activity: TabActivityStore(url: nil), defaults: TestSupport.defaults(), deviceState: SpacesDeviceState(url: nil))
         let sketch = TopologySketch(spaces: [.init(key: "herdr:ciphers", name: "ciphers", tabs: [
             .init(key: "herdr:ciphers:1", name: "split", renamed: true, panes: [
                 .init(key: "p:shell", cwd: "/Users/alex/src/ciphers"),
                 .init(key: "p:claude", cwd: "/Users/alex/src/ciphers", agent: "s1"),
             ]),
         ])])
-        model.sync([TabsHostInput(host: TabsFixtures.host, client: nil, topology: sketch.topology)])
+        model.sync([TabsHostInput(host: TabsFixtures.host, route: nil, topology: sketch.topology)])
         let tab = try XCTUnwrap(model.workspace(TabsFixtures.host.id)?.tabs.first)
         XCTAssertEqual(TabScreenHeader.panes(tab, segment: .terminal).map(\.key), ["p:shell", "p:claude"])
         XCTAssertEqual(TabScreenHeader.panes(tab, segment: .chat).map(\.key), ["p:claude"], "no pick on Chat")
@@ -101,12 +101,12 @@ final class TabsHeaderTests: XCTestCase {
     }
 
     private func headerModel(tab: String) -> (MobileTabs, TabRef, SpaceRef) {
-        let model = MobileTabs(activity: TabActivityStore(url: nil), deviceState: SpacesDeviceState(url: nil))
+        let model = MobileTabs(activity: TabActivityStore(url: nil), defaults: TestSupport.defaults(), deviceState: SpacesDeviceState(url: nil))
         let sketch = TopologySketch(spaces: [.init(key: "herdr:ciphers", name: "ciphers", tabs: [
             .init(key: "herdr:ciphers:1", name: tab, renamed: true,
                   panes: [.init(key: "p:ciphers", cwd: "/Users/alex/src/ciphers", agent: "s1")]),
         ])])
-        model.sync([TabsHostInput(host: TabsFixtures.host, client: nil, topology: sketch.topology)])
+        model.sync([TabsHostInput(host: TabsFixtures.host, route: nil, topology: sketch.topology)])
         let ref = model.workspace(TabsFixtures.host.id)!.tabs[0].ref
         return (model, ref, SpaceRef(host: TabsFixtures.host.id, key: "herdr:ciphers"))
     }

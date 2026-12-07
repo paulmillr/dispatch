@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 import SwiftUI
 import XCTest
@@ -7,7 +8,31 @@ import XCTest
 /// within their host, Mail-style unread counts with the folded roll-up, the filter, the OFFLINE group, detached work
 /// and its restore, the space screen's reorder, and the injected host actions.
 @MainActor
-final class TabsSpacesTreeTests: XCTestCase {
+final class TabsSpacesTreeTests: RecordedCase {
+    func testQuickMenuEntries() {
+        let route: UInt64 = 1
+        let herdr = MultiplexerChoice(name: "herdr", backend: 2)
+        let tmux = MultiplexerChoice(name: "tmux", backend: 1)
+        let mba2 = MobileWorkspace(host: TabsFixtures.host, route: route, activity: TabActivityStore(url: nil))
+        mba2.multiplexers = [herdr, tmux]
+        mba2.choice = tmux
+        let studio = MobileWorkspace(host: ai, route: route, activity: TabActivityStore(url: nil))
+        studio.choice = herdr
+        let offline = MobileWorkspace(host: TabsHost(id: UUID(), name: "vps", tint: .green), activity: TabActivityStore(url: nil))
+        offline.multiplexers = [tmux]
+        offline.choice = tmux
+        let all = NewSpaceDestination.all([mba2, studio, offline])
+        XCTAssertEqual(all.map(\.id), ["\(mba2.id.uuidString):tmux", "\(mba2.id.uuidString):herdr", "\(ai.id.uuidString):herdr"])
+        XCTAssertEqual(all.map(\.switches), [false, true, false])
+        XCTAssertEqual(all.map { $0.title(host: nil) }, ["mba2", "mba2", "ai"])
+        XCTAssertEqual(all.map { $0.subtitle(host: nil) }, ["tmux", "Switches mba2 to herdr", "herdr"])
+        XCTAssertEqual(all[1].spoken(host: nil), "New space on mba2, Switches mba2 to herdr")
+        let own = NewSpaceDestination.all([mba2, studio, offline], host: mba2.id)
+        XCTAssertEqual(own.map { $0.title(host: mba2.id) }, ["New tmux space", "New herdr space"])
+        XCTAssertEqual(own.map { $0.subtitle(host: mba2.id) }, [nil, "Switches mba2 to herdr"])
+        XCTAssertEqual(NewSpaceDestination.all([offline], host: offline.id), [], "nothing to make a space on offline")
+    }
+
     private let ai = TabsHost(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000C1")!, name: "ai", tint: .purple, order: 0)
 
     private func model(_ urgency: [String: TabUrgency] = [:], suite: String = #function,
@@ -24,8 +49,8 @@ final class TabsSpacesTreeTests: XCTestCase {
         ])
         var host = TabsFixtures.host
         host.order = 1
-        model.sync([TabsHostInput(host: host, client: nil, topology: mine.topology),
-                    TabsHostInput(host: ai, client: nil, topology: theirs.topology)])
+        model.sync([TabsHostInput(host: host, topology: mine.topology),
+                    TabsHostInput(host: ai, topology: theirs.topology)])
         var keys: [UInt64: String] = [:]
         for (key, id) in mine.ids { keys[id] = key }
         for (key, id) in theirs.ids { keys[id] = key }
@@ -52,7 +77,7 @@ final class TabsSpacesTreeTests: XCTestCase {
         let sketch = TopologySketch(backend: 1, first: 10, spaces: ["a", "b", "c"].map { name in
             .init(key: "s:\(name)", name: name, tabs: [.init(key: "t:\(name)", name: name, panes: [.init(key: "p:\(name)", cwd: "/")])])
         })
-        model.sync([TabsHostInput(host: ai, client: nil, topology: sketch.topology)])
+        model.sync([TabsHostInput(host: ai, route: nil, topology: sketch.topology)])
         func names() -> [String] { model.sections()[0].spaces.map(\.space.name) }
         func ref(_ name: String) -> SpaceRef { SpaceRef(host: ai.id, key: "s:\(name)") }
         func visible() -> [String] { model.sections()[0].spaces.map(\.id.key) }
@@ -79,7 +104,7 @@ final class TabsSpacesTreeTests: XCTestCase {
         let sketch = TopologySketch(backend: 1, first: 10, spaces: ["a", "b", "c"].map { name in
             .init(key: "s:\(name)", name: name, tabs: [.init(key: "t:\(name)", name: name, panes: [.init(key: "p:\(name)", cwd: "/")])])
         })
-        model.sync([TabsHostInput(host: ai, client: nil, topology: sketch.topology)])
+        model.sync([TabsHostInput(host: ai, topology: sketch.topology)])
         let needsYou = Set(["p:a", "p:c"].compactMap { sketch.ids[$0] })
         model.urgency = { _, terminal in needsYou.contains(terminal) ? .needsYou : nil }
         model.query.filter = .needsYou
@@ -102,8 +127,8 @@ final class TabsSpacesTreeTests: XCTestCase {
                 .init(key: "s:\(name)", name: name, tabs: [.init(key: "t:\(name)", name: name, panes: [.init(key: "p:\(name)", cwd: "/")])])
             })
         }
-        model.sync([TabsHostInput(host: TabsFixtures.host, client: nil, topology: sketch(["a", "b", "c"], first: 10).topology),
-                    TabsHostInput(host: ai, client: nil, topology: sketch(["x", "y"], first: 50).topology)])
+        model.sync([TabsHostInput(host: TabsFixtures.host, route: nil, topology: sketch(["a", "b", "c"], first: 10).topology),
+                    TabsHostInput(host: ai, route: nil, topology: sketch(["x", "y"], first: 50).topology)])
         func names(_ host: Int) -> [String] { model.sections(filter: .all)[host].spaces.map(\.space.name) }
         func drop(_ from: Int, _ to: Int) {
             let rows = SpacesEditRow.rows(model.sections(filter: .all))
@@ -170,7 +195,7 @@ final class TabsSpacesTreeTests: XCTestCase {
         var connecting = TabsFixtures.host
         connecting.state = .connecting
         connecting.order = 1
-        model.sync([TabsHostInput(host: offline, client: nil, topology: nil), TabsHostInput(host: connecting, client: nil, topology: nil)])
+        model.sync([TabsHostInput(host: offline, topology: nil), TabsHostInput(host: connecting, topology: nil)])
         XCTAssertEqual(model.groups.online.map(\.host.name), ["mba2"])
         XCTAssertEqual(model.groups.offline.map(\.host.name), ["ai"])
         XCTAssertTrue(model.groups.offline[0].offline)
@@ -192,7 +217,7 @@ final class TabsSpacesTreeTests: XCTestCase {
     /// backups (`spaces.json`); values from removed UserDefaults keys are ignored.
     func testTreeStateIsRememberedInAPrivateFile() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("spaces-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: folder) } }
         let url = folder.appendingPathComponent("spaces.json")
         let suite = "tabs-tree-remembered"
         let first = model(suite: suite, deviceState: SpacesDeviceState(url: url))
@@ -263,7 +288,7 @@ final class TabsSpacesTreeTests: XCTestCase {
         offline.state = .offline
         var host = TabsFixtures.host
         host.order = 1
-        model.sync([TabsHostInput(host: offline, client: nil, topology: nil), TabsHostInput(host: host, client: nil, topology: nil)])
+        model.sync([TabsHostInput(host: offline, topology: nil), TabsHostInput(host: host, topology: nil)])
         XCTAssertTrue(model.workspace(ai.id) === workspace)
         XCTAssertEqual(model.workspace(ai.id)?.host.state, .offline)
         XCTAssertEqual(model.sections()[0].spaces.map(\.space.name), ["curves"], "last-known spaces stay listed")
@@ -287,7 +312,7 @@ final class TabsSpacesTreeTests: XCTestCase {
         window.rootViewController = UIHostingController(rootView: SpacesHostHeader(section: section, editing: false,
                                                                                    toggle: { toggled += 1 }, remove: {}))
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         var row: NSObject?
         try await TestSupport.eventually {
             row = AccessibilityLabelTests.elements(in: window).first { $0.accessibilityLabel == "ai" }
@@ -319,35 +344,8 @@ final class TabsSpacesTreeTests: XCTestCase {
         XCTAssertFalse(SpacesSection(host: offline, spaces: [], unread: 0, collapsed: false).offersNewSpace(editing: false, filter: .all))
         let model = model()
         XCTAssertFalse(model.sections()[0].offersNewSpace(editing: false, filter: .all), "a host with spaces")
-        model.sync([TabsHostInput(host: ai, client: nil, topology: TopologySketch(backend: 1, first: 5, spaces: []).topology)])
+        model.sync([TabsHostInput(host: ai, topology: TopologySketch(backend: 1, first: 5, spaces: []).topology)])
         XCTAssertTrue(model.sections()[0].offersNewSpace(editing: false, filter: .all), "its last space went")
-    }
-
-    /// The quick menu's entries: connected hosts only, in host order, each with its installed multiplexers, the one it
-    /// shows first; another one switches the host. A host's own menu has only its own.
-    func testQuickMenuEntries() {
-        let helper = ScriptedHelper.scripted { _ in nil }
-        defer { helper.close() }
-        let herdr = MultiplexerChoice(mux: 2, name: "herdr", route: .init(mux: 2, key: "herdr"))
-        let tmux = MultiplexerChoice(mux: 1, name: "tmux", route: .init(mux: 1, key: "tmux"))
-        let mba2 = MobileWorkspace(host: TabsFixtures.host, client: helper.client, activity: TabActivityStore(url: nil))
-        mba2.multiplexers = [herdr, tmux]
-        mba2.choice = tmux
-        let studio = MobileWorkspace(host: ai, client: helper.client, activity: TabActivityStore(url: nil))
-        studio.choice = herdr
-        let offline = MobileWorkspace(host: TabsHost(id: UUID(), name: "vps", tint: .green), activity: TabActivityStore(url: nil))
-        offline.multiplexers = [tmux]
-        offline.choice = tmux
-        let all = NewSpaceDestination.all([mba2, studio, offline])
-        XCTAssertEqual(all.map(\.id), ["\(mba2.id.uuidString):tmux", "\(mba2.id.uuidString):herdr", "\(ai.id.uuidString):herdr"])
-        XCTAssertEqual(all.map(\.switches), [false, true, false])
-        XCTAssertEqual(all.map { $0.title(host: nil) }, ["mba2", "mba2", "ai"])
-        XCTAssertEqual(all.map { $0.subtitle(host: nil) }, ["tmux", "Switches mba2 to herdr", "herdr"])
-        XCTAssertEqual(all[1].spoken(host: nil), "New space on mba2, Switches mba2 to herdr")
-        let own = NewSpaceDestination.all([mba2, studio, offline], host: mba2.id)
-        XCTAssertEqual(own.map { $0.title(host: mba2.id) }, ["New tmux space", "New herdr space"])
-        XCTAssertEqual(own.map { $0.subtitle(host: mba2.id) }, [nil, "Switches mba2 to herdr"])
-        XCTAssertEqual(NewSpaceDestination.all([offline], host: offline.id), [], "nothing to make a space on offline")
     }
 
     /// The Mac's naming rule: a new space is called after its folder's last component ("/" for the root); "~" is the
@@ -365,46 +363,10 @@ final class TabsSpacesTreeTests: XCTestCase {
         XCTAssertEqual(NewSpaceName.automatic("/srv/app", host: homeless), "app")
     }
 
-    /// The quick menu makes its space without a name (the server names it after its folder) and the host's New space
-    /// rows wait meanwhile; one at a time per host.
-    func testQuickSpacesAreMadeWithoutAName() async throws {
-        let fresh = TopologySketch(backend: 7, first: 300, spaces: [
-            .init(key: "herdr:new", name: "alex", tabs: [.init(key: "herdr:new:1", name: "zsh", panes: [.init(key: "p:fresh", cwd: "/Users/alex")])]),
-        ])
-        let helper = ScriptedHelper.scripted { request in
-            switch request.method {
-            case "backends.create": .value(UInt64(7))
-            case "terminals.create": .value(fresh.ids["p:fresh"]!)
-            default: nil
-            }
-        }
-        defer { helper.close() }
-        let model = model()
-        let workspace = MobileWorkspace(host: TabsFixtures.host, client: helper.client, activity: TabActivityStore(url: nil))
-        let herdr = MultiplexerChoice(mux: 2, name: "herdr", route: .init(mux: 2, key: "herdr"))
-        workspace.multiplexers = [herdr]
-        workspace.choice = herdr
-        model.insert(workspace)
-        let navigator = SpacesNavigator(model: model)
-        let destination = try XCTUnwrap(NewSpaceDestination.all(model.workspaces, host: workspace.id).first)
-        async let made = navigator.makeSpace(destination)
-        try await TestSupport.eventually { helper.methods.contains("terminals.create") }
-        XCTAssertEqual(navigator.creatingSpace, [workspace.id])
-        do {
-            _ = try await navigator.makeSpace(destination)
-            XCTFail("a second one while the first is being made")
-        } catch { XCTAssertNotNil(error as? TabsFailure) }
-        workspace.apply(fresh.topology)
-        let tab = try await made
-        XCTAssertEqual(tab.space, SpaceRef(host: workspace.id, key: "herdr:new"))
-        XCTAssertEqual(navigator.creatingSpace, [])
-        XCTAssertEqual(helper.methods, ["backends.create", "terminals.create"], "no entities.rename")
-    }
-
     /// New space's Multiplexer: the host's installed ones, the shown one picked; another one says Create switches the host.
     func testTheFormsMultiplexerChoice() {
-        let herdr = MultiplexerChoice(mux: 2, name: "herdr", route: .init(mux: 2, key: "herdr"))
-        let tmux = MultiplexerChoice(mux: 1, name: "tmux", route: .init(mux: 1, key: "tmux"), version: "3.6a",
+        let herdr = MultiplexerChoice(name: "herdr", backend: 2)
+        let tmux = MultiplexerChoice(name: "tmux", backend: 1, version: "3.6a",
                                      warning: MultiplexerChoice.tmuxWarning)
         let options = NewSpaceMultiplexers(choices: [herdr, tmux], shown: tmux)
         XCTAssertEqual(options.chosen(nil), tmux, "the one the host shows")
@@ -423,17 +385,17 @@ final class TabsSpacesTreeTests: XCTestCase {
 /// A plain SSH host in the tree (docs/ios.md): its section holds the Shell space, which counts no unread and shows no
 /// working dot (shells have no chat), and no New space line; New space has no destination on it.
 extension TabsSpacesTreeTests {
-    func testAPlainHostsSectionHoldsItsShellSpace() throws {
-        let shells = ShellFixtures.sessions()
+    func testAPlainHostsSectionHoldsItsShellSpace() async throws {
+        let shells = try await TestSupport.shell()
         let model = ShellFixtures.model()
         model.shellSessions = { _ in shells }
         let mine = TabsFixtures.app()
         var plain = ShellFixtures.input(shells)
         plain.host.order = 1
-        let inputs = { [TabsHostInput(host: TabsFixtures.host, client: nil, topology: mine.topology), plain] }
+        let inputs = { [TabsHostInput(host: TabsFixtures.host, topology: mine.topology), plain] }
         model.sync(inputs())
-        _ = try model.newShell(on: ShellFixtures.host.id)
-        _ = try model.newShell(on: ShellFixtures.host.id)
+        _ = try await model.newShell(on: ShellFixtures.host.id)
+        _ = try await model.newShell(on: ShellFixtures.host.id)
         plain.shells = shells.tabs
         model.sync(inputs())
         // Every terminal wants the user, as far as Chat is asked: shells are never asked.
@@ -476,11 +438,12 @@ extension TabsSpacesTreeTests {
         let defaults = UserDefaults(suiteName: "tabs-tree-\(#function)")!
         defaults.removePersistentDomain(forName: "tabs-tree-\(#function)")
         let model = MobileTabs(activity: TabActivityStore(url: nil), defaults: defaults)
-        model.sync([TabsHostInput(host: ai, client: nil, topology: sketch.topology)])
+        model.sync([TabsHostInput(host: ai, topology: sketch.topology)])
         let workspace = try XCTUnwrap(model.workspace(ai.id))
         XCTAssertEqual(workspace.spaces.map(\.name), ["app"])
         XCTAssertEqual(workspace.tabs.map(\.ref.key), ["herdr:app:1"])
-        XCTAssertEqual(workspace.detached.map(\.key), ["herdr:app:2", "tmux:retained:9", "herdr:old"], "in server order")
+        // The tree's order: each session's detached work in place, then the windows detached on their own.
+        XCTAssertEqual(workspace.detached.map(\.key), ["herdr:app:2", "herdr:old", "tmux:retained:9"], "in server order")
         let byKey = Dictionary(uniqueKeysWithValues: workspace.detached.map { ($0.key, $0) })
         XCTAssertEqual(byKey["herdr:app:2"]?.name, "storybook", "a numbered tab by its pane")
         XCTAssertEqual(byKey["herdr:app:2"]?.space, "app")
@@ -489,150 +452,6 @@ extension TabsSpacesTreeTests {
         XCTAssertEqual(byKey["herdr:old"]?.parent, 3, "a space goes back under its backend")
         XCTAssertNil(byKey["tmux:retained:9"]?.parent)
         XCTAssertEqual(model.sections()[0].detached, 3)
-    }
-
-    /// Restore: a node with a parent moves back under it (`memberships.move`), a retained view is placed
-    /// (`memberships.place`); the row leaves at once and stays out until the topology shows it restored. Remove from
-    /// list forgets a retained view on the helper and only hides a herdr node; a refused restore brings the row back.
-    func testRestoreAndRemoveDetachedWork() async throws {
-        let detached = TopologySketch(backend: 3, first: 10, spaces: [
-            .init(key: "herdr:app", name: "app", tabs: [
-                .init(key: "herdr:app:1", name: "zsh", renamed: true, panes: [.init(key: "p:a1", cwd: "/")]),
-                .init(key: "herdr:app:2", name: "dev", renamed: true, panes: [.init(key: "p:a2", cwd: "/")], detached: true),
-                .init(key: "tmux:retained:9", name: "logs", renamed: true, panes: [.init(key: "p:r", cwd: "/")], retained: true),
-                .init(key: "herdr:app:4", name: "srv", renamed: true, panes: [.init(key: "p:a4", cwd: "/")], detached: true),
-            ]),
-        ])
-        let refuse = Flag()
-        let helper = ScriptedHelper.scripted { request in
-            switch request.method {
-            case "memberships.move": refuse.value ? .failure(code: "missing", message: "gone") : .empty
-            case "memberships.place": .empty
-            case "close.request": refuse.value ? .failure(code: "missing", message: "gone") : .closed(true, confirmation: false)
-            default: nil
-            }
-        }
-        defer { helper.close() }
-        let workspace = MobileWorkspace(host: ai, client: helper.client, activity: TabActivityStore(url: nil))
-        workspace.apply(detached.topology)
-        let items = Dictionary(uniqueKeysWithValues: workspace.detached.map { ($0.key, $0) })
-        try await workspace.restore(try XCTUnwrap(items["herdr:app:2"]))
-        let move = try XCTUnwrap(helper.requests("memberships.move").last)
-        XCTAssertEqual(move.params["node"] as? UInt64, detached.ids["herdr:app:2"])
-        XCTAssertEqual(move.params["parent"] as? UInt64, detached.ids["herdr:app"])
-        XCTAssertFalse(workspace.detached.contains { $0.key == "herdr:app:2" }, "out of the list until the topology says")
-        workspace.apply(detached.topology)
-        XCTAssertFalse(workspace.detached.contains { $0.key == "herdr:app:2" }, "still detached in an older snapshot: still hidden")
-        var restored = detached
-        restored.spaces[0].tabs[1].detached = false
-        workspace.apply(restored.topology)
-        XCTAssertTrue(workspace.tabs.contains { $0.ref.key == "herdr:app:2" }, "back in its space")
-
-        try await workspace.restore(try XCTUnwrap(items["tmux:retained:9"]))
-        let place = try XCTUnwrap(helper.requests("memberships.place").last)
-        XCTAssertEqual(place.params["node"] as? UInt64, detached.ids["tmux:retained:9"])
-        XCTAssertEqual((place.params["place"] as? [String: Any])?["kind"] as? String, "workspace")
-
-        refuse.value = true
-        do {
-            try await workspace.restore(try XCTUnwrap(items["herdr:app:4"]))
-            XCTFail("refused")
-        } catch {}
-        XCTAssertTrue(workspace.detached.contains { $0.key == "herdr:app:4" }, "a refused restore leaves it listed")
-
-        try await workspace.forget(try XCTUnwrap(items["herdr:app:4"]))
-        XCTAssertFalse(workspace.detached.contains { $0.key == "herdr:app:4" })
-        XCTAssertTrue(helper.requests("close.request").isEmpty, "a herdr node is only no longer listed")
-        let fresh = MobileWorkspace(host: ai, client: helper.client, activity: TabActivityStore(url: nil))
-        fresh.apply(detached.topology)
-        let retained = try XCTUnwrap(fresh.detached.first { $0.key == "tmux:retained:9" })
-        do {
-            try await fresh.forget(retained)
-            XCTFail("refused")
-        } catch {}
-        XCTAssertTrue(fresh.detached.contains { $0.key == "tmux:retained:9" }, "a refused forget leaves it listed, never hidden first")
-        refuse.value = false
-        try await fresh.forget(retained)
-        XCTAssertFalse(fresh.detached.contains { $0.key == "tmux:retained:9" })
-        let close = try XCTUnwrap(helper.requests("close.request").last)
-        XCTAssertEqual(close.params["node"] as? UInt64, detached.ids["tmux:retained:9"])
-        XCTAssertEqual(close.params["policy"] as? String, "terminate", "the descriptor is forgotten, its work keeps running")
-    }
-
-    /// P2d: a tab moves before its new neighbour in its space on the server (`memberships.move`), last without one; a
-    /// Shell space has no reorder.
-    func testReorderingATabMovesItOnTheServer() async throws {
-        let helper = ScriptedHelper.scripted { request in request.method == "memberships.move" ? .empty : nil }
-        defer { helper.close() }
-        let sketch = TabsFixtures.app()
-        let workspace = MobileWorkspace(host: TabsFixtures.host, client: helper.client, activity: TabActivityStore(url: nil))
-        workspace.apply(sketch.topology)
-        let app = try XCTUnwrap(workspace.space("herdr:app"))
-        XCTAssertTrue(workspace.canReorder(app))
-        let first = try XCTUnwrap(workspace.tab("herdr:app:1")), third = try XCTUnwrap(workspace.tab("herdr:app:3"))
-        try await workspace.move(tab: third, before: first)
-        try await workspace.move(tab: first, before: nil)
-        let moves = helper.requests("memberships.move")
-        XCTAssertEqual(moves.map { $0.params["node"] as? UInt64 }, [sketch.ids["herdr:app:3"], sketch.ids["herdr:app:1"]])
-        XCTAssertEqual(moves.map { $0.params["parent"] as? UInt64 }, [sketch.ids["herdr:app"], sketch.ids["herdr:app"]])
-        XCTAssertEqual(moves[0].params["before"] as? UInt64, sketch.ids["herdr:app:1"])
-        XCTAssertTrue(moves[1].params["before"] == nil || moves[1].params["before"] is NSNull, "last")
-        let offline = MobileWorkspace(host: TabsFixtures.host, activity: TabActivityStore(url: nil))
-        offline.apply(sketch.topology)
-        XCTAssertFalse(offline.canReorder(try XCTUnwrap(offline.space("herdr:app"))), "not connected")
-    }
-
-    /// P2d's drag order: shown at once, kept while the move is on its way (a rebuild meanwhile keeps it), and the
-    /// server's again once the move answers, done or refused, or a snapshot naming the moved tab arrives first; a tab
-    /// the drag did not know keeps its server place.
-    func testADragsOrderHoldsOnlyUntilTheServerAnswers() async throws {
-        let answer = Flag()
-        let helper = ScriptedHelper.scripted { request in
-            guard request.method == "memberships.move" else { return nil }
-            return answer.value ? .failure(code: "missing", message: "gone") : nil
-        }
-        defer { helper.close() }
-        let sketch = TabsFixtures.app()
-        let workspace = MobileWorkspace(host: TabsFixtures.host, client: helper.client, activity: TabActivityStore(url: nil))
-        workspace.apply(sketch.topology)
-        let app = try XCTUnwrap(workspace.space("herdr:app"))
-        let order = { workspace.space("herdr:app")?.tabs.map(\.ref.key) ?? [] }
-        let dragged = ["herdr:app:3", "herdr:app:1", "herdr:app:2"]
-
-        // Answered: the server's order comes back with the answer (here unchanged), not stuck on the drag's.
-        let first = Task { try await workspace.reorder(space: app, keys: dragged, moved: "herdr:app:3") }
-        let moves = try await helper.wait(for: "memberships.move")
-        let move = try XCTUnwrap(moves.first)
-        XCTAssertEqual(order(), dragged, "the drag's order at once")
-        workspace.hide(try XCTUnwrap(sketch.ids["herdr:app:2"]))
-        XCTAssertEqual(order(), ["herdr:app:3", "herdr:app:1"], "a rebuild meanwhile keeps it")
-        workspace.reveal(try XCTUnwrap(sketch.ids["herdr:app:2"]))
-        helper.reply(move.id, .empty)
-        try await first.value
-        XCTAssertEqual(order(), ["herdr:app:1", "herdr:app:2", "herdr:app:3"], "the server's order after its answer")
-
-        // A snapshot naming the moved tab (with a tab made meanwhile) is the server's order from then on.
-        let second = Task { try await workspace.reorder(space: app, keys: dragged, moved: "herdr:app:3") }
-        let both = try await helper.wait(for: "memberships.move", count: 2)
-        let again = try XCTUnwrap(both.last)
-        XCTAssertEqual(order(), dragged)
-        let changed = TabsFixtures.app(extraTab: true)
-        workspace.apply(changed.topology)
-        XCTAssertEqual(order(), ["herdr:app:1", "herdr:app:2", "herdr:app:3", "herdr:app:4"])
-        helper.reply(again.id, .empty)
-        try await second.value
-
-        // Refused: back to the server's order, and the error reaches the screen.
-        answer.value = true
-        do {
-            try await workspace.reorder(space: app, keys: dragged, moved: "herdr:app:3")
-            XCTFail("refused")
-        } catch {}
-        XCTAssertEqual(order(), ["herdr:app:1", "herdr:app:2", "herdr:app:3", "herdr:app:4"])
-
-        // A tab the drag did not know keeps its server place.
-        XCTAssertEqual(MobileWorkspace.reordered(["1", "2", "4", "3"], by: ["3", "1", "2"]), ["3", "1", "4", "2"])
-        XCTAssertEqual(MobileWorkspace.reordered(["1", "2"], by: ["2", "gone", "1"]), ["2", "1"])
     }
 
     /// New tab's agent entries: a second pick while the first agent starts launches nothing; the entries come back
@@ -678,4 +497,129 @@ private final class Flag: @unchecked Sendable {
     var value = 0
     /// The start the test lets finish.
     var waiting: CheckedContinuation<Void, Never>?
+}
+
+
+extension TabsSpacesTreeTests {
+    func testQuickSpacesAreMadeWithoutAName() async throws {
+        let fixture = try await TabsCreateFallbackTests.realSpaces(in: self)
+        let workspace = fixture.workspace
+        let home = try await TestSupport.work()
+        var host = workspace.host
+        host.home = home
+        workspace.update(host: host)
+        workspace.multiplexers = [fixture.choice]
+        let tabs = ShellFixtures.model()
+        tabs.insert(workspace)
+        let navigator = SpacesNavigator(model: tabs)
+        let destination = try XCTUnwrap(NewSpaceDestination.all(tabs.workspaces, host: workspace.id).first)
+        let old = Set(workspace.spaces.map(\.ref))
+        let start = AppHelper.asked.withLock { $0.count }
+        var result: Result<MobileTab, any Error>?
+        let made = Task { @MainActor in
+            do { result = .success(try await navigator.makeSpace(destination)) }
+            catch { result = .failure(error) }
+        }
+        defer { made.cancel() }
+        try await TestSupport.eventually {
+            AppHelper.asked.withLock { $0.dropFirst(start).contains {
+                guard $0.route == fixture.route, case .mux(.create) = $0.command else { return false }
+                return true
+            } }
+        }
+        XCTAssertEqual(navigator.creatingSpace, [workspace.id])
+        do {
+            _ = try await navigator.makeSpace(destination)
+            XCTFail("a second one while the first is being made")
+        } catch { XCTAssertNotNil(error as? TabsFailure) }
+        try await TestSupport.eventually {
+            fixture.apply()
+            return result != nil
+        }
+        let tab = try XCTUnwrap(result).get()
+        let space = try XCTUnwrap(workspace.space(of: tab))
+        fixture.created.append(try Mux.node(space.node))
+        XCTAssertFalse(old.contains(tab.space))
+        XCTAssertEqual(tab.space, space.ref)
+        XCTAssertEqual(navigator.creatingSpace, [])
+        let calls = AppHelper.asked.withLock { $0.dropFirst(start).compactMap { ask -> Api.Command? in
+            guard ask.route == fixture.route else { return nil }
+            switch ask.command { case .mux(.create), .mux(.rename): return ask.command; default: return nil }
+        } }
+        XCTAssertEqual(calls, [.mux(.create(.init(parent: fixture.choice.backend, directory: Array(home.utf8))))], "no rename")
+    }
+
+    func testReorderingATabMovesItOnTheServer() async throws {
+        let fixture = try await TabsCreateFallbackTests.realSpaces(in: self)
+        let seed = try await fixture.create(directory: "/usr")
+        let workspace = fixture.workspace
+        let space = try XCTUnwrap(workspace.space(of: seed))
+        for _ in 0..<2 {
+            _ = try await AppHelper.call(Api.Commands.MuxCreate.self, .init(parent: try Mux.node(space.node)), route: fixture.route)
+        }
+        try await TestSupport.eventually {
+            fixture.apply()
+            return space.tabs.count == 3
+        }
+        XCTAssertTrue(workspace.canReorder(space))
+        let first = try XCTUnwrap(space.tabs.first), third = try XCTUnwrap(space.tabs.last)
+        let start = AppHelper.asked.withLock { $0.count }
+        try await workspace.move(tab: third, before: first)
+        try await workspace.move(tab: first, before: nil)
+        let moves = AppHelper.asked.withLock { $0.dropFirst(start).compactMap { ask -> Api.MuxMoveParams? in
+            guard ask.route == fixture.route, case .mux(.move(let move)) = ask.command else { return nil }
+            return move
+        } }
+        XCTAssertEqual(moves.map(\.node), try [third.node, first.node].map(Mux.node))
+        XCTAssertEqual(moves.map(\.parent), try [space.node, space.node].map(Mux.node))
+        XCTAssertEqual(moves.first?.before, try Mux.node(first.node))
+        XCTAssertNil(moves.last?.before, "last")
+        let offline = MobileWorkspace(host: TabsFixtures.host, activity: TabActivityStore(url: nil))
+        offline.apply(Mux.Tree(try XCTUnwrap(fixture.latest.value.withLock { $0 }), backend: fixture.choice.backend))
+        XCTAssertFalse(offline.canReorder(try XCTUnwrap(offline.space(space.ref.key))), "not connected")
+    }
+
+    /// P2d's drag: the space shows the drag's order at once (a rebuild meanwhile keeps it) until the server answers; then
+    /// the server's order, though no new snapshot came yet; a refused move puts the server's order back and the error
+    /// reaches the screen (upstream testADragsOrderHoldsOnlyUntilTheServerAnswers on the fixture's real tmux server; its
+    /// "snapshot naming the moved tab" half shows the same order either way on a real server, which applies the move).
+    func testADragsOrderHoldsOnlyUntilTheServerAnswers() async throws {
+        let fixture = try await TabsCreateFallbackTests.realSpaces(in: self)
+        let seed = try await fixture.create(directory: "/usr")
+        let workspace = fixture.workspace
+        let space = try XCTUnwrap(workspace.space(of: seed))
+        for _ in 0..<2 {
+            _ = try await AppHelper.call(Api.Commands.MuxCreate.self, .init(parent: try Mux.node(space.node)), route: fixture.route)
+        }
+        try await TestSupport.eventually {
+            fixture.apply()
+            return space.tabs.count == 3
+        }
+        let server = space.tabs.map(\.ref.key)
+        let order = { workspace.space(space.ref.key)?.tabs.map(\.ref.key) ?? [] }
+        let dragged = [server[2], server[0], server[1]]
+
+        let first = Task { try await workspace.reorder(space: space, keys: dragged, moved: server[2]) }
+        await Task.yield()
+        XCTAssertEqual(order(), dragged, "the drag's order at once")
+        let hidden = try XCTUnwrap(workspace.tab(server[1]))
+        workspace.hide(hidden.node)
+        XCTAssertEqual(order(), [server[2], server[0]], "a rebuild meanwhile keeps it")
+        workspace.reveal(hidden.node)
+        try await first.value
+        XCTAssertEqual(order(), server, "the server's order after its answer, not the drag's")
+
+        // Refused: a tab the server no longer has.
+        let gone = try XCTUnwrap(workspace.tab(server[1]))
+        _ = try await AppHelper.call(Api.Commands.MuxKill.self, .init(node: try Mux.node(gone.node)), route: fixture.route)
+        do {
+            try await workspace.reorder(space: space, keys: [server[1], server[0], server[2]], moved: server[1])
+            XCTFail("refused")
+        } catch {}
+        XCTAssertEqual(order(), server)
+
+        // A tab the drag did not know keeps its server place.
+        XCTAssertEqual(MobileWorkspace.reordered(["1", "2", "4", "3"], by: ["3", "1", "2"]), ["3", "1", "4", "2"])
+        XCTAssertEqual(MobileWorkspace.reordered(["1", "2"], by: ["2", "gone", "1"]), ["2", "1"])
+    }
 }

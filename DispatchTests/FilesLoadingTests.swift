@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import DispatchLink
 import XCTest
 @testable import DispatchApp
 
@@ -7,7 +8,7 @@ import XCTest
 /// 2 s poll runs only while files shows (its sleeps are the test's to release), and nothing redraws for an
 /// unchanged folder.
 @MainActor
-final class FilesLoadingTests: XCTestCase {
+final class FilesLoadingTests: RecordedCase {
     /// Stands in for the 2 s wait: each sleep waits until the test releases it, and is counted.
     final class Sleeper: @unchecked Sendable {
         private let lock = NSLock()
@@ -269,7 +270,9 @@ final class FilesLoadingTests: XCTestCase {
     }
 
     func testOfflineKeepsEntriesAndMarksThemStale() async throws {
+        // A remote host's files: only a remote host's connection can be gone (3ca10a1bc; this Mac's own helper never is).
         let source = FakeFilesSource.mockupAPI()
+        source.hostLabel = "homelab"
         let f = fixture(source, directory: api)
         try await TestSupport.eventually { f.session.listings[api]?.listing != nil && f.sleeper.pending == 1 }
         let live = f.session.lastRefresh
@@ -279,7 +282,8 @@ final class FilesLoadingTests: XCTestCase {
         try await TestSupport.eventually { f.session.staleSince != nil }
         XCTAssertEqual(f.session.staleSince, live, "Stale since the last live listing")
         XCTAssertEqual(f.session.listings[api]?.entries.count, 8, "The last entries stay")
-        guard case .offline(_, let since) = f.session.availability else { return XCTFail("\(f.session.availability)") }
+        guard case .offline(let host, let since) = f.session.availability else { return XCTFail("\(f.session.availability)") }
+        XCTAssertEqual(host, "homelab")
         XCTAssertEqual(since, live)
 
         // Another failed poll changes nothing; the first live one clears the mark.
@@ -371,7 +375,7 @@ final class FilesLoadingTests: XCTestCase {
     func testHelperFailuresMapToFilesErrors() {
         let path = "/srv/app"
         func map(_ code: String, message: String = "", host: String? = "homelab") -> FilesSourceError {
-            HelperFilesSource.map(HelperFailure(code: code, message: message), path: path, host: host)
+            FilesSourceError(HelperFailure(code: code, message: message), path: path, host: host)
         }
         XCTAssertEqual(map("not_found"), .notFound(path))
         XCTAssertEqual(map("permission_denied"), .permissionDenied(path))
@@ -390,16 +394,16 @@ final class FilesLoadingTests: XCTestCase {
         XCTAssertEqual(map("cancelled"), .cancelled)
         XCTAssertEqual(map("io", message: "Input/output error"), .other(code: "io", message: "Input/output error"))
         XCTAssertEqual(map("invalid_request"), .other(code: "invalid_request", message: "The helper on homelab failed (invalid_request)"))
-        XCTAssertEqual(HelperFilesSource.map(CancellationError(), path: path, host: "homelab"), .cancelled)
-        XCTAssertEqual(HelperFilesSource.map(FilesSourceError.busy("x"), path: path, host: "homelab"), .busy("x"))
+        XCTAssertEqual(FilesSourceError(CancellationError(), path: path, host: "homelab"), .cancelled)
+        XCTAssertEqual(FilesSourceError(FilesSourceError.busy("x"), path: path, host: "homelab"), .busy("x"))
         let timeout = HerdrFailure("The remote operation timed out. Its outcome may be uncertain; it was not retried.")
-        XCTAssertEqual(HelperFilesSource.map(timeout, path: path, host: "homelab"), .other(code: "uncertain", message: timeout.message))
+        XCTAssertEqual(FilesSourceError(timeout, path: path, host: "homelab"), .other(code: "uncertain", message: timeout.message))
 
         // A broken stream ends the connection: offline remotely, a transport failure on this Mac, retryable both.
-        for error: any Error in [HelperWire.Failure.truncated, HelperWire.Failure.kind, HelperBinary.Failure.invalid,
+        for error: any Error in [LinkError.malformed, LinkError.lost,
                                  HelperFailure(code: "invalid_response", message: "Invalid helper message.")] {
-            XCTAssertEqual(HelperFilesSource.map(error, path: path, host: "homelab"), .offline("homelab"), "\(error)")
-            let local = HelperFilesSource.map(error, path: path, host: nil)
+            XCTAssertEqual(FilesSourceError(error, path: path, host: "homelab"), .offline("homelab"), "\(error)")
+            let local = FilesSourceError(error, path: path, host: nil)
             guard case .other(let code, _) = local, code == "disconnected" else { return XCTFail("\(error): \(local)") }
             XCTAssertTrue(FileTransferEngine.isTransport(error), "\(error)")
             XCTAssertTrue(FileTransferEngine.isTransport(local), "\(error)")
@@ -421,9 +425,9 @@ final class FilesLoadingTests: XCTestCase {
         XCTAssertEqual(FilesLoader.normalized("/"), "/")
         XCTAssertNil(FilesLoader.normalized("relative"))
         XCTAssertNil(FilesLoader.normalized(""))
-        XCTAssertTrue(FilesLoader.path("/a/b", isInside: "/a"))
-        XCTAssertTrue(FilesLoader.path("/a", isInside: "/a"))
-        XCTAssertFalse(FilesLoader.path("/ab", isInside: "/a"))
-        XCTAssertTrue(FilesLoader.path("/x", isInside: "/"))
+        XCTAssertTrue(FilesPath.path("/a/b", isInside: "/a"))
+        XCTAssertTrue(FilesPath.path("/a", isInside: "/a"))
+        XCTAssertFalse(FilesPath.path("/ab", isInside: "/a"))
+        XCTAssertTrue(FilesPath.path("/x", isInside: "/"))
     }
 }

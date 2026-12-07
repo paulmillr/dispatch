@@ -1,12 +1,13 @@
 import Foundation
 import Darwin
+import DispatchWire
 
 struct SSHLaunchRequest: Codable, Sendable {
     var tabID: UUID
     let token: String
     let connectionID: SSHConnectionID
     let credential: String
-    var master: SSHMaster
+    var master: SSHMaster?
     let shell: SSHShell
     var integrationScope: SSHIntegrationScope? = nil
     /// App-observed routing identity, used only for sidebar grouping.
@@ -21,14 +22,27 @@ struct SSHLaunchRequest: Codable, Sendable {
     /// What a capture journal keeps of this request: the session variables masked (`SSHMaster.recorded`).
     var recorded: Self {
         var copy = self
-        copy.master = master.recorded
+        copy.master = master?.recorded
         return copy
     }
     /// A launch request file's bytes as a capture journal keeps them: unchanged unless they hold session variables.
     static func recorded(_ data: Data) -> Data {
-        guard let request = try? JSONDecoder().decode(Self.self, from: data), request.master.environment?.isEmpty == false,
+        guard let request = try? JSONDecoder().decode(Self.self, from: data), request.master?.environment?.isEmpty == false,
               let masked = try? JSONEncoder().encode(request.recorded) else { return data }
         return masked
+    }
+
+    /// Only a private OpenSSH launch can run bootstrap commands through its master.
+    @MainActor func command(_ command: String) async throws -> SSHCommand.Result {
+        let master = try self.master.get()
+        return try await SSHCommand.run(executable: master.executable, arguments: master.arguments(command: command), timeout: 3,
+                                        environment: master.processEnvironment)
+    }
+
+    @MainActor func finish() async {
+        guard let master else { return }
+        await master.exit().value
+        try? FileManager.default.removeItem(at: URL(fileURLWithPath: master.controlPath).deletingLastPathComponent())
     }
 }
 
@@ -71,115 +85,25 @@ struct SSHConsentResponse: Codable, Sendable {
     let grant: SSHIntegrationGrant?
 }
 
-/// Runs as a foreground terminal command. The real ssh child inherits its PTY
-/// and process group, so authentication and ordinary terminal input stay native.
+/// The shell wrapper's public spelling delegates to the helper, which owns SSH, consent and the session's lifetime.
 enum SSHLauncherCommand {
     nonisolated(unsafe) private static var child: pid_t = 0
 
+    /// How long a login waits for the consent sheet (019); the app closes a sheet still open after it
+    /// (`SSHCoordinator.consent`), whose late choice could connect nothing.
+    static let consentTimeout: Duration = .seconds(120)
+
     static func run(_ args: [String]) -> Int32 {
-        var environment = System.inherited
-        // A clone starts where the connection it copies was typed (`SSHShell.directory`): relative paths resolve alike.
-        if let directory = environment.removeValue(forKey: "DISPATCH_SSH_DIRECTORY") {
-            unsetenv("DISPATCH_SSH_DIRECTORY")
-            _ = FileManager.default.changeCurrentDirectoryPath(directory)
-        }
-        // A restored tab logging in again: its ssh asks through the reconnect strip, not on this terminal.
-        if let terminal = environment.removeValue(forKey: "DISPATCH_SSH_ASKPASS") {
-            unsetenv("DISPATCH_SSH_ASKPASS")
-            if let mailbox = environment["DISPATCH_HERDR_DIRECTORY"], let tab = UUID(uuidString: terminal) {
-                environment.merge(SSHAskpass.environment(directory: URL(fileURLWithPath: mailbox), terminal: tab)) { _, new in new }
-            }
-        }
-        guard let executable = environment["DISPATCH_SSH_EXECUTABLE"] ?? ShellCommandWrapper.ssh.executable(in: environment) else {
+        let environment = System.inherited
+        guard let executable = environment["DISPATCH_SSH_EXECUTABLE"] ?? ShellCommandWrapper.ssh.executable(in: environment),
+              !executable.isEmpty else {
             try? FileHandle.standardError.write(contentsOf: Data("ssh is not installed or is missing from PATH.\n".utf8)); return 127
         }
-        guard let directory = environment["DISPATCH_HERDR_DIRECTORY"],
-              let rawTab = environment["DISPATCH_HERDR_TAB"], let tab = UUID(uuidString: rawTab),
-              let token = environment["DISPATCH_HERDR_TOKEN"],
-              let invocation = SSHInvocation.parse(args, isTerminal: isatty(STDIN_FILENO) == 1),
-              let configuration = resolvedConfiguration(invocation, executable: executable),
-              let scope = SSHIntegrationScope(executable: executable, destination: invocation.destination, configuration: configuration),
-              let origin = AgentProcess.capture(System.pid) else { return replace(executable, args) }
-        let answer = permission(scope: scope, directory: directory, tab: tab, token: token, origin: origin)
-        guard case .granted(let grant) = answer else {
-            // Never silent: the terminal says why this ssh ended without connecting.
-            let why = answer == .timedOut ? "no helper choice was made within \(Int(consentTimeout.components.seconds)) seconds" : "the helper choice was cancelled"
-            try? FileHandle.standardError.write(contentsOf: Data("Dispatch: ssh did not connect: \(why). Run ssh again to choose.\n".utf8))
-            return 130
-        }
-        guard grant.isCurrent, grant.profile != .ordinary else { return replace(executable, args) }
-        let id = SSHConnectionID(), credential = System.uuid().uuidString
-        let sessionID = String(id.rawValue.uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(24))
-        let folder = URL(fileURLWithPath: directory).appendingPathComponent("s-" + id.rawValue.uuidString.prefix(12))
-        let master = SSHMaster(executable: executable, controlPath: folder.appendingPathComponent("master").path, destination: invocation.destination,
-                               environment: SSHSessionEnvironment.values(configuration: configuration, environment: environment))
-        let remote = remoteCommand(sessionID: sessionID, grant: grant, command: invocation.command)
-        let arguments = invocation.masterArguments(controlPath: master.controlPath, remoteCommand: remote, configuration: configuration)
-        // The grant covers `configuration`, the typed invocation's. OpenSSH resolves the master's again, with Dispatch's
-        // command and `-tt`: a Match on the command or session type can pick another host or account, and a configuration
-        // edited while the consent sheet was open another anything. Either way this login is plain SSH, saying why.
-        if let refusal = loginRefusal(approved: configuration, arguments: arguments, executable: executable) {
-            try? FileHandle.standardError.write(contentsOf: Data("Dispatch SSH integration unavailable (\(refusal)); opening plain SSH.\n".utf8))
-            return replace(executable, args)
-        }
-        // Made only for a login that goes ahead: `replace` execs, so nothing after it would remove the folder.
-        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]) }
-        catch { return replace(executable, args) }
-        var announced = false
-        var connectingAnnounced = false
-        // Once announced, the app owns this directory until the originating
-        // shell and every native consumer have released their connection.
-        defer { if !announced { try? FileManager.default.removeItem(at: folder) } }
-        let shell = SSHShell(destination: invocation.destination, options: invocation.options, executable: executable,
-                             directory: FileManager.default.currentDirectoryPath)
-        var pointers = ([executable] + arguments).map { strdup($0) }; pointers.append(nil)
-        var env = environment.map { strdup($0.key + "=" + $0.value) }; env.append(nil)
-        defer { pointers.forEach { free($0) }; env.forEach { free($0) } }
-        var pid: pid_t = 0
-        let launched = executable.withCString { executable in
-            pointers.withUnsafeMutableBufferPointer { arguments in
-                env.withUnsafeMutableBufferPointer { environment in
-                    posix_spawn(&pid, executable, nil, nil, arguments.baseAddress!, environment.baseAddress!)
-                }
-            }
-        }
-        guard launched == 0 else { try? FileManager.default.removeItem(at: folder); return replace(executable, args) }
-        child = pid
-        let previousHup = signal(SIGHUP) { _ in if SSHLauncherCommand.child > 0 { kill(SSHLauncherCommand.child, SIGHUP) } else { _exit(129) } }
-        let previousTerm = signal(SIGTERM) { _ in if SSHLauncherCommand.child > 0 { kill(SSHLauncherCommand.child, SIGTERM) } else { _exit(143) } }
-        let previousInt = signal(SIGINT, SIG_IGN)
-        defer { child = 0; signal(SIGHUP, previousHup); signal(SIGTERM, previousTerm); signal(SIGINT, previousInt) }
-        var status: Int32 = 0
-        while true {
-            // Until the ready request is announced the control socket is watched 20 times a second (connecting and
-            // authenticating take seconds). After it, nothing here changes until ssh exits: block in waitpid, so this
-            // process wakes no more for the session's lifetime (hours). A signal forwarded to ssh interrupts the wait
-            // (EINTR) and it resumes.
-            let result = waitpid(pid, &status, announced ? 0 : WNOHANG)
-            if result == pid { break }
-            if result < 0 && errno != EINTR { break }
-            if announced { continue }
-            let ready = FileManager.default.fileExists(atPath: master.controlPath)
-            if (!connectingAnnounced || ready) && !announced {
-                let request = SSHLaunchRequest(tabID: tab, token: token, connectionID: id, credential: credential,
-                    master: master, shell: shell,
-                    integrationScope: scope, integrationGrant: grant, origin: origin, sshProcess: AgentProcess.capture(pid), terminalDevice: AgentProcess.info(System.pid)?.tty)
-                // Publish progress while OpenSSH is still connecting/authenticating.
-                // Only the ready request permits the app to open helper channels.
-                let file = URL(fileURLWithPath: directory).appendingPathComponent(id.rawValue.uuidString + (ready ? ".sshrequest" : ".sshconnecting"))
-                if let data = try? JSONEncoder().encode(request), (try? data.write(to: file, options: .atomic)) != nil {
-                    if ready { announced = true }
-                    else { connectingAnnounced = true }
-                }
-            }
-            usleep(50_000)
-        }
-        let result = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
-        guard announced else { return result }
-        child = 0
-        return awaitRecovery(directory: directory, id: id, credential: credential, status: result,
-                             recoverable: invocation.command == nil, exitedNormally: status & 0x7f == 0,
-                             forwardAgent: SSHMaster.forwardsAgent(configuration))
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: executable, isDirectory: &directory), !directory.boolValue,
+              FileManager.default.isExecutableFile(atPath: executable) else { return 127 }
+        guard setenv("DISPATCH_SSH_EXECUTABLE", URL(fileURLWithPath: executable).path, 1) == 0 else { return 127 }
+        return replace(AppHelper.executable.path, ["ssh"] + args)
     }
 
     /// The launcher remains the terminal's foreground owner while offline.
@@ -224,14 +148,14 @@ enum SSHLauncherCommand {
             if hasModes { tcsetattr(input, TCSANOW, &modes) }
             guard let decision else { return status }
             if let exit = decision.exitStatus { return exit }
-            guard recoverable, let request = decision.launch, let grant = request.integrationGrant else { return status }
+            guard recoverable, let request = decision.launch, let grant = request.integrationGrant, let master = request.master else { return status }
             id = request.connectionID; credential = request.credential
-            let arguments = request.master.shellArguments(command: remoteCommand(sessionID: request.sessionID, grant: grant, command: nil),
-                                                          forwardAgent: forwardAgent)
-            var pointers = ([request.master.executable] + arguments).map { strdup($0) }; pointers.append(nil)
-            var environment = (request.master.processEnvironment ?? System.inherited).map { strdup($0.key + "=" + $0.value) }; environment.append(nil)
+            let arguments = master.shellArguments(command: remoteCommand(sessionID: request.sessionID, grant: grant, command: nil),
+                                                  forwardAgent: forwardAgent)
+            var pointers = ([master.executable] + arguments).map { strdup($0) }; pointers.append(nil)
+            var environment = (master.processEnvironment ?? System.inherited).map { strdup($0.key + "=" + $0.value) }; environment.append(nil)
             var pid: pid_t = 0
-            let launched = request.master.executable.withCString { executable in
+            let launched = master.executable.withCString { executable in
                 pointers.withUnsafeMutableBufferPointer { arguments in
                     environment.withUnsafeMutableBufferPointer { posix_spawn(&pid, executable, nil, nil, arguments.baseAddress!, $0.baseAddress!) }
                 }
@@ -247,38 +171,33 @@ enum SSHLauncherCommand {
         }
     }
 
-    /// Why the login master Dispatch starts (`arguments`, `SSHInvocation.masterArguments`) is not the connection the
-    /// grant covers (`approved`, the typed invocation's `ssh -G`), for the terminal; nil when OpenSSH resolves it alike,
-    /// Dispatch's own options aside (`SSHResolvedConnection`). Resolving connects nowhere.
-    static func loginRefusal(approved: String, arguments: [String], executable: String, directory: String? = nil) -> String? {
+    /// Resolve Dispatch's generated login against the configuration the user approved.
+    static func loginRefusal(approved: String, arguments: [String], executable: String) -> String? {
         guard let actual = resolvedConfiguration(arguments: ["-G", "-o", "ClearAllForwardings=no"] + arguments,
-                                                 executable: executable, directory: directory) else {
+                                                 executable: executable) else {
             return "its SSH configuration could not be read again"
         }
         let differences = SSHResolvedConnection.differences(approved: approved, actual: actual, ignoring: SSHResolvedConnection.login)
         return differences.isEmpty ? nil : SSHResolvedConnection.reason(differences)
     }
 
-    /// `directory`: where ssh runs (`SSHShell.directory`, for relative paths); nil, this process's own.
     static func resolvedConfiguration(_ invocation: SSHInvocation, executable: String, directory: String? = nil) -> String? {
         let arguments = ["-G", "-o", "ClearAllForwardings=no"] + invocation.options + ["--", invocation.destination] + (invocation.command.map { [$0] } ?? [])
         return resolvedConfiguration(arguments: arguments, executable: executable, directory: directory, supported: invocation.supports(configuration:))
     }
 
-    /// `ssh` run with `arguments` (which start with `-G`): what it resolves, nil when it fails or `supported` refuses it.
     static func resolvedConfiguration(arguments: [String], executable: String, directory: String? = nil,
                                       supported: (String) -> Bool = { _ in true }) -> String? {
         struct Input: Codable { let executable: String; let arguments: [String]; var directory: String? }
-        do {
-            let data = try AppReplay.query(kind: "ssh.configuration", input: AppReplay.value(Input(executable: executable, arguments: arguments, directory: directory))) {
+        return System.process("ssh.configuration", Input(executable: executable, arguments: arguments, directory: directory)) { () -> String? in
                 let process = Process(), pipe = Pipe()
                 process.executableURL = URL(fileURLWithPath: executable)
-                if let directory { process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true) }
                 // Native clones suppress duplicate forwarded listeners. Resolve the
                 // consent identity with forwarding definitions visible in both launches;
                 // the real SSH invocation still keeps ClearAllForwardings=yes. This also
                 // preserves saved fingerprints from ordinary first connections.
                 process.arguments = arguments
+                if let directory { process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true) }
                 process.standardInput = FileHandle.nullDevice; process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
                 do {
                     try process.run(); pipe.fileHandleForWriting.closeFile()
@@ -288,48 +207,15 @@ enum SSHLauncherCommand {
                     var data = Data()
                     while let bytes = try pipe.fileHandleForReading.read(upToCount: 65_536), !bytes.isEmpty {
                         guard bytes.count <= 1_048_576 - data.count else {
-                            if process.isRunning { process.terminate() }; process.waitUntilExit(); return .null
+                            if process.isRunning { process.terminate() }; process.waitUntilExit(); return nil
                         }
                         data.append(bytes)
                     }
                     process.waitUntilExit()
                     let configuration = String(decoding: data, as: UTF8.self)
-                    return try AppReplay.value(process.terminationStatus == 0 && supported(configuration) ? configuration : nil)
-                } catch { if process.isRunning { process.terminate(); process.waitUntilExit() }; return .null }
-            }
-            return try AppReplay.decode(String?.self, data)
-        } catch { AppReplay.fail(error); return nil }
-    }
-
-    /// How long a login waits for the consent sheet; the app closes a sheet still open after it
-    /// (`SSHCoordinator.consent`), whose late choice could connect nothing.
-    static let consentTimeout: Duration = .seconds(120)
-
-    private enum Permission: Equatable {
-        case granted(SSHIntegrationGrant)
-        case cancelled, timedOut
-    }
-
-    private static func permission(scope: SSHIntegrationScope, directory: String, tab: UUID, token: String,
-                                   origin: AgentProcess) -> Permission {
-        let id = System.uuid(), root = URL(fileURLWithPath: directory)
-        let request = root.appendingPathComponent(id.uuidString + ".sshconsent")
-        let reply = root.appendingPathComponent(id.uuidString + ".sshchoice")
-        defer { try? FileManager.default.removeItem(at: request); try? FileManager.default.removeItem(at: reply) }
-        let value = SSHConsentRequest(id: id, tabID: tab, token: token, scope: scope, origin: origin)
-        guard let data = try? JSONEncoder().encode(value), (try? data.write(to: request, options: .atomic)) != nil else { return .granted(.init(profile: .ordinary)) }
-        let deadline = ContinuousClock.now.advanced(by: consentTimeout)
-        while ContinuousClock.now < deadline {
-            if let data = try? Data(contentsOf: reply), data.count < 16_384,
-               let response = try? JSONDecoder().decode(SSHConsentResponse.self, from: data) {
-                guard let grant = response.grant else { return .cancelled }
-                if grant.isCurrent { return .granted(grant) }
-            }
-            guard FileManager.default.fileExists(atPath: directory) else { return .cancelled }
-            usleep(50_000)
+                    return process.terminationStatus == 0 && supported(configuration) ? configuration : nil
+                } catch { if process.isRunning { process.terminate(); process.waitUntilExit() }; return nil }
         }
-        // A late click on Cancel must never race an automatic SSH connection.
-        return .timedOut
     }
 
     /// The waiting login's view of a helper upload to this host (`SSHBootstrapScript.upload` writes the size it expects
@@ -338,8 +224,8 @@ enum SSHLauncherCommand {
     /// poll takes longer than its sleep) and the time left at that speed; erased when the upload ends or the login goes
     /// on. A shorter upload shows nothing. Bytes received, not sent: ssh buffers megabytes ahead. A poll within 30 s of the
     /// received file growing does not count toward the login's wait (`waited`, 325 polls): an upload is paced by the link
-    /// (`SSHBootstrap.uploadStall`), not by the setup's time. A gzipped upload counts
-    /// the helper as it expands, so its speed is the helper's, about twice the link's. About 70 columns, each frame drawn with autowrap off (DECAWM), so a narrower terminal clips it instead of wrapping
+    /// (`SSHBootstrap.uploadStall`), not by the setup's time. About 70 columns, each frame drawn with
+    /// autowrap off (DECAWM), so a narrower terminal clips it instead of wrapping
     /// it onto lines a carriage return cannot redraw. `${full}━`: bash in a UTF-8 locale would read `$full━` as one name.
     /// No single quotes: the login runs inside `'…'`, and the replay migrations that rewrite it tell plain from quoted
     /// text by its quotes.
@@ -392,7 +278,17 @@ enum SSHLauncherCommand {
     }
     """#
 
-    static func remoteCommand(sessionID: String, grant: SSHIntegrationGrant, command: String?) -> String {
+    fileprivate static let uploadProgressPoll = #"""
+      attempt=0 waited=0 uploading=0 drawn=
+      while test ! -e ready && test ! -L ready && test "$waited" -lt 325; do
+        sleep 0.2
+        attempt=$((attempt + 1)) waited=$((waited + 1))
+        progress
+      done
+      test -z "$drawn" || printf "\r\033[K" >&3
+    """#
+
+    static func remoteCommand(sessionID: String, grant: SSHIntegrationGrant, command: String?, capture: String? = nil) -> String {
         precondition(SSHBootstrap.validSessionID(sessionID) && grant.profile != .ordinary)
         let capabilities = grant.capabilities == SSHIntegrationGrant.capabilities(grant.profile, hooks: grant.hooks)
             ? "" : " --capabilities " + HerdrLaunch.quote(grant.capabilities.sorted().joined(separator: ","))
@@ -406,13 +302,7 @@ enum SSHLauncherCommand {
           \(SSHBootstrap.privateDirectoryScript)
           enter_private sessions
           enter_private '\(sessionID)'
-          attempt=0 waited=0 uploading=0 drawn=
-          while test ! -e ready && test ! -L ready && test "$waited" -lt 325; do
-            sleep 0.2
-            attempt=$((attempt + 1)) waited=$((waited + 1))
-            progress
-          done
-          test -z "$drawn" || printf "\\r\\033[K" >&3
+        \(uploadProgressPoll)
           test -e ready || test -L ready || fail "Dispatch did not finish setting up in time"
           safe_file ready || fail "unsafe ready file"
           IFS= read -r helper < ready || fail "unreadable ready file"
@@ -453,7 +343,7 @@ enum SSHLauncherCommand {
         if test "$?" = 0; then
           cd "$HOME" || exit 1
           case "$helper" in /*) ;; *) helper="$HOME/$helper";; esac
-          \(SSHBootstrap.captureExport)exec "$helper" login \(grant.profile.rawValue)\(grant.hooks ? " --hooks" : "")\(capabilities) --session '\(sessionID)'\(command.map { " " + HerdrLaunch.quote($0) } ?? "")
+          \(capture ?? SSHBootstrap.captureExport)exec "$helper" login \(grant.profile.rawValue)\(grant.hooks ? " --hooks" : "")\(capabilities) --session '\(sessionID)'\(command.map { " " + HerdrLaunch.quote($0) } ?? "")
         fi
         case "$helper" in "dispatch-setup: "*) reason=${helper#dispatch-setup: };; *) reason="unknown reason";; esac
         printf 'Dispatch SSH integration unavailable (%s); opening the remote shell.\\r\\n' "$reason" >&2
@@ -470,5 +360,71 @@ enum SSHLauncherCommand {
         defer { pointers.forEach { free($0) } }
         pointers.withUnsafeMutableBufferPointer { _ = execv(executable, $0.baseAddress!) }
         return 127
+    }
+}
+
+/// Stock 0018/0021 change only progress text and staging metadata for these older recordings. The fork stores
+/// argument vectors in system.call, not open.command. Index the migrated key in memory; ask the helper for the
+/// original exact request so the recorded action frontier, operation order, and result still apply.
+enum SSHBootstrapReplayMigration {
+    private static let credit = #"""
+    credit() {
+      for staged in "$HOME"/.dispatch/bin/versions/*/upload-*/dispatch-helper "${XDG_RUNTIME_DIR:-/nonexistent}"/dispatch/bin/versions/*/upload-*/dispatch-helper; do
+        test -f "$staged" || continue
+        got=$(wc -c < "$staged" 2>/dev/null | tr -d " ")
+        now=$(date +%s)
+        case "$now" in ""|*[!0-9]*) now=0;; esac
+        test "$got" = "$seen" || seen=$got grown=$now
+        test "$now" -gt 0 && test $((now - grown)) -lt 30 && waited=$((waited - 1))
+        return 0
+      done
+      seen=
+    }
+    """#
+    private static let poll = #"""
+      waited=0 seen=
+      while test ! -e ready && test ! -L ready && test "$waited" -lt 325; do
+        sleep 0.2
+        waited=$((waited + 1))
+        credit
+      done
+    """#
+    private static let upload = try! NSRegularExpression(pattern: #"(?m)^trap 'rm -f (upload-[a-z0-9-]+)/dispatch-helper; rmdir \1 2>/dev/null' EXIT HUP INT TERM\n(?=\(set -C; cat > '\1/dispatch-helper'\) \|\| fail "upload interrupted"\ntest "\$\(wc -c < '\1/dispatch-helper' \| tr -d ' '\)" = '([0-9]+)' \|\| fail "upload incomplete"$)"#)
+
+    static func input(kind: String, _ encoded: [UInt8]) -> [UInt8]? {
+        guard kind == "command" || kind == "fixture.ssh.bootstrap.process" || kind == "value.process.ssh.configuration",
+              let wire = Api.SystemValue.decode(encoded), case .map(var fields) = try? SystemValue(wire),
+              case .list(var arguments) = fields["arguments"], case .string(let last) = arguments.last else { return nil }
+        let shell = "exec /bin/sh -c "
+        guard let quoted = last.range(of: shell + "'"), last.hasSuffix("'") else { return nil }
+        let prefix = String(last[..<quoted.lowerBound])
+        // The policy fixture launches the same generated command after exporting its private HOME or HOME/PATH.
+        guard prefix.isEmpty || (kind == "command" && fields["executable"] == .string("/bin/sh")
+              && arguments.first == .string("-c") && prefix.hasPrefix("HOME=")
+              && (prefix.hasSuffix("; export HOME; ") || prefix.hasSuffix("; export HOME PATH; "))) else { return nil }
+        let script = String(last[quoted.upperBound...].dropLast()).replacingOccurrences(of: "'\"'\"'", with: "'")
+        guard prefix + shell + HerdrLaunch.quote(script) == last else { return nil }
+        let migrated: String
+        if script.hasPrefix(credit + "\nprepare() {"),
+           let wait = script.range(of: "\n" + poll + "\n  test -e ready ||"),
+           let prepare = script.range(of: "\nhelper=$(prepare 2>/dev/null)\nif test", range: wait.upperBound..<script.endIndex) {
+            // Rebuild solely the generator's fixed fragments. Do not rewrite the user's remote command.
+            migrated = SSHLauncherCommand.uploadProgress + script[script.index(script.startIndex, offsetBy: credit.count)..<wait.lowerBound]
+                + "\n" + SSHLauncherCommand.uploadProgressPoll + "\n  test -e ready ||" + script[wait.upperBound..<prepare.lowerBound]
+                + "\nhelper=$(prepare 3>&2 2>/dev/null)\nif test" + script[prepare.upperBound...]
+        } else if kind != "value.process.ssh.configuration", script.contains("\nmkdir 'upload-"),
+                  let match = upload.firstMatch(in: script, range: NSRange(script.startIndex..., in: script)),
+                  let trap = Range(match.range, in: script), let stage = Range(match.range(at: 1), in: script),
+                  let size = Range(match.range(at: 2), in: script) {
+            let staging = script[stage]
+            let replacement = """
+            trap 'rm -f \(staging)/dispatch-helper \(staging)/size; rmdir \(staging) 2>/dev/null' EXIT HUP INT TERM
+            printf '%s\\n' '\(script[size])' > '\(staging)/size' 2>/dev/null || :
+            """ + "\n"
+            migrated = script.replacingCharacters(in: trap, with: replacement)
+        } else { return nil }
+        arguments[arguments.count - 1] = .string(prefix + shell + HerdrLaunch.quote(migrated))
+        fields["arguments"] = .list(arguments)
+        return SystemValue.map(fields).wire.encoded()
     }
 }

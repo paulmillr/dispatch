@@ -4,7 +4,7 @@ import XCTest
 /// Settings for people coming from other terminals: the cursor, scrollback, which Option keys are Alt, and the
 /// shell new local tabs run.
 @MainActor
-final class TerminalSettingsTests: XCTestCase {
+final class TerminalSettingsTests: RecordedCase {
     func testDefaultsAndRoundTrip() throws {
         let fresh = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
         XCTAssertEqual(fresh.cursor, .block)
@@ -32,7 +32,7 @@ final class TerminalSettingsTests: XCTestCase {
 
     func testOnlyARunnableShellReplacesTheLoginShell() {
         let runtime = TerminalRuntime.shared, preferences = runtime.preferences
-        defer { runtime.preferences = preferences }
+        defer { AppReplay.retire { runtime.preferences = preferences } }
         runtime.preferences.shell = ""
         XCTAssertNil(runtime.shellCommand)
         runtime.preferences.shell = "  /bin/sh -l "
@@ -41,6 +41,16 @@ final class TerminalSettingsTests: XCTestCase {
         XCTAssertNil(runtime.shellCommand, "a missing shell falls back to the login shell")
         runtime.preferences.shell = "fish"
         XCTAssertNil(runtime.shellCommand, "only a full path: a bare name can't be checked before it runs")
+    }
+
+    /// Settings › Tabs & spaces › Startup command: a new plain local tab types it into its shell, which runs it at its first
+    /// prompt (upstream HelperWorkspace typed it once the terminal was made; lost in our helper port until 0.1.6).
+    func testANewLocalTabRunsTheStartupCommand() async throws {
+        let app = try await TmuxWalkthrough(server: false); defer { await AppReplay.retire { await app.close() } }
+        app.runtime.preferences.startupCommand = "printf 'STARTUP_%s\\n' RAN"
+        app.workspace.newTab()
+        let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { app.runtime.views[surface].map { TerminalTestSupport.screen(terminal: $0).contains("STARTUP_RAN") } == true }
     }
 
     func testColorSchemesSortByTheirBackground() {

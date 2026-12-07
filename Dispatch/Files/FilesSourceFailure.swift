@@ -1,3 +1,4 @@
+import DispatchLink
 import Foundation
 
 /// Typed helper failures shared by the two Files adapters. Transport timeouts remain the caller's concern:
@@ -49,7 +50,7 @@ struct FilesSourceFailure: Sendable {
             if let host = context.host { return .offline(host) }
             return .other(code: kind == .invalidResponse ? "disconnected" : code,
                           message: detail(context.helper + " is unavailable"))
-        case .offline where context.isMobile:
+        case .offline:
             return context.host.map(FilesSourceError.offline) ?? .other(code: code, message: detail(context.helper + " failed (\(code))"))
         case .cancelled: return .cancelled
         default: return .other(code: code, message: detail(context.helper + " failed (\(code))"))
@@ -59,7 +60,7 @@ struct FilesSourceFailure: Sendable {
     static func map(_ error: any Error, path: String, context: Context) -> FilesSourceError {
         if let error = error as? FilesSourceError { return error }
         if error is CancellationError { return .cancelled }
-        if error is HelperWire.Failure || error is HelperBinary.Failure {
+        if let link = error as? LinkError, link == .malformed || link == .lost {
             return context.host.map(FilesSourceError.offline)
                 ?? .other(code: "disconnected", message: context.helper + " stopped answering")
         }

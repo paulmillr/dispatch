@@ -16,7 +16,7 @@ import XCTest
 /// every suite: `python3 test/vm.py test ChatEnergyBenchmarkTests` (`--live` in a worktree), lines `CHAT_ENERGY {json}`.
 /// The VM reports no energy or instruction counters; on a Mac they are the kernel's CPU estimates. docs/benchmarks.md.
 @MainActor
-final class ChatEnergyBenchmarkTests: XCTestCase {
+final class ChatEnergyBenchmarkTests: RecordedCase {
     private static let phaseSeconds: Double = 10
 
     func testShownChatEnergyPhases() async throws {
@@ -48,7 +48,7 @@ final class ChatEnergyBenchmarkTests: XCTestCase {
         let readingHold = ChatSession.readingHoldEnabled
         ChatSession.readingHoldEnabled = true
         defer { ChatSession.readingHoldEnabled = readingHold }
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         var tabs: [UUID] = []
         for index in 0..<3 {
             if index > 0 { app.workspace.newTab() }
@@ -151,7 +151,7 @@ final class ChatEnergyBenchmarkTests: XCTestCase {
     /// The model's share of streaming: the same updates to a session no view shows.
     private func streamWithoutView() async throws {
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "chat-energy-model"; session.showChat = true
         session.turns = Self.fixture()
@@ -174,7 +174,7 @@ final class ChatEnergyBenchmarkTests: XCTestCase {
     private func runPhases(pass: String) async throws {
         ToolPresentationCache.shared.removeAll()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "chat-energy"; session.showChat = true
         session.turns = Self.fixture()

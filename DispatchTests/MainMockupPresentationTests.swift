@@ -5,14 +5,14 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class MainMockupPresentationTests: XCTestCase {
+final class MainMockupPresentationTests: RecordedCase {
     func testSidebarPalettesPreserveTerminalSurface() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let controller = AppDelegate(settings: SettingsStore(file: directory.appendingPathComponent("settings.json")))
         let runtime = TerminalRuntime.shared, workspace = controller.workspace
         let previousSidebar = SidebarThemeStore.shared.current
@@ -26,10 +26,10 @@ final class MainMockupPresentationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer {
+        defer { AppReplay.retire {
             window.orderOut(nil); window.contentView = nil; window.close()
             runtime.stop(); HostStats.shared.stop(); SidebarThemeStore.shared.current = previousSidebar
-        }
+        } }
         try await TestSupport.eventually { runtime.views[tab.id]?.surface != nil }
         let surface = runtime.views[tab.id]?.surface
         let terminal = try XCTUnwrap(runtime.views[tab.id])
@@ -104,7 +104,7 @@ final class MainMockupPresentationTests: XCTestCase {
 
     func testMainEmptyReducedFlatTreeAndCustomSplitStates() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
@@ -117,7 +117,7 @@ final class MainMockupPresentationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() } }
         let empty = try await capture(window, "main-empty").text()
         // Vision may split a centered heading into observations interleaved with
         // the buttons below it. Check the visible words without assuming OCR order.
@@ -169,8 +169,8 @@ final class MainMockupPresentationTests: XCTestCase {
     /// A split pane's strip narrower than 320 pt still offers the overflow menu once its tabs overflow: it is the
     /// only way to the tabs scrolled out of so narrow a strip.
     func testANarrowSplitPanesStripOffersTheOverflowMenu() async throws {
-        let app = try TmuxWalkthrough(server: false, liquidGlass: false)
-        defer { app.close() }
+        let app = try await TmuxWalkthrough(server: false, liquidGlass: false)
+        defer { await AppReplay.retire { await app.close() } }
         app.window.setContentSize(NSSize(width: 620, height: 500))
         // A split moves a tab beside its pane: two tabs, then the split, then more tabs in the focused (narrow) pane.
         app.workspace.newTab()
@@ -189,7 +189,7 @@ final class MainMockupPresentationTests: XCTestCase {
 
     func testOverflowAttentionJumpSwitcherAndLastSpaceShortcut() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
@@ -215,9 +215,12 @@ final class MainMockupPresentationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() } }
         let beforeSnapshot = try await capture(window, "main-overflow")
-        let before = try beforeSnapshot.text()
+        // Vision can omit the selected label when it segments the shell prompt and strip as one column.
+        // Read the top of the pane separately as well, from the same unaltered WindowServer pixels.
+        let tabStrip = CGRect(x: 0.22, y: 0.90, width: 0.78, height: 0.10)
+        let before = try beforeSnapshot.text() + " " + beforeSnapshot.text(in: tabStrip)
         XCTAssertTrue(before.contains("more"), before)
         let sidebar = try sidebarText(beforeSnapshot, window: window)
         XCTAssertTrue(sidebar.contains("needs you"), sidebar)

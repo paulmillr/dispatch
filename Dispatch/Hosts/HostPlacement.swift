@@ -166,7 +166,7 @@ extension Workspace {
                   space.id != placement.original.id,
                   let node = space.tabs.first(where: { $0.id == terminal })?.terminal else { return }
             if activeSurfaceID == terminal { helper(space)?.follow(node, from: space.id) }
-            helper(space)?.relocate(node, to: .init(kind: "restore", label: ""), optional: true)
+            helper(space)?.relocate(node, to: .restore, optional: true)
             return
         }
         let shape = { (windows: [ContainerTab]) in windows.filter { $0.id != placement.pane }.map { [$0.id] + $0.terminals.map(\.id) } }

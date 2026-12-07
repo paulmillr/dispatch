@@ -1,0 +1,1873 @@
+stream resize-wrap.stream
+case primary live wider
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 0 1 0 pointer 8
+.0 "ABCDX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary live narrower
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 3 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "ABC"
+.0 "D"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 1 1 0 pointer 8
+w0 "ABC"
+.0 "DX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary live still at edge
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 2 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "AB"
+.0 "CD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 2 1 0 pointer 8
+w0 "AB"
+w0 "CD"
+.0 "X"
+.0 ""
+.0 ""
+.0 ""
+case primary live height only
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 4 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "ABCD"
+.0 "X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary live wrapped rows
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABCDEFGH"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+w0 "ABCD"
+.0 "EFGH"
+.0 ""
+.0 ""
+.0 ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 1 1 0 pointer 8
+w0 "ABCDEF"
+.0 "GH"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+w0 "ABCDEF"
+.0 "GHX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary live wide character
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "AB界"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "AB界"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "AB界"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 0 1 0 pointer 8
+.0 "AB界 X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary live ordinary cursor
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABC"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABC"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABC"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "ABCX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary saved wider
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 0 1 0 pointer 8
+.0 "ABCDX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary saved narrower
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 3 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "ABC"
+.0 "D"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 1 1 0 pointer 8
+w0 "ABC"
+.0 "DX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary saved still at edge
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 2 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "AB"
+.0 "CD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 2 1 0 pointer 8
+w0 "AB"
+w0 "CD"
+.0 "X"
+.0 ""
+.0 ""
+.0 ""
+case primary saved height only
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 4 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "ABCD"
+.0 "X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary saved wrapped rows
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABCDEFGH"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+w0 "ABCD"
+.0 "EFGH"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 1 1 0 pointer 8
+w0 "ABCDEF"
+.0 "GH"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+w0 "ABCDEF"
+.0 "GHX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary saved wide character
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "AB界"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "AB界"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "AB界"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 0 1 0 pointer 8
+.0 "AB界 X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary saved ordinary cursor
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ABC"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABC"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABC"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "ABCX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case primary saved repeated widening
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "abc\r\nAAA|"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+.0 "abc"
+.0 "AAA|"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 5 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 1 1 0 pointer 8
+.0 "abc"
+.0 "AAA|"
+.0 ""
+.0 ""
+.0 ""
+size 6 5
+replies ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 1 1 0 pointer 8
+.0 "abc"
+.0 "AAA|X"
+.0 ""
+.0 ""
+.0 ""
+case alternate live wider
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 0 1 0 pointer 8
+.0 "ABCDX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate live narrower
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 3 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 0 1 0 pointer 8
+.0 "ABC"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "ABC"
+.0 "X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate live still at edge
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 2 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "AB"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "AB"
+.0 "X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate live height only
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 4 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "ABCD"
+.0 "X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate live wrapped rows
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABCDEFGH"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+w0 "ABCD"
+.0 "EFGH"
+.0 ""
+.0 ""
+.0 ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 1 1 0 pointer 8
+.0 "ABCD"
+.0 "EFGH"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 1 1 0 pointer 8
+.0 "ABCD"
+.0 "EFGHX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate live wide character
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "AB界"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "AB界"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "AB界"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 0 1 0 pointer 8
+.0 "AB界 X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate live ordinary cursor
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABC"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABC"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABC"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "ABCX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate saved wider
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 0 1 0 pointer 8
+.0 "ABCDX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate saved narrower
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 3 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 0 1 0 pointer 8
+.0 "ABC"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "ABC"
+.0 "X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate saved still at edge
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 2 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "AB"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "AB"
+.0 "X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate saved height only
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABCD"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 4 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABCD"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "ABCD"
+.0 "X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate saved wrapped rows
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABCDEFGH"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+w0 "ABCD"
+.0 "EFGH"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 1 1 0 pointer 8
+.0 "ABCD"
+.0 "EFGH"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 1 1 0 pointer 8
+.0 "ABCD"
+.0 "EFGHX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate saved wide character
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "AB界"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "AB界"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "AB界"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 0 1 0 pointer 8
+.0 "AB界 X"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate saved ordinary cursor
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "ABC"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABC"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "ABC"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "ABCX"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case alternate saved repeated widening
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049h"
+replies ""
+out "abc\r\nAAA|"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+.0 "abc"
+.0 "AAA|"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}7"
+replies ""
+size 5 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 1 1 0 pointer 8
+.0 "abc"
+.0 "AAA|"
+.0 ""
+.0 ""
+.0 ""
+size 6 5
+replies ""
+out "\u{1b}8"
+replies ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 1 1 0 pointer 8
+.0 "abc"
+.0 "AAA|X"
+.0 ""
+.0 ""
+.0 ""
+case only rows change: a wrapped row in the scrollback keeps its flag
+size 10 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+out "abcdefghijk\r\n1\r\n2"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 2 1 0 pointer 8
+.0 "k"
+.0 "1"
+.0 "2"
+size 10 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 3 1 0 pointer 8
+w0 "abcdefghij"
+.0 "k"
+.0 "1"
+.0 "2"
+.0 ""
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 2 1 0 pointer 8
+.0 "abcdefghijk"
+.0 "1"
+.0 "2"
+.0 ""
+.0 ""
+case wider with scrollback and blank rows below the cursor
+size 10 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29\u{1b}[3;1H\u{1b}[J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 0 pointer 8
+.0 "line25"
+.0 "line26"
+.0 ""
+.0 ""
+.0 ""
+size 20 5
+replies ""
+case narrower with scrollback and blank rows below the cursor
+size 10 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29\u{1b}[3;1H\u{1b}[J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 0 pointer 8
+.0 "line25"
+.0 "line26"
+.0 ""
+.0 ""
+.0 ""
+size 4 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 4 1 0 pointer 8
+w0 "line"
+.0 "25"
+w0 "line"
+.0 "26"
+.0 ""
+case wider: a line cut between the scrollback and the screen joins
+size 6 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "aaaaaabbbbbbccc\r\n1\r\n2\r\n3"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 3 1 0 pointer 8
+.0 "ccc"
+.0 "1"
+.0 "2"
+.0 "3"
+size 12 4
+replies ""
+case narrower and more rows
+size 10 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 6 3 1 0 pointer 8
+.0 "line26"
+.0 "line27"
+.0 "line28"
+.0 "line29"
+size 5 8
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 7 1 0 pointer 8
+w0 "line2"
+.0 "6"
+w0 "line2"
+.0 "7"
+w0 "line2"
+.0 "8"
+w0 "line2"
+.0 "9"
+case fewer rows with the cursor near the top
+size 10 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "a\r\nb\r\nc\r\nd\r\ne\r\nf\u{1b}[2;1H"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.0 "a"
+.0 "b"
+.0 "c"
+.0 "d"
+.0 "e"
+.0 "f"
+size 10 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "d"
+.0 "e"
+.0 "f"
+case more rows with the cursor above the bottom row: blank rows come in below
+size 10 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+out "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29\u{1b}[1;1H"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "line27"
+.0 "line28"
+.0 "line29"
+size 10 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "line27"
+.0 "line28"
+.0 "line29"
+.0 ""
+.0 ""
+.0 ""
+case more rows with the cursor on the bottom row: the scrollback comes back
+size 10 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+out "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 6 2 1 0 pointer 8
+.0 "line27"
+.0 "line28"
+.0 "line29"
+size 10 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 6 5 1 0 pointer 8
+.0 "line24"
+.0 "line25"
+.0 "line26"
+.0 "line27"
+.0 "line28"
+.0 "line29"
+case narrower then more rows, the cursor mid-screen
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[1;1Hrow00xxxxxxxxxxxxxx\u{1b}[2;1Hrow01xxxxxxxxxxxxxx\u{1b}[3;1Hrow02xxxxxxxxxxxxxx\u{1b}[4;1Hrow03xxxxxxxxxxxxxx\u{1b}[5;1Hrow04xxxxxxxxxxxxxx\u{1b}[3;1H"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 0 pointer 8
+.0 "row00xxxxxxxxxxxxxx"
+.0 "row01xxxxxxxxxxxxxx"
+.0 "row02xxxxxxxxxxxxxx"
+.0 "row03xxxxxxxxxxxxxx"
+.0 "row04xxxxxxxxxxxxxx"
+size 10 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "xxxxxxxxx"
+w0 "row03xxxxx"
+.0 "xxxxxxxxx"
+w0 "row04xxxxx"
+.0 "xxxxxxxxx"
+size 10 9
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "xxxxxxxxx"
+w0 "row03xxxxx"
+.0 "xxxxxxxxx"
+w0 "row04xxxxx"
+.0 "xxxxxxxxx"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case narrower and more rows at once
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[1;1Hrow00xxxxxxxxxxxxxx\u{1b}[2;1Hrow01xxxxxxxxxxxxxx\u{1b}[3;1Hrow02xxxxxxxxxxxxxx\u{1b}[4;1Hrow03xxxxxxxxxxxxxx\u{1b}[5;1Hrow04xxxxxxxxxxxxxx\u{1b}[5;1H"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 4 1 0 pointer 8
+.0 "row00xxxxxxxxxxxxxx"
+.0 "row01xxxxxxxxxxxxxx"
+.0 "row02xxxxxxxxxxxxxx"
+.0 "row03xxxxxxxxxxxxxx"
+.0 "row04xxxxxxxxxxxxxx"
+size 10 9
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 7 1 0 pointer 8
+.0 "xxxxxxxxx"
+w0 "row01xxxxx"
+.0 "xxxxxxxxx"
+w0 "row02xxxxx"
+.0 "xxxxxxxxx"
+w0 "row03xxxxx"
+.0 "xxxxxxxxx"
+w0 "row04xxxxx"
+.0 "xxxxxxxxx"
+case wider and fewer rows at once
+size 10 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29\u{1b}[4;1H"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 3 1 0 pointer 8
+.0 "line24"
+.0 "line25"
+.0 "line26"
+.0 "line27"
+.0 "line28"
+.0 "line29"
+size 20 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "line27"
+.0 "line28"
+.0 "line29"
+case wider: a line cut between the scrollback and the screen comes back whole
+size 10 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+out "0123456789abcdefghijklmnopqrstu"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 2 1 0 pointer 8
+w0 "abcdefghij"
+w0 "klmnopqrst"
+.0 "u"
+size 20 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 11 1 1 0 pointer 8
+w0 "0123456789abcdefghij"
+.0 "klmnopqrstu"
+.0 ""
+case wider: a cursor waiting to wrap goes on past the last character
+size 10 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+out "abcdefghij"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 9 0 1 0 pointer 8
+.0 "abcdefghij"
+.0 ""
+.0 ""
+size 20 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 10 0 1 0 pointer 8
+.0 "abcdefghij"
+.0 ""
+.0 ""
+out "X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 11 0 1 0 pointer 8
+.0 "abcdefghijX"
+.0 ""
+.0 ""
+case narrower: the saved cursor stays on its character
+size 10 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+out "abcdefghijklmno\u{1b}[2;3H\u{1b}7\u{1b}[3;1H"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 0 pointer 8
+w0 "abcdefghij"
+.0 "klmno"
+.0 ""
+size 5 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 3 1 0 pointer 8
+w0 "abcde"
+w0 "fghij"
+.0 "klmno"
+.0 ""
+out "\u{1b}8X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 2 1 0 pointer 8
+w0 "abcde"
+w0 "fghij"
+.0 "klXno"
+.0 ""
+case more rows with the cursor above the bottom row keep the scrollback
+size 10 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+out "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29\u{1b}[1;1H"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "line27"
+.0 "line28"
+.0 "line29"
+size 10 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "line27"
+.0 "line28"
+.0 "line29"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[6;1H"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 5 1 0 pointer 8
+.0 "line27"
+.0 "line28"
+.0 "line29"
+.0 ""
+.0 ""
+.0 ""
+size 10 9
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 8 1 0 pointer 8
+.0 "line24"
+.0 "line25"
+.0 "line26"
+.0 "line27"
+.0 "line28"
+.0 "line29"
+.0 ""
+.0 ""
+.0 ""

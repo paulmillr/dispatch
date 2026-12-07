@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHClaudeIntegrationTests: XCTestCase {
+final class SSHClaudeIntegrationTests: RecordedCase {
     func testRemotePlainDiscoveryMessagesHistoryAndExit() async throws { try await walkthrough("plain") }
     func testRemoteTmuxDiscoveryMessagesHistoryAndExit() async throws { try await walkthrough("tmux") }
     func testRemoteHerdrDiscoveryMessagesHistoryAndExit() async throws { try await walkthrough("herdr") }
@@ -21,8 +21,11 @@ final class SSHClaudeIntegrationTests: XCTestCase {
     func testRemoteTmuxClaudeChatSurvivesInPlaceReconnect() async throws { try await walkthrough("tmux", reconnectInPlace: true) }
 
     func testRemoteIntegrationRevocationRejectsPendingApprovals() async throws {
-        for backend in ["plain", "tmux", "herdr"] {
-            try await walkthrough(backend, approvals: true, integrationRevocation: true)
+        let backends = ["plain", "tmux", "herdr"]
+        for backend in backends {
+            try await AppReplay.lifetime(backend == backends.last) {
+                try await walkthrough(backend, approvals: true, integrationRevocation: true)
+            }
         }
     }
 
@@ -30,7 +33,7 @@ final class SSHClaudeIntegrationTests: XCTestCase {
         let phaseTimings = WalkthroughTimings(test: name, agent: "claude", transport: "ssh-" + backend)
         phaseTimings.begin("endpoint_startup")
         var passed = false
-        defer { phaseTimings.save(passed: passed && testRun?.failureCount == 0) }
+        defer { AppReplay.retire { phaseTimings.save(passed: passed && testRun?.failureCount == 0) } }
         let fm = FileManager.default
         // A fresh SSH login with hooks already opted in also installs the
         // account-default handler. Restore that VM account file after this
@@ -38,7 +41,7 @@ final class SSHClaudeIntegrationTests: XCTestCase {
         let accountSettings = System.machine.home.appendingPathComponent(".claude/settings.json")
         let savedAccountSettings = reattach ? try? Data(contentsOf: accountSettings) : nil
         let savedMode = reattach ? (try? fm.attributesOfItem(atPath: accountSettings.path)[.posixPermissions]) : nil
-        defer {
+        defer { AppReplay.retire {
             if reattach {
                 do {
                     if let savedAccountSettings {
@@ -47,7 +50,7 @@ final class SSHClaudeIntegrationTests: XCTestCase {
                     } else if fm.fileExists(atPath: accountSettings.path) { try fm.removeItem(at: accountSettings) }
                 } catch { XCTFail("Cannot restore test VM Claude account settings: " + error.localizedDescription) }
             }
-        }
+        } }
         let claude = try XCTUnwrap([TestSupport.tool("claude")].first { fm.isExecutableFile(atPath: $0) })
         let state = URL(fileURLWithPath: "/tmp/dispatch-ssh-claude-" + System.uuid().uuidString)
         let script = CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py").path
@@ -56,32 +59,32 @@ final class SSHClaudeIntegrationTests: XCTestCase {
         // only the detailed walkthrough needs paced streaming for interruption.
         fixture.arguments = [script, "serve", "--state", state.path, "--delay", (transportOnly || approvals) ? "0" : "0.025"]
         fixture.standardOutput = FileHandle.nullDevice; fixture.standardError = FileHandle.nullDevice
-        let child = try System.Child(fixture)
-        defer {
-            child.stop()
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
             print("SSH Claude \(backend) fixture: " + state.path)
-        }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         phaseTimings.begin("SSH_setup")
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(server: backend != "tmux"); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(server: backend != "tmux"); defer { await AppReplay.retire { await app.close() } }
         func finish() async {
             phaseTimings.begin("teardown")
-            await app.close().value
+            await AppReplay.retire { await app.close().value }
             passed = testRun?.failureCount == 0
         }
         do {
-            let ssh = try await SSHTestServer(grant: .init(profile: .full, hooks: approvals)); defer { ssh.stop() }
+            let ssh = try await SSHTestServer(grant: .init(profile: .full, hooks: approvals)); defer { await ssh.stop() }
             let socket = state.appendingPathComponent("herdr.sock").path
-            defer { if backend == "herdr" { _ = try? HerdrSocket(path: socket).request("server.stop") } }
+            defer { if backend == "herdr" { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
             let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
             try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
             let original = try XCTUnwrap(runtime.views[origin])
             TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
             do {
-                try await TestSupport.eventually(timeout: .seconds(20)) { runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil } }
+                try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(runtime, origin) }
             } catch { print("Claude SSH bootstrap: " + TerminalTestSupport.screen(terminal: original)); throw error }
             if backend == "tmux" {
                 TerminalTestSupport.send(app.attachCommand(login: true), to: original)
@@ -117,14 +120,21 @@ final class SSHClaudeIntegrationTests: XCTestCase {
                 TerminalTestSupport.send(launch, to: terminal)
                 let settings = ssh.agents.appendingPathComponent("claude/settings.json")
                 try await TestSupport.eventually(timeout: .seconds(20)) {
-                    session.active && session.agentID == "claude" && terminal.agentMenuScreen.contains("for shortcuts") &&
-                        (try? String(decoding: try System.read(settings), as: UTF8.self))?.contains("PermissionRequest") == true
+                    let hooked = (try? String(decoding: try await System.read(settings), as: UTF8.self))?.contains("PermissionRequest") == true
+                    return session.active && session.agentID == "claude" && terminal.agentMenuScreen.contains("for shortcuts") && hooked
                 }
-                let installed = try System.read(settings)
+                let installed = try await System.read(settings)
                 XCTAssertTrue(String(decoding: installed, as: UTF8.self).contains("PermissionRequest"))
                 // Hook settings are explicitly loaded when the fixture restarts.
                 // The real application's installer also supports subsequent logins.
-                TerminalTestSupport.send("/exit", to: terminal)
+                // Observe Claude consuming the command before submitting it. Its
+                // first footer is painted before startup negotiation completes;
+                // typing the text and Return in one burst can insert a newline.
+                terminal.insertText("/exit", replacementRange: NSRange(location: NSNotFound, length: 0))
+                try await TestSupport.eventually(timeout: .seconds(15)) {
+                    terminal.agentMenuScreen.contains("/exit")
+                }
+                TerminalTestSupport.key(36, "\r", terminal)
                 try await TestSupport.eventually(timeout: .seconds(15)) { !session.active }
                 TerminalTestSupport.send(launch + " --hooks", to: terminal)
                 try await TestSupport.eventually(timeout: .seconds(20)) {
@@ -134,7 +144,8 @@ final class SSHClaudeIntegrationTests: XCTestCase {
                 runtime.chat.chooseChat(true, session: session)
                 if reattach {
                     try await exerciseReattachment(backend, app: app, server: ssh, origin: origin, session: session, state: state, socket: socket)
-                    XCTAssertEqual(try System.read(settings), installed)
+                    let got = try await System.read(settings)
+                    XCTAssertEqual(got, installed)
                     await finish()
                     return
                 }
@@ -172,7 +183,8 @@ final class SSHClaudeIntegrationTests: XCTestCase {
                     revoked.answer(["How much detail should the reply include?": "Compact"])
                     XCTAssertNil(revoked.answers)
                     try await TestSupport.eventually(timeout: .seconds(10)) { ClaudeScreen.question(terminal.agentMenuScreen) }
-                    XCTAssertEqual(try System.read(settings), installed)
+                    let got2 = try await System.read(settings)
+                    XCTAssertEqual(got2, installed)
                     await finish()
                     return
                 }
@@ -189,22 +201,24 @@ final class SSHClaudeIntegrationTests: XCTestCase {
                         if let turn = approval.turnID {
                             XCTAssertEqual(turn, session.turns.last(where: { $0.items.contains { $0.kind == .user && $0.text == "permission tool " + decision.rawValue } })?.id)
                         }
-                        XCTAssertFalse(System.exists(marker))
+                        let got3 = await System.exists(marker)
+                        XCTAssertFalse(got3)
                         approval.resolve(decision)
                         let expected = decision == .allow ? "completed." : "denied or failed."
                         try await TestSupport.eventually(timeout: .seconds(20)) {
                             !session.busy && session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text.contains("Tool result received: " + expected) }
                         }
-                        XCTAssertEqual(System.exists(marker), decision == .allow)
+                        let got4 = await System.exists(marker)
+                        XCTAssertEqual(got4, decision == .allow)
                     }
-                    try System.remove(marker)
+                    try await System.remove(marker)
                 }
                 session.draft = "permission tool revoke"; runtime.chat.submit(session)
                 try await TestSupport.eventually(timeout: .seconds(20)) { session.approvals.contains(where: \.pending) }
                 let revoked = try XCTUnwrap(session.approvals.last(where: \.pending))
                 if integrationRevocation {
                     let connection = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == origin })
-                    let before = try System.read(state.appendingPathComponent("requests.jsonl"))
+                    let before = try await System.read(state.appendingPathComponent("requests.jsonl"))
                     session.draft = "Keep draft while permission is revoked"
                     let feature: SSHIntegrationFeature = backend == "plain" ? .chat : (backend == "tmux" ? .tmux : .herdr)
                     runtime.ssh.permissions.save(.init(helperEnabled: true,
@@ -214,29 +228,33 @@ final class SSHClaudeIntegrationTests: XCTestCase {
                     revoked.resolve(.allow)
                     XCTAssertNotEqual(revoked.decision, .allow)
                     try await TestSupport.pause(for: .seconds(1))
-                    XCTAssertFalse(System.exists(marker))
+                    let got5 = await System.exists(marker)
+                    XCTAssertFalse(got5)
                     XCTAssertEqual(session.draft, "Keep draft while permission is revoked")
-                    XCTAssertEqual(try System.read(state.appendingPathComponent("requests.jsonl")), before)
+                    let got6 = try await System.read(state.appendingPathComponent("requests.jsonl"))
+                    XCTAssertEqual(got6, before)
                     await finish()
                     return
                 }
                 runtime.chat.setHelperIntegration("claude", enabled: false)
                 XCTAssertFalse(revoked.pending); revoked.resolve(.allow)
-                XCTAssertFalse(System.exists(marker))
+                let got7 = await System.exists(marker)
+                XCTAssertFalse(got7)
                 try await TestSupport.eventually(timeout: .seconds(10)) {
                     session.terminalAttention != nil && ClaudeScreen.permission(terminal.agentMenuScreen)
                 }
-                XCTAssertEqual(try System.read(settings), installed)
+                let got8 = try await System.read(settings)
+                XCTAssertEqual(got8, installed)
                 await finish()
                 return
             }
             try await Self.exercise(backend, app: app, launch: launch, transportOnly: transportOnly, timings: phaseTimings,
-                settings: { try? System.read(ssh.agents.appendingPathComponent("claude/settings.json")) },
-                requests: { try System.read(state.appendingPathComponent("requests.jsonl")) })
+                settings: { try? await System.read(ssh.agents.appendingPathComponent("claude/settings.json")) },
+                requests: { try await System.read(state.appendingPathComponent("requests.jsonl")) })
             await finish()
         } catch {
             phaseTimings.begin("teardown")
-            await app.close().value
+            await AppReplay.retire { await app.close().value }
             throw error
         }
     }
@@ -290,11 +308,9 @@ final class SSHClaudeIntegrationTests: XCTestCase {
         let process = try XCTUnwrap(AgentProcess.capture(identity.pid))
         let draft = "Keep the unsent reconnect draft λ\nsecond line"
         session.draft = draft
-        let requests = try System.read(state.appendingPathComponent("requests.jsonl"))
+        let requests = try await System.read(state.appendingPathComponent("requests.jsonl"))
         let marker = state.appendingPathComponent("work/dispatch-approval-marker")
-        let control = connection.launch.master
-        let closed = try await SSHCommand.run(executable: control.executable, arguments: control.controlArguments("exit"))
-        XCTAssertEqual(closed.status, 0)
+        try await AppHelper.shared.close(connection.control)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             runtime.ssh.links[connection.launch.connectionID] == nil && !session.active && !oldApproval.pending
         }
@@ -302,8 +318,10 @@ final class SSHClaudeIntegrationTests: XCTestCase {
         XCTAssertNotEqual(oldApproval.decision, .allow)
         XCTAssertEqual(session.draft, draft)
         XCTAssertTrue(process.alive, "Persistent Claude must survive the SSH connection")
-        XCTAssertFalse(System.exists(marker))
-        XCTAssertEqual(try System.read(state.appendingPathComponent("requests.jsonl")), requests)
+        let got9 = await System.exists(marker)
+        XCTAssertFalse(got9)
+        let got10 = try await System.read(state.appendingPathComponent("requests.jsonl"))
+        XCTAssertEqual(got10, requests)
 
         app.workspace.newLocalSpace()
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
@@ -311,7 +329,7 @@ final class SSHClaudeIntegrationTests: XCTestCase {
         let terminal = try XCTUnwrap(runtime.views[source])
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(runtime, source)
         }
         let reconnected = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == source })
         XCTAssertNotEqual(reconnected.launch.connectionID, connection.launch.connectionID)
@@ -336,8 +354,10 @@ final class SSHClaudeIntegrationTests: XCTestCase {
         defer { print("Claude \(backend) reconnect: \(restored.status ?? "none")\n\(view.agentMenuScreen)") }
         XCTAssertEqual(restored.draft, draft)
         XCTAssertFalse(restored.approvals.contains(where: \.pending), "Old connection approvals must never become answerable again")
-        XCTAssertEqual(try System.read(state.appendingPathComponent("requests.jsonl")), requests, "Reattachment must not replay input or tool decisions")
-        XCTAssertFalse(System.exists(marker))
+        let got11 = try await System.read(state.appendingPathComponent("requests.jsonl"))
+        XCTAssertEqual(got11, requests, "Reattachment must not replay input or tool decisions")
+        let got12 = await System.exists(marker)
+        XCTAssertFalse(got12)
         try await TestSupport.eventually(timeout: .seconds(15)) {
             restored.terminalAttention != nil && ClaudeScreen.permission(view.agentMenuScreen)
         }
@@ -361,8 +381,10 @@ final class SSHClaudeIntegrationTests: XCTestCase {
         }
         // Native Escape interrupts the turn without another model request;
         // a hook Deny instead returns a tool error for the model to discuss.
-        XCTAssertEqual(try System.read(state.appendingPathComponent("requests.jsonl")), requests)
-        XCTAssertFalse(System.exists(marker))
+        let got13 = try await System.read(state.appendingPathComponent("requests.jsonl"))
+        XCTAssertEqual(got13, requests)
+        let got14 = await System.exists(marker)
+        XCTAssertFalse(got14)
         XCTAssertEqual(restored.draft, draft)
         runtime.chat.chooseChat(true, session: restored)
         restored.draft = "permission tool after reconnect"; runtime.chat.sendFromComposer(restored)
@@ -370,10 +392,12 @@ final class SSHClaudeIntegrationTests: XCTestCase {
         let approval = try XCTUnwrap(restored.approvals.last(where: \.pending))
         approval.resolve(.allow)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            !restored.busy && !restored.awaitingPromptAck && restored.submissionID == nil &&
-                ClaudeModelMenu.isEmptyComposer(view.agentMenuScreen) && System.exists(marker)
+            let got15 = await System.exists(marker)
+            return !restored.busy && !restored.awaitingPromptAck && restored.submissionID == nil &&
+                ClaudeModelMenu.isEmptyComposer(view.agentMenuScreen) && got15
         }
-        XCTAssertEqual(try String(decoding: try System.read(marker), as: UTF8.self), "approved")
+        let got16 = try await System.read(marker)
+        XCTAssertEqual(try String(decoding: got16, as: UTF8.self), "approved")
         restored.draft = "question after reconnect"; runtime.chat.sendFromComposer(restored)
         try await TestSupport.eventually(timeout: .seconds(20)) { restored.approvals.contains { $0.pending && $0.questions != nil } }
         let question = try XCTUnwrap(restored.approvals.last(where: \.pending))

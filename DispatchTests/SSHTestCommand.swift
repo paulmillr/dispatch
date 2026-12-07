@@ -2,18 +2,29 @@ import Foundation
 import Darwin
 @testable import DispatchApp
 
-/// Test setup/cleanup uses the authenticated ordinary SSH transport. It never
-/// grants arbitrary execution to the helper or opens another authenticated link.
+/// Test setup/cleanup reaches the host on its own ordinary SSH login: the destination, options and key the test
+/// authorized (SSHTestServer.authorize), not the app's master (a host typed in a pane runs on the helper's own master,
+/// which the app does not know). It never grants arbitrary execution to the helper.
 enum SSHTestCommand {
-    static func run(master: SSHMaster, argv: [String], input: Data = Data()) async throws -> SSHCommand.Result {
-        try await SSHCommand.run(executable: master.executable,
-            arguments: master.arguments(command: argv.map(HerdrLaunch.quote).joined(separator: " ")), input: input,
-            environment: master.processEnvironment)
+    /// Each authorized destination's ssh and options, as SSHTestServer.authorize recorded them.
+    nonisolated(unsafe) static var logins: [String: (executable: String, options: [String], directory: String?)] = [:]
+
+    static func run(destination: String, argv: [String], input: Data = Data(), errors: Bool = false) async throws -> SSHCommand.Result {
+        let (executable, arguments) = try login(destination, command: argv.map(HerdrLaunch.quote).joined(separator: " "))
+        guard argv.first != "pkill" && argv.first != "killall" else { throw HerdrFailure("Pattern cleanup is disabled for this isolated run") }
+        return try await SSHCommand.run(executable: executable, arguments: arguments, input: input, errors: errors, directory: logins[destination]?.directory)
+    }
+
+    /// The fixture's own ssh running `command` on an authorized destination, as SSHMaster.arguments runs one.
+    static func login(_ destination: String, command: String) throws -> (String, [String]) {
+        guard let login = logins[destination] else { throw HerdrFailure("No authorized SSH login for " + destination) }
+        return (login.executable, login.options + ["-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=3",
+                                                   "-T", "--", destination, "exec /bin/sh -c " + HerdrLaunch.quote(command)])
     }
 
     /// The production helper intentionally cannot stop an entire herdr server.
     /// A disposable fixture stops its own server through its exact private socket.
-    static func stopHerdr(master: SSHMaster, socket: String) async throws {
+    static func stopHerdr(destination: String, socket: String) async throws {
         let stop = """
         import json, os, socket, struct, sys
         with socket.socket(socket.AF_UNIX) as client:
@@ -25,24 +36,24 @@ enum SSHTestCommand {
             reply = json.loads(client.makefile('rb').readline(65536))
             assert reply.get('id') == 'cleanup' and 'error' not in reply, reply
         """
-        let result = try await run(master: master, argv: ["/usr/bin/python3", "-c", stop, socket])
+        let result = try await run(destination: destination, argv: ["/usr/bin/python3", "-c", stop, socket])
         guard result.status == 0 else { throw HerdrFailure("Cannot stop the herdr fixture: " + String(decoding: result.output, as: UTF8.self)) }
     }
 }
 
-/// A Linux model-fixture process owned by its test, with a separate ordinary
-/// master channel. PID/start-time checks prevent cleanup from killing a reused
+/// A Linux model-fixture process owned by its test, on its own ordinary SSH
+/// login (SSHTestCommand.login). PID/start-time checks prevent cleanup from killing a reused
 /// PID. No remote helper stream or production execution endpoint is involved.
 @MainActor
 final class SSHTestDaemon {
-    private let master: SSHMaster
+    private let destination: String
     private let process = Process()
     private var output: URL?
     private let pidFile: String
     private var log: FileHandle?
 
-    init(master: SSHMaster, argv: [String], pidFile: String) throws {
-        self.master = master; self.pidFile = pidFile
+    init(destination: String, argv: [String], pidFile: String) async throws {
+        self.destination = destination; self.pidFile = pidFile
         let launch = """
         import json, os, pathlib, sys
         os.umask(0o077)
@@ -50,11 +61,12 @@ final class SSHTestDaemon {
         pathlib.Path(sys.argv[1]).write_text(json.dumps({'pid':os.getpid(),'start':started()}))
         os.execv(sys.argv[2], sys.argv[2:])
         """
-        process.executableURL = URL(fileURLWithPath: master.executable)
-        process.arguments = master.arguments(command: (["/usr/bin/python3", "-c", launch, pidFile] + argv).map(HerdrLaunch.quote).joined(separator: " "))
-        if let environment = master.processEnvironment { process.environment = environment }
+        let (executable, arguments) = try SSHTestCommand.login(destination, command: (["/usr/bin/python3", "-c", launch, pidFile] + argv).map(HerdrLaunch.quote).joined(separator: " "))
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        if let directory = SSHTestCommand.logins[destination]?.directory { process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true) }
         process.standardInput = FileHandle.nullDevice
-        _ = try AppReplay.query(kind: "fixture.launch", input: AppReplay.value(AppReplay.Launch(process))) {
+        _ = try await AppReplay.call("fixture.launch", AppReplay.Launch(process)) {
             let output = System.temporary.appendingPathComponent("ssh-fixture-" + System.uuid().uuidString)
             guard FileManager.default.createFile(atPath: output.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw POSIXError(.EIO) }
             let log = try FileHandle(forWritingTo: output)
@@ -62,12 +74,12 @@ final class SSHTestDaemon {
             process.standardOutput = log; process.standardError = log
             do { try TestSupport.start(process) }
             catch { try? log.close(); try? FileManager.default.removeItem(at: output); throw error }
-            return .null
+            return true
         }
     }
 
     func waitUntilReady(marker: String = "Local Codex endpoint:") async throws {
-        _ = try await AppReplay.run(kind: "fixture.ready", input: AppReplay.value(["pidFile": pidFile, "marker": marker])) {
+        _ = try await AppReplay.call("fixture.ready", ["pidFile": pidFile, "marker": marker]) {
             guard let output = self.output else { throw HerdrFailure("Fixture output is unavailable") }
             try await TestSupport.eventually(timeout: .seconds(10)) {
                 let attributes = try FileManager.default.attributesOfItem(atPath: output.path)
@@ -77,7 +89,7 @@ final class SSHTestDaemon {
                 guard self.process.isRunning else { throw HerdrFailure("Remote model fixture exited: " + text) }
                 return false
             }
-            return .null
+            return true
         }
     }
 
@@ -93,17 +105,25 @@ final class SSHTestDaemon {
             except FileNotFoundError: pass
             path.unlink(missing_ok=True)
         """
-        _ = try? await SSHTestCommand.run(master: master, argv: ["/usr/bin/python3", "-c", terminate, pidFile])
+        _ = try? await SSHTestCommand.run(destination: destination, argv: ["/usr/bin/python3", "-c", terminate, pidFile])
         do {
-            _ = try await AppReplay.run(kind: "fixture.stop", input: .string(pidFile)) {
+            _ = try await AppReplay.call("fixture.stop", pidFile) {
                 if process.isRunning { process.terminate() }
                 let deadline = ContinuousClock.now.advanced(by: .seconds(2))
                 while process.isRunning && ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
                 process.wait()
                 try? log?.close(); if let output { try? FileManager.default.removeItem(at: output) }
-                return .null
+                return true
             }
         } catch { AppReplay.fail(error) }
     }
+}
+
+/// A test's `ssh -O` on a launch's master, as upstream's tests spell it (`launch.master.executable`, a non-optional master
+/// there): ours is optional (a UDP login has none), so these throw where there is none (SSHMaster? `get`); the cases that
+/// drive one run with DISPATCH_TRANSPORT=ssh (test/suites.json transports).
+extension Optional where Wrapped == SSHMaster {
+    var executable: String { get throws { try get().executable } }
+    func controlArguments(_ operation: String) throws -> [String] { try get().controlArguments(operation) }
 }

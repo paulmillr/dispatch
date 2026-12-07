@@ -3,7 +3,7 @@ import SwiftUI
 @testable import DispatchApp
 
 @MainActor
-final class HostRegistryTests: XCTestCase {
+final class HostRegistryTests: RecordedCase {
     private func greeting(_ host: String, uid: UInt32 = 501) -> SSHGreeting {
         SSHGreeting(version: 1, host: host, boot: "boot", uid: uid, home: "/tmp", capabilities: [])
     }
@@ -112,7 +112,7 @@ final class HostRegistryTests: XCTestCase {
     func testGlassStripLeadsWithTheActiveTabsHost() throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace, workspace = Workspace()
         runtime.workspace = workspace
-        defer { runtime.workspace = previous }
+        defer { AppReplay.retire { runtime.workspace = previous } }
         let local = TerminalTab(directory: "/tmp"), remote = TerminalTab(directory: "/tmp")
         XCTAssertNil(runtime.ssh.stripHost(active: local, among: [local, remote]), "An all-local strip has no host mark")
         let generation = System.uuid()
@@ -167,7 +167,7 @@ final class HostRegistryTests: XCTestCase {
     /// identified previews such a color, keeps it while another connects, and the new host it turns out to be keeps it.
     func testNewHostsAvoidColorsConnectedHostsShow() throws {
         let store = HostColorStore.shared, previous = (store.choices, store.automatic)
-        defer { store.choices = previous.0; store.automatic = previous.1 }
+        defer { AppReplay.retire { store.choices = previous.0; store.automatic = previous.1 } }
         store.choices = [:]
         let hosts = HostRegistry(defaults: nil)
         func remember(_ name: String) -> HostID {
@@ -267,7 +267,7 @@ final class HostRegistryTests: XCTestCase {
 
     func testHostsGetFreeColorsUntilAllAreTakenAndForgettingFreesOne() throws {
         let store = HostColorStore.shared, previous = (store.choices, store.automatic)
-        defer { store.choices = previous.0; store.automatic = previous.1 }
+        defer { AppReplay.retire { store.choices = previous.0; store.automatic = previous.1 } }
         store.choices = [:]
         let hosts = HostRegistry(defaults: nil)
         func connect(_ name: String) -> HostID {
@@ -302,7 +302,7 @@ final class HostRegistryTests: XCTestCase {
     func testTreeOrderMovesHostsIncludingLocalAndPersists() throws {
         let suite = "HostRegistryTests.order.\(System.uuid().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: suite) } }
         let hosts = HostRegistry(defaults: defaults)
         for name in ["one", "two"] {
             let terminal = System.uuid(), generation = System.uuid()
@@ -341,7 +341,7 @@ final class HostRegistryTests: XCTestCase {
         let old = try JSONDecoder().decode(SSHGreeting.self, from: Data(#"{"version":1,"host":"old","boot":"b","uid":501,"home":"/tmp","capabilities":[]}"#.utf8))
         XCTAssertNil(old.hostname); XCTAssertNil(old.os)
         let suite = "HostRegistryTests-\(System.uuid())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: suite) } }
         let hosts = HostRegistry(defaults: defaults), terminal = System.uuid(), generation = System.uuid()
         hosts.begin(terminal, generation: generation, destination: "user@server")
         var known = greeting("identity")
@@ -368,7 +368,7 @@ final class HostRegistryTests: XCTestCase {
 
     func testPersistedExtremeOrderCannotOverflowWhenAnotherHostArrives() throws {
         let suite = "HostRegistryTests-\(System.uuid())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: suite) } }
         let saved = HostRecord(id: .authenticated("saved", uid: 501), name: "saved", destinations: [], order: Int.max)
         defaults.set(try JSONEncoder().encode([saved]), forKey: "HostRegistry.v1")
         let hosts = HostRegistry(defaults: defaults), generation = System.uuid()
@@ -420,5 +420,6 @@ final class HostRegistryTests: XCTestCase {
         hosts.begin(second, generation: System.uuid(), destination: "build", scope: base)
         XCTAssertEqual(hosts.terminals[second]?.host, original, "Reconnect reuses the stable login group")
     }
+
 
 }

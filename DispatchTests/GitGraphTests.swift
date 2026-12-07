@@ -9,7 +9,7 @@ import XCTest
 /// The Commits tab's lanes and its texts: where each commit's dot sits, which lines
 /// cross each row, which are the current branch's, and how deep lanes collapse.
 @MainActor
-final class GitGraphTests: XCTestCase {
+final class GitGraphTests: RecordedCase {
     private let now = Date(timeIntervalSince1970: 1_760_700_000)
 
     /// Commits from "hash: parent parent" lines, newest first, as `git log` lists them.

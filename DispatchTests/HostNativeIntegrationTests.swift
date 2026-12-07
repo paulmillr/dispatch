@@ -3,24 +3,23 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class HostNativeIntegrationTests: XCTestCase {
-    func testRecordedHostProcessLifecycleDoesNotConsultRetiredPID() throws {
+final class HostNativeIntegrationTests: RecordedCase {
+    func testRecordedHostProcessLifecycleDoesNotConsultRetiredPID() async throws {
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/bin/sleep")
         child.arguments = ["60"]
         child.standardInput = FileHandle.nullDevice
         child.standardOutput = FileHandle.nullDevice; child.standardError = FileHandle.nullDevice
-        defer { if !AppReplay.replaying, child.isRunning { child.terminate(); child.wait() } }
-        let bytes = try AppReplay.query(kind: "test.host.spawn", input: AppReplay.value(AppReplay.Launch(child))) {
+        defer { AppReplay.retire { if !AppReplay.replaying, child.isRunning { child.terminate(); child.wait() } } }
+        let process = try await AppReplay.call("test.host.spawn", AppReplay.Launch(child)) {
             try TestSupport.start(child)
-            return try AppReplay.value(XCTUnwrap(AgentProcess.capture(child.processIdentifier)))
+            return try XCTUnwrap(AgentProcess.capture(child.processIdentifier))
         }
-        let process = try AppReplay.decode(AgentProcess.self, bytes)
         let before = HostProcessWatcher.alive(process)
         HostProcessWatcher.terminate(process)
-        _ = try AppReplay.query(kind: "test.host.wait", input: AppReplay.value(process)) {
+        _ = try await AppReplay.call("test.host.wait", process) {
             child.wait()
-            return .null
+            return true
         }
         XCTAssertEqual([before, HostProcessWatcher.alive(process)], [true, false])
         if AppReplay.replaying { XCTAssertEqual(child.processIdentifier, 0) }
@@ -30,22 +29,21 @@ final class HostNativeIntegrationTests: XCTestCase {
     /// output was read: read only after its exit, it timed out and the login had no scope.
     func testProbedSSHWhoseResolvedConfigurationOutgrowsThePipeHasItsLoginScope() async throws {
         let config = System.temporary.appendingPathComponent("ssh-config-" + System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: config) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: config) } }
         // About 130 KB of `ssh -G` output, twice the largest pipe buffer. The ProxyCommand reads and never answers:
         // ssh waits for its server without connecting anywhere, and the proxy ends with it.
-        try System.write(Data(("Host fixture\n  HostName fixture.invalid\n  User fixture\n  Port 2200\n  ProxyCommand /usr/bin/sed d\n"
+        try await System.write(Data(("Host fixture\n  HostName fixture.invalid\n  User fixture\n  Port 2200\n  ProxyCommand /usr/bin/sed d\n"
             + (1...6000).map { "  SendEnv FIXTURE_\($0)\n" }.joined()).utf8), to: config, permissions: 0o600)
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         child.arguments = ["-F", config.path, "fixture"]
         child.standardInput = FileHandle.nullDevice
         child.standardOutput = FileHandle.nullDevice; child.standardError = FileHandle.nullDevice
-        defer { if !AppReplay.replaying, child.isRunning { child.terminate(); child.wait() } }
-        let bytes = try AppReplay.query(kind: "test.host.spawn", input: AppReplay.value(AppReplay.Launch(child))) {
+        defer { AppReplay.retire { if !AppReplay.replaying, child.isRunning { child.terminate(); child.wait() } } }
+        let ssh = try await AppReplay.call("test.host.spawn", AppReplay.Launch(child)) {
             try TestSupport.start(child)
-            return try AppReplay.value(XCTUnwrap(AgentProcess.capture(child.processIdentifier)))
+            return try XCTUnwrap(AgentProcess.capture(child.processIdentifier))
         }
-        let ssh = try AppReplay.decode(AgentProcess.self, bytes)
         let group = UInt64(max(0, System.process("group", ssh.pid) { getpgid(ssh.pid) }))
         let observations = await HostProcessWatcher().probe([HostProcessTarget(terminal: System.uuid(), source: .terminal(group))])
         XCTAssertEqual(observations.map(\.scope), [SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "fixture",
@@ -57,8 +55,8 @@ final class HostNativeIntegrationTests: XCTestCase {
     // Pane processes are read from the test's own tmux server.
 
     /// The tmux process of a pane ("%3"); nil once the pane is gone.
-    private func pid(_ app: TmuxWalkthrough, _ pane: String) -> String? {
-        guard let pid = try? app.server(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty else { return nil }
+    private func pid(_ app: TmuxWalkthrough, _ pane: String) async -> String? {
+        guard let pid = try? await app.server(["display-message", "-p", "-t", pane, "#{pane_pid}"], observing: true).trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty else { return nil }
         return pid
     }
 
@@ -66,35 +64,38 @@ final class HostNativeIntegrationTests: XCTestCase {
     private func shown(_ app: TmuxWalkthrough) -> String {
         app.workspace.spaces.map { space in
             "\(space.name)[\(space.id.uuidString.prefix(4)) host=\(space.hostID.rawValue) windows=\(space.containers.map { $0.terminals.map { String($0.id.uuidString.prefix(4)) }.joined(separator: "+") }) tabs=\(space.tabs.count)\(space.id == app.workspace.selectedSpace ? " selected" : "")]"
-        }.joined(separator: " ") + " error=\(app.error ?? "none") active=\(app.workspace.activeSurfaceID?.uuidString.prefix(4) ?? "none") tmux=\((try? app.server(["list-windows", "-a", "-F", "#{session_name}:#{window_id}:#{window_panes}"])) ?? "")"
+        }.joined(separator: " ") + " error=\(app.error ?? "none") active=\(app.workspace.activeSurfaceID?.uuidString.prefix(4) ?? "none") tmux=\(app.peek(["list-windows", "-a", "-F", "#{session_name}:#{window_id}:#{window_panes}"]))"
     }
 
-    private func panes(_ app: TmuxWalkthrough) -> String { (try? app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])) ?? "" }
+    private func panes(_ app: TmuxWalkthrough) async -> String { (try? await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"], observing: true)) ?? "" }
 
     func testDisconnectDuringTmuxHostMoveReleasesSidebarLock() async throws {
-        for queuedReturn in [false, true] {
-            let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-            _ = try app.server(["new-window", "-t", "edge", "/bin/sh"])
+        let iterations = [false, true]
+        for queuedReturn in iterations {
+            try await AppReplay.lifetime(queuedReturn == iterations.last) {
+            let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+            _ = try await app.server(["new-window", "-t", "edge", "/bin/sh"])
             try await app.attach(); try await app.ready()
             let terminal = try XCTUnwrap(app.workspace.activeSurfaceID)
-            let processes = panes(app)
+            let processes = await panes(app)
             // The server stops answering mid-move (the old test discarded the move's tmux command).
-            try app.stall()
+            try await app.stall()
             let generation = System.uuid()
             app.workspace.hosts.begin(terminal, generation: generation, destination: "test-remote")
             app.workspace.placeHostTerminal(terminal)
             if queuedReturn { app.workspace.restoreHostTerminal(terminal, generation: generation) }
-            try app.disconnect()
-            app.resume()
+            try await app.disconnect()
+            await app.resume()
             XCTAssertTrue(app.workspace.allTabIDs.contains(terminal))
-            try await app.wait { self.panes(app) == processes }
+            try await app.wait { await self.panes(app) == processes }
+        }
         }
     }
 
     func testFirstShellOfNewTmuxServerHasPrivateSSHWrapper() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
-        _ = try app.server(["kill-server"])
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        _ = try await app.server(["kill-server"])
         try await app.attach(command: "export PATH=\(TestSupport.path):$PATH; tmux -u -L \(app.socket) -f /dev/null -CC new-session -s edge /bin/zsh")
         try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab), view = try XCTUnwrap(app.runtime.views[tab.id])
@@ -106,10 +107,12 @@ final class HostNativeIntegrationTests: XCTestCase {
     }
 
     func testCloseAndDetachDuringTmuxHostMoveFollowTheOriginalTerminals() async throws {
-        for action in 0..<3 {
+        let iterations = 0..<3
+        for action in iterations {
+            try await AppReplay.lifetime(action == iterations.last) {
             let closing = action != 0
-            let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-            _ = try app.server(["new-window", "-t", "edge", "/bin/sh"])
+            let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+            _ = try await app.server(["new-window", "-t", "edge", "/bin/sh"])
             try await app.attach(); try await app.ready()
             let original = try XCTUnwrap(app.workspace.current), terminal = try XCTUnwrap(app.workspace.activeSurfaceID)
             let window = try XCTUnwrap(original.activeWindow), target = try XCTUnwrap(app.target(window))
@@ -120,26 +123,35 @@ final class HostNativeIntegrationTests: XCTestCase {
                 let container = try XCTUnwrap(app.workspace.spaces.flatMap(\.containers).first { $0.id == window.id })
                 app.workspace.helper(containing: window.id)?.close(container.node, policy: .terminate)
                 try await TestSupport.eventually(timeout: .seconds(12)) {
-                    !app.workspace.allTabIDs.contains(terminal) && !((try? app.server(["list-windows", "-a", "-F", "#{window_id}"])) ?? "").contains(target)
+                    let windows = (try? await app.server(["list-windows", "-a", "-F", "#{window_id}"])) ?? ""
+                    return !app.workspace.allTabIDs.contains(terminal) && !windows.contains(target)
                 }
-                XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]).split(separator: "\n").count, 1,
+                let got = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+                XCTAssertEqual(try got.split(separator: "\n").count, 1,
                                "Closing one window during regrouping preserves the other window")
-                continue
+                return
             } else if closing { app.workspace.closeSpace(original.id, policy: .terminate) }
             else { app.workspace.detachSpace(original.id) }
             // The session's spaces leave (the moved terminal's too); closing ends its panes, detaching keeps them.
             try await TestSupport.eventually(timeout: .seconds(12), diagnostic: "Close during host move: action=\(action) terminal=\(terminal) attached=\(app.attached) spaces=\(app.workspace.spaces.map { ($0.id, $0.node, $0.backend, $0.tabs.map(\.id)) }) helper=\(app.runtime.helpers[.local]?.error ?? "none")") {
-                !app.attached && !app.workspace.allTabIDs.contains(terminal) && (!closing || panes(app).isEmpty)
+                let got3 = await panes(app)
+                return !app.attached && !app.workspace.allTabIDs.contains(terminal) && (!closing || got3.isEmpty)
             }
-            if closing { XCTAssertTrue(panes(app).isEmpty) }
-            else { XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]).split(separator: "\n").count, 2) }
+            if closing {
+                let empty = await panes(app).isEmpty
+                XCTAssertTrue(empty)
+            } else {
+                let left = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+                XCTAssertEqual(left.split(separator: "\n").count, 2)
+            }
+        }
         }
     }
 
     func testNewTmuxShellWrapsSSHAndCommandNOffersTheOwningBackend() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
-        _ = try app.server(["set-option", "-g", "default-shell", "/bin/zsh"])
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        _ = try await app.server(["set-option", "-g", "default-shell", "/bin/zsh"])
         try await app.attach(); try await app.ready()
         let original = try XCTUnwrap(app.workspace.current)
         app.workspace.newTab()
@@ -177,9 +189,9 @@ final class HostNativeIntegrationTests: XCTestCase {
     }
 
     func testManualTmuxWindowMoveSupersedesAutomaticReturn() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
-        _ = try app.server(["set-option", "-g", "default-shell", "/bin/zsh"])
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        _ = try await app.server(["set-option", "-g", "default-shell", "/bin/zsh"])
         try await app.attach(); try await app.ready()
         app.workspace.newTab()
         try await app.wait { app.workspace.current?.windows.count == 2 }
@@ -206,22 +218,31 @@ final class HostNativeIntegrationTests: XCTestCase {
     }
 
     func testChangedAndMissingTmuxOriginsKeepTheLivePaneSeparate() async throws {
-        for removeOrigin in [false, true] {
-            let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-            let server = try await SSHTestServer(); defer { server.stop() }
-            _ = try app.server(["new-window", "-t", "edge", "/bin/sh"])
+        let iterations = [false, true]
+        for removeOrigin in iterations {
+            try await AppReplay.lifetime(removeOrigin == iterations.last) {
+            let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+            let server = try await SSHTestServer(); defer { await server.stop() }
+            _ = try await app.server(["new-window", "-t", "edge", "/bin/sh"])
             try await app.attach(); try await app.ready()
             let original = try XCTUnwrap(app.workspace.current), tab = try XCTUnwrap(app.workspace.activeTab)
             let view = try XCTUnwrap(app.runtime.views[tab.id]), pane = try XCTUnwrap(app.target(tab))
-            let process = pid(app, pane)
+            let process = await pid(app, pane)
             TerminalTestSupport.send((["/usr/bin/ssh"] + server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: view)
             try await TestSupport.eventually(timeout: .seconds(15)) {
                 app.workspace.current?.id != original.id && app.workspace.hosts.terminals[tab.id] != nil
             }
             let extracted = app.workspace.selectedSpace
-            let window = try XCTUnwrap(app.target(try XCTUnwrap(original.windows.first { $0.id != original.activeWindow?.id })))
-            if removeOrigin { _ = try app.server(["kill-window", "-t", window]) }
-            else { _ = try app.server(["split-window", "-h", "-t", window, "/bin/sh"]) }
+            let other = try XCTUnwrap(original.windows.first { $0.id != original.activeWindow?.id })
+            // Where the origin's other window is now: every space's containers, their nodes and tmux targets.
+            let spaces = app.workspace.spaces.map { space in
+                "\(space.id.uuidString.prefix(4)):[" + space.containers.map { container in
+                    "\(container.id.uuidString.prefix(4))=\(container.node)->\(app.workspace.helper(containing: container.id)?.target(container.node) ?? "nil")"
+                }.joined(separator: ",") + "]"
+            }.joined(separator: " ")
+            let window = try XCTUnwrap(app.target(other), "the origin's other window \(other.id.uuidString.prefix(4)) has no tmux target; spaces: " + spaces)
+            if removeOrigin { _ = try await app.server(["kill-window", "-t", window]) }
+            else { _ = try await app.server(["split-window", "-h", "-t", window, "/bin/sh"]) }
             try await app.wait {
                 let remaining = app.workspace.spaces.first { $0.id == original.id }
                 return removeOrigin ? remaining == nil : remaining?.tabs.count == 2
@@ -232,27 +253,30 @@ final class HostNativeIntegrationTests: XCTestCase {
             }
             XCTAssertEqual(app.workspace.selectedSpace, extracted)
             XCTAssertEqual(app.workspace.current?.hostID, .local)
-            XCTAssertEqual(pid(app, pane), process)
+            let got4 = await pid(app, pane)
+            XCTAssertEqual(got4, process)
             XCTAssertTrue(app.runtime.views[tab.id] === view)
             app.workspace.closeTab(tab.id, policy: .terminate)
-            try await TestSupport.eventually(diagnostic: shown(app)) { self.pid(app, pane) == nil }
+            try await TestSupport.eventually(diagnostic: shown(app)) { await self.pid(app, pane) == nil }
+        }
         }
     }
 
     func testSSHInsideInactiveTmuxPaneUsesItsActualPTYAndPreservesServerSplit() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
-        _ = try app.server(["split-window", "-h", "-t", "edge", "/bin/sh"])
-        _ = try app.server(["split-window", "-v", "-t", "edge", "/bin/sh"])
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        _ = try await app.server(["split-window", "-h", "-t", "edge", "/bin/sh"])
+        _ = try await app.server(["split-window", "-v", "-t", "edge", "/bin/sh"])
         try await app.attach(); try await app.ready()
         let original = try XCTUnwrap(app.workspace.current), tab = try XCTUnwrap(app.workspace.activeTab)
         let view = try XCTUnwrap(app.runtime.views[tab.id]), surface = view.surface
         let pane = try XCTUnwrap(app.target(tab))
-        let process = try XCTUnwrap(pid(app, pane))
-        let membership = try app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"])
+        let got5 = try await pid(app, pane)
+        let process = try XCTUnwrap(got5)
+        let membership = try await app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"])
         let draft = app.runtime.chat.session(for: tab.id); draft.draft = "keep my tmux draft"
         let enabled = app.runtime.chat.enabled; app.runtime.chat.setEnabled(false)
-        defer { app.runtime.chat.setEnabled(enabled) }
+        defer { AppReplay.retire { app.runtime.chat.setEnabled(enabled) } }
         // Deliberately inherit the gateway capability. Attribution must replace
         // that ID with the native pane whose real shell owns the new process.
         let environment = app.runtime.herdrLaunch.environment(for: app.origin!.id)
@@ -266,14 +290,16 @@ final class HostNativeIntegrationTests: XCTestCase {
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Native tmux SSH attribution inside an existing split") {
             app.workspace.hosts.terminals[tab.id]?.authenticated == true
         }
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"]), membership)
+        let got3 = try await app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got3, membership)
         XCTAssertEqual(app.workspace.spaces.first { $0.id == original.id }?.windows.count, 1)
         XCTAssertEqual(app.workspace.spaces.first { $0.id == original.id }?.panes.count, 3)
         XCTAssertEqual(app.workspace.selectedSpace, selected)
         XCTAssertEqual(app.workspace.focusRequest, focus)
         XCTAssertTrue(app.runtime.ssh.links.values.contains { $0.launch.tabID == tab.id })
         XCTAssertFalse(app.runtime.ssh.links.values.contains { $0.launch.tabID == app.origin?.id })
-        XCTAssertEqual(pid(app, pane), process)
+        let got6 = await pid(app, pane)
+        XCTAssertEqual(got6, process)
         XCTAssertTrue(app.runtime.views[tab.id] === view); XCTAssertTrue(view.surface === surface)
         XCTAssertEqual(draft.draft, "keep my tmux draft")
         app.workspace.selectTab(tab.id); try await app.ready()
@@ -284,17 +310,18 @@ final class HostNativeIntegrationTests: XCTestCase {
             app.workspace.hosts.terminals[tab.id] == nil && app.workspace.spaces.first(where: { $0.id == original.id })?.tabs.contains(where: { $0.id == tab.id }) == true
         }
         XCTAssertEqual(app.workspace.activeSurfaceID, tab.id)
-        XCTAssertEqual(pid(app, pane), process)
+        let got7 = await pid(app, pane)
+        XCTAssertEqual(got7, process)
         XCTAssertEqual(Set(app.workspace.spaces.first(where: { $0.id == original.id })!.tabs.map(\.id)), Set(original.tabs.map(\.id)))
         XCTAssertTrue(app.runtime.views[tab.id] === view); XCTAssertTrue(view.surface === surface)
         XCTAssertEqual(draft.draft, "keep my tmux draft")
     }
 
     func testSSHInsideHerdrSplitPreservesStableTerminalAndRestoresGeometry() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { _ = try? HerdrSocket(path: socket).request("server.stop") }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let launcher = try XCTUnwrap(app.workspace.activeTab).id
         try await app.wait { app.runtime.views[launcher]?.surface != nil }
         let launchView = app.runtime.views[launcher]!
@@ -302,20 +329,21 @@ final class HostNativeIntegrationTests: XCTestCase {
         try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
         let original = try XCTUnwrap(app.workspace.current)
         // The first pane: its app tab and herdr's ids (terminal id = helper node key, pane id from the server).
-        let first = try XCTUnwrap(HerdrTestSupport.panes(app.workspace, socket: socket).first)
+        let got8 = try await HerdrTestSupport.panes(app.workspace, socket: socket)
+        let first = try XCTUnwrap(got8.first)
         let terminalID = try XCTUnwrap(app.workspace.spaces.flatMap(\.tabs).first { $0.id == first.id }.flatMap(app.workspace.key(of:)))
-        func api(_ method: String, _ params: [String: Any]) throws -> Data {
-            try HerdrSocket(path: socket).request(method, params: JSONSerialization.data(withJSONObject: params))
+        func api(_ method: String, _ params: [String: Any]) async throws -> Data {
+            try await HerdrSocket(path: socket).request(method, params: JSONSerialization.data(withJSONObject: params))
         }
-        _ = try api("pane.split", ["target_pane_id": first.pane, "direction": "right", "ratio": 0.62])
+        _ = try await api("pane.split", ["target_pane_id": first.pane, "direction": "right", "ratio": 0.62])
         try await TestSupport.eventually { app.workspace.spaces.first { $0.id == original.id }?.tabs.count == 2 }
         app.workspace.selectSurface(first.id)
         try await TestSupport.eventually { app.runtime.views[first.id]?.surface != nil }
         let view = app.runtime.views[first.id]!, surface = view.surface
-        let before = try HerdrTestSupport.snapshot(socket), originalIDs = Set(before.panes.map(\.terminal_id))
+        let before = try await HerdrTestSupport.snapshot(socket), originalIDs = Set(before.panes.map(\.terminal_id))
         let draft = app.runtime.chat.session(for: first.id); draft.draft = "keep my herdr draft"
         let enabled = app.runtime.chat.enabled; app.runtime.chat.setEnabled(false)
-        defer { app.runtime.chat.setEnabled(enabled) }
+        defer { AppReplay.retire { app.runtime.chat.setEnabled(enabled) } }
         // An existing backend shell bypasses the wrapper, so its destination is
         // known while authenticated identity and OS honestly remain unavailable.
         TerminalTestSupport.send((["/usr/bin/ssh"] + server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: view)
@@ -325,7 +353,7 @@ final class HostNativeIntegrationTests: XCTestCase {
         }
         XCTAssertEqual(app.workspace.selectedSpace, selected)
         XCTAssertEqual(app.workspace.hosts.terminals[first.id]?.state, .unverified)
-        let moved = try HerdrTestSupport.snapshot(socket)
+        let moved = try await HerdrTestSupport.snapshot(socket)
         XCTAssertEqual(Set(moved.panes.map(\.terminal_id)), originalIDs)
         XCTAssertNotEqual(moved.panes.first(where: { $0.terminal_id == terminalID })?.pane_id, first.pane)
         XCTAssertTrue(app.runtime.views[first.id] === view); XCTAssertTrue(view.surface === surface)
@@ -334,7 +362,7 @@ final class HostNativeIntegrationTests: XCTestCase {
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "Herdr native SSH restoration") {
             app.workspace.hosts.terminals[first.id] == nil && app.workspace.spaces.first(where: { $0.id == original.id })?.tabs.flatMap(\.surfaceIDs).contains(first.id) == true
         }
-        let after = try HerdrTestSupport.snapshot(socket)
+        let after = try await HerdrTestSupport.snapshot(socket)
         XCTAssertEqual(Set(after.panes.map(\.terminal_id)), originalIDs)
         XCTAssertEqual(after.layouts.first?.splits?.map(\.direction), before.layouts.first?.splits?.map(\.direction))
         XCTAssertEqual(after.layouts.first?.splits?.map(\.ratio), before.layouts.first?.splits?.map(\.ratio))
@@ -358,17 +386,18 @@ final class HostNativeIntegrationTests: XCTestCase {
         }
         let separate = app.workspace.selectedSpace
         let remaining = try XCTUnwrap(app.workspace.spaces.first { $0.id == original.id }?.tabs.first)
-        let remainingPane = try XCTUnwrap(HerdrTestSupport.pane(of: remaining.id, in: app.workspace, socket: socket))
-        _ = try api("pane.split", ["target_pane_id": remainingPane, "direction": "down", "ratio": 0.7])
+        let got9 = try await HerdrTestSupport.pane(of: remaining.id, in: app.workspace, socket: socket)
+        let remainingPane = try XCTUnwrap(got9)
+        _ = try await api("pane.split", ["target_pane_id": remainingPane, "direction": "down", "ratio": 0.7])
         try await TestSupport.eventually { app.workspace.spaces.first { $0.id == original.id }?.tabs.flatMap(\.surfaceIDs).count == 2 }
-        let changed = try HerdrTestSupport.snapshot(socket), ids = Set(changed.panes.map(\.terminal_id))
+        let changed = try await HerdrTestSupport.snapshot(socket), ids = Set(changed.panes.map(\.terminal_id))
         TerminalTestSupport.send("exit", to: view)
         try await TestSupport.eventually(timeout: .seconds(15)) {
             app.workspace.hosts.terminals[first.id] == nil
         }
         XCTAssertEqual(app.workspace.selectedSpace, separate)
         XCTAssertEqual(app.workspace.current?.hostID, .local)
-        let final = try HerdrTestSupport.snapshot(socket)
+        let final = try await HerdrTestSupport.snapshot(socket)
         XCTAssertEqual(Set(final.panes.map(\.terminal_id)), ids)
         XCTAssertTrue(app.runtime.views[first.id] === view)
         XCTAssertEqual(draft.draft, "keep my herdr draft")

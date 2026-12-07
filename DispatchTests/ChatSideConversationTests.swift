@@ -4,11 +4,11 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatSideConversationTests: XCTestCase {
+final class ChatSideConversationTests: RecordedCase {
 
     func testBlockingQuestionsPreserveChoiceAndCustomAnswers() throws {
         let chat = ChatCoordinator(enabled: true)
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = chat.session(for: System.uuid())
         session.sessionID = "parent"
         session.helper = HelperChat(terminal: 0)
@@ -53,7 +53,7 @@ final class ChatSideConversationTests: XCTestCase {
 
     func testLateRepliesCannotReopenClosedSheetOrEnterParent() {
         let chat = ChatCoordinator(enabled: true)
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let parent = chat.session(for: System.uuid())
         let side = ChatSideConversation(mode: .btw, parentID: "parent", agentID: "fixture", model: "fixture")
         parent.sideConversation = side
@@ -137,14 +137,14 @@ final class ChatSideConversationTests: XCTestCase {
     }
 
     func testRealCodexForkKeepsSideReplyOutOfMainThread() async throws {
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-side-", delay: 0.01, hooks: false,
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-side-", delay: 0.01, hooks: false,
             state: URL(fileURLWithPath: "/tmp/dispatch-q-" + System.uuid().uuidString.prefix(8)))
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let configURL = fixture.state.appendingPathComponent("codex-home/config.toml")
-        let config = try String(decoding: try System.read(configURL), as: UTF8.self)
-        try System.write(Data(config.replacingOccurrences(of: "[features]\n", with: "[features]\ndefault_mode_request_user_input = true\n").utf8),
+        let config = try String(decoding: try await System.read(configURL), as: UTF8.self)
+        try await System.write(Data(config.replacingOccurrences(of: "[features]\n", with: "[features]\ndefault_mode_request_user_input = true\n").utf8),
                          to: configURL)
         let socket = fixture.state.appendingPathComponent("codex.sock")
         // The parent (its app-server and its terminal) runs in a zone of its own: its sides must run in it too, not in
@@ -156,14 +156,14 @@ final class ChatSideConversationTests: XCTestCase {
         server.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/codex_fixture.py").path,
             "app-server", "--state", fixture.state.path, "--codex", fixture.binary, "--remote", "unix://" + socket.path]
         server.standardOutput = FileHandle.nullDevice; server.standardError = FileHandle.nullDevice
-        let child = try System.Child(server)
-        defer { child.stop() }
-        try await TestSupport.eventually(timeout: .seconds(10)) { System.exists(socket) }
+        let child = try await System.Child(server)
+        defer { await AppReplay.retire { await child.stop() } }
+        try await TestSupport.eventually(timeout: .seconds(10)) { await System.exists(socket) }
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true, liquidGlass: false)
-        defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true, liquidGlass: false)
+        defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         let terminal = try XCTUnwrap(runtime.views[id])
@@ -194,7 +194,8 @@ final class ChatSideConversationTests: XCTestCase {
             XCTAssertNil(side.failure)
             XCTAssertTrue(side.messages.contains { !$0.user && $0.text.contains("side-only question") })
             if mode == .btw {
-                let body = try XCTUnwrap(CodexTestSupport.conversationRequests(in: fixture.state).last?["body"] as? [String: Any])
+                let got = try await CodexTestSupport.conversationRequests(in: fixture.state)
+                let body = try XCTUnwrap(got.last?["body"] as? [String: Any])
                 func names(_ value: Any) -> [String] {
                     if let values = value as? [Any] { return values.flatMap(names) }
                     if let object = value as? [String: Any] {
@@ -241,7 +242,8 @@ final class ChatSideConversationTests: XCTestCase {
             try await TestSupport.eventually(timeout: .seconds(15)) { !side.busy && side.questions.isEmpty }
             XCTAssertEqual(side.draft, "preserved side draft")
             XCTAssertEqual(side.messages.filter { $0.user && $0.text.contains("Custom side answer λ") }.count, 1)
-            let answered = try XCTUnwrap(CodexTestSupport.conversationRequests(in: fixture.state).last?["body"] as? [String: Any])
+            let got2 = try await CodexTestSupport.conversationRequests(in: fixture.state)
+            let answered = try XCTUnwrap(got2.last?["body"] as? [String: Any])
             let input = String(decoding: try JSONSerialization.data(withJSONObject: answered["input"] ?? []), as: UTF8.self)
             XCTAssertTrue(input.contains("Custom side answer λ"))
             XCTAssertFalse(session.turns.flatMap(\.items).contains { $0.text.contains("DISPATCH_SIDE_QUESTION") || $0.text.contains("Custom side answer") })
@@ -266,7 +268,8 @@ final class ChatSideConversationTests: XCTestCase {
             guard let text = value as? String else { return [] }
             return text.components(separatedBy: "<timezone>").dropFirst().compactMap { $0.components(separatedBy: "</timezone>").first }
         }
-        XCTAssertEqual(Set(try CodexTestSupport.conversationRequests(in: fixture.state).flatMap { zones($0["body"] ?? []) }), [zone])
+        let got3 = try await CodexTestSupport.conversationRequests(in: fixture.state)
+        XCTAssertEqual(Set(try got3.flatMap { zones($0["body"] ?? []) }), [zone])
         try await TestSupport.eventually(timeout: .seconds(15)) { session.helper != nil && !session.busy }
         session.draft = "DISPATCH_SIDE_QUESTION main"
         runtime.chat.sendFromComposer(session)

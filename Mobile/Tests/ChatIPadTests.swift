@@ -7,13 +7,13 @@ import XCTest
 /// split's detail column, and the readable measure at wide widths. Pure rules, and the editor's handling of the key
 /// commands in a key window; the keys themselves, sent as hardware events, are `ChatIPadUITests`.
 @MainActor
-final class ChatIPadTests: XCTestCase {
+final class ChatIPadTests: RecordedCase {
     private var window: UIWindow?
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         window?.isHidden = true
         window = nil
-    }
+    } }
 
     private typealias Keys = ComposerHardwareKeys
 
@@ -295,7 +295,7 @@ final class ChatIPadTests: XCTestCase {
     private func agentRow(waiting: Bool = false, working: Bool = false) -> ChatConversation {
         ChatConversation(key: ChatConversationKey(host: UUID(), node: "a"), terminal: 1, hostName: "studio", name: "Billing webhooks",
                          space: nil, spaceNode: nil, cwd: nil,
-                         binding: HelperTopology.Binding(session: "a", transcript: nil, pid: nil, start: nil, executable: nil),
+                         chat: 1,
                          summary: ChatConversationSummary(),
                          urgency: PaneUrgency(waiting: waiting, working: working, unread: false), muted: false, unread: false)
     }
@@ -351,7 +351,7 @@ final class ChatIPadTests: XCTestCase {
         func row(_ node: String, host: UUID, name: String, space: String?) -> ChatConversation {
             ChatConversation(key: ChatConversationKey(host: host, node: node), terminal: 1, hostName: name, name: node,
                              space: space, spaceNode: nil, cwd: nil,
-                             binding: HelperTopology.Binding(session: node, transcript: nil, pid: nil, start: nil, executable: nil),
+                             chat: 1,
                              summary: ChatConversationSummary(),
                              urgency: PaneUrgency(waiting: false, working: false, unread: false), muted: false, unread: false)
         }
@@ -373,7 +373,7 @@ final class ChatIPadTests: XCTestCase {
         func row(_ node: String, host: UUID, waiting: Bool = false, working: Bool = false) -> ChatConversation {
             ChatConversation(key: ChatConversationKey(host: host, node: node), terminal: 1, hostName: host == mba2 ? "mba2" : "studio",
                              name: node, space: nil, spaceNode: nil, cwd: nil,
-                             binding: HelperTopology.Binding(session: node, transcript: nil, pid: nil, start: nil, executable: nil),
+                             chat: 1,
                              summary: ChatConversationSummary(),
                              urgency: PaneUrgency(waiting: waiting, working: working, unread: false), muted: false, unread: false)
         }
@@ -396,7 +396,7 @@ final class ChatIPadTests: XCTestCase {
         func row(_ node: String, started: TimeInterval?, wrote: TimeInterval) -> ChatConversation {
             var row = ChatConversation(key: ChatConversationKey(host: host, node: node), terminal: 1, hostName: "studio", name: node,
                                        space: nil, spaceNode: nil, cwd: nil,
-                                       binding: HelperTopology.Binding(session: node, transcript: nil, pid: nil, start: nil, executable: nil),
+                                       chat: 1,
                                        summary: ChatConversationSummary(busy: true, lastActivity: now.addingTimeInterval(-wrote)),
                                        urgency: PaneUrgency(waiting: false, working: true, unread: false), muted: false, unread: false)
             row.workingStarted = started.map { now.addingTimeInterval(-$0) }

@@ -4,15 +4,15 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class HerdrChatIntegrationTests: XCTestCase {
+final class HerdrChatIntegrationTests: RecordedCase {
     func testChatFollowsRealHerdrTerminalsAcrossTabsSplitsMovesAndReattach() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         guard FileManager.default.isExecutableFile(atPath: TestSupport.tool("herdr")) else { throw XCTSkip("Install herdr for integration tests") }
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-herdr-chat-", delay: 0.05, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-herdr-chat-", delay: 0.05, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let root = URL(fileURLWithPath: "/tmp/hc-\(System.uuid().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -29,11 +29,11 @@ final class HerdrChatIntegrationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-        defer {
+        defer { await AppReplay.retire {
             window.orderOut(nil); window.contentView = nil; runtime.stop(); runtime.chat = previousChat
-            _ = try? HerdrSocket(path: socket).request("server.stop")
+            _ = try? await HerdrSocket(path: socket).request("server.stop")
             CodexTestSupport.removeFixture(root)
-        }
+        } }
         func terminal(_ id: UUID) async throws -> TerminalView {
             try await TestSupport.eventually { runtime.views[id]?.surface != nil }
             return runtime.views[id]!
@@ -42,7 +42,8 @@ final class HerdrChatIntegrationTests: XCTestCase {
         let source = try await terminal(workspace.activeTab!.id)
         TerminalTestSupport.send(launch, to: source)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: source)) { workspace.current?.shows("herdr") == true }
-        let tabA = try XCTUnwrap(workspace.current?.activeWindow).id, surfaceA = try XCTUnwrap(HerdrTestSupport.panes(workspace, socket: socket).first)
+        let got = try await HerdrTestSupport.panes(workspace, socket: socket)
+        let tabA = try XCTUnwrap(workspace.current?.activeWindow).id, surfaceA = try XCTUnwrap(got.first)
         func start(_ id: UUID) async throws -> (TerminalView, ChatSession) {
             let view = try await terminal(id)
             TerminalTestSupport.send(CodexTestSupport.command(state: fixture.state, binary: fixture.binary, hookDriver: true), to: view)
@@ -101,7 +102,8 @@ final class HerdrChatIntegrationTests: XCTestCase {
 
         workspace.newTab()
         try await TestSupport.eventually { workspace.current?.activeWindow?.id != tabA && workspace.activeTab?.isConnecting == false }
-        let tabB = try XCTUnwrap(workspace.current?.activeWindow).id, surfaceB = try XCTUnwrap(HerdrTestSupport.panes(workspace, socket: socket).first)
+        let got2 = try await HerdrTestSupport.panes(workspace, socket: socket)
+        let tabB = try XCTUnwrap(workspace.current?.activeWindow).id, surfaceB = try XCTUnwrap(got2.first)
         let (_, b) = try await start(surfaceB.id)
         runtime.chat.chooseChat(true, session: b)
         try await reply(b, "second terminal only")
@@ -115,8 +117,9 @@ final class HerdrChatIntegrationTests: XCTestCase {
         try await TestSupport.eventually { workspace.activeSurfaceID == a.id && window.firstResponder is ChatComposer.ComposerTextView }
         XCTAssertEqual(a.draft, "saved first draft"); XCTAssertTrue(first.surface === firstPTY)
         _ = try api(socket, "pane.split", ["target_pane_id": surfaceA.pane, "direction": "right", "cwd": root.path, "focus": true])
-        try await TestSupport.eventually { try HerdrTestSupport.panes(workspace, socket: socket).count == 2 }
-        let split = try XCTUnwrap(HerdrTestSupport.panes(workspace, socket: socket).first { $0.id != a.id })
+        try await TestSupport.eventually { try await HerdrTestSupport.panes(workspace, socket: socket).count == 2 }
+        let got3 = try await HerdrTestSupport.panes(workspace, socket: socket)
+        let split = try XCTUnwrap(got3.first { $0.id != a.id })
         XCTAssertEqual(workspace.directory(forSurface: split.id).map { System.resolve(URL(fileURLWithPath: $0)).path }, System.resolve(root).path)
         let (splitView, c) = try await start(split.id)
         let splitPTY = splitView.surface
@@ -141,7 +144,11 @@ final class HerdrChatIntegrationTests: XCTestCase {
         XCTAssertTrue(c.showChat, "The shortcut affects only the focused inner pane")
         // ⇧⌘F takes the keyboard from the terminal and gives it back on the way out.
         controller.toggleFiles()
-        try await TestSupport.eventually { runtime.files.isShowing(a.id) && window.firstResponder !== first }
+        // The file list holds the keyboard before files closes: it takes it one turn after it shows, so a close before
+        // then would see that late focus land after the terminal got the keyboard back.
+        try await TestSupport.eventually(diagnostic: "files=\(runtime.files.isShowing(a.id)), responder=\(String(describing: window.firstResponder))") {
+            runtime.files.isShowing(a.id) && window.firstResponder is FilesOutlineView
+        }
         XCTAssertTrue(c.showChat, "Files affects only the focused inner pane")
         controller.toggleFiles()
         try await TestSupport.eventually(diagnostic: "files=\(runtime.files.isShowing(a.id)), responder=\(String(describing: window.firstResponder))") {
@@ -203,7 +210,7 @@ final class HerdrChatIntegrationTests: XCTestCase {
         XCTAssertTrue(a.approvals.isEmpty)
         let owner = try XCTUnwrap(a.process).pid
         let request = Task { try await fixture.hook(pid: owner, payload: event) }
-        defer { request.cancel() }
+        defer { AppReplay.retire { request.cancel() } }
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: a.status ?? "No pending approval") { a.approvals.contains(where: \.pending) }
         let approval = try XCTUnwrap(a.approvals.first(where: \.pending))
         XCTAssertTrue(b.approvals.isEmpty)
@@ -251,8 +258,8 @@ final class HerdrChatIntegrationTests: XCTestCase {
         passed = true
     }
 
-    private func api(_ path: String, _ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
-        let data = try HerdrSocket(path: path).request(method, params: JSONSerialization.data(withJSONObject: params))
+    private func api(_ path: String, _ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
+        let data = try await HerdrSocket(path: path).request(method, params: JSONSerialization.data(withJSONObject: params))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 }

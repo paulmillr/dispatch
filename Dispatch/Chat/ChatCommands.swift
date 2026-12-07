@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 #if canImport(AppKit)
 import AppKit
@@ -97,11 +98,10 @@ struct ChatGoal: Sendable, Equatable {
         default: status
         }
     }
-    init?(_ value: [String: Any]) {
-        guard let objective = value["objective"] as? String, let status = value["status"] as? String else { return nil }
-        self.objective = objective; self.status = status
-        tokensUsed = value["tokensUsed"] as? Int ?? 0; timeUsedSeconds = value["timeUsedSeconds"] as? Int ?? 0
-        tokenBudget = value["tokenBudget"] as? Int
+    init(_ goal: Api.ChatGoal) {
+        objective = goal.objective; status = goal.status
+        tokensUsed = goal.tokens.map { Int(clamping: $0) } ?? 0; timeUsedSeconds = goal.seconds.map { Int($0) } ?? 0
+        tokenBudget = goal.budget.map { Int(clamping: $0) }
     }
     var summary: String {
         var text = "\(status.capitalized)\n\(objective)\n\nTokens used: \(tokensUsed) · Time used: \(timeUsedSeconds)s"
@@ -394,12 +394,11 @@ extension ChatCoordinator {
               !session.inputBlocked, session.submissionID == nil else { return }
         let id = System.uuid()
         session.submissionID = id; session.submissionFailure = nil
-        var input = HelperChat.Input(helper.route)
-        input.text = text
+        let conversation = helper.route.session
         session.helperTask = operations.run(for: session.id) { [weak session] in
             guard let session else { return }
             do {
-                let outcome: HelperChat.Outcome = try await helper.call("chat.command", input: input)
+                let outcome = try await helper.linked().command(text, session: conversation)
                 try outcome.confirmed()
                 guard session.helper === helper, session.submissionID == id else { return }
                 session.commandResult = outcome.result(agent: session.agentTitle)

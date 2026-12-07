@@ -1,0 +1,186 @@
+import CryptoKit
+import DispatchLink
+import DispatchWire
+import Foundation
+import os
+
+/// HelperFilesSource's calls on the new helper's files part, each one command and its result in the files views'
+/// models: a listing is files.open's first value (the app still asks again: to delete with its loop, the open kept then
+/// re-lists); a read fills the helper's cache with the window asked for, whose bytes come from that copy, released once
+/// read. Paths cross as their UTF-8 bytes.
+enum FilesLink {
+  /// The bytes of an image pty view `view` shows (PtyState.images: its hash and size), read as a file is (files.read's
+  /// blob source, the helper's leased copy, the recorded read) and checked against its hash. The app's own result says
+  /// no size (only a parent helper's does): the copy's length is checked instead.
+  static func image(_ route: UInt64, view: AppHelper.Objects.Key, hash: Data, size: UInt32) async throws -> Data {
+    guard view.route == route, hash.count == 32, size <= 64 * 1024 * 1024 else { throw LinkError.malformed }
+    let object = AppHelper.objects.open(route: route) { _, _ in }
+    defer { AppHelper.objects.close(object) }
+    guard object.epoch == view.epoch else { throw LinkError.lost }
+    let params = Api.FilesReadParams(object: object.id, path: [], offset: 0, length: UInt64(size), revision: nil,
+                                     blob: Api.FilesBlobSource(view: view.id, hash: Array(hash)))
+    let read = try await AppHelper.call(Api.Commands.FilesRead.self, params, route: route, epoch: view.epoch)
+    defer { AppHelper.release(object, Api.Commands.FilesRelease.self, .init(path: read.path, lease: read.lease), route: route) }
+    let copy = String(decoding: read.path, as: UTF8.self)
+    let data = try await AppReplay.call("file.read", copy) { try Data(contentsOf: URL(fileURLWithPath: copy)) }
+    guard data.count == Int(size), Data(SHA256.hash(data: data)) == hash else { throw LinkError.malformed }
+    return data
+  }
+
+  static func list(_ route: UInt64, path: String, hidden: Bool) async throws -> FileListing {
+    let (values, more) = AsyncStream<Api.FilesListingUpdate?>.makeStream()
+    let object = AppHelper.objects.open(route: route) { _, value in
+      if case .files(.listing(let update))? = value { more.yield(update) } else if value == nil { more.yield(nil) }
+    }
+    defer { AppHelper.release(object, Api.Commands.FilesClose.self, .init(object: object.id), route: route) }
+    try await call(Api.Commands.FilesOpen.self, .init(object: object.id, path: Array(path.utf8), deep: false), route: route)
+    for await update in values {
+      guard let update else { throw LinkError.lost }
+      guard update.below.isEmpty else { continue }
+      let entries = update.listing.entries.map { entry in
+        FileEntry(name: String(decoding: entry.name, as: UTF8.self), kind: kind(entry.kind), size: entry.size,
+                  modified: Date(timeIntervalSince1970: Double(entry.modified) / 1e9), targetKind: entry.target.map(kind),
+                  identity: entry.identity.map(identity))
+      }
+      return FileListing(path: path, entries: hidden ? entries : entries.filter { !$0.isHidden }, truncated: update.truncated,
+                         identity: update.listing.identity.map(identity))
+    }
+    throw LinkError.lost
+  }
+
+  /// `length` bytes from `offset` (nil: to the end), refused if the file is no longer `revision`; the whole file's revision.
+  static func read(_ route: UInt64, path: String, offset: UInt64, length: UInt64?, revision: FileRevision? = nil) async throws
+    -> (data: Data, revision: FileRevision) {
+    let object = AppHelper.objects.open(route: route) { _, _ in }
+    defer { AppHelper.objects.close(object) }
+    let params = Api.FilesReadParams(object: object.id, path: Array(path.utf8), offset: offset, length: length, revision: revision.map(Self.revision))
+    let read = try await call(Api.Commands.FilesRead.self, params, route: route)
+    defer { AppHelper.release(object, Api.Commands.FilesRelease.self, .init(path: read.path, lease: read.lease), route: route) }
+    guard let source = read.revision else { throw HelperFailure(code: "unsupported", message: "The helper did not say which revision it read.") }
+    // The copy is the helper's file, outside the app: its bytes are the app's I/O (replay answers the recorded ones).
+    let copy = String(decoding: read.path, as: UTF8.self)
+    return (try await AppReplay.call("file.read", copy) { try Data(contentsOf: URL(fileURLWithPath: copy)) }, Self.revision(source))
+  }
+
+  static func summary(_ route: UInt64, path: String) async throws -> FolderSummary {
+    let s = try await call(Api.Commands.FilesSummary.self, .init(path: Array(path.utf8), limit: 0), route: route)
+    return FolderSummary(files: s.files, folders: s.folders, bytes: s.bytes, truncated: s.truncated)
+  }
+
+  static func write(_ route: UInt64, path: String, data: Data, mode: UInt32?, replace: Bool, parent: FileIdentity,
+                    replaced: FileIdentity?) async throws -> FileRevision {
+    let params = Api.FilesWriteParams(path: Array(path.utf8), bytes: Array(data), mode: mode, replace: replace, parent: identity(parent),
+                                      replaced: replaced.map(identity))
+    return revision(try await call(Api.Commands.FilesWrite.self, params, route: route))
+  }
+
+  static func pack(_ route: UInt64, transfer: String, base: String, paths: [String]) async throws -> PackedArchive {
+    let params = Api.FilesPackParams(transfer: transfer, base: Array(base.utf8), paths: paths.map { Array($0.utf8) }, limit: 0)
+    let p = try await call(Api.Commands.FilesPack.self, params, route: route)
+    return PackedArchive(archive: String(decoding: p.archive, as: UTF8.self), entries: p.entries, files: p.files, folders: p.folders,
+                         bytes: p.bytes, size: p.size, skipped: p.skipped)
+  }
+
+  static func drop(_ route: UInt64, transfer: String) async throws {
+    try await call(Api.Commands.FilesPackDrop.self, .init(transfer: transfer), route: route)
+  }
+
+  static func unpack(_ route: UInt64, transfer: String, target: String, policy: ConflictPolicy, names: [String], parent: FileIdentity,
+                     replacements: [String: FileIdentity]) async throws -> UnpackTransfer {
+    let policy: Api.FilesPolicy = switch policy { case .replace: .replace; case .keep: .keep; case .skip: .skip }
+    let params = Api.FilesUnpackOpenParams(
+      transfer: transfer, target: Array(target.utf8), policy: policy, names: names.map { Array($0.utf8) }, parent: identity(parent),
+      replacements: replacements.map { .init(name: Array($0.key.utf8), device: $0.value.device, inode: $0.value.inode) })
+    let t = try await call(Api.Commands.FilesUnpackOpen.self, params, route: route)
+    return UnpackTransfer(transfer: t.transfer, staging: String(decoding: t.staging, as: UTF8.self))
+  }
+
+  /// The bytes staged so far.
+  static func append(_ route: UInt64, transfer: String, data: Data) async throws -> UInt64 {
+    try await call(Api.Commands.FilesUnpackWrite.self, .init(transfer: transfer, bytes: Array(data)), route: route).bytes
+  }
+
+  static func close(_ route: UInt64, transfer: String, commit: Bool) async throws -> UnpackResult {
+    let u = try await call(Api.Commands.FilesUnpackClose.self, .init(transfer: transfer, commit: commit), route: route)
+    return UnpackResult(entries: u.entries, bytes: u.bytes, replaced: u.replaced, kept: u.kept, skipped: u.skipped)
+  }
+
+  /// A folder and the parents it lacks; one that is there stays.
+  static func mkdir(_ route: UInt64, path: String) async throws {
+    try await call(Api.Commands.FilesMkdir.self, .init(path: Array(path.utf8)), route: route)
+  }
+
+  /// `from` to `to`, where nothing may be: a rename, or to another volume a copy and then the original removed.
+  static func move(_ route: UInt64, from: String, to: String) async throws {
+    try await call(Api.Commands.FilesMove.self, .init(from: Array(from.utf8), to: Array(to.utf8)), route: route)
+  }
+
+  /// A file, or a folder with everything in it.
+  static func remove(_ route: UInt64, path: String) async throws {
+    try await call(Api.Commands.FilesRemove.self, .init(path: Array(path.utf8)), route: route)
+  }
+
+  /// One files command; its errors carry the filesystem plugin's codes (AppHelper.call), which the files views map again.
+  @discardableResult
+  private static func call<C: Api.Call>(_ command: C.Type, _ params: C.Params, route: UInt64) async throws -> C.Result {
+    try await AppHelper.call(command, params, route: route)
+  }
+
+  private static let kinds: [(Api.FilesKind, FileEntryKind)] = [(.file, .file), (.directory, .directory), (.symlink, .symlink), (.other, .other)]
+  private static func kind(_ k: Api.FilesKind) -> FileEntryKind { kinds.first { $0.0 == k }?.1 ?? .other }
+  private static func identity(_ i: Api.FilesIdentity) -> FileIdentity { FileIdentity(device: i.device, inode: i.inode) }
+  private static func identity(_ i: FileIdentity) -> Api.FilesIdentity { Api.FilesIdentity(device: i.device, inode: i.inode) }
+
+  /// The nanosecond stamps as the files views keep them (decimal strings).
+  private static func revision(_ r: Api.FilesRevision) -> FileRevision {
+    FileRevision(kind: kind(r.kind), size: r.size, device: r.device, inode: r.inode, modifiedNs: String(r.modifiedNs), changedNs: String(r.changedNs))
+  }
+
+  private static func revision(_ r: FileRevision) -> Api.FilesRevision {
+    Api.FilesRevision(kind: kinds.first { $0.1 == r.kind }?.0 ?? .other, size: r.size, device: r.device, inode: r.inode,
+                      modifiedNs: Int64(r.modifiedNs) ?? 0, changedNs: Int64(r.changedNs) ?? 0)
+  }
+}
+
+/// The images one pty view shows, read by hash (`FilesLink.image`) at most 64 MiB of them, kept while the view's state
+/// still shows them: its text and state never wait for them. A read for another view or route starts over, so a late
+/// answer never fills another view's images.
+actor PtyImageBlobs {
+  private var view: AppHelper.Objects.Key?
+  private var route: UInt64?
+  private var bytes: [Data: Data] = [:]
+
+  func clear(view: AppHelper.Objects.Key) {
+    guard self.view == view else { return }
+    (self.view, route, bytes) = (nil, nil, [:])
+  }
+
+  func read(_ images: [Api.PtyImage], route: UInt64, view: AppHelper.Objects.Key,
+            loaded: @Sendable ([Data: Data]) -> Void) async throws {
+    try Task.checkCancellation()
+    if self.view != view || self.route != route {
+      (self.view, self.route, bytes) = (view, route, [:])
+    }
+    let wanted = Set(images.map { Data($0.hash) })
+    bytes = bytes.filter { wanted.contains($0.key) }
+    if !bytes.isEmpty { loaded(bytes) }
+    var total = bytes.values.reduce(0) { $0 + $1.count }
+    for image in images.prefix(1024) {
+      try Task.checkCancellation()
+      let hash = Data(image.hash)
+      guard hash.count == 32, bytes[hash] == nil else { continue }
+      guard Int(image.size) <= 64 * 1024 * 1024 - total else { continue }
+      // One image that cannot be read (gone since its state, its bytes not its hash) leaves the others to read.
+      let data: Data
+      do { data = try await FilesLink.image(route, view: view, hash: hash, size: image.size) } catch let error as CancellationError { throw error } catch {
+        diagnostic("Image read failed: \(String(describing: error))")
+        continue
+      }
+      try Task.checkCancellation()
+      guard self.view == view, self.route == route else { throw CancellationError() }
+      bytes[hash] = data
+      total += data.count
+      loaded(bytes)
+    }
+  }
+}

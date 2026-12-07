@@ -68,3 +68,10 @@ final class MobileAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
         completionHandler([.banner, .list, .sound])
     }
 }
+
+/// A diagnostic line on stdout, in a debug build only: a release build prints none.
+func diagnostic(_ items: Any...) {
+    #if DEBUG
+    print(items.map { "\($0)" }.joined(separator: " "))
+    #endif
+}

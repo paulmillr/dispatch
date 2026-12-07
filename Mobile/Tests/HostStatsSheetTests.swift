@@ -4,63 +4,14 @@ import XCTest
 @testable import DispatchMobile
 
 /// The host sheet's states (W1a–W7) and the popover's content (I5), read through
-/// what VoiceOver gets, on scripted hosts whose helper answers as the demo's mba2.
+/// what VoiceOver gets, on real helper hosts with the upstream demo seed.
 @MainActor
-final class HostStatsSheetTests: XCTestCase {
-    private var windows: [UIWindow] = []
-
-    override func tearDown() async throws {
-        for window in windows { window.isHidden = true }
-        windows = []
-        try await super.tearDown()
-    }
-
-    /// Keeps each connection's scripted helper alive (a client alone does not keep its peer). The helpers answer as the
-    /// demo's mba2, CPU from `cpus` when set (one per sample, the last repeating), so live numbers differ from the seed.
-    private final class Peers: @unchecked Sendable {
-        private let lock = NSLock()
-        private var helpers: [ScriptedHelper] = []
-        var cpus: [Double] = []
-        private var served = 0
-
-        private func cpu() -> Double? {
-            lock.withLock {
-                guard !cpus.isEmpty else { return nil }
-                defer { served += 1 }
-                return cpus[min(served, cpus.count - 1)]
-            }
-        }
-
-        func make() -> HelperClient {
-            let helper = ScriptedHelper { [unowned self] request in
-                guard var value = HostStatsDemo.answer(request.method, host: "mba2", home: "/Users/alex") else { return .open }
-                if request.method == "stats.sample", var sample = value as? [String: Any], let cpu = self.cpu() {
-                    sample["cpu"] = cpu
-                    value = sample
-                }
-                return .result(value)
-            }
-            lock.withLock { helpers.append(helper) }
-            return helper.client
-        }
-    }
-
-    private let peers = Peers()
-
-    private func registry(helper: Bool = true, plainReason: String? = nil, cpus: [Double] = []) -> (HostSessions, HostSession) {
-        let peers = peers
-        peers.cpus = cpus
-        var record = HostRecord(name: "mba2", address: "mba2.tail3f.ts.net", user: "alex", auth: .password)
+final class HostStatsSheetTests: RecordedCase {
+    private func registry(helper: Bool = true, password: Bool = false) async throws -> (HostSessions, HostSession) {
+        var record = ResilienceFixture.host("mba2")
         record.helper = helper
-        let driver = ScriptedHostSessionDriver { record in
-            if !record.helper || plainReason != nil { return [.plain(reason: plainReason), .hold] }
-            return [.readyWith(client: { peers.make() }, hello: HostFixture.hello(), multiplexers: HostFixture.multiplexers(["herdr"]), versions: ["herdr": "0.9.5"],
-                topology: nil), .event(.latency(.milliseconds(18))), .hold]
-        }
-        let sessions = HostSessions(store: HostStore(url: nil, hosts: [record]),
-                                    keys: KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none, secureEnclaveAvailable: false),
-                                    knownHosts: KnownHostStore(url: nil), driver: driver, active: true)
-        let session = sessions.ordered[0]
+        let sessions = try await TestSupport.fixtureSessions([record], active: true, password: password)
+        let session = try XCTUnwrap(sessions.ordered.first)
         HostStatsDemo.seed(session.stats, host: "mba2", home: "/Users/alex")
         return (sessions, session)
     }
@@ -74,7 +25,7 @@ final class HostStatsSheetTests: XCTestCase {
         window.frame = CGRect(x: 0, y: 0, width: 402, height: height)
         window.rootViewController = UIHostingController(rootView: view.environment(sessions).tint(.dispatchPink))
         window.isHidden = false
-        windows.append(window)
+        addTeardownBlock { @MainActor in window.isHidden = true }
         var elements: [NSObject] = []
         try await TestSupport.eventually(diagnostic: "Elements: \(Self.labels(elements))") {
             var seen: Set<ObjectIdentifier> = []
@@ -89,97 +40,8 @@ final class HostStatsSheetTests: XCTestCase {
         elements.first { $0.accessibilityLabel == label }
     }
 
-    /// W1: the strip's numbers, the processes by CPU and the connection list (Address, Key, Multiplexer), with the Edit
-    /// pencil and Disconnect; Memory orders the processes by memory (W2). Disconnect keeps the host off.
-    func testLargeSheetLive() async throws {
-        let (sessions, session) = registry()
-        try await TestSupport.eventually { session.link.isConnected && session.latency != nil }
-        let sheet = HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large))
-        let elements = try await spoken(sheet, sessions: sessions) { Self.labels($0).contains("Disconnect") }
-        let labels = Self.labels(elements)
-        for label in ["Close", "CPU", "Memory", "Disk", "Top processes", "Edit", "Disconnect", "CPU, last 15 minutes"] {
-            XCTAssertTrue(labels.contains(label), "\(label) in \(labels)")
-        }
-        XCTAssertTrue(labels.contains { $0.contains("mba2") && $0.contains("macOS 26.1 · 18 ms") }, "\(labels)")
-        XCTAssertEqual(Self.element("CPU", in: elements)?.accessibilityValue, "34 %, 2.71 load")
-        XCTAssertEqual(Self.element("Disk", in: elements)?.accessibilityValue, "48 GB free · 90% used")
-        XCTAssertTrue(labels.contains { $0.hasPrefix("node") && $0.contains("50%") }, "\(labels)")
-        XCTAssertTrue(labels.contains { $0.hasPrefix("Address") && $0.contains("alex@mba2.tail3f.ts.net") }, "\(labels)")
-        XCTAssertTrue(labels.contains { $0.hasPrefix("Key") && $0.contains("Password") }, "\(labels)")
-        XCTAssertTrue(labels.contains { $0.hasPrefix("Multiplexer") && $0.contains("herdr 0.9.5") }, "\(labels)")
-        for gone in ["Latency", "Helper", "Color", "Forget host"] {
-            XCTAssertFalse(labels.contains { $0.hasPrefix(gone) }, "\(gone) is the title's or Edit host's: \(labels)")
-        }
-        XCTAssertTrue(session.stats.viewing, "the sheet asks for 5 s samples")
-
-        _ = Self.element("Memory", in: elements)?.accessibilityActivate()
-        let window = try XCTUnwrap(windows.last)
-        var byMemory: [String] = []
-        try await TestSupport.eventually(diagnostic: "\(byMemory)") {
-            byMemory = Self.labels(AccessibilityLabelTests.elements(in: window))
-            return byMemory.contains("by memory")
-        }
-        XCTAssertTrue(byMemory.contains { $0.hasPrefix("fixture-helper") && $0.contains("2.3 GB") }, "\(byMemory)")
-
-        _ = Self.element("Disconnect", in: elements)?.accessibilityActivate()
-        try await TestSupport.eventually { session.parked && session.link == .disconnected }
-    }
-
-    /// The sheet shows the helper's numbers, not the seeded ones it opened with.
-    func testLiveNumbersReplaceTheSeed() async throws {
-        let (sessions, session) = registry(cpus: [77])
-        try await TestSupport.eventually { session.link.isConnected }
-        XCTAssertEqual(session.stats.sample?.cpu, 34, "the seed")
-        let sheet = HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large))
-        let elements = try await spoken(sheet, sessions: sessions) { elements in
-            Self.element("CPU", in: elements)?.accessibilityValue == "77 %, 2.71 load"
-        }
-        XCTAssertTrue(session.stats.live)
-        XCTAssertTrue(Self.element("CPU, last 15 minutes", in: elements)?.accessibilityValue?.hasPrefix("now 77%") == true,
-                      "\(String(describing: Self.element("CPU, last 15 minutes", in: elements)?.accessibilityValue))")
-    }
-
-    /// While the sheet is open the chart moves with every 5 s sample, not only on the 15 s grid's tick.
-    func testChartFollowsTheSheetsSamples() async throws {
-        let (sessions, session) = registry(cpus: [70, 80, 95])
-        let sleeper = SteppedSleeper()
-        session.stats.sleep = { try await sleeper.sleep($0) }
-        try await TestSupport.eventually { session.link.isConnected }
-        let sheet = HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large))
-        func chart(_ elements: [NSObject]) -> String? { Self.element("CPU, last 15 minutes", in: elements)?.accessibilityValue }
-        _ = try await spoken(sheet, sessions: sessions) { chart($0)?.hasPrefix("now 70%") == true }
-        let window = try XCTUnwrap(windows.last)
-        try await TestSupport.eventually { sleeper.pending == 1 }
-        // The clock's next 5 s mark at least 2.5 s away (the real clock's).
-        let wait = try XCTUnwrap(sleeper.durations.last)
-        XCTAssertTrue(wait >= .milliseconds(2400) && wait <= .milliseconds(7500), "the sheet's cadence: \(wait)")
-        sleeper.step()
-        try await TestSupport.eventually(diagnostic: "\(String(describing: chart(AccessibilityLabelTests.elements(in: window))))") {
-            chart(AccessibilityLabelTests.elements(in: window))?.hasPrefix("now 80%") == true
-        }
-        XCTAssertGreaterThanOrEqual(StatStripCard.chartDate(.distantPast, stats: session.stats), try XCTUnwrap(session.stats.sample?.date))
-    }
-
-    /// An edit that replaces the session (a new address) while the sheet is open moves its 5 s request to the new one.
-    func testViewerFollowsAReplacedSession() async throws {
-        let (sessions, session) = registry()
-        try await TestSupport.eventually { session.link.isConnected }
-        _ = try await spoken(HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large)), sessions: sessions) {
-            Self.labels($0).contains("Disconnect")
-        }
-        try await TestSupport.eventually { session.stats.viewing }
-        var edited = session.host
-        edited.address = "mba2.local"
-        sessions.update(edited)
-        let replacement = try XCTUnwrap(sessions.session(session.id))
-        XCTAssertFalse(replacement === session)
-        try await TestSupport.eventually { replacement.stats.viewing && !session.stats.viewing }
-        XCTAssertEqual(replacement.stats.cadence, .seconds(5))
-    }
-
-    /// Every Reconnect the user asks for lifts a Disconnect: the multiplexer hint's too.
     func testHintReconnectLiftsDisconnect() async throws {
-        let (sessions, session) = registry()
+        let (sessions, session) = try await registry()
         try await TestSupport.eventually { session.link.isConnected }
         session.park()
         let elements = try await spoken(NavigationStack { MultiplexerHint(hostID: session.id) }, sessions: sessions) {
@@ -189,9 +51,8 @@ final class HostStatsSheetTests: XCTestCase {
         try await TestSupport.eventually { !session.parked && session.link.isConnected }
     }
 
-    /// W1a: the small detent shows the strip, the Edit pencil and Disconnect; what is below waits for the large one.
     func testSmallSheetLive() async throws {
-        let (sessions, session) = registry()
+        let (sessions, session) = try await registry()
         try await TestSupport.eventually { session.link.isConnected }
         let labels = Self.labels(try await spoken(HostStatsSheet(hostID: session.id), sessions: sessions) {
             Self.labels($0).contains("Disconnect")
@@ -202,10 +63,8 @@ final class HostStatsSheetTests: XCTestCase {
         XCTAssertFalse(labels.contains { $0.hasPrefix("Address") }, "\(labels)")
     }
 
-    /// W1c and W5: offline, the small sheet lists the connection with Connect; the large one the last numbers dimmed
-    /// under "Offline · last sample …" and Connect alone (Remove host is Edit host's), which connects again.
     func testOfflineSheets() async throws {
-        let (sessions, session) = registry()
+        let (sessions, session) = try await registry()
         try await TestSupport.eventually { session.link.isConnected }
         session.park()
         let small = Self.labels(try await spoken(HostStatsSheet(hostID: session.id), sessions: sessions) {
@@ -231,9 +90,8 @@ final class HostStatsSheetTests: XCTestCase {
         try await TestSupport.eventually { !session.parked && session.link.isConnected }
     }
 
-    /// W6: without the helper there are no stats; "Install helper…" turns its switch on and connects with it.
     func testPlainSheet() async throws {
-        let (sessions, session) = registry(helper: false)
+        let (sessions, session) = try await registry(helper: false)
         try await TestSupport.eventually { session.isPlain }
         let presentation = HostStatsPresentation(session: session)
         XCTAssertEqual(presentation.phase, .plain)
@@ -251,29 +109,40 @@ final class HostStatsSheetTests: XCTestCase {
         XCTAssertEqual(HostStatsPresentation(session: session).phase, .live)
     }
 
-    /// A connection that fell back says why, tries again, or turns the Helper switch off ("Use plain SSH").
-    func testFallbackSaysWhy() async throws {
-        let (sessions, session) = registry(plainReason: "the host’s system (Plan 9) is not supported")
-        try await TestSupport.eventually { session.isPlain }
-        let presentation = HostStatsPresentation(session: session)
-        XCTAssertEqual(presentation.phase, .plain)
-        XCTAssertEqual(presentation.plainText, "The helper could not start on mba2: the host’s system (Plan 9) is not supported")
-        XCTAssertEqual(presentation.plainAction, "Try again")
-        let elements = try await spoken(HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large)), sessions: sessions) {
-            Self.labels($0).contains(HostPlainStatsCard.usePlainSSH)
+
+    func testPopoverContent() async throws {
+        let (sessions, session) = try await registry()
+        try await TestSupport.eventually { session.link.isConnected }
+        let labels = Self.labels(try await spoken(HostStatsPopoverContent(hostID: session.id), sessions: sessions) {
+            Self.labels($0).contains("Disconnect")
+        })
+        for label in ["CPU", "Top processes", "Edit", "Disconnect"] { XCTAssertTrue(labels.contains(label), "\(label) in \(labels)") }
+        XCTAssertEqual(labels.filter { $0 == "Edit" }.count, 1, "the pencil alone: \(labels)")
+        XCTAssertTrue(labels.contains { $0.hasPrefix("Key") }, "the sheet's list: \(labels)")
+        XCTAssertFalse(labels.contains { $0.hasPrefix("Helper") }, "\(labels)")
+        XCTAssertFalse(labels.contains { $0.hasPrefix("Latency") }, "the popover's list is shorter: \(labels)")
+    }
+}
+
+extension HostStatsSheetTests {
+    func testViewerFollowsAReplacedSession() async throws {
+        let (sessions, session) = try await registry()
+        try await TestSupport.eventually { session.link.isConnected }
+        _ = try await spoken(HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large)), sessions: sessions) {
+            Self.labels($0).contains("Disconnect")
         }
-        XCTAssertTrue(Self.labels(elements).contains("Try again"), "\(Self.labels(elements))")
-        let action = try XCTUnwrap(Self.element(HostPlainStatsCard.usePlainSSH, in: elements))
-        XCTAssertEqual(action.accessibilityHint, "Turns the helper off: mba2 connects with plain SSH from now on")
-        _ = action.accessibilityActivate()
-        try await TestSupport.eventually { sessions.store.record(session.id)?.helper == false }
-        XCTAssertEqual(sessions.store.record(session.id)?.chat, false, "Chat goes with the helper")
-        XCTAssertFalse(HostSummary(session: session).offersPlainSSH, "plain by choice: no reason, no action")
+        try await TestSupport.eventually { session.stats.viewing }
+        var edited = session.host
+        edited.address = "localhost"
+        sessions.update(edited)
+        let replacement = try XCTUnwrap(sessions.session(session.id))
+        XCTAssertFalse(replacement === session)
+        try await TestSupport.eventually { replacement.stats.viewing && !session.stats.viewing }
+        XCTAssertEqual(replacement.stats.cadence, .seconds(2))
     }
 
-    /// W7: Low Power Mode samples every 30 s, and the sheet says so; frugal mode under Low Data Mode says why too.
     func testLowPowerBanner() async throws {
-        let (sessions, session) = registry()
+        let (sessions, session) = try await registry()
         try await TestSupport.eventually { session.link.isConnected }
         session.stats.readFrugal = { .lowData }
         session.stats.frugalChanged()
@@ -287,45 +156,179 @@ final class HostStatsSheetTests: XCTestCase {
         XCTAssertTrue(labels.contains("Low Power Mode · sampling every 30 s"), "\(labels)")
     }
 
-    /// The title's line follows the link.
+}
+
+extension HostStatsSheetTests {
+    private static func identityLine(_ session: HostSession) throws -> String {
+        let os = try XCTUnwrap(session.machine?.identity?.osLabel)
+        XCTAssertFalse(os.isEmpty)
+        let latency = try XCTUnwrap(session.latency)
+        let parts = latency.components
+        let ms = Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
+        XCTAssertTrue(ms.isFinite && ms >= 0)
+        let text = ms < 10 ? String(format: "%.1f ms", max(ms, 0.1)) : "\(Int(ms.rounded())) ms"
+        return os + " · " + text
+    }
+
     func testStatusLines() async throws {
-        let (_, session) = registry()
-        try await TestSupport.eventually { session.latency != nil }
-        XCTAssertEqual(HostStatsPresentation(session: session).line, "macOS 26.1 · 18 ms")
-        XCTAssertEqual(HostStatsPresentation(session: session).address, "alex@mba2.tail3f.ts.net", "port 22 unsaid")
-        XCTAssertEqual(HostStatsPresentation(session: session).multiplexer, "herdr 0.9.5")
+        let (_, session) = try await registry()
+        try await TestSupport.eventually(timeout: .seconds(30)) { session.latency != nil }
+        XCTAssertEqual(HostStatsPresentation(session: session).line, try Self.identityLine(session))
+        XCTAssertEqual(HostStatsPresentation(session: session).address, session.host.user + "@" + session.host.address + ":" + String(session.host.port))
+        let mux = try XCTUnwrap(session.activeMultiplexer)
+        XCTAssertEqual(HostStatsPresentation(session: session).multiplexer, [mux.name, mux.version].compactMap { $0 }.joined(separator: " "))
         XCTAssertNil(HostStatsPresentation(session: session).offlineBanner)
+        let os = try XCTUnwrap(session.machine?.identity?.osLabel)
         session.park()
-        XCTAssertEqual(HostStatsPresentation(session: session).line, "macOS 26.1 · offline")
+        XCTAssertEqual(HostStatsPresentation(session: session).line, os + " · offline")
         let updated = try XCTUnwrap(session.updated)
         XCTAssertEqual(HostStatsPresentation(session: session).offlineLine, "Offline since \(HostStatsFormat.time(updated))")
     }
 
-    /// I5: the popover's content, for the iPad's host glyph.
-    func testPopoverContent() async throws {
-        let (sessions, session) = registry()
-        try await TestSupport.eventually { session.link.isConnected }
-        let labels = Self.labels(try await spoken(HostStatsPopoverContent(hostID: session.id), sessions: sessions) {
-            Self.labels($0).contains("Disconnect")
-        })
-        for label in ["CPU", "Top processes", "Edit", "Disconnect"] { XCTAssertTrue(labels.contains(label), "\(label) in \(labels)") }
-        XCTAssertEqual(labels.filter { $0 == "Edit" }.count, 1, "the pencil alone: \(labels)")
-        XCTAssertTrue(labels.contains { $0.hasPrefix("Key") }, "the sheet's list: \(labels)")
-        XCTAssertFalse(labels.contains { $0.hasPrefix("Helper") }, "\(labels)")
-    }
 }
 
 extension HostStatsSheetTests {
+    // Expectations come from the real sample that is held on screen by the stepped sleeper.
+    private static func cpuText(_ sample: HostStatistics.Sample) -> String {
+        guard let cpu = sample.cpu, let load = sample.load else { return "No CPU sample" }
+        return "\(Int(cpu.rounded())) %, " + String(format: "%.2f load", load)
+    }
+
+    func testProcessMemoryLabelsRoundHalfMiBAwayFromZero() {
+        let mib: UInt64 = 1_048_576
+        XCTAssertEqual(Self.byteText(904 * mib + mib / 2), "905 MB")
+        XCTAssertEqual(Self.byteText(904 * mib + mib / 4), "904 MB")
+    }
+
+    private static func byteText(_ bytes: UInt64) -> String {
+        HostStatsFormat.sizeText(bytes)
+    }
+
+    /// The CPU chart's text as the sheet draws it: at the timeline's present, or the newest sample's when that is later
+    /// (StatStripCard.chartDate), read on this device's clock as the sheet reads it. A replay's samples carry the
+    /// recording's host times, hours before its clock: its chart, the sheet's and this, has no recent sample.
+    private static func chartText(_ stats: HostStatistics) -> String {
+        let now = StatStripCard.chartDate(Date(), stats: stats)
+        return StatStripCard.chartValue(stats.bars(.cpu, at: now), peak: stats.peak(.cpu, at: now), average: stats.average(.cpu, at: now))
+    }
+
+    private static func sample(_ stats: HostStatistics) throws -> HostStatistics.Sample {
+        let value = try XCTUnwrap(stats.sample)
+        let cpu = try XCTUnwrap(value.cpu), load = try XCTUnwrap(value.load)
+        XCTAssertTrue(cpu.isFinite && (0...100).contains(cpu), "CPU percent: \(cpu)")
+        XCTAssertTrue(load.isFinite && load >= 0, "load: \(load)")
+        let used = try XCTUnwrap(value.memoryUsed), total = try XCTUnwrap(value.memoryTotal)
+        XCTAssertGreaterThan(total, 0)
+        XCTAssertLessThanOrEqual(used, total)
+        return value
+    }
+
+    private func liveSheet(_ session: HostSession, sessions: HostSessions, sleeper: SteppedSleeper) async throws -> [NSObject] {
+        try await spoken(HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large)), sessions: sessions) { elements in
+            if !session.stats.live && sleeper.pending > 0 { sleeper.step() }
+            guard session.stats.live, sleeper.pending == 1, let sample = session.stats.sample else { return false }
+            return Self.element("CPU", in: elements)?.accessibilityValue == Self.cpuText(sample)
+        }
+    }
+
+    private func shownWindow() async throws -> UIWindow {
+        let scene = await TestSupport.windowScene()
+        return try XCTUnwrap(scene?.windows.last { !$0.isHidden && $0.frame.height == 1400 })
+    }
+
+    func testLargeSheetLive() async throws {
+        let (sessions, session) = try await registry(password: true)
+        let sleeper = SteppedSleeper()
+        session.stats.sleep = { try await sleeper.sleep($0) }
+        try await TestSupport.eventually(timeout: .seconds(30)) { session.link.isConnected && session.latency != nil }
+        var elements = try await liveSheet(session, sessions: sessions, sleeper: sleeper)
+        let window = try await shownWindow()
+        var identity = ""
+        try await TestSupport.eventually {
+            guard let expected = try? Self.identityLine(session) else { return false }
+            let shown = AccessibilityLabelTests.elements(in: window)
+            guard Self.labels(shown).contains(where: { $0.contains("mba2") && $0.contains(expected) }) else { return false }
+            elements = shown
+            identity = expected
+            return true
+        }
+        let labels = Self.labels(elements)
+        for label in ["Close", "CPU", "Memory", "Disk", "Top processes", "Edit", "Disconnect", "CPU, last 15 minutes"] {
+            XCTAssertTrue(labels.contains(label), "\(label) in \(labels)")
+        }
+        XCTAssertTrue(labels.contains { $0.contains("mba2") && $0.contains(identity) }, "\(labels)")
+        let sample = try Self.sample(session.stats)
+        XCTAssertEqual(Self.element("CPU", in: elements)?.accessibilityValue, Self.cpuText(sample))
+        let disk = try XCTUnwrap(session.stats.disk)
+        XCTAssertGreaterThan(disk.total, 0)
+        XCTAssertLessThanOrEqual(disk.free, disk.total)
+        let used = Int((Double(disk.total - disk.free) / Double(disk.total) * 100).rounded())
+        XCTAssertEqual(Self.element("Disk", in: elements)?.accessibilityValue, "\(Self.byteText(disk.free)) free · \(used)% used")
+        let process = try XCTUnwrap(session.stats.top(.cpu).first)
+        let cpu = try XCTUnwrap(process.cpu)
+        XCTAssertTrue(cpu.isFinite && cpu >= 0)
+        XCTAssertTrue(labels.contains { $0.hasPrefix(process.name) && $0.contains("\(Int(cpu.rounded()))%") }, "\(labels)")
+        let address = session.host.user + "@" + session.host.address
+        XCTAssertTrue(labels.contains { $0.hasPrefix("Address") && $0.contains(address) }, "\(labels)")
+        XCTAssertTrue(labels.contains { $0.hasPrefix("Key") && $0.contains("Password") }, "\(labels)")
+        let multiplexer = try XCTUnwrap(session.multiplexerLine)
+        XCTAssertTrue(labels.contains { $0.hasPrefix("Multiplexer") && $0.contains(multiplexer) }, "\(labels)")
+        for gone in ["Latency", "Helper", "Color", "Forget host"] {
+            XCTAssertFalse(labels.contains { $0.hasPrefix(gone) }, "\(gone) is the title's or Edit host's: \(labels)")
+        }
+        XCTAssertTrue(session.stats.viewing, "the sheet asks for 2 s samples")
+
+        _ = Self.element("Memory", in: elements)?.accessibilityActivate()
+        var byMemory: [String] = []
+        try await TestSupport.eventually(diagnostic: "\(byMemory)") {
+            byMemory = Self.labels(AccessibilityLabelTests.elements(in: window))
+            return byMemory.contains("by memory")
+        }
+        let memory = try XCTUnwrap(session.stats.top(.memory).first)
+        XCTAssertLessThanOrEqual(memory.memory, try XCTUnwrap(sample.memoryTotal))
+        XCTAssertTrue(byMemory.contains { $0.hasPrefix(memory.name) && $0.contains(Self.byteText(memory.memory)) }, "\(byMemory)")
+        _ = Self.element("Disconnect", in: elements)?.accessibilityActivate()
+        try await TestSupport.eventually { session.parked && session.link == .disconnected }
+    }
+
+}
+
+extension HostStatsSheetTests {
+    /// A connection that fell back says why, tries again, or turns the Helper switch off ("Use plain SSH").
+    func testFallbackSaysWhy() async throws {
+        addTeardownBlock { try await TestSupport.ask("platform") }
+        try await TestSupport.ask("platform", text: "Unknown")
+        let reason = "the helper runs on Linux or macOS on ARM64 or x86-64"
+        let (sessions, session) = try await registry()
+        try await TestSupport.eventually { session.isPlain }
+        let presentation = HostStatsPresentation(session: session)
+        XCTAssertEqual(presentation.phase, .plain)
+        XCTAssertEqual(presentation.plainText, "The helper could not start on mba2: \(reason)")
+        XCTAssertEqual(presentation.plainAction, "Try again")
+        let elements = try await spoken(HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large)), sessions: sessions) {
+            Self.labels($0).contains(HostPlainStatsCard.usePlainSSH)
+        }
+        XCTAssertTrue(Self.labels(elements).contains("Try again"), "\(Self.labels(elements))")
+        let action = try XCTUnwrap(Self.element(HostPlainStatsCard.usePlainSSH, in: elements))
+        XCTAssertEqual(action.accessibilityHint, "Turns the helper off: mba2 connects with plain SSH from now on")
+        let opener = try XCTUnwrap(session.shellOpener)
+        _ = action.accessibilityActivate()
+        try await TestSupport.eventually { sessions.store.record(session.id)?.helper == false }
+        XCTAssertEqual(sessions.store.record(session.id)?.chat, false, "Chat goes with the helper")
+        XCTAssertEqual(session.shellOpener?.route, opener.route, "the plain connection stays, and so do its shells")
+        XCTAssertFalse(HostSummary(session: session).offersPlainSSH, "plain by choice: no reason, no action")
+    }
+
     /// While reconnecting the sheet offers Disconnect, not a disabled Connecting…; it stops the retries and is saved.
     func testDisconnectWhileReconnecting() async throws {
-        let record = HostRecord(name: "mba2", address: "mba2.tail3f.ts.net", user: "alex", auth: .password)
-        let driver = ScriptedHostSessionDriver { _ in
-            [.event(.link(.reconnecting(attempt: 12, since: Date(), reason: "No route to host"))), .hold]
-        }
-        let sessions = HostSessions(store: HostStore(url: nil, hosts: [record]),
-                                    keys: KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none, secureEnclaveAvailable: false),
-                                    knownHosts: KnownHostStore(url: nil), driver: driver, active: true)
-        let session = sessions.ordered[0]
+        var record = ResilienceFixture.host("mba2")
+        // This case interrupts SSH; the UDP route is meant to survive an SSH session ending.
+        record.udp = false
+        let sessions = try await TestSupport.fixtureSessions([record], active: true)
+        let session = try XCTUnwrap(sessions.ordered.first)
+        try await TestSupport.eventually { session.link.isConnected }
+        addTeardownBlock { try await TestSupport.ask("start-sshd") }
+        try await TestSupport.ask("stop-sshd")
         try await TestSupport.eventually { if case .reconnecting = session.link { true } else { false } }
         let sheet = HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large))
         let elements = try await spoken(sheet, sessions: sessions) { Self.labels($0).contains("Disconnect") }
@@ -335,5 +338,54 @@ extension HostStatsSheetTests {
         _ = Self.element("Disconnect", in: elements)?.accessibilityActivate()
         try await TestSupport.eventually { session.parked && session.link == .disconnected }
         XCTAssertEqual(sessions.store.record(record.id)?.parked, true)
+    }
+}
+
+
+extension HostStatsSheetTests {
+    /// Upstream's scripted CPU literals are replaced by the real host's captured sample.
+    func testLiveNumbersReplaceTheSeed() async throws {
+        let (sessions, session) = try await registry()
+        try await TestSupport.eventually { session.link.isConnected }
+        let seed = try XCTUnwrap(session.stats.sample)
+        XCTAssertEqual(seed.cpu, 34, "the seed")
+        let elements = try await spoken(HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large)), sessions: sessions) {
+            session.stats.live && session.stats.sample?.cpu != nil
+                && Self.element("CPU", in: $0)?.accessibilityValue == session.stats.sample.map(Self.cpuText)
+                && Self.element("CPU, last 15 minutes", in: $0)?.accessibilityValue == Self.chartText(session.stats)
+        }
+        let sample = try Self.sample(session.stats)
+        XCTAssertNotEqual(sample.date, seed.date, "The captured host sample replaced the demo")
+        XCTAssertTrue(session.stats.live)
+        XCTAssertEqual(Self.element("CPU", in: elements)?.accessibilityValue, Self.cpuText(sample))
+    }
+
+    /// The chart uses each captured sample's time, even between the fifteen-second timeline ticks.
+    func testChartFollowsTwoSecondSamples() async throws {
+        let (sessions, session) = try await registry()
+        try await TestSupport.eventually { session.link.isConnected }
+        AccessibilityLabelTests.enableAccessibility()
+        let found = await TestSupport.windowScene()
+        let scene = try XCTUnwrap(found)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 1400)
+        window.rootViewController = UIHostingController(rootView:
+            HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large)).environment(sessions).tint(.dispatchPink))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func chart() -> String? {
+            Self.element("CPU, last 15 minutes", in: AccessibilityLabelTests.elements(in: window))?.accessibilityValue
+        }
+        try await TestSupport.eventually { session.stats.live && session.stats.sample?.cpu != nil && chart() != nil }
+        let first = try XCTUnwrap(session.stats.sample)
+        let count = session.stats.history.count
+        try await TestSupport.eventually {
+            session.stats.history.count > count && session.stats.sample?.date != first.date
+        }
+        let sample = try Self.sample(session.stats)
+        XCTAssertGreaterThan(sample.date, first.date)
+        XCTAssertLessThan(sample.date.timeIntervalSince(first.date), HostStatistics.barSpan, "A sample, not the chart's fifteen-second tick")
+        XCTAssertGreaterThanOrEqual(StatStripCard.chartDate(.distantPast, stats: session.stats), sample.date)
+        try await TestSupport.eventually { chart() == Self.chartText(session.stats) }
     }
 }

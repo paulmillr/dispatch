@@ -27,7 +27,7 @@ never builds; everything else is upstream's code, so the compressed and decompre
   same bytes and git stores a small delta. `common/pool.[ch]`, `common/threading.[ch]` and
   `compress/zstdmt_compress.[ch]` are upstream's files unchanged, and `compress/zstd_compress.c`,
   `compress/zstd_compress_internal.h` and `zstd.h`'s thread pool declarations keep upstream's `ZSTD_MULTITHREAD`
-  paths (restored 2026-10-19 from the same archive, checked against the SHA-256 above, after an earlier copy had
+  paths (restored from the same archive, checked against the SHA-256 above, after an earlier copy had
   removed them). Without the macro (the app, Linux helpers) those files compile to upstream's single-threaded
   fallbacks, as in upstream's own single-threaded builds. `common/debug.c` stays deleted (only `DEBUGLEVEL>=2`
   reads it).

@@ -436,6 +436,14 @@ def sync_helper(vm):
     """Give the guest the host's last Debug helper build and corpus replay stamp (scripts/build-ssh-helper.py): a guest
     whose helper sources match them by content reuses both instead of building the helper (1-3 min) and replaying the
     corpus in every VM. Other sources make the guest build its own, as before."""
+    # Release cannot reuse the Debug variant, and changed sources rebuild it too.
+    # Both Cargo invocations stay offline: copy only the project-local registry,
+    # never a user's Cargo credentials/config, and do not delete sibling builds.
+    registry = ROOT / "build/cargo/registry"
+    if registry.is_dir():
+        destination = GUEST + "/workspace/build/cargo/registry/"
+        guest(vm, "/bin/mkdir", "-p", destination)
+        synchronize(vm, [str(registry) + "/"], destination)
     helper = ROOT / "build/helper-rust"
     variant = helper / "variants/local-capture"
     if not (variant / "inputs").is_file():
@@ -540,7 +548,7 @@ def run_stamp():
 
 
 def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selection=None, host_run=None,
-               stamp=None, shard_classes=None, primary=True, host_ready=False, live=False, guest_build=False):
+               stamp=None, shard_classes=None, primary=True, host_ready=False, live=False, guest_build=False, capture=False):
     fast = selection is not None and selection['suite'] == 'fast'
     selected = selection['selected'] if selection else tests
     if not fast:
@@ -598,6 +606,12 @@ def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selectio
                         arguments += ['--skip', case]
         if live:
             arguments = [*arguments, '--live']
+        if capture:
+            # The guest records as a host would (xcode.py --capture); its build/captures come back with the results,
+            # without scrubbing into public replays. Publishing on the host still requires test/scrub.py store.
+            # A guest keeps no capture of an earlier run.
+            shell(vm, 'rm -rf "$1/workspace/build/captures"', GUEST)
+            arguments = [*arguments, '--capture', '--no-scrub']
         with (output / "test.log").open("wb") as log:
             log.write(version.encode())
             log.flush()
@@ -636,7 +650,7 @@ exec caffeinate -di /bin/bash test/vm-guest.sh "$@"
 set -euo pipefail
 cd /Users/admin/dispatch-tests/workspace
 set --
-for item in build/TestResults.xcresult build/TestSummary.json build/TestProfile.json build/TestTimings.json build/TestCases.json build/TestPreflight.json build/*audit* build/*validation*; do
+for item in build/TestResults.xcresult build/TestSummary.json build/TestProfile.json build/TestTimings.json build/TestCases.json build/TestPreflight.json build/*audit* build/*validation* build/captures; do
     [[ ! -e "$item" ]] || set -- "$@" "$item"
 done
 COPYFILE_DISABLE=1 tar -cf - --files-from /dev/null "$@"
@@ -971,6 +985,7 @@ def test_sharded(vm, shard_vm, args, groups, loads):
         command += ["--recheck"] if args.recheck else []
         command += ["--benchmarks"] if args.benchmarks else []
         command += ["--live"] if args.live else []
+        command += ["--capture"] if args.capture else []
         command += ["--guest-build"] if getattr(args, "guest_build", False) else []
         command += ["--shard-classes", ",".join(group), "--shard-role", "primary" if index == 0 else "secondary",
                     "--run-id", run_id, "--host-ready"]
@@ -1044,6 +1059,8 @@ def main():
     add_arguments(tests)
     tests.add_argument("--failed", help="Rerun only failures from a run ID, directory, or TestSummary.json")
     tests.add_argument("--live", action="store_true", help="Run every test live, ignoring the replay corpus (xcode.py --live)")
+    tests.add_argument("--capture", action="store_true", help="Record the tests in the guest (xcode.py --capture); its "
+                       "build/captures come back in the results, to store with python3 test/scrub.py store")
     tests.add_argument("--guest-build", action="store_true",
                        help="Build in each guest with its own Xcode instead of testing this Mac's build (the default)")
     tests.add_argument("--shards", choices=["auto", "1", "2"],
@@ -1129,7 +1146,7 @@ def main():
                 if args.shard_classes:
                     shard.update(shard_classes=args.shard_classes.split(","), primary=args.shard_role == "primary")
                 return test(args.vm, args.tests, recheck=args.recheck, benchmarks=args.benchmarks,
-                            selection=args.selection, live=args.live, guest_build=args.guest_build, **shard)
+                            selection=args.selection, live=args.live, guest_build=args.guest_build, capture=args.capture, **shard)
     except (RuntimeError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         print("VM runner: " + str(error), file=sys.stderr)
         return 1

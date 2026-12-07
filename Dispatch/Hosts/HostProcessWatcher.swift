@@ -35,12 +35,10 @@ actor HostProcessWatcher {
 
     static func terminate(_ process: AgentProcess?) {
         guard let process else { return }
-        do {
-            _ = try AppReplay.query(kind: "process.terminate", input: AppReplay.value(process)) {
-                if process.alive { kill(process.pid, SIGTERM) }
-                return .null
-            }
-        } catch { AppReplay.fail(error) }
+        _ = System.process("terminate", process) { () -> Bool in
+            if process.alive { kill(process.pid, SIGTERM) }
+            return true
+        }
     }
 
     func reset() { epoch = System.uuid(); arguments.removeAll() }
@@ -108,7 +106,7 @@ actor HostProcessWatcher {
     /// how often a run's probes see an ssh changes nothing recorded. Nil when it fails, takes longer than 2 s or prints
     /// more than 1 MiB. Its output is read while it runs: one larger than the pipe's buffer would block it until the 2 s.
     private static func configuration(_ executable: String, _ arguments: [String]) -> String? {
-        (try? System.observe("ssh.config", [executable] + arguments) { () -> String? in
+        System.process("ssh.config", [executable] + arguments) { () -> String? in (try? { () throws -> String? in
             let process = Process(), output = Pipe()
             process.executableURL = URL(fileURLWithPath: executable); process.arguments = arguments
             process.standardInput = FileHandle.nullDevice; process.standardOutput = output; process.standardError = FileHandle.nullDevice
@@ -124,7 +122,7 @@ actor HostProcessWatcher {
             }
             process.wait()
             return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
-        }) ?? nil
+        }()) ?? nil }
     }
 
     func validate(_ request: SSHLaunchRequest) -> Bool {

@@ -1,0 +1,299 @@
+[
+ {
+  "name": "only rows change: a wrapped row in the scrollback keeps its flag",
+  "size": [
+   10,
+   3
+  ],
+  "steps": [
+   {
+    "bytes": "abcdefghijk\r\n1\r\n2"
+   },
+   {
+    "resize": [
+     10,
+     5
+    ]
+   },
+   {
+    "resize": [
+     20,
+     5
+    ]
+   }
+  ]
+ },
+ {
+  "name": "wider with scrollback and blank rows below the cursor",
+  "size": [
+   10,
+   5
+  ],
+  "steps": [
+   {
+    "bytes": "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29\u001b[3;1H\u001b[J"
+   },
+   {
+    "resize": [
+     20,
+     5
+    ]
+   }
+  ]
+ },
+ {
+  "name": "narrower with scrollback and blank rows below the cursor",
+  "size": [
+   10,
+   5
+  ],
+  "steps": [
+   {
+    "bytes": "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29\u001b[3;1H\u001b[J"
+   },
+   {
+    "resize": [
+     4,
+     5
+    ]
+   }
+  ]
+ },
+ {
+  "name": "wider: a line cut between the scrollback and the screen joins",
+  "size": [
+   6,
+   4
+  ],
+  "steps": [
+   {
+    "bytes": "aaaaaabbbbbbccc\r\n1\r\n2\r\n3"
+   },
+   {
+    "resize": [
+     12,
+     4
+    ]
+   }
+  ]
+ },
+ {
+  "name": "narrower and more rows",
+  "size": [
+   10,
+   4
+  ],
+  "steps": [
+   {
+    "bytes": "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29"
+   },
+   {
+    "resize": [
+     5,
+     8
+    ]
+   }
+  ]
+ },
+ {
+  "name": "fewer rows with the cursor near the top",
+  "size": [
+   10,
+   6
+  ],
+  "steps": [
+   {
+    "bytes": "a\r\nb\r\nc\r\nd\r\ne\r\nf\u001b[2;1H"
+   },
+   {
+    "resize": [
+     10,
+     3
+    ]
+   }
+  ]
+ },
+ {
+  "name": "more rows with the cursor above the bottom row: blank rows come in below",
+  "size": [
+   10,
+   3
+  ],
+  "steps": [
+   {
+    "bytes": "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29\u001b[1;1H"
+   },
+   {
+    "resize": [
+     10,
+     6
+    ]
+   }
+  ]
+ },
+ {
+  "name": "more rows with the cursor on the bottom row: the scrollback comes back",
+  "size": [
+   10,
+   3
+  ],
+  "steps": [
+   {
+    "bytes": "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29"
+   },
+   {
+    "resize": [
+     10,
+     6
+    ]
+   }
+  ]
+ },
+ {
+  "name": "narrower then more rows, the cursor mid-screen",
+  "size": [
+   20,
+   5
+  ],
+  "steps": [
+   {
+    "bytes": "\u001b[1;1Hrow00xxxxxxxxxxxxxx\u001b[2;1Hrow01xxxxxxxxxxxxxx\u001b[3;1Hrow02xxxxxxxxxxxxxx\u001b[4;1Hrow03xxxxxxxxxxxxxx\u001b[5;1Hrow04xxxxxxxxxxxxxx\u001b[3;1H"
+   },
+   {
+    "resize": [
+     10,
+     5
+    ]
+   },
+   {
+    "resize": [
+     10,
+     9
+    ]
+   }
+  ]
+ },
+ {
+  "name": "narrower and more rows at once",
+  "size": [
+   20,
+   5
+  ],
+  "steps": [
+   {
+    "bytes": "\u001b[1;1Hrow00xxxxxxxxxxxxxx\u001b[2;1Hrow01xxxxxxxxxxxxxx\u001b[3;1Hrow02xxxxxxxxxxxxxx\u001b[4;1Hrow03xxxxxxxxxxxxxx\u001b[5;1Hrow04xxxxxxxxxxxxxx\u001b[5;1H"
+   },
+   {
+    "resize": [
+     10,
+     9
+    ]
+   }
+  ]
+ },
+ {
+  "name": "wider and fewer rows at once",
+  "size": [
+   10,
+   6
+  ],
+  "steps": [
+   {
+    "bytes": "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29\u001b[4;1H"
+   },
+   {
+    "resize": [
+     20,
+     3
+    ]
+   }
+  ]
+ },
+ {
+  "name": "wider: a line cut between the scrollback and the screen comes back whole",
+  "size": [
+   10,
+   3
+  ],
+  "steps": [
+   {
+    "bytes": "0123456789abcdefghijklmnopqrstu"
+   },
+   {
+    "resize": [
+     20,
+     3
+    ]
+   }
+  ]
+ },
+ {
+  "name": "wider: a cursor waiting to wrap goes on past the last character",
+  "size": [
+   10,
+   3
+  ],
+  "steps": [
+   {
+    "bytes": "abcdefghij"
+   },
+   {
+    "resize": [
+     20,
+     3
+    ]
+   },
+   {
+    "bytes": "X"
+   }
+  ]
+ },
+ {
+  "name": "narrower: the saved cursor stays on its character",
+  "size": [
+   10,
+   3
+  ],
+  "steps": [
+   {
+    "bytes": "abcdefghijklmno\u001b[2;3H\u001b7\u001b[3;1H"
+   },
+   {
+    "resize": [
+     5,
+     4
+    ]
+   },
+   {
+    "bytes": "\u001b8X"
+   }
+  ]
+ },
+ {
+  "name": "more rows with the cursor above the bottom row keep the scrollback",
+  "size": [
+   10,
+   3
+  ],
+  "steps": [
+   {
+    "bytes": "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\nline12\r\nline13\r\nline14\r\nline15\r\nline16\r\nline17\r\nline18\r\nline19\r\nline20\r\nline21\r\nline22\r\nline23\r\nline24\r\nline25\r\nline26\r\nline27\r\nline28\r\nline29\u001b[1;1H"
+   },
+   {
+    "resize": [
+     10,
+     6
+    ]
+   },
+   {
+    "bytes": "\u001b[6;1H"
+   },
+   {
+    "resize": [
+     10,
+     9
+    ]
+   }
+  ]
+ }
+]

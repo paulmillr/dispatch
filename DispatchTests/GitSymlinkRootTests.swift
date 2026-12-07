@@ -5,7 +5,7 @@ import XCTest
 /// A folder git names through another path (a symlink, `/tmp` for `/private/tmp`): the repository's root is spelled as
 /// the folder spells it only where git confirms that spelling is the repository's own top, never because a folder
 /// above has the repository's name. Against the in-memory host's scripted git.
-final class GitSymlinkRootTests: XCTestCase {
+final class GitSymlinkRootTests: RecordedCase {
     private func ok(_ output: String) -> GitOutput { GitOutput(status: 0, output: output, truncated: false) }
 
     private func answer(_ source: FakeFilesSource, _ folder: String, _ top: String) {
@@ -93,30 +93,24 @@ final class GitSymlinkRootTests: XCTestCase {
 /// The same against this Mac's helper and real repositories in the test's temporary folder (which git names through
 /// /private): links in unrelated folders of the same name, unrelated repositories of the same name, a nested worktree
 /// and several links on the way.
-final class GitSymlinkRootEndToEndTests: XCTestCase {
-    private var session: HelperSession!
+final class GitSymlinkRootEndToEndTests: RecordedCase {
     private var root: URL!
     private var source: HelperFilesSource!
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         root = URL(fileURLWithPath: try XCTUnwrap(System.environment("TMPDIR")))
             .appendingPathComponent("s" + System.uuid().uuidString.prefix(8))
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         let home = root.appendingPathComponent("home")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
-        let process = Process()
-        process.executableURL = try XCTUnwrap(HelperApp.executable)
-        process.arguments = ["--stdio"]
-        process.environment = System.inherited.merging(["HOME": home.path, "GIT_CONFIG_NOSYSTEM": "1"]) { _, new in new }
-        process.standardError = FileHandle.nullDevice
-        session = try await HelperSession(process: process)
-        addTeardownBlock { [session] in session?.close() }
-        source = HelperFilesSource(endpoint: .local, connection: session.connection, home: root.path, hostLabel: nil)
+        let restore = await TestSupport.helper(environment: ["HOME": home.path, "GIT_CONFIG_NOSYSTEM": "1"])
+        addTeardownBlock { try await AppReplay.retire { await restore() } }
+        source = HelperFilesSource(endpoint: .local, home: root.path, hostLabel: nil)
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         if let root { try? FileManager.default.removeItem(at: root) }
-    }
+    } }
 
     private func git(_ directory: URL, _ args: String...) throws {
         let process = Process()

@@ -1,52 +1,22 @@
 import Foundation
 
 extension HelperChat {
-    /// Notifications carry an address; each client keeps its own subscription and binding policy.
-    enum Notification {
-        case history(History)
-        case archive(Page)
-        case records(Records)
-        case queue(Items)
-        case state(Status)
-        case interaction(Opened)
-        case exit(UInt64)
+    /// Address and intent for model and interaction operations, before translation to typed helper commands.
+    struct Input {
+        let terminal: UInt64
+        let session: String?
+        var model: String?
+        var effort: String?
+        var interaction: String?
+        var answers: [String: Answer]?
 
-        var address: Route? {
-            switch self {
-            case .history(let value): .init(terminal: value.terminal, session: value.session)
-            case .records(let value): .init(terminal: value.terminal, session: value.session)
-            case .queue(let value): .init(terminal: value.terminal, session: value.session)
-            case .state(let value): .init(terminal: value.terminal, session: value.session)
-            case .interaction(let value): .init(terminal: value.terminal, session: value.session)
-            case .exit(let terminal): .init(terminal: terminal, session: nil)
-            case .archive: nil
-            }
-        }
-
-        /// A terminal exit has no conversation. Mobile also accepts the helper's unnamed session while binding.
-        func matches(_ route: Route, allowingUnnamedSession: Bool = false) -> Bool {
-            guard let address else { return true }
-            guard address.terminal == route.terminal else { return false }
-            return address.session == nil || route.session == nil || address.session == route.session
-                || (allowingUnnamedSession && address.session == "")
-        }
-
-        /// Unknown methods are ignored; malformed known methods fail without manufacturing an event.
-        static func decode(_ method: String, from value: HelperBinary.Value) throws -> Self? {
-            switch method {
-            case "chat.history": .history(try HelperBinary.decode(History.self, from: value))
-            case "chat.archive": .archive(try HelperBinary.decode(Page.self, from: value))
-            case "chat.records": .records(try HelperBinary.decode(Records.self, from: value))
-            case "chat.queue": .queue(try HelperBinary.decode(Items.self, from: value))
-            case "chat.state": .state(try HelperBinary.decode(Status.self, from: value))
-            case "interaction.opened": .interaction(try HelperBinary.decode(Opened.self, from: value))
-            case "terminal.exit": .exit(try HelperBinary.decode(HelperClient.Exit.self, from: value).terminal)
-            default: nil
-            }
+        init(_ route: Route) {
+            terminal = route.terminal
+            session = route.session
         }
     }
 
-    struct ObservedState: Decodable {
+    struct ObservedState {
         let state: State
     }
 
@@ -116,12 +86,19 @@ extension HelperChat.Interaction {
         case skip
     }
 
-    /// Answer keys are the helper's question ids, never display labels or array positions.
     func answerInput(route: HelperChat.Route, response: Response) -> HelperChat.Input? {
+        guard let answers = answerInput(response: response) else { return nil }
         var input = HelperChat.Input(route)
         input.interaction = id
+        input.answers = answers
+        return input
+    }
+
+    /// Answer keys are the helper's question ids, never display labels or array positions.
+    func answerInput(response: Response) -> [String: HelperChat.Answer]? {
+        var result: [String: HelperChat.Answer] = [:]
         switch response {
-        case .labels(let chosen): input.answers = answers(chosen)
+        case .labels(let chosen): result = answers(chosen)
         case .ordered(let responses):
             guard responses.count == questions.count else { return nil }
             for (question, response) in zip(questions, responses) {
@@ -130,13 +107,13 @@ extension HelperChat.Interaction {
                           indices.allSatisfy({ question.options.indices.contains($0) }) else { return nil }
                 }
             }
-            input.answers = Dictionary(zip(questions.map(\.id), responses), uniquingKeysWith: { _, last in last })
-        case .skip: input.answers = Dictionary(questions.map { ($0.id, .skip) }, uniquingKeysWith: { _, last in last })
+            result = Dictionary(zip(questions.map(\.id), responses), uniquingKeysWith: { _, last in last })
+        case .skip: result = Dictionary(questions.map { ($0.id, .skip) }, uniquingKeysWith: { _, last in last })
         case .option(let index):
             guard let question = questions.first, question.options.indices.contains(index) else { return nil }
-            input.answers = [question.id: .options([index])]
+            result = [question.id: .options([index])]
         }
-        return input
+        return result
     }
 }
 

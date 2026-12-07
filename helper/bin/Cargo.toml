@@ -4,51 +4,102 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 autotests = false
-
-[dependencies]
-dispatch-helper-core = { path = "../core" }
-dispatch-helper-tmux = { path = "../multiplexers/tmux", optional = true }
-dispatch-helper-native = { path = "../multiplexers/native" }
-dispatch-helper-herdr = { path = "../multiplexers/herdr" }
-dispatch-helper-claude = { path = "../harnesses/claude" }
-dispatch-helper-pi = { path = "../harnesses/pi" }
-dispatch-helper-codex = { path = "../harnesses/codex" }
-dispatch-helper-files = { path = "../plugins/files" }
-dispatch-helper-stats = { path = "../plugins/stats" }
+autobins = false
+autobenches = false
 
 [features]
-default = ["tmux"]
-tmux = ["dep:dispatch-helper-tmux"]
-# Capture and replay (core's test instrument) and the `capture` tool (src/capture.rs).
-capture = ["dispatch-helper-core/capture"]
+default = ["local"]
+# Local processes (spec "Protocol": "local ptys stuff are under compilation flags"): this machine's multiplexers,
+# harnesses, files and statistics, and OpenSSH. Off where processes cannot start (the iPhone app's linked helper).
+local = ["captures?/reader"]
+# Test instrument, as in helper/core: no recording controls in ordinary builds. `frames`: the link's record alone (what
+# the app's replay serves, in the captures crate's format; the iPhone's linked helper, which has no helper/core);
+# `capture`: that and the reactor's record and tape (core's plain values), which a helper replay reads.
+frames = ["dep:captures"]
+capture = ["frames", "interop/capture"]
 
+[lib]
+path = "src/lib.rs"
 
+# The helper on the new protocol: `server`, `local`, `ssh`, `call` (README "Use"), and what the helper runs itself as.
 [[bin]]
 name = "dispatch-helper"
 path = "src/main.rs"
+required-features = ["local"]
 test = false
 
-[[bench]]
-name = "terminals"
-path = "benches/terminals.bench.rs"
-harness = false
-
-# Live: real Claude Code, tmux and the loopback fixture (ignored by default; see the file).
+# The current GeneratedAPI process and attachment contracts.
 [[test]]
-name = "queue_drain"
-path = "tests/queue_drain.rs"
+name = "process"
+path = "tests/process.rs"
+required-features = ["local"]
 
-# Live: chat attachments through the shipped helper, and to real Claude Code (ignored by default).
 [[test]]
-name = "chat_attachments"
-path = "tests/chat_attachments.rs"
+name = "permission"
+path = "tests/permission.rs"
+required-features = ["local"]
 
-# Live: a topology.bound client's first topology names the agent already running (ignored by default).
+# The stats part end to end: the binary's `local`, the app's stats.get, the part's notifications.
 [[test]]
-name = "bound_topology"
-path = "tests/bound_topology.rs"
+name = "stats"
+path = "src/parts/stats.local.test.rs"
+required-features = ["local"]
 
-# files.git verify-commit with a real gpg whose configuration asks for key lookups (skipped without git and gpg).
+# The mux part end to end: the binary as its own process, the app in the test.
+[[test]]
+name = "mux"
+path = "src/parts/mux.local.test.rs"
+required-features = ["local"]
+
+# The account-removal command, tested only under an isolated HOME.
+[[test]]
+name = "uninstall"
+path = "src/uninstall.test.rs"
+required-features = ["local"]
+
+# The shipped helper verifies signatures without fetching keys.
 [[test]]
 name = "gpg_verify"
 path = "tests/gpg_verify.rs"
+required-features = ["local"]
+
+# Captures end to end: the binary's `local` recording its link and its reactor, no secret in either.
+[[test]]
+name = "captures"
+path = "src/captures.local.test.rs"
+required-features = ["local", "capture"]
+
+# The helper's own crates, upstream's helper/ (README "What it is built from").
+[dependencies]
+codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
+# The new protocol: its messages (the app's surface), its request layer, the host and its driver library.
+messages = { package = "dispatch-protocol-messages", path = "../protocol/messages" }
+state = { package = "dispatch-protocol-state", path = "../protocol/state" }
+ssp = { package = "dispatch-protocol-ssp", path = "../protocol/ssp" }
+term = { package = "dispatch-protocol-term", path = "../term" }
+predict = { package = "dispatch-protocol-predict", path = "../predict" }
+mux = { package = "dispatch-protocol-mux", path = "../multiplexers" }
+git = { package = "dispatch-protocol-git", path = "../plugins/git" }
+chat = { package = "dispatch-protocol-chat", path = "../plugins/chat" }
+interop = { package = "dispatch-protocol-interop", path = "../interop" }
+# The stats part's schedule and fit (`stats` is the helper's stats plugin).
+statistics = { package = "dispatch-protocol-stats", path = "../plugins/stats" }
+# Files' state codec (files above is the helper's filesystem plugin).
+filestates = { package = "dispatch-protocol-files", path = "../plugins/files" }
+captures = { package = "dispatch-protocol-captures", path = "../captures", default-features = false, optional = true }
+
+zstd = { package = "dispatch-protocol-zstd", path = "../protocol/zstd" }
+
+[build-dependencies]
+codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[dev-dependencies]
+# Process-starting and mount-crossing tests run in the bed's namespaces (helper/isolation).
+isolation = { package = "dispatch-protocol-isolation", path = "../isolation" }
+
+[[example]]
+name = "config-audit"
+required-features = ["local"]

@@ -254,14 +254,8 @@ enum ChatAttachmentImage {
 }
 
 extension HelperChat {
-    /// `attachments.put` (helper/PROTOCOL.md): one file into the helper's attachment folder.
-    struct AttachmentUpload: Encodable, Sendable {
-        let name: String
-        let bytes: Data
-    }
-
-    /// `attachments.put`'s reply.
-    struct StoredAttachment: Decodable, Equatable, Sendable {
+    /// A file stored in the host helper's attachment folder (chat.attachment.put).
+    struct StoredAttachment: Equatable, Sendable {
         let path: String
         let name: String
         let kind: String
@@ -270,13 +264,6 @@ extension HelperChat {
         func attachment(id: String, thumbnail: Data?) -> ChatAttachment {
             ChatAttachment(id: id, name: name, kind: kind == "image" ? .image : .file, size: Int(size), path: path, thumbnail: thumbnail)
         }
-    }
-
-    /// `attachments.read` (helper/PROTOCOL.md): a stored attachment's bytes, for a thumbnail the app no longer has.
-    struct AttachmentRead: Encodable, Sendable { let path: String }
-    struct AttachmentBytes: Decodable, Sendable {
-        let bytes: Data
-        let size: UInt64
     }
 }
 

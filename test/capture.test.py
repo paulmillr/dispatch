@@ -117,6 +117,42 @@ class Collection(unittest.TestCase):
             ending.join()
         self.assertEqual([(self.target/p).read_bytes() for p in collected],[self.fixture.read_bytes()])
 
+    def holder(self, name, ends):
+        """A process named `name` writing the capture (locked); `ends`: on SIGTERM it finishes the capture and exits."""
+        script = ("import fcntl,signal,sys,time\n"
+                  "path,whole,ends=sys.argv[1],sys.argv[2],sys.argv[3]=='1'\n"
+                  "writer=open(path,'rb+');fcntl.flock(writer,fcntl.LOCK_EX)\n"
+                  "def end(*_):\n"
+                  "    writer.seek(0);writer.write(open(whole,'rb').read());writer.flush();sys.exit(0)\n"
+                  "signal.signal(signal.SIGTERM,end if ends else signal.SIG_IGN)\n"
+                  "print('ready',flush=True)\n"
+                  "time.sleep(60)\n")
+        self.source.write_bytes(self.snapshot())
+        process = subprocess.Popen([sys.executable, '-c', script, str(self.source), str(self.fixture), '1' if ends else '0', name],
+                                   stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (process.kill(), process.wait(), process.stdout.close()))
+        self.assertEqual(process.stdout.readline().strip(), 'ready')
+        return process
+
+    def test_a_helper_still_writing_is_ended_and_its_whole_capture_collected(self):
+        # A host's helper may outlive its test by design (a UDP server that heard its client waits for a reconnect).
+        process = self.holder('dispatch-helper', True)
+        collected = capture.collect(['/bin/sh','-c'], str(self.remote), self.target)
+        self.assertEqual([(self.target/p).read_bytes() for p in collected], [self.fixture.read_bytes()])
+        self.assertEqual(process.wait(timeout=5), 0)
+        self.assertNotIn('cut', json.loads((self.target/'collection.json').read_text()))
+
+    def test_a_capture_still_written_after_the_wait_is_copied_cut_and_its_writer_named(self):
+        # Not a helper (never signalled), and it does not end: its snapshot is copied, saying who held it.
+        process = self.holder('another-writer', False)
+        collected = capture.collect(['/bin/sh','-c'], str(self.remote), self.target)
+        self.assertEqual([(self.target/p).read_bytes() for p in collected], [self.snapshot()])
+        cut = json.loads((self.target/'collection.json').read_text())['cut']
+        self.assertEqual(len(cut), 1)
+        self.assertIn(f'{self.source.name} is still being written by {process.pid} (', cut[0])
+        self.assertIn('another-writer', cut[0])
+        self.assertIsNone(process.poll())
+
     def test_empty_selection_file_cannot_expand_to_full_suite(self):
         source = self.root/'tests.json'
         source.write_text('[]')

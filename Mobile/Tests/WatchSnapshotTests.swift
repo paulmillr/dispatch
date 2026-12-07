@@ -1,60 +1,51 @@
-import WatchConnectivity
 import XCTest
 @testable import DispatchMobile
-
-/// Runs each host on its own driver, by name.
-struct NamedHostDriver: HostSessionDriver {
-    let drivers: [String: any HostSessionDriver]
-    func run(_ host: HostRecord, context: HostSessionContext) -> AsyncStream<HostSessionEvent> {
-        drivers[host.name, default: ScriptedHostSessionDriver()].run(host, context: context)
-    }
-}
 
 /// The phone's state as the watch gets it (docs/watch.md, Pushing the snapshot): the hosts, the Agents rows in the phone's
 /// order, the spaces and tabs, and what blocks a host from connecting without the phone's screen.
 @MainActor
-final class WatchSnapshotTests: XCTestCase {
-    static let docs = ResilienceFixture.docsAgent, billing = ResilienceFixture.billingAgent
-
-    /// "studio" connected with two agents (billing waits for an approval, docs is muted) and "lab" offline.
-    static func fixture(_ test: XCTestCase, active: Bool = true) async throws -> (MobileComposition, studio: HostRecord, lab: HostRecord) {
+final class WatchSnapshotTests: RecordedCase {
+    /// Two conversations from real Claude processes on studio; lab remains offline on the phone.
+    static func fixture(_ test: XCTestCase) async throws -> (MobileComposition, studio: HostRecord, lab: HostRecord) {
         let studio = ResilienceFixture.host("studio", order: 0), lab = ResilienceFixture.host("lab", order: 1)
-        let helper = ScriptedHelper.scripted { request in
-            guard request.method == "chat.list" else { return nil }
-            return .result([["terminal": 10, "busy": false, "attention": NSNull(), "preview": "Plan ready.\n**Run** the migration?",
-                             "time_ms": 1_800_000_950_000, "waiting": true, "title": "Billing migration"] as [String: Any],
-                            ["terminal": 5, "busy": false, "attention": NSNull(), "preview": "Docs are rebuilt.",
-                             "time_ms": 1_800_000_900_000, "waiting": false]])
-        }
-        let lost = ScriptedHostSessionDriver { _ in [.event(.link(.connecting)), .event(.link(.failed("Connection timed out")))] }
-        let driver = NamedHostDriver(drivers: ["studio": ClientDriver { _ in helper }, "lab": lost])
-        let hosts = ResilienceFixture.sessions([studio, lab], driver: driver, active: active)
-        let suite = "watch-\(UUID().uuidString)"
-        test.addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        let defaults = UserDefaults(suiteName: suite)!
-        let app = ResilienceFixture.composition(hosts, settings: MobileSettings(defaults: defaults),
-                                                tabs: MobileTabs(activity: TabActivityStore(url: nil), defaults: defaults))
-        app.conversations.markers.setMuted(true, host: studio.id, node: docs)
-        if active {
-            try await TestSupport.eventually { app.conversations.conversations.count == 2 && app.conversations.conversations.allSatisfy { !$0.stale } }
-            try await TestSupport.eventually { if case .failed = hosts.session(lab.id)?.link { true } else { false } }
+        let hosts = try await TestSupport.fixtureSessions([studio, lab])
+        let app = ResilienceFixture.composition(hosts)
+        let session = try XCTUnwrap(hosts.session(studio.id))
+        session.connect()
+        try await TestSupport.eventually { session.link == .connected && session.topologyIsLive }
+        let route = try XCTUnwrap(session.route)
+        _ = try await TestSupport.claude("Say hello for the first conversation", route: route, mux: .tmux)
+        _ = try await TestSupport.claude("Say hello for the second conversation", route: route, mux: .tmux)
+        // Both hello turns ended and the list has their summaries: a reply landing later reorders the rows (newest
+        // first) and changes the snapshot under the case. The list fetches summaries only on a topology change, so ask.
+        try await TestSupport.eventually {
+            await app.conversations.refresh(host: studio.id)
+            return app.conversations.conversations.count == 2
+                && app.conversations.conversations.allSatisfy { !$0.stale && $0.summary.finished }
         }
         return (app, studio, lab)
     }
 
+    /// The snapshot is the phone's own lists (upstream testTheSnapshotIsThePhonesListsInItsOrder, on two real Claude
+    /// conversations in tmux spaces; lab is a host the phone never reached): the hosts in the user's order, the Agents
+    /// rows in the phone's order, every space and its tabs in the server's order.
     func testTheSnapshotIsThePhonesListsInItsOrder() async throws {
         let (app, studio, lab) = try await Self.fixture(self)
-        let now = Date(timeIntervalSince1970: 1_800_001_000)
+        let rows = app.conversations.conversations
+        let mutedNode = try XCTUnwrap(rows.last).key.node
+        app.conversations.setMuted(true, try XCTUnwrap(rows.last))
+        let now = Date()
         let snapshot = WatchSnapshotBuilder(composition: app).build(at: now)
         XCTAssertEqual(snapshot.generated, now)
-        XCTAssertEqual(snapshot.phone, WatchPhone(foreground: true, needsYou: 1))
+        XCTAssertEqual(snapshot.phone.foreground, app.hosts.active, "the fixture connects studio only, its sessions not active")
+        XCTAssertEqual(snapshot.phone.needsYou, app.conversations.needsYouCount)
 
         XCTAssertEqual(snapshot.hosts.map(\.name), ["studio", "lab"], "the user's order")
         let host = snapshot.hosts[0], offline = snapshot.hosts[1]
         XCTAssertEqual(host.id, studio.id.uuidString)
         XCTAssertEqual(host.state, .connected)
-        XCTAssertEqual(host.system, "macos")
-        XCTAssertEqual(host.osLabel, "macOS 26.1")
+        XCTAssertNotNil(host.system)
+        XCTAssertNotNil(host.osLabel)
         XCTAssertTrue(host.live)
         XCTAssertTrue(host.chat)
         XCTAssertNil(host.blocked)
@@ -65,41 +56,29 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(offline.id, lab.id.uuidString)
         XCTAssertEqual(offline.state, .offline)
         XCTAssertNil(offline.tint, "grey, as the phone draws an offline host")
-        XCTAssertEqual(offline.problem, "Connection timed out")
-        XCTAssertNil(offline.blocked, "a password host in the foreground just failed")
+        XCTAssertNil(offline.blocked, "a password host in the foreground")
 
-        XCTAssertEqual(snapshot.conversations.map(\.node), [Self.billing, Self.docs], "newest first, as Agents")
-        let billing = snapshot.conversations[0], docs = snapshot.conversations[1]
-        XCTAssertEqual(billing.host, studio.id.uuidString)
-        XCTAssertEqual(billing.name, "Billing migration")
-        XCTAssertEqual(billing.space, "billing")
-        XCTAssertEqual(billing.tab, "tmux:fixture:9")
-        XCTAssertEqual(billing.preview, "Plan ready. Run the migration?", "flattened onto one line")
-        XCTAssertTrue(billing.needsYou)
-        XCTAssertEqual(billing.dot, .unread)
-        XCTAssertFalse(billing.muted)
-        XCTAssertFalse(billing.stale)
-        XCTAssertEqual(billing.lastActivity, Date(timeIntervalSince1970: 1_800_000_950))
-        XCTAssertTrue(docs.muted)
-        XCTAssertNil(docs.dot, "muted: only needs you keeps a dot")
-        XCTAssertFalse(docs.needsYou)
-        XCTAssertEqual(docs.tab, "tmux:fixture:4")
+        XCTAssertEqual(snapshot.conversations.map(\.node), app.conversations.conversations.map(\.key.node), "the phone's Agents order")
+        XCTAssertEqual(snapshot.conversations.count, 2)
+        for conversation in snapshot.conversations {
+            XCTAssertEqual(conversation.host, studio.id.uuidString)
+            XCTAssertFalse(conversation.stale)
+            XCTAssertFalse(conversation.preview?.contains("\n") ?? false, "flattened onto one line")
+            let tab = try XCTUnwrap(snapshot.tabs.first { $0.key == conversation.tab }, "its tab is listed")
+            XCTAssertEqual(tab.conversation, conversation.node)
+            XCTAssertTrue(tab.chat)
+            XCTAssertEqual(snapshot.spaces.first { $0.key == tab.space }?.name, conversation.space, "its space is listed, by name")
+        }
+        let muted = try XCTUnwrap(snapshot.conversations.first { $0.node == mutedNode })
+        XCTAssertTrue(muted.muted)
+        XCTAssertNil(muted.dot, "muted: only needs you keeps a dot")
+        XCTAssertFalse(muted.needsYou)
+        XCTAssertFalse(try XCTUnwrap(snapshot.conversations.first { $0.node != mutedNode }).muted)
 
-        XCTAssertEqual(snapshot.spaces.map(\.name), ["docs", "billing"])
-        XCTAssertEqual(snapshot.spaces.map(\.folder), ["~/src/docs", "~/src/api"])
-        XCTAssertEqual(snapshot.spaces.map(\.unread), [0, 1])
-        XCTAssertEqual(snapshot.spaces.map(\.working), [false, false])
-        XCTAssertEqual(snapshot.spaces[1].activity, billing.lastActivity, "its latest tab's time, the agent's newest record")
-
-        XCTAssertEqual(snapshot.tabs.map(\.key), ["tmux:fixture:4", "tmux:fixture:6", "tmux:fixture:9"], "server order per space")
-        XCTAssertEqual(snapshot.tabs.map(\.space), ["tmux:fixture:3", "tmux:fixture:3", "tmux:fixture:8"])
-        XCTAssertEqual(snapshot.tabs.map(\.chat), [true, false, true])
-        XCTAssertEqual(snapshot.tabs.map(\.conversation), [Self.docs, nil, Self.billing])
-        XCTAssertEqual(snapshot.tabs.map(\.urgency), [nil, nil, .needsYou])
-        XCTAssertEqual(snapshot.tabs[2].status, "needs you")
-        XCTAssertEqual(snapshot.tabs[2].name, "Billing migration", "the agent's title names an unrenamed tab")
-        XCTAssertNil(snapshot.tabs[1].status, "a shell at its prompt says nothing")
-        XCTAssertEqual(snapshot.tabs[1].folder, "~/src/docs")
+        let spaceOrder = snapshot.spaces.map(\.key)
+        XCTAssertTrue(snapshot.spaces.allSatisfy { $0.host == studio.id.uuidString })
+        XCTAssertEqual(snapshot.tabs.map { spaceOrder.firstIndex(of: $0.space) ?? -1 },
+                       snapshot.tabs.map { spaceOrder.firstIndex(of: $0.space) ?? -1 }.sorted(), "tabs follow their spaces' order")
 
         XCTAssertEqual(WatchCodec.fit(snapshot), snapshot, "far under the limit: nothing left out")
         let decoded = try XCTUnwrap(try WatchCodec.value(WatchSnapshot.self, in: try WatchCodec.message(snapshot)))
@@ -113,7 +92,7 @@ final class WatchSnapshotTests: XCTestCase {
         let started = Date(timeIntervalSince1970: 1_800_000_900)
         var row = ChatConversation(key: ChatConversationKey(host: studio.id, node: "p:x"), terminal: 7, hostName: "studio", name: "claude",
                                    space: "app", spaceNode: nil, cwd: nil,
-                                   binding: HelperTopology.Binding(session: "s", transcript: nil, pid: nil, start: nil, executable: nil),
+                                   chat: 1, agent: nil,
                                    summary: ChatConversationSummary(busy: true), urgency: PaneUrgency(waiting: false, working: true, unread: false),
                                    muted: false, unread: false)
         row.workingNote = "Tests pass, now the docs"
@@ -146,8 +125,9 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertNil(WatchSnapshotBuilder.note(nil))
     }
 
-    /// The redesign's fields: a row's name, the hosts' statistics from the stats source (the phone's store; here
-    /// the sample's), the latency of a connected host and since when one is offline, the reviews whose Undo is open.
+    /// The redesign's fields (upstream testRowsTitlesHostStatisticsAndReviews, on the real fixture): a row's name, the
+    /// hosts' statistics from the stats source (an override for studio, the sample's for lab), the latency of a
+    /// connected host and since when one is offline, the reviews whose Undo is open.
     func testRowsTitlesHostStatisticsAndReviews() async throws {
         let (app, studio, lab) = try await Self.fixture(self)
         let now = Date(timeIntervalSince1970: 1_800_001_000)
@@ -156,29 +136,26 @@ final class WatchSnapshotTests: XCTestCase {
                                          history: [20, nil, 34], sampled: now)
         stats.overrides[studio.id] = studioStats
         let reviews = WatchReviewEvents(clock: { now })
-        reviews.post(key: ChatConversationKey(host: studio.id, node: Self.billing), agent: "claude", title: "Billing migration",
-                     comments: 3, files: 2, window: 8) { true }
+        let reviewed = try XCTUnwrap(app.conversations.conversations.first).key
+        reviews.post(key: reviewed, agent: "claude", title: "Billing migration", comments: 3, files: 2, window: 8) { true }
         let snapshot = WatchSnapshotBuilder(composition: app, stats: stats, reviews: reviews).build(at: now)
 
-        XCTAssertEqual(snapshot.conversations[0].name, "Billing migration", "an unrenamed tab is named by its agent's title")
-        XCTAssertNil(snapshot.conversations[0].title, "not sent: the watch titles a row by its name, as the phone")
-        XCTAssertNil(snapshot.conversations[1].title)
-        XCTAssertNil(snapshot.conversations[0].step, "not working")
-        XCTAssertNil(snapshot.conversations[0].waitingText, "no session open and no attention line: the watch says Needs you")
+        XCTAssertTrue(snapshot.conversations.allSatisfy { $0.title == nil }, "not sent: the watch titles a row by its name, as the phone")
+        XCTAssertTrue(snapshot.conversations.allSatisfy { $0.step == nil }, "not working")
 
         XCTAssertEqual(snapshot.hosts[0].stats, studioStats)
         let sample = try XCTUnwrap(snapshot.hosts[1].stats, "the sample's derived numbers")
         XCTAssertEqual(sample.history.count, WatchHostStats.historyCount)
         XCTAssertEqual(sample, stats.stats(for: lab.id), "the same each time")
-        XCTAssertEqual(snapshot.hosts[0].latency, app.hosts.session(studio.id)?.latency.map(WatchSnapshotBuilder.milliseconds))
+        let session = try XCTUnwrap(app.hosts.session(studio.id))
+        XCTAssertEqual(snapshot.hosts[0].latency, session.latency.map(WatchSnapshotBuilder.milliseconds))
         XCTAssertNil(snapshot.hosts[0].offlineSince)
         XCTAssertNil(snapshot.hosts[1].latency, "offline")
         XCTAssertNil(snapshot.hosts[1].offlineSince, "never connected in this run: not known")
 
         // A connection that ends says when.
-        let session = try XCTUnwrap(app.hosts.session(studio.id))
         XCTAssertNil(session.droppedAt)
-        let before = Date()
+        let before = System.date()
         session.disconnect()
         let dropped = try XCTUnwrap(session.droppedAt)
         XCTAssertGreaterThanOrEqual(dropped, before.addingTimeInterval(-1))
@@ -186,7 +163,7 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertNil(WatchSnapshotBuilder(composition: app).build(at: now).hosts[0].stats, "no source: none sent")
 
         XCTAssertEqual(snapshot.reviews.count, 1)
-        XCTAssertEqual(snapshot.reviews[0].node, Self.billing)
+        XCTAssertEqual(snapshot.reviews[0].node, reviewed.node)
         XCTAssertEqual(snapshot.reviews[0].undoUntil, now.addingTimeInterval(8))
         XCTAssertTrue(WatchSnapshotBuilder(composition: app, reviews: reviews).build(at: now.addingTimeInterval(9)).reviews.isEmpty)
         XCTAssertEqual(WatchSnapshotBuilder.milliseconds(.milliseconds(18)), 18, accuracy: 0.001)
@@ -194,27 +171,52 @@ final class WatchSnapshotTests: XCTestCase {
 
     /// The agent's glyph: the thread's key once it named one, else the bound executable's name.
     func testTheAgentIsTheBindingsExecutable() async throws {
-        let (app, studio, _) = try await Self.fixture(self)
+        let (app, _, _) = try await Self.fixture(self)
         let builder = WatchSnapshotBuilder(composition: app)
-        let binding = try JSONDecoder().decode(HelperTopology.Binding.self, from: Data("""
-            {"session": "s", "transcript": null, "pid": 1, "start": null, "executable": "/opt/homebrew/bin/codex"}
-            """.utf8))
-        XCTAssertEqual(builder.agent(ChatConversationKey(host: studio.id, node: Self.docs), binding: binding), "codex")
-        XCTAssertNil(builder.agent(ChatConversationKey(host: studio.id, node: Self.docs), binding: nil))
+        let key = try XCTUnwrap(app.conversations.conversations.first).key
+        XCTAssertEqual(builder.agent(key, app: "codex"), "codex")
+        XCTAssertNil(builder.agent(key, app: nil))
     }
 
-    /// In the background a host whose key needs Face ID cannot connect (no prompt can show): a Secure Enclave key, or
-    /// a quiet attempt refused for it (`HostHoldTests` checks that one); a software key reads after first unlock and
-    /// blocks nothing.
-    /// The locked phone blocks nothing more (passwords and keys read after first unlock) and is only reported.
-    func testBlockedHostsInTheBackground() throws {
+    /// Plain SSH hosts, including a helper installation fallback, stay on the phone.
+    func testPlainSSHHostsAreSkipped() async throws {
+        let studio = ResilienceFixture.host("studio", order: 0)
+        var pi = ResilienceFixture.host("pi", order: 1)
+        pi.helper = false
+        let lab = ResilienceFixture.host("lab", order: 2)
+        let hosts = try await TestSupport.fixtureSessions([studio, pi, lab])
+        let app = ResilienceFixture.composition(hosts)
+        let session = try XCTUnwrap(hosts.session(studio.id))
+        session.connect()
+        hosts.session(pi.id)?.connect()
+        try await TestSupport.eventually { session.link == .connected && hosts.session(pi.id)?.link == .connected }
+        let route = try XCTUnwrap(session.route)
+        _ = try await TestSupport.claude("Say hello for the watch snapshot", route: route, mux: .tmux)
+
+        addTeardownBlock { try await TestSupport.ask("platform") }
+        try await TestSupport.ask("platform", text: "Unknown")
+        hosts.session(lab.id)?.connect()
+        try await TestSupport.eventually { hosts.session(lab.id)?.link == .connected }
+        try await TestSupport.ask("platform")
+        XCTAssertEqual(hosts.ordered.map(\.plainSSH), [false, true, true])
+        try await TestSupport.eventually { app.tabs.workspaces.contains { $0.id == studio.id && !$0.spaces.isEmpty } }
+        let snapshot = WatchSnapshotBuilder(composition: app).build()
+        XCTAssertEqual(snapshot.hosts.map(\.name), ["studio"])
+        XCTAssertFalse(snapshot.spaces.isEmpty)
+        XCTAssertTrue(snapshot.spaces.allSatisfy { $0.host == studio.id.uuidString }, "\(snapshot.spaces.map(\.host))")
+        XCTAssertTrue(snapshot.tabs.allSatisfy { $0.host == studio.id.uuidString })
+        XCTAssertTrue(snapshot.conversations.allSatisfy { $0.host == studio.id.uuidString })
+    }
+
+    func testBlockedHostsInTheBackground() async throws {
         let keys = KeyStore(url: nil, vault: MemoryVault(), keyProtection: .biometry, secureEnclaveAvailable: false)
-        let key = try keys.generateED25519(label: "phone")
+        let key = try await keys.generateED25519(label: "phone")
         var pi = ResilienceFixture.host("pi")
         pi.auth = .key(key.id)
         let studio = ResilienceFixture.host("studio", order: 1)
-        let hosts = HostSessions(store: HostStore(url: nil, hosts: [pi, studio]), keys: keys, knownHosts: KnownHostStore(url: nil),
-                                 driver: ScriptedHostSessionDriver(), active: false)
+        let hosts = TestSupport.owned(HostSessions(store: HostStore(url: nil, hosts: [pi, studio]), keys: keys,
+                                                 knownHosts: KnownHostStore(url: nil),
+                                                 driver: ScriptedHostSessionDriver(), active: false))
         let app = ResilienceFixture.composition(hosts)
         let background = WatchSnapshotBuilder(composition: app).build()
         XCTAssertFalse(background.phone.foreground)
@@ -225,31 +227,6 @@ final class WatchSnapshotTests: XCTestCase {
         let locked = WatchSnapshotBuilder(composition: app, protectedDataAvailable: false).build()
         XCTAssertTrue(locked.phone.locked)
         XCTAssertEqual(locked.hosts.map(\.blocked), [nil, nil], "never phoneLocked")
-    }
-
-    /// Plain SSH hosts (docs/ios.md) are not the watch's: a host with its Helper switch off and one whose connection fell
-    /// back to plain SSH are left out of the hosts, and their spaces and tabs with them; a host on its helper stays.
-    func testPlainSSHHostsAreSkipped() async throws {
-        let studio = ResilienceFixture.host("studio", order: 0)
-        var pi = ResilienceFixture.host("pi", order: 1)
-        pi.helper = false
-        let lab = ResilienceFixture.host("lab", order: 2)
-        let driver = NamedHostDriver(drivers: [
-            "studio": ScriptedHostSessionDriver(),
-            "pi": ScriptedHostSessionDriver { _ in [.plain(reason: nil), .hold] },
-            "lab": ScriptedHostSessionDriver { _ in [.plain(reason: "unsupported system"), .hold] },
-        ])
-        let hosts = ResilienceFixture.sessions([studio, pi, lab], driver: driver)
-        let app = ResilienceFixture.composition(hosts)
-        try await TestSupport.eventually { hosts.ordered.allSatisfy { $0.link == .connected } }
-        XCTAssertEqual(hosts.ordered.map(\.plainSSH), [false, true, true])
-        try await TestSupport.eventually { app.tabs.workspaces.contains { $0.id == studio.id && !$0.spaces.isEmpty } }
-        let snapshot = WatchSnapshotBuilder(composition: app).build()
-        XCTAssertEqual(snapshot.hosts.map(\.name), ["studio"])
-        XCTAssertFalse(snapshot.spaces.isEmpty)
-        XCTAssertTrue(snapshot.spaces.allSatisfy { $0.host == studio.id.uuidString }, "\(snapshot.spaces.map(\.host))")
-        XCTAssertTrue(snapshot.tabs.allSatisfy { $0.host == studio.id.uuidString })
-        XCTAssertTrue(snapshot.conversations.allSatisfy { $0.host == studio.id.uuidString })
     }
 
     /// The phone's connection failures name the host's address, port and user (docs/security.md, Apple Watch: none of

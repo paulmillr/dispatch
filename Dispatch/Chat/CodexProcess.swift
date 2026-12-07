@@ -166,7 +166,7 @@ extension AgentProcess {
             var info = vnode_fdinfowithpath()
             guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, Int32(MemoryLayout.size(ofValue: info))) == MemoryLayout.size(ofValue: info) else { return nil }
             let path = withUnsafeBytes(of: info.pvip.vip_path) { bytes in String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self) }
-            return OpenFile(path: path, inode: info.pvip.vip_vi.vi_stat.vst_ino, device: info.pvip.vip_vi.vi_stat.vst_dev)
+            return OpenFile(path: System.linked(URL(fileURLWithPath: path)).path, inode: info.pvip.vip_vi.vi_stat.vst_ino, device: info.pvip.vip_vi.vi_stat.vst_dev)
         }
     } }
 }

@@ -37,6 +37,8 @@ struct NewHostSheet: View {
     @State private var probe: HostSession?
     @State private var failure: String?
     @FocusState private var focused: Field?
+    /// The port field grows with the text: at a fixed 64 points the accessibility sizes cut even "22" to an ellipsis.
+    @ScaledMetric(relativeTo: .body) private var portWidth: CGFloat = 64
 
     private enum Field { case name, address, port, user, password }
 
@@ -123,7 +125,7 @@ struct NewHostSheet: View {
                                 .focused($focused, equals: .port)
                                 .monospaced()
                                 .keyboardType(.numberPad)
-                                .frame(width: 64)
+                                .frame(width: portWidth)
                         }
                     } header: {
                         MobileSectionHeader("Host")
@@ -178,6 +180,8 @@ struct NewHostSheet: View {
                         if features.showsHelperRows {
                             Toggle("Chat", isOn: $features.chat)
                             Toggle("Files & git", isOn: $features.files)
+                            Toggle("UDP transport", isOn: $features.udp)
+                                .accessibilityHint("Off keeps all allowed features over SSH")
                         }
                     } header: {
                         MobileSectionHeader("On the host")
@@ -320,10 +324,10 @@ struct NewHostSheet: View {
         switch link {
         case .connected:
             guard var record else { return }
-            if let identity = probe.hello?.identity {
+            if let identity = probe.machine?.identity {
                 // Coloured by the machine, as the Mac app colours it; fixed from now on.
                 record.tintSeed = identity.host
-                record.system = HostSystem(os: identity.os, distribution: identity.distribution, name: identity.os_name)
+                record.system = HostSystem(os: identity.os, distribution: identity.distribution, name: identity.osName)
                 record.osLabel = HostRecord.osLabel(identity)
             }
             record.lastConnected = Date()
@@ -370,6 +374,7 @@ struct HostFeatureDraft: Equatable {
     var chat = true
     /// What Files & git is with the helper; kept while Helper is off.
     var files = true
+    var udp = true
 
     init(_ record: HostRecord? = nil) {
         guard let record else { return }
@@ -377,6 +382,7 @@ struct HostFeatureDraft: Equatable {
         helper = record.helper
         chat = record.helper ? record.chat : true
         files = record.helper ? record.files : true
+        udp = record.udp
     }
 
     /// The multiplexer, Chat and Files & git rows show with the helper only.
@@ -387,6 +393,7 @@ struct HostFeatureDraft: Equatable {
         record.helper = helper
         record.chat = helper && chat
         record.files = helper && files
+        record.udp = udp
     }
 }
 

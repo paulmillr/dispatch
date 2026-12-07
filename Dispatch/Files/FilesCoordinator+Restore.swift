@@ -179,7 +179,7 @@ extension FilesCoordinator {
 
     /// The restored view does not open: the tab is its plain terminal, without the selection that failed.
     private func fallBack(_ id: UUID, _ session: FilesSession) {
-        print("Files restore: tab=\(id) falls back to the terminal (\(session.availability), git=\(session.git))")
+        diagnostic("Files restore: tab=\(id) falls back to the terminal (\(session.availability), git=\(session.git))")
         session.selectedCommit = nil; session.commitFile = nil; session.commitDetailError = nil
         session.pinnedRoot = nil
         if session.tab != .files { session.tab = .files }

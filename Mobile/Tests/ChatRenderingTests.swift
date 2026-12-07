@@ -1,10 +1,11 @@
+import DispatchWire
 import SwiftUI
 import XCTest
 @testable import DispatchMobile
 
 /// What the thread draws: bubbles, the banner, the composer's slot and the steps, rendered off screen.
 @MainActor
-final class ChatRenderingTests: XCTestCase {
+final class ChatRenderingTests: RecordedCase {
     private func size<V: View>(_ view: V, width: CGFloat = 402) -> CGSize {
         let renderer = ImageRenderer(content: view.frame(width: width).environment(\.colorScheme, .dark))
         renderer.scale = 1
@@ -158,11 +159,13 @@ final class ChatRenderingTests: XCTestCase {
     }
 
     func testTheWorkingRowFoldsToOneLine() async throws {
-        let helper = ScriptedHelper()
-        helper.script { $0.method == "chat.open" ? .open : .result([Any]()) }
-        let session = MobileChatSession.scripted(helper)
-        try await TestSupport.eventually { helper.subscription("chat.open") != nil }
-        helper.notify(helper.subscription("chat.open")!, "chat.history", ChatFixture.history(state: ChatFixture.state(busy: true)))
+        let route = try await TestSupport.open().route
+        let barrier = TestSupport.barrier()
+        let conversation = try await TestSupport.claude(barrier + " Say hello for the case", route: route)
+        try await TestSupport.held(barrier)
+        let session = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:\(conversation.terminal ?? 0)"), hostName: "fixture",
+                                        drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
+        try await TestSupport.open(session, conversation, route: route)
         try await TestSupport.eventually { session.working }
         let row = ChatWorkingRow(session: session, directory: nil, expanded: .constant(true), openStep: { _ in })
         let step = size(ChatStepLogRow(step: nil)).height
@@ -213,11 +216,10 @@ final class ChatRenderingTests: XCTestCase {
         XCTAssertEqual(ChatLimitsLine.share(week, named: false), "\(week.used)%")
         XCTAssertEqual(ChatLimitsLine.spoken([hours, week], now: now).components(separatedBy: ". ").count, 2)
         XCTAssertEqual(ChatUsageText.text(nil, cost: false), nil)
-        let counted = ChatUsage(["info": ["total_token_usage": ["input_tokens": 182_400, "output_tokens": 12_350],
-                                          "total_cost_usd": 0.042]])
+        let counted = ChatUsage(Api.ChatUsage(input: 182_400, output: 12_350, costUsd: 0.042))
         XCTAssertEqual(ChatUsageText.text(counted, cost: false), "182.4K in · 12.3K out")
         XCTAssertEqual(ChatUsageText.text(counted, cost: true), "182.4K in · 12.3K out · $0.042", "Pi's cost")
-        let off = ChatUsage(["info": ["last_token_usage": ["total_tokens": 64_000], "model_context_window": 200_000]])
+        let off = ChatUsage(Api.ChatUsage(last: 64_000, window: 200_000))
         XCTAssertNotNil(off)
         XCTAssertNil(ChatUsageText.text(off, cost: false), "token counter off: nothing said of it")
     }

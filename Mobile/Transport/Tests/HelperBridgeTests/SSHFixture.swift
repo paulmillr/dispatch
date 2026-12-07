@@ -1,1 +1,0 @@
-../MobileTransportTests/SSHFixture.swift

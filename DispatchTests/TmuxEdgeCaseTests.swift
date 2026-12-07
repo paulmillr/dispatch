@@ -1,4 +1,5 @@
 import AppKit
+import DispatchWire
 import Term
 import SwiftUI
 import os
@@ -7,7 +8,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class TmuxEdgeCaseTests: XCTestCase {
+final class TmuxEdgeCaseTests: RecordedCase {
     func testRestoringDeletedDetachedPaneReportsFailureOnLiveGateway() async throws {
         try await restoreDeletedDetachedPane(partial: false)
     }
@@ -41,7 +42,7 @@ final class TmuxEdgeCaseTests: XCTestCase {
     /// A session the app already watches with every window hidden (detached work) is attached again by
     /// typing; a new tab there (Cmd+T) is a tab of that space only, never also a space of the hidden view.
     private func newTabAfterReattach(hide: (TmuxWalkthrough) async throws -> Void) async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         try await hide(app)
         app.workspace.newLocalSpace()
@@ -68,12 +69,12 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testDetachedRestoreRacingServerDeletionRemovesStalePane() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        _ = try app.server(["new-window", "-d", "/bin/sh"])
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
         try await app.attach(); try await app.ready()
         let (entry, panes) = try await app.detach(try XCTUnwrap(app.workspace.current?.activeWindow))
         let pane = try XCTUnwrap(panes.first)
-        _ = try app.server(["kill-pane", "-t", pane])
+        _ = try await app.server(["kill-pane", "-t", pane])
         // Restore at once, racing the server's deletion.
         app.workspace.restoreDetached([entry.id])
         try await app.wait { !app.workspace.isRestoringDetached(entry.id) && !app.visiblePanes.contains(pane) }
@@ -84,9 +85,9 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     private func restoreDeletedDetachedPane(partial: Bool, disconnect: Bool = false) async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        if partial { _ = try app.server(["split-window", "-d", "/bin/sh"]) }
-        _ = try app.server(["new-window", "-d", "/bin/sh"])
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        if partial { _ = try await app.server(["split-window", "-d", "/bin/sh"]) }
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
         try await app.attach(); try await app.ready()
         let (entry, panes) = try await app.detach(try XCTUnwrap(app.workspace.current?.activeWindow))
         XCTAssertEqual(panes.count, partial ? 2 : 1)
@@ -95,8 +96,8 @@ final class TmuxEdgeCaseTests: XCTestCase {
             try await app.wait { !app.attached }
         }
         let pane = try XCTUnwrap(panes.sorted().first)
-        _ = try app.server(["kill-pane", "-t", pane])
-        let processes = try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        _ = try await app.server(["kill-pane", "-t", pane])
+        let processes = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
         let spaces = app.workspace.spaces.map(\.id)
         app.workspace.restoreDetached([entry.id])
         try await app.wait { !app.workspace.isRestoringDetached(entry.id) && app.error != nil }
@@ -112,17 +113,18 @@ final class TmuxEdgeCaseTests: XCTestCase {
         app.workspace.restoreDetached([entry.id])
         XCTAssertEqual(app.workspace.spaces.map(\.id), restoredSpaces, "Retrying missing work must not duplicate its restored siblings")
         XCTAssertFalse(app.workspace.isRestoringDetached(entry.id))
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got7 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got7, processes)
     }
 
     func testReplacementServerDoesNotShareStaleDetachedRestoreLauncher() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         app.controller.closeSpace(try XCTUnwrap(app.workspace.current?.id))
         try await app.wait { !app.attached && !app.workspace.detached.isEmpty }
         let stale = try XCTUnwrap(app.workspace.detached.first)
-        _ = try app.server(["kill-server"])
-        _ = try app.server(["-f", "/dev/null", "new-session", "-d", "-s", "edge", "/bin/sh"])
+        _ = try await app.server(["kill-server"])
+        _ = try await app.server(["-f", "/dev/null", "new-session", "-d", "-s", "edge", "/bin/sh"])
         app.workspace.newLocalSpace()
         try await app.attach(); try await app.ready()
         app.controller.closeSpace(try XCTUnwrap(app.workspace.current?.id))
@@ -131,7 +133,7 @@ final class TmuxEdgeCaseTests: XCTestCase {
         // Same socket and session name, a different server incarnation.
         XCTAssertEqual(current.name, stale.name)
         XCTAssertEqual(current.source, stale.source)
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         app.workspace.restoreDetached([stale.id])
         let launchers = app.workspace.allTabIDs
         app.workspace.restoreDetached([current.id])
@@ -139,76 +141,98 @@ final class TmuxEdgeCaseTests: XCTestCase {
         try await app.wait { app.workspace.spaces.contains { $0.structured } }
         XCTAssertTrue(app.workspace.detached.contains { $0.id == stale.id })
         XCTAssertFalse(app.workspace.detached.contains { $0.id == current.id })
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got8 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got8, processes)
     }
 
     func testRestoreAllKeepsOtherServersPendingEntryWithSamePaneNumber() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let other = "dispatch-other-\(System.uuid().uuidString)"
-        defer { _ = try? app.server(["-L", other, "kill-server"]) }
-        _ = try app.server(["new-window", "-d", "/bin/sh"])
+        defer { await AppReplay.retire { _ = try? await app.server(["-L", other, "kill-server"]) } }
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
         try await app.attach(); try await app.ready()
         let (first, firstPanes) = try await app.detach(try XCTUnwrap(app.workspace.current?.activeWindow))
-        _ = try app.server(["-L", other, "-f", "/dev/null", "new-session", "-d", "-s", "edge", "/bin/sh"])
-        _ = try app.server(["-L", other, "new-window", "-d", "/bin/sh"])
+        _ = try await app.server(["-L", other, "-f", "/dev/null", "new-session", "-d", "-s", "edge", "/bin/sh"])
+        _ = try await app.server(["-L", other, "new-window", "-d", "/bin/sh"])
         app.workspace.newLocalSpace()
         try await app.attach(command: "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(other) -CC attach -t edge")
         try await app.ready()
         let (second, secondPanes) = try await app.detach(try XCTUnwrap(app.workspace.current?.activeWindow))
         XCTAssertEqual(firstPanes, secondPanes)
         // The other server's control client goes away (a lost connection).
-        let client = try XCTUnwrap(try app.server(["-L", other, "list-clients", "-F", "#{client_control_mode} #{client_pid}"])
+        let got9 = try await app.server(["-L", other, "list-clients", "-F", "#{client_control_mode} #{client_pid}"])
+        let client = try XCTUnwrap(try got9
             .split(separator: "\n").first { $0.hasPrefix("1 ") }.flatMap { pid_t($0.dropFirst(2)) })
-        XCTAssertEqual(System.signal(client, SIGKILL), 0)
+        let got = await System.signal(client, SIGKILL)
+        XCTAssertEqual(got, 0)
         // Its server answers the reopen only after the first restore: that work stays pending meanwhile.
-        let server = try XCTUnwrap(pid_t(try app.server(["-L", other, "display-message", "-p", "#{pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
-        XCTAssertEqual(System.signal(server, SIGSTOP), 0)
-        defer { _ = System.signal(server, SIGCONT) }
+        let got10 = try await app.server(["-L", other, "display-message", "-p", "#{pid}"])
+        let server = try XCTUnwrap(pid_t(try got10.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let got2 = await System.signal(server, SIGSTOP)
+        XCTAssertEqual(got2, 0)
+        defer { await AppReplay.retire { _ = await System.signal(server, SIGCONT) } }
         app.workspace.restoreDetached([first.id, second.id])
         XCTAssertTrue(app.workspace.isRestoringDetached(second.id))
         try await app.wait { !app.workspace.detached.contains { $0.id == first.id } }
         XCTAssertTrue(app.workspace.detached.contains { $0.id == second.id }, "Restoring a different server's same-numbered pane must not remove pending work")
         XCTAssertTrue(app.workspace.isRestoringDetached(second.id))
-        XCTAssertEqual(System.signal(server, SIGCONT), 0)
+        let got3 = await System.signal(server, SIGCONT)
+        XCTAssertEqual(got3, 0)
         // The lost control client's server reopens and shows its work again.
         try await app.wait { !app.workspace.isRestoringDetached(second.id) && app.workspace.spaces.filter(\.structured).count == 2 }
         XCTAssertFalse(app.workspace.detached.contains { $0.id == second.id })
         XCTAssertNil(app.error)
     }
 
-    func testPendingLocalTabRenameUsesLatestTitleWhenCreationCompletes() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+    /// A typed `tmux -CC` shows only its own session, as upstream 0.1.6 does: another session of the same server gets no
+    /// control client of Dispatch's and no space. Upstream went 1->2->3->4 sidebar rows over three typed
+    /// attaches; attaching every session of the server each time went 1->12->24->~38.
+    func testTypedControlAttachShowsOnlyItsOwnSession() async throws {
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["new-session", "-d", "-s", "other", "/bin/sh"])
         try await app.attach(); try await app.ready()
-        let original = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let controlled = { () async throws -> [String] in
+            try await app.server(["list-clients", "-F", "#{client_control_mode} #{client_session}"])
+                .split(separator: "\n").filter { $0.hasPrefix("1 ") }.map { String($0.dropFirst(2)) }.sorted()
+        }
+        let first = try await controlled()
+        XCTAssertEqual(first, ["edge"], "one typed attach controls its own session only")
+        XCTAssertEqual(app.workspace.spaces.filter(\.structured).count, 1)
+    }
+
+    func testPendingLocalTabRenameUsesLatestTitleWhenCreationCompletes() async throws {
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        try await app.attach(); try await app.ready()
+        let original = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         // A real fault: the stalled server answers the creation only after the renames.
-        try app.stall()
+        try await app.stall()
         app.workspace.newTab()
         let pending = try XCTUnwrap(app.workspace.current?.activeWindow)
         app.workspace.renameWindow(pending.id, to: "First title")
         app.workspace.renameWindow(pending.id, to: "Latest #{pane_id} ## $ ' title")
         XCTAssertEqual(app.workspace.current?.activeWindow?.name, "Latest #{pane_id} ## $ ' title")
-        app.resume()
+        await app.resume()
         try await app.wait { app.workspace.activeTab?.isConnecting == false }
         let window = try XCTUnwrap(app.workspace.current?.activeWindow)
         XCTAssertEqual(window.name, "Latest #{pane_id} ## $ ' title")
         let target = try XCTUnwrap(app.target(window))
-        try await TestSupport.eventually { try app.server(["display-message", "-p", "-t", target, "#{window_name}"])
+        try await TestSupport.eventually { try await app.server(["display-message", "-p", "-t", target, "#{window_name}"])
             .trimmingCharacters(in: .whitespacesAndNewlines) == "Latest #{pane_id} ## $ ' title" }
-        let processes = Set(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]).split(separator: "\n"))
+        let processes = await Set(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]).split(separator: "\n"))
         XCTAssertEqual(processes.count, 2)
         XCTAssertTrue(Set(original.split(separator: "\n")).isSubset(of: processes))
     }
 
     func testRestoreDetachedTabAndSpaceKeepsExistingProcesses() async throws {
         // The sidebar geometry below measures the classic NSSplitView.
-        let app = try TmuxWalkthrough(autoClose: true, liquidGlass: false)
-        defer { app.close() }
-        _ = try app.server(["new-window", "-d", "/bin/sh"])
+        let app = try await TmuxWalkthrough(autoClose: true, liquidGlass: false)
+        defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
         try await app.attach(); try await app.ready()
-        let processes = try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
         let tab = try XCTUnwrap(app.workspace.current?.activeWindow)
         let paneID = try XCTUnwrap(tab.terminals.first.flatMap { app.target($0) })
-        _ = try app.server(["send-keys", "-t", paneID, "printf 'DETACHED_SCREEN_%s\\n' RESTORED", "Enter"])
+        _ = try await app.server(["send-keys", "-t", paneID, "printf 'DETACHED_SCREEN_%s\\n' RESTORED", "Enter"])
         try await app.wait { tab.terminals.contains { app.runtime.views[$0.id].map { TerminalTestSupport.screen(terminal: $0).contains("DETACHED_SCREEN_RESTORED") } == true } }
         let detached = try await app.detach(tab).entry
         XCTAssertEqual(detached.kind, "Tab")
@@ -250,7 +274,8 @@ final class TmuxEdgeCaseTests: XCTestCase {
                 app.runtime.views[$0.id].map { TerminalTestSupport.screen(terminal: $0).contains("DETACHED_SCREEN_RESTORED") } == true
             }
         }
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got11 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got11, processes)
         let space = try XCTUnwrap(app.workspace.current)
         app.controller.closeSpace(space.id)
         try await TestSupport.eventually(diagnostic: "After space detach: spaces=\(app.workspace.spaces.map { ($0.id, $0.name, $0.structured) }), detached=\(app.workspace.detached.map(\.name)), error=\(app.error ?? "none")") { !app.attached && !app.workspace.detached.isEmpty }
@@ -260,7 +285,8 @@ final class TmuxEdgeCaseTests: XCTestCase {
         try await app.wait { app.workspace.current?.windows.count == 2 }
         try await app.ready()
         XCTAssertTrue(app.workspace.detached.isEmpty)
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got12 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got12, processes)
         let windows = try XCTUnwrap(app.workspace.current?.windows)
         for window in windows { app.controller.detachWindow(window.id) }
         try await app.wait { !app.attached && app.workspace.detached.count == 2 }
@@ -271,15 +297,16 @@ final class TmuxEdgeCaseTests: XCTestCase {
         app.workspace.restoreDetached(Set(app.workspace.detached.map(\.id)))
         try await app.wait { app.workspace.current?.windows.count == 2 }
         XCTAssertTrue(app.workspace.detached.isEmpty)
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got13 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got13, processes)
     }
 
     func testForgetOfflineHostWithOnlyDetachedViewsPreservesServerProcesses() async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
-        _ = try app.server(["new-window", "-d", "/bin/sh"])
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
         try await app.attach(); try await app.ready()
-        let processes = try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
         let host = HostID.authenticated("detached-only-fixture")
         app.workspace.hosts.restore([HostRecord(id: host, name: "Offline fixture", destinations: [], order: 0)])
         // Use the isolated local server to exercise cached remote presentation
@@ -299,7 +326,8 @@ final class TmuxEdgeCaseTests: XCTestCase {
         XCTAssertNil(app.workspace.hosts.records[host])
         XCTAssertEqual(app.workspace.spaces.map(\.id), remaining)
         XCTAssertFalse(app.runtime.hosts.canForget(host))
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got14 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got14, processes)
     }
 
     func testForgettingUnrequestedDetachedTabDuringRestoreKeepsItHidden() async throws {
@@ -323,11 +351,11 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     private func changeDetachedSelectionDuringRestore(restoreSecond: Bool, cancelAndRetry: Bool = false, failAndRetry: Bool = false) async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        _ = try app.server(["new-window", "-d", "/bin/sh"])
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
         try await app.attach(); try await app.ready()
-        let processes = try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
-        let socket = try app.socketPath()
+        let processes = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        let socket = try await app.socketPath()
         let windows = try XCTUnwrap(app.workspace.current?.windows)
         var entries: [(entry: DetachedEntry, panes: Set<String>)] = []
         for window in windows { entries.append(try await app.detach(window)) }
@@ -335,12 +363,12 @@ final class TmuxEdgeCaseTests: XCTestCase {
         XCTAssertEqual(app.workspace.detached.count, 2)
         let requested = try XCTUnwrap(entries.first), forgotten = try XCTUnwrap(entries.last)
         let unavailableSocket = socket + ".restore-test"
-        defer {
-            if System.exists(URL(fileURLWithPath: unavailableSocket)) {
-                try? System.move(URL(fileURLWithPath: unavailableSocket), to: URL(fileURLWithPath: socket))
+        defer { await AppReplay.retire {
+            if await System.exists(URL(fileURLWithPath: unavailableSocket)) {
+                try? await System.move(URL(fileURLWithPath: unavailableSocket), to: URL(fileURLWithPath: socket))
             }
-        }
-        if failAndRetry { try System.move(URL(fileURLWithPath: socket), to: URL(fileURLWithPath: unavailableSocket)) }
+        } }
+        if failAndRetry { try await System.move(URL(fileURLWithPath: socket), to: URL(fileURLWithPath: unavailableSocket)) }
         app.workspace.restoreDetached([requested.entry.id])
         // Both actions occur before the new control client can attach.
         if restoreSecond {
@@ -362,7 +390,7 @@ final class TmuxEdgeCaseTests: XCTestCase {
             let launcher = try XCTUnwrap(app.workspace.current?.id)
             try await app.wait { !app.workspace.isRestoringDetached(requested.entry.id) && app.error != nil }
             XCTAssertTrue(app.workspace.detached.contains { $0.id == requested.entry.id })
-            try System.move(URL(fileURLWithPath: unavailableSocket), to: URL(fileURLWithPath: socket))
+            try await System.move(URL(fileURLWithPath: unavailableSocket), to: URL(fileURLWithPath: socket))
             app.controller.closeSpace(launcher)
             app.workspace.restoreDetached([requested.entry.id])
         }
@@ -372,14 +400,15 @@ final class TmuxEdgeCaseTests: XCTestCase {
                        "Only requested panes should return, even if the detached list changes during attach")
         if !restoreSecond { XCTAssertTrue(visible.isDisjoint(with: forgotten.panes)) }
         XCTAssertTrue(app.workspace.detached.isEmpty)
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got15 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got15, processes)
     }
 
     func testClosingPendingDetachedRestoreAllowsRetryWithoutDuplicateSpaces() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        _ = try app.server(["new-window", "-d", "/bin/sh"])
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
         try await app.attach(); try await app.ready()
-        let processes = try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
         var detached: [(entry: DetachedEntry, panes: Set<String>)] = []
         for window in try XCTUnwrap(app.workspace.current?.windows) { detached.append(try await app.detach(window)) }
         try await app.wait { !app.attached }
@@ -407,27 +436,31 @@ final class TmuxEdgeCaseTests: XCTestCase {
         app.workspace.restoreDetached([remaining.id])
         try await app.wait { app.workspace.detached.isEmpty }
         XCTAssertEqual(app.visiblePanes.count, 2)
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got16 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got16, processes)
     }
 
     func testExplicitDetachPreservesServerPanesAndWindows() async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
-        _ = try app.server(["split-window", "-d", "-t", "edge:0", "/bin/sh"])
-        _ = try app.server(["new-window", "-d", "/bin/sh"])
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["split-window", "-d", "-t", "edge:0", "/bin/sh"])
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
         try await app.attach(); try await app.ready()
-        let original = try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        let original = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
         let pane = try XCTUnwrap(app.workspace.spaces.flatMap(\.tabs).first { app.target($0) != nil })
         app.controller.detachTab(pane.id)
         try await app.wait { !app.workspace.allTabIDs.contains(pane.id) }
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), original)
+        let got17 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got17, original)
         let tab = try XCTUnwrap(app.workspace.current?.activeWindow)
         app.controller.detachWindow(tab.id)
         try await app.wait { !app.workspace.spaces.flatMap(\.windows).contains { $0.id == tab.id } }
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), original)
+        let got18 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got18, original)
         for space in app.workspace.spaces.filter({ $0.structured }) { app.controller.closeSpace(space.id) }
         try await app.wait { !app.attached }
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"]), original)
+        let got19 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got19, original)
     }
 
     func testTypingInRemainingSpaceAfterDetachingShownSpaceOfSameSession() async throws {
@@ -442,8 +475,8 @@ final class TmuxEdgeCaseTests: XCTestCase {
     /// typing in the other working. Seen over SSH: every keystroke there failed with "Invalid or missing input
     /// subscription" until reconnect (two input windows of one terminal on the connection, helper `terminals.input`).
     private func typingAfterDetachingSpace(shown: Bool) async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let first = try XCTUnwrap(app.workspace.current)
         try await PresentationTestSupport.chooseNewSpace("New tmux space", in: app.workspace)
@@ -470,9 +503,9 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testAutomaticHandoffLayoutsPlainSpacesAndGroupDetach() async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
-        for _ in 1..<4 { _ = try app.server(["new-window", "-d", "/bin/sh"]) }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
+        for _ in 1..<4 { _ = try await app.server(["new-window", "-d", "/bin/sh"]) }
         try await app.attach(); try await app.ready()
         let origin = try XCTUnwrap(app.origin)
         let first = try XCTUnwrap(app.workspace.current)
@@ -480,7 +513,8 @@ final class TmuxEdgeCaseTests: XCTestCase {
         XCTAssertNotNil(app.runtime.views[origin.id], "The hidden gateway must remain alive for control mode")
         XCTAssertTrue(app.workspace.applyLayout(.columns))
         try await app.wait { app.workspace.current?.layout.paneIDs.count == 2 }
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}"]).split(separator: "\n").count, 4)
+        let got20 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}"])
+        XCTAssertEqual(try got20.split(separator: "\n").count, 4)
         XCTAssertTrue(app.workspace.applyLayout(.rows))
         try await app.wait {
             if case .split(_, .rows, _, _) = app.workspace.current?.layout { return true }; return false
@@ -488,7 +522,8 @@ final class TmuxEdgeCaseTests: XCTestCase {
         for preset in [LayoutPreset.grid, .grid, .columns, .grid] { XCTAssertTrue(app.workspace.applyLayout(preset)) }
         try await app.wait { app.workspace.current?.panes.count == 4 }
         _ = try await app.query("#{window_id}")
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{pane_id}"]).split(separator: "\n").count, 4, "Rapid layout selections must not create duplicate shells")
+        let got21 = try await app.server(["list-panes", "-s", "-F", "#{pane_id}"])
+        XCTAssertEqual(try got21.split(separator: "\n").count, 4, "Rapid layout selections must not create duplicate shells")
         try await app.ready()
         try await PresentationTestSupport.chooseNewSpace(in: app.workspace)
         try await app.wait { app.workspace.current?.id != first.id }
@@ -507,24 +542,26 @@ final class TmuxEdgeCaseTests: XCTestCase {
         try await app.wait { app.workspace.current?.name == "Renamed tmux" }
         XCTAssertEqual(app.workspace.spaces.map(\.id), [first.id, plain.id, second.id])
         _ = try await PresentationTestSupport.capture(app.window, named: "mixed-spaces-and-shortcuts", in: "integration-audit")
-        let before = try app.server(["list-panes", "-a", "-F", "#{pane_pid}"])
+        let before = try await app.server(["list-panes", "-a", "-F", "#{pane_pid}"])
         app.workspace.detachSpace(first.id)
         XCTAssertFalse(app.workspace.spaces.contains { $0.id == first.id })
         _ = try await app.query("#{window_id}")
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_pid}"]), before)
+        let got22 = try await app.server(["list-panes", "-a", "-F", "#{pane_pid}"])
+        XCTAssertEqual(try got22, before)
         XCTAssertFalse(app.workspace.spaces.contains { $0.id == first.id })
         app.workspace.detachSpace(second.id)
         try await app.wait { !app.workspace.spaces.contains(where: \.structured) && app.runtime.views[origin.id] == nil }
         XCTAssertEqual(app.workspace.spaces.map(\.id), [plain.id])
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_pid}"]), before)
+        let got23 = try await app.server(["list-panes", "-a", "-F", "#{pane_pid}"])
+        XCTAssertEqual(try got23, before)
         XCTAssertNil(app.runtime.helpers[.local]?.error)
     }
 
     /// The launcher hides in the turn that shows the tmux space: a turn ending with both would draw the
     /// sidebar that one space hides, and hide it again.
     func testHandoffKeepsTheSingleSpaceSidebarHidden() async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         XCTAssertFalse(app.controller.sidebarVisible)
         let shown = app.sidebarShown()
         try await app.attach(); try await app.ready()
@@ -534,8 +571,8 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testIntegrationToggleUsesExistingTerminalAndHandoffKeepsSibling() async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         let sibling = try XCTUnwrap(app.workspace.activeTab?.id)
         app.workspace.newTab()
         let sourceID = try XCTUnwrap(app.workspace.activeTab?.id)
@@ -547,10 +584,10 @@ final class TmuxEdgeCaseTests: XCTestCase {
         preferences.spaces[on: "tmux"] = false
         try app.runtime.apply(preferences)
         TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: source)
-        try await TestSupport.eventually { try app.server(["list-clients", "-F", "#{client_control_mode}"]).contains("1") }
+        try await TestSupport.eventually { try await app.server(["list-clients", "-F", "#{client_control_mode}"]).contains("1") }
         try await app.wait { source.foregroundPID != shellPID }
         XCTAssertTrue(!app.workspace.spaces.contains(where: \.structured))
-        _ = try app.server(["detach-client", "-s", "edge"])
+        _ = try await app.server(["detach-client", "-s", "edge"])
         try await app.wait { source.foregroundPID == shellPID }
         TerminalTestSupport.send("printf 'DISABLED_%s\\n' RETURNED", to: source)
         try await app.wait { TerminalTestSupport.screen(terminal: source).contains("DISABLED_RETURNED") }
@@ -569,9 +606,8 @@ final class TmuxEdgeCaseTests: XCTestCase {
     /// The attention banner for an agent waiting in the other pane of the shown tmux window: its click focuses that
     /// pane, which stays focused, and the banner goes (it names only an agent outside the active terminal).
     func testAttentionBannerFocusesAWaitingPaneOfTheShownWindow() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
-        _ = try app.server(["split-window", "-h", "-t", "%0", "/bin/sh"])
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["split-window", "-h", "-t", "%0", "/bin/sh"])
         try await app.attach()
         try await app.ready()
         let window = try XCTUnwrap(app.workspace.current?.activeWindow)
@@ -591,12 +627,12 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testWindowTabsOwnLayoutsAndCommandShortcuts() async throws {
-        let app = try TmuxWalkthrough()
+        let app = try await TmuxWalkthrough()
         let oldMenu = NSApp.mainMenu
-        defer { NSApp.mainMenu = oldMenu; app.close() }
-        let answerer = CloseConfirmationAnswerer(); defer { answerer.stop() }
+        defer { await AppReplay.retire { NSApp.mainMenu = oldMenu; await app.close() } }
+        let answerer = CloseConfirmationAnswerer(); defer { AppReplay.retire { answerer.stop() } }
         app.controller.buildMenus()
-        _ = try app.server(["split-window", "-h", "-t", "%0", "/bin/sh"])
+        _ = try await app.server(["split-window", "-h", "-t", "%0", "/bin/sh"])
         try await app.attach()
         try await app.ready()
         let group = try XCTUnwrap(app.workspace.current)
@@ -628,7 +664,7 @@ final class TmuxEdgeCaseTests: XCTestCase {
         try await app.ready()
         XCTAssertEqual(app.workspace.current?.activeWindow?.id, second.id)
         // A hidden window keeps processing output; selecting its tab restores it.
-        _ = try app.server(["send-keys", "-t", try XCTUnwrap(app.target(firstTerminal)), "printf 'BACKGROUND_%s\\n' ALIVE", "Enter"])
+        _ = try await app.server(["send-keys", "-t", try XCTUnwrap(app.target(firstTerminal)), "printf 'BACKGROUND_%s\\n' ALIVE", "Enter"])
         app.workspace.selectWindow(first.id)
         try await app.ready()
         try await app.wait { app.visibleText(firstView).contains("BACKGROUND_ALIVE") }
@@ -640,13 +676,14 @@ final class TmuxEdgeCaseTests: XCTestCase {
         app.workspace.split(.columns)
         XCTAssertEqual(app.workspace.current?.panes.count, 1)
         let closedWindow = try XCTUnwrap(app.workspace.current?.activeWindow)
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         press(13, "W", modifiers: [.command, .shift])
         try await app.wait { !app.workspace.spaces.flatMap(\.windows).contains { $0.id == closedWindow.id } && !app.workspace.detached.isEmpty }
         XCTAssertEqual(app.workspace.spaces.filter { $0.structured }.count, 1)
         XCTAssertEqual(app.workspace.current?.windows.count, 2, "Shift+Cmd+W detaches the selected space, preserving other tabs")
         XCTAssertEqual(app.workspace.detached.count, 1)
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes,
+        let got24 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got24, processes,
                        "The detach shortcut must preserve every server process")
         app.workspace.selectWindow(second.id)
         try await app.ready()
@@ -656,15 +693,15 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testExternalWindowsJoinTheActiveGroupAndClosingAGroupClosesAllItsTabs() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
-        let answerer = CloseConfirmationAnswerer(); defer { answerer.stop() }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
+        let answerer = CloseConfirmationAnswerer(); defer { AppReplay.retire { answerer.stop() } }
         try await app.attach()
         let original = try XCTUnwrap(app.workspace.current?.activeWindow)
         app.workspace.newSpace()
         try await app.wait { app.workspace.spaces.filter { $0.structured }.count == 2 && app.workspace.current?.activeWindow.flatMap(app.target) == "@1" }
         let group = try XCTUnwrap(app.workspace.current)
-        _ = try app.server(["new-window", "-n", "external", "/bin/sh"])
+        _ = try await app.server(["new-window", "-n", "external", "/bin/sh"])
         try await app.wait { app.workspace.current?.windows.count == 2 && app.workspace.current?.activeWindow?.name == "external" }
         XCTAssertEqual(app.workspace.current?.id, group.id)
         app.controller.closeWindow(original.id)
@@ -672,7 +709,7 @@ final class TmuxEdgeCaseTests: XCTestCase {
         XCTAssertEqual(app.workspace.current?.id, group.id, "Closing an inactive tab does not select it")
         XCTAssertEqual(app.workspace.current?.activeWindow?.name, "external")
         app.workspace.closeSpace(group.id)
-        try await TestSupport.eventually(diagnostic: "spaces: \(app.workspace.spaces.map { ($0.name, $0.windows.map(\.name)) }), server: \((try? app.server(["list-windows", "-a"])) ?? "none")") {
+        try await TestSupport.eventually(diagnostic: "spaces: \(app.workspace.spaces.map { ($0.name, $0.windows.map(\.name)) }), server: \(app.peek(["list-windows", "-a"]))") {
             !app.workspace.spaces.contains { $0.structured }
         }
         XCTAssertEqual(app.workspace.activeTab?.id, app.origin?.id)
@@ -680,7 +717,7 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testNewerSelectionSupersedesPendingWindowPlacementAndMove() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let workspace = app.workspace
         try await app.attach()
         for count in 2...3 {
@@ -696,18 +733,18 @@ final class TmuxEdgeCaseTests: XCTestCase {
             third = try XCTUnwrap(windows.dropFirst(2).first)
         let secondTab = try XCTUnwrap(second.terminals.first), thirdTab = try XCTUnwrap(third.terminals.first)
         let secondKey = try XCTUnwrap(app.target(second)), thirdKey = try XCTUnwrap(app.target(third))
-        try app.stall()
+        try await app.stall()
         workspace.moveWindowToNewSpace(first.id)
         workspace.selectTab(secondTab.id)
-        app.resume()
+        await app.resume()
         let secondSelection = try await app.query("#{window_id}")
         XCTAssertEqual(secondSelection, secondKey)
         XCTAssertEqual(workspace.activeTab?.id, secondTab.id)
 
-        try app.stall()
+        try await app.stall()
         XCTAssertTrue(workspace.moveWindow(first.id, beside: third.id))
         workspace.selectTab(thirdTab.id)
-        app.resume()
+        await app.resume()
         try await app.wait {
             workspace.spaces.contains { Set($0.windows.map(\.id)) == Set([first.id, third.id]) }
         }
@@ -717,19 +754,19 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testSuccessivePendingWindowPlacementsKeepTheLatestSpaceIdentity() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let workspace = app.workspace
         let window = try XCTUnwrap(workspace.current?.activeWindow)
         let terminal = try XCTUnwrap(workspace.activeTab)
         let target = try XCTUnwrap(app.target(window))
-        try app.stall()
+        try await app.stall()
         workspace.moveWindowToNewSpace(window.id)
         let first = workspace.selectedSpace
         workspace.moveWindowToNewSpace(window.id)
         let latest = try XCTUnwrap(workspace.selectedSpace)
         XCTAssertNotEqual(latest, first)
-        app.resume()
+        await app.resume()
         let focused = try await app.query("#{window_id}")
         XCTAssertEqual(focused, target)
         XCTAssertEqual(workspace.selectedSpace, latest)
@@ -739,21 +776,22 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testWindowTabGroupingReordersMovesAndRestoresOnReconnect() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
-        for name in ["second", "third"] { _ = try app.server(["new-window", "-d", "-n", name, "/bin/sh"]) }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
+        for name in ["second", "third"] { _ = try await app.server(["new-window", "-d", "-n", name, "/bin/sh"]) }
         try await app.attach()
         let initial = try XCTUnwrap(app.workspace.current)
         XCTAssertEqual(initial.windows.map { app.target($0) }, ["@0", "@1", "@2"])
         guard initial.windows.count == 3 else { return } // a failed check above must not crash the batch
         let second = initial.windows[1], third = initial.windows[2]
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}|#{pane_pid}|#{window_id}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}|#{pane_pid}|#{window_id}"])
         app.workspace.moveWindowToNewSpace(second.id)
         try await app.wait { app.workspace.spaces.filter { $0.structured }.count == 2 && app.workspace.current?.activeWindow.flatMap({ app.target($0) }) == "@1" }
         let destination = try XCTUnwrap(app.workspace.current)
         XCTAssertTrue(app.workspace.moveWindow(third.id, beside: second.id))
         try await app.wait { app.workspace.current?.windows.map { app.target($0) } == ["@2", "@1"] }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}|#{pane_pid}|#{window_id}"]), processes,
+        let got25 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}|#{pane_pid}|#{window_id}"])
+        XCTAssertEqual(try got25, processes,
                        "Moving tabs changes presentation metadata, never server pane ownership")
         let name = "Research | \"quoted\" $ 雪"
         app.workspace.renameSpace(destination.id, to: name)
@@ -769,15 +807,16 @@ final class TmuxEdgeCaseTests: XCTestCase {
         let restored = try XCTUnwrap(app.workspace.spaces.first { $0.name == name })
         XCTAssertEqual(restored.windows.map { app.target($0) }, ["@2", "@1"])
         XCTAssertEqual(restored.windows.first?.name, "Window | 雪")
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}|#{pane_pid}|#{window_id}"]), processes)
+        let got26 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}|#{pane_pid}|#{window_id}"])
+        XCTAssertEqual(try got26, processes)
         let external = TmuxSpaceAffinity(group: System.uuid(), name: "External grouping", order: 0, usesDirectoryName: false)
-        _ = try app.server(["set-option", "-w", "-t", "@2", TmuxSpaceAffinity.option, external.encoded])
+        _ = try await app.server(["set-option", "-w", "-t", "@2", TmuxSpaceAffinity.option, external.encoded])
         try await app.wait { app.workspace.spaces.contains { $0.name == external.name && $0.windows.map { app.target($0) } == ["@2"] } }
-        _ = try app.server(["kill-window", "-t", "@1"])
+        _ = try await app.server(["kill-window", "-t", "@1"])
         try await app.wait { !app.workspace.spaces.flatMap(\.windows).contains { app.target($0) == "@1" } }
         XCTAssertEqual(app.workspace.spaces.filter { $0.structured }.count, 2)
         // Future or malformed metadata must not make a real window inaccessible.
-        _ = try app.server(["set-option", "-w", "-t", "@2", TmuxSpaceAffinity.option, "invalid|metadata"])
+        _ = try await app.server(["set-option", "-w", "-t", "@2", TmuxSpaceAffinity.option, "invalid|metadata"])
         _ = try await app.query("#{window_id}")
         XCTAssertTrue(app.workspace.spaces.flatMap(\.windows).contains { app.target($0) == "@2" })
         XCTAssertEqual(app.workspace.spaces.flatMap(\.windows).first { app.target($0) == "@2" }?.name, "Window | 雪")
@@ -785,16 +824,16 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testMovingWindowsRetainsExistingSplitsAndClosingOriginDetaches() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
-        _ = try app.server(["split-window", "-h", "-t", "%0", "/bin/sh"])
-        _ = try app.server(["new-window", "-d", "-n", "destination", "/bin/sh"])
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["split-window", "-h", "-t", "%0", "/bin/sh"])
+        _ = try await app.server(["new-window", "-d", "-n", "destination", "/bin/sh"])
         try await app.attach()
         try await app.wait { app.visiblePanes.contains("%0") }
         let source = try XCTUnwrap(app.workspace.spaces.flatMap(\.tabs).first { app.target($0) == "%0" })
         let view = try XCTUnwrap(app.runtime.views[source.id])
         let surface = view.surface
-        let pid = try app.server(["display-message", "-p", "-t", "%0", "#{pane_pid}"])
+        let pid = try await app.server(["display-message", "-p", "-t", "%0", "#{pane_pid}"])
         let destination = try XCTUnwrap(app.workspace.spaces.flatMap(\.windows).first { app.target($0) == "@1" }?.arrangement.focusedPane)
         XCTAssertTrue(app.workspace.splitTab(source.id, beside: destination, edge: .right))
         try await app.wait { app.workspace.current?.panes.count == 3 }
@@ -802,7 +841,8 @@ final class TmuxEdgeCaseTests: XCTestCase {
         try await app.wait { app.workspace.current?.panes.count == 2 }
         XCTAssertEqual(app.workspace.spaces.flatMap(\.windows).first(where: { app.target($0) == "@0" })?.terminals.count, 2)
         XCTAssertTrue(app.runtime.views[source.id]?.surface === surface)
-        XCTAssertEqual(try app.server(["display-message", "-p", "-t", "%0", "#{pane_pid}"]), pid)
+        let got27 = try await app.server(["display-message", "-p", "-t", "%0", "#{pane_pid}"])
+        XCTAssertEqual(try got27, pid)
 
         app.workspace.moveTabToNewSpace(source.id)
         try await app.wait { app.workspace.spaces.filter { $0.structured }.count == 2 && app.workspace.current?.activeWindow.flatMap({ app.target($0) }) == "@0" }
@@ -813,25 +853,27 @@ final class TmuxEdgeCaseTests: XCTestCase {
         XCTAssertTrue(app.runtime.views[source.id]?.surface === surface)
         app.workspace.closeTab(source.id)
         try await app.wait { !app.workspace.allTabIDs.contains(source.id) && app.runtime.helpers.values.allSatisfy { $0.operations == 0 } }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]).split(separator: "\n").count, 2)
+        let got28 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        XCTAssertEqual(try got28.split(separator: "\n").count, 2)
 
-        let survivors = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let survivors = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         app.workspace.closeTab(try XCTUnwrap(app.origin?.id))
         try await app.wait { !app.attached }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), survivors)
+        let got29 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got29, survivors)
         XCTAssertNil(app.runtime.helpers[.local]?.error)
     }
 
     func testLinkedWindowAliasesShareOneNativeSpace() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
-        _ = try app.server(["link-window", "-s", "edge:0", "-t", "edge:2"])
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["link-window", "-s", "edge:0", "-t", "edge:2"])
         try await app.attach(); try await app.ready()
         XCTAssertEqual(app.workspace.spaces.filter { $0.structured }.count, 1)
         let tab = try XCTUnwrap(app.workspace.activeTab)
         let view = try XCTUnwrap(app.runtime.views[tab.id])
         let surface = view.surface
-        _ = try app.server(["unlink-window", "-k", "-t", "edge:2"])
+        _ = try await app.server(["unlink-window", "-k", "-t", "edge:2"])
         TerminalTestSupport.send("printf 'LINKED_%s\\n' SURVIVOR", to: view)
         try await app.wait { TerminalTestSupport.screen(terminal: view).contains("LINKED_SURVIVOR") }
         XCTAssertTrue(app.runtime.views[tab.id]?.surface === surface)
@@ -840,10 +882,10 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testInitialFocusNativeWindowSelectionAndSessionSwitch() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
-        _ = try app.server(["split-window", "-h", "-t", "%0", "/bin/sh"])
-        _ = try app.server(["new-window", "-d", "-n", "second", "/bin/sh"])
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["split-window", "-h", "-t", "%0", "/bin/sh"])
+        _ = try await app.server(["new-window", "-d", "-n", "second", "/bin/sh"])
         try await app.attach(); try await app.ready()
         XCTAssertEqual(app.workspace.activeTab.flatMap(app.target), "%1", "Attach restores the active pane, even when it is not first")
         let windows = app.workspace.spaces.flatMap(\.windows)
@@ -852,16 +894,16 @@ final class TmuxEdgeCaseTests: XCTestCase {
         app.workspace.selectTab(try XCTUnwrap(first.terminals.first { app.target($0) == "%0" }?.id))
         let selectedPane = try await app.query("#{pane_id}")
         XCTAssertEqual(selectedPane, "%0")
-        _ = try app.server(["select-pane", "-t", "%0"])
-        _ = try app.server(["select-pane", "-t", "%1"])
+        _ = try await app.server(["select-pane", "-t", "%0"])
+        _ = try await app.server(["select-pane", "-t", "%1"])
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(app.workspace.activeTab.flatMap(app.target), "%0", "Other clients do not steal this client's pane focus")
         app.workspace.selectWindow(second.id)
         let selectedWindow = try await app.query("#{window_id}")
         XCTAssertEqual(selectedWindow, "@1", "Native space changes select the server window")
-        try await TestSupport.eventually { try app.server(["display-message", "-p", "-t", "edge", "#{window_id}"]).hasPrefix("@1") }
+        try await TestSupport.eventually { try await app.server(["display-message", "-p", "-t", "edge", "#{window_id}"]).hasPrefix("@1") }
 
-        _ = try app.server(["select-window", "-t", "@0"])
+        _ = try await app.server(["select-window", "-t", "@0"])
         try await app.wait { app.workspace.current?.activeWindow.flatMap(app.target) == "@0" }
         XCTAssertEqual(app.workspace.current?.activeWindow.flatMap(app.target), "@0", "Server window changes select the native space")
         for index in 0..<12 { app.workspace.selectWindow(index.isMultiple(of: 2) ? first.id : second.id) }
@@ -870,12 +912,13 @@ final class TmuxEdgeCaseTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(app.workspace.current?.activeWindow.flatMap(app.target), "@1", "Old notifications must not undo rapid navigation")
 
-        _ = try app.server(["new-session", "-d", "-s", "other", "-n", "other-first", "/bin/sh"])
-        _ = try app.server(["new-window", "-t", "other:", "-n", "other-active", "/bin/sh"])
+        _ = try await app.server(["new-session", "-d", "-s", "other", "-n", "other-first", "/bin/sh"])
+        _ = try await app.server(["new-window", "-t", "other:", "-n", "other-active", "/bin/sh"])
         // The app's control client switches like any client the user switches from the server.
-        let control = try XCTUnwrap(try app.server(["list-clients", "-F", "#{client_control_mode} #{client_name}"])
+        let got30 = try await app.server(["list-clients", "-F", "#{client_control_mode} #{client_name}"])
+        let control = try XCTUnwrap(try got30
             .split(separator: "\n").first { $0.hasPrefix("1 ") }?.dropFirst(2))
-        _ = try app.server(["switch-client", "-c", String(control), "-t", "other"])
+        _ = try await app.server(["switch-client", "-c", String(control), "-t", "other"])
         try await app.wait { app.workspace.current?.activeWindow?.name == "other-active" }
         XCTAssertEqual(app.workspace.current?.activeWindow?.name, "other-active", "Switching sessions restores its active window")
         XCTAssertNil(app.runtime.helpers[.local]?.error)
@@ -885,10 +928,10 @@ final class TmuxEdgeCaseTests: XCTestCase {
         try await app.wait { app.visibleText(switched).contains("SWITCHED_SESSION_READY") }
         for size in [NSSize(width: 960, height: 620), NSSize(width: 1240, height: 820), NSSize(width: 1120, height: 740)] {
             let pane = try XCTUnwrap(app.target(app.workspace.activeTab!))
-            let measure = { try app.server(["display-message", "-p", "-t", pane, "#{pane_width}x#{pane_height}"]) }
-            let previous = try measure()
+            let measure = { () async throws -> String in try await app.server(["display-message", "-p", "-t", pane, "#{pane_width}x#{pane_height}"]) }
+            let previous = try await measure()
             app.window.setContentSize(size)
-            try await TestSupport.eventually { try measure() != previous }
+            try await TestSupport.eventually { try await measure() != previous }
             try await app.ready()
             XCTAssertTrue(app.visibleText(switched).contains("SWITCHED_SESSION_READY"), "Restoration stays in the viewport after resize")
         }
@@ -912,30 +955,32 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testPaneBorderRowsAndRestoredTitles() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
-        _ = try app.server(["set-option", "-g", "pane-border-status", "top"])
-        _ = try app.server(["select-pane", "-t", "%0", "-T", "Saved title | 雪"])
-        _ = try app.server(["send-keys", "-t", "%0", "printf 'BORDER_%s\\n' READY", "Enter"])
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["set-option", "-g", "pane-border-status", "top"])
+        _ = try await app.server(["select-pane", "-t", "%0", "-T", "Saved title | 雪"])
+        _ = try await app.server(["send-keys", "-t", "%0", "printf 'BORDER_%s\\n' READY", "Enter"])
         try await app.attach(); try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab)
         let view = try XCTUnwrap(app.runtime.views[tab.id])
         XCTAssertEqual(tab.title, "Saved title | 雪", "Attach restores the pane title without waiting for new OSC output")
         try await app.wait { TerminalTestSupport.screen(terminal: view).contains("BORDER_READY") }
         for status in ["bottom", "off", "top"] {
-            _ = try app.server(["set-option", "-g", "pane-border-status", status])
+            _ = try await app.server(["set-option", "-g", "pane-border-status", status])
             try await TestSupport.eventually(timeout: .seconds(5), diagnostic: "Grid with border \(status)") {
-                let height = try XCTUnwrap(Int(try app.server(["display-message", "-p", "-t", "%0", "#{pane_height}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
+                let got31 = try await app.server(["display-message", "-p", "-t", "%0", "#{pane_height}"])
+                let height = try XCTUnwrap(Int(try got31.trimmingCharacters(in: .whitespacesAndNewlines)))
                 return view.surface.map { $0.grid.rows == height } == true
             }
         }
-        _ = try app.server(["split-window", "-v", "-t", "%0", "/bin/sh"])
+        _ = try await app.server(["split-window", "-v", "-t", "%0", "/bin/sh"])
         try await app.wait { app.workspace.current?.panes.count == 2
             && app.workspace.current!.tabs.allSatisfy { app.runtime.views[$0.id]?.surface != nil } }
         for tab in app.workspace.current!.tabs {
             let pane = try XCTUnwrap(app.target(tab))
             try await TestSupport.eventually {
-                let height = try XCTUnwrap(Int(try app.server(["display-message", "-p", "-t", pane, "#{pane_height}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
+                let got32 = try await app.server(["display-message", "-p", "-t", pane, "#{pane_height}"])
+                let height = try XCTUnwrap(Int(try got32.trimmingCharacters(in: .whitespacesAndNewlines)))
                 return app.runtime.views[tab.id]?.surface.map { $0.grid.rows == height } == true
             }
         }
@@ -945,12 +990,12 @@ final class TmuxEdgeCaseTests: XCTestCase {
     }
 
     func testInterruptedTitleSequenceDoesNotHideLaterOutput() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let view = try XCTUnwrap(app.runtime.views[app.workspace.activeTab!.id])
         TerminalTestSupport.send("printf '\\033]2;unfinished\\033[0mAFTER_%s\\n' INTERRUPTED_TITLE", to: view)
-        try await TestSupport.eventually(diagnostic: "Native: \(TerminalTestSupport.screen(terminal: view)); server: \((try? app.server(["capture-pane", "-p", "-t", "%0"])) ?? "unavailable")") {
+        try await TestSupport.eventually(diagnostic: "Native: \(TerminalTestSupport.screen(terminal: view)); server: \(app.peek(["capture-pane", "-p", "-t", "%0"]))") {
             TerminalTestSupport.screen(terminal: view).contains("AFTER_INTERRUPTED_TITLE")
         }
         XCTAssertNil(app.runtime.helpers[.local]?.error)
@@ -973,6 +1018,10 @@ struct TmuxSpaceAffinity: Codable {
 /// A real PTY/control client and native window, isolated from the user's server.
 @MainActor
 final class TmuxWalkthrough {
+    // tmux initializes every pane title from the kernel hostname, independently of the shell environment.
+    private static let titles = ["after-new-session", "after-new-window", "after-split-window"].flatMap {
+        [";", "set-hook", "-g", $0, "select-pane -T hostname"]
+    } + [";", "select-pane", "-T", "hostname"]
     private var cleanup: Task<Void, Never>?
     private let restore = TestSupport.preserveRuntime()
     let socket: String
@@ -984,14 +1033,21 @@ final class TmuxWalkthrough {
 
     /// `liquidGlass` defaults to the app's own default. Walkthroughs that read the window through offscreen
     /// captures turn it off: those captures cannot draw Liquid Glass.
-    init(autoClose: Bool = false, server: Bool = true, liquidGlass: Bool = Preferences().liquidGlass) throws {
-        socket = try TestSupport.fixture("tmux.socket", input: Data()) { "dispatch-edge-test-\(System.uuid().uuidString)" }
+    /// The window, made in a synchronous throwing frame: on macOS 26.6 AppKit's window setup reaches the Gestures
+    /// framework, whose internal throw leaves Swift's error register set; an async throwing caller (this init) then
+    /// returns that error as its own (InvalidTransition idle -> failed(deinit)). A throwing function's normal return clears it.
+    private static func window() throws -> MainWindow {
+        MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 740),
+                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    }
+
+    init(autoClose: Bool = false, server: Bool = true, liquidGlass: Bool = Preferences().liquidGlass) async throws {
+        socket = try await TestSupport.fixture("tmux.socket", input: Data()) { "dispatch-edge-test-\(System.uuid().uuidString)" }
         try DesktopTestSupport.requireUnlocked()
         guard FileManager.default.isExecutableFile(atPath: TestSupport.tool("tmux")) else { throw XCTSkip("Requires tmux") }
-        window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 740),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window = try Self.window()
         if server {
-            _ = try self.server(["-f", "/dev/null", "new-session", "-d", "-s", "edge", "-x", "100", "-y", "35", "/bin/sh"])
+            _ = try await self.server(["-f", "/dev/null", "new-session", "-d", "-s", "edge", "-x", "100", "-y", "35", "/bin/sh"])
         }
         runtime.workspace = workspace
         var preferences = Preferences(); workspace.closeLaunching = ["tmux": autoClose, "herdr": autoClose]
@@ -1014,24 +1070,39 @@ final class TmuxWalkthrough {
     func attachCommand(login: Bool = false) -> String {
         let tmux = "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(socket)"
         let attach = tmux + " -CC attach -t edge"
-        return login ? "\(tmux) -f /dev/null new-session -d -s edge -x 100 -y 35 /bin/sh && \(attach)" : attach
+        let create = (["-f", "/dev/null", "new-session", "-d", "-s", "edge", "-x", "100", "-y", "35", "/bin/sh"] + Self.titles).map(HerdrLaunch.quote).joined(separator: " ")
+        return login ? "\(tmux) \(create) && \(attach)" : attach
     }
 
-    func server(_ arguments: [String]) throws -> String {
-        let process = Process(), output = Pipe(), error = Pipe()
+    /// The server's answer for a failure message, read live and never recorded (a message must not change what a
+    /// recording holds; in a replay the server is not there and the answer is empty).
+    func peek(_ arguments: [String]) -> String {
+        let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: TestSupport.tool("tmux"))
         process.arguments = ["-u", "-L", socket] + arguments
+        process.standardOutput = output; process.standardError = FileHandle.nullDevice
+        return (try? TestSupport.live(process)).map { String(decoding: $0.output, as: UTF8.self) } ?? ""
+    }
+
+    func server(_ arguments: [String], observing: Bool = false) async throws -> String {
+        let process = Process(), output = Pipe(), error = Pipe()
+        process.executableURL = URL(fileURLWithPath: TestSupport.tool("tmux"))
+        process.arguments = ["-u", "-L", socket] + arguments + (arguments.contains("new-session") ? Self.titles : [])
         process.standardOutput = output; process.standardError = error
         var environment = System.inherited
         environment.removeValue(forKey: "TMUX"); process.environment = environment
-        return String(decoding: AppReplay.bytes(try AppReplay.query(kind: "fixture.tmux.command", input: AppReplay.value(AppReplay.Launch(process))) {
+        let run: () async throws -> Data = {
             let exit = try TestSupport.live(process)
             guard exit.status == 0 else {
                 throw NSError(domain: "TmuxWalkthrough", code: Int(exit.status), userInfo: [NSLocalizedDescriptionKey:
                     arguments.joined(separator: " ") + ": " + String(decoding: error.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)])
             }
-            return .bytes(exit.output)
-        }), as: UTF8.self)
+            return exit.output
+        }
+        let bytes = try await observing
+            ? System.observe("fixture.tmux.command", AppReplay.Launch(process), run)
+            : System.act("fixture.tmux.command", AppReplay.Launch(process), run)
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// From now on, whether any turn that changed the sidebar ended with it shown: the state the window draws next.
@@ -1067,32 +1138,36 @@ final class TmuxWalkthrough {
     /// kills the control client (a lost connection); `crash()` kills the server.
     private var stalled: (server: pid_t, client: pid_t)?
 
-    func stall() throws {
-        let server = try XCTUnwrap(pid_t(try self.server(["display-message", "-p", "#{pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
-        let client = try XCTUnwrap(try self.server(["list-clients", "-F", "#{client_control_mode} #{client_pid}"])
+    func stall() async throws {
+        let got33 = try await self.server(["display-message", "-p", "#{pid}"])
+        let server = try XCTUnwrap(pid_t(try got33.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let got34 = try await self.server(["list-clients", "-F", "#{client_control_mode} #{client_pid}"])
+        let client = try XCTUnwrap(try got34
             .split(separator: "\n").first { $0.hasPrefix("1 ") }.flatMap { pid_t($0.dropFirst(2)) })
         stalled = (server, client)
-        XCTAssertEqual(System.signal(server, SIGSTOP), 0)
+        let got4 = await System.signal(server, SIGSTOP)
+        XCTAssertEqual(got4, 0)
     }
 
-    func resume() {
-        if let stalled { System.signal(stalled.server, SIGCONT) }
+    func resume() async {
+        if let stalled { await System.signal(stalled.server, SIGCONT) }
     }
 
     /// A lost connection: the SSH client when attached over SSH (the connection that can go offline
     /// and come back), otherwise the control client itself.
-    func disconnect() throws {
+    func disconnect() async throws {
         guard ssh != nil else {
-            XCTAssertEqual(System.signal(try XCTUnwrap(stalled).client, SIGKILL), 0)
+            let got5 = await System.signal(try XCTUnwrap(stalled).client, SIGKILL)
+            XCTAssertEqual(got5, 0)
             return
         }
         let pgrep = Process()
         pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
         pgrep.arguments = ["-f", "^/usr/bin/ssh .*" + socket]
-        let pids = String(decoding: try System.run(pgrep).output, as: UTF8.self)
+        let pids = String(decoding: try await System.run(pgrep).output, as: UTF8.self)
             .split(separator: "\n").compactMap { pid_t($0) }
         XCTAssertFalse(pids.isEmpty, "No SSH client for this test's tmux")
-        for pid in pids { System.signal(pid, SIGKILL) }
+        for pid in pids { await System.signal(pid, SIGKILL) }
     }
 
     private var ssh: SSHTestServer?
@@ -1106,37 +1181,38 @@ final class TmuxWalkthrough {
             .map(HerdrLaunch.quote).joined(separator: " "))
     }
 
-    func crash() throws {
+    func crash() async throws {
         let stalled = try XCTUnwrap(stalled)
-        XCTAssertEqual(System.signal(stalled.server, SIGKILL), 0)
-        System.signal(stalled.server, SIGCONT)
+        let got6 = await System.signal(stalled.server, SIGKILL)
+        XCTAssertEqual(got6, 0)
+        await System.signal(stalled.server, SIGCONT)
         self.stalled = nil
     }
 
-    /// tmux target of a pane ("%3"), read from the helper's node key.
+    /// tmux target of a pane ("%3"): its node's target.
     func target(_ tab: TerminalTab) -> String? {
         // The helper of the tab's space: this Mac's, or the SSH host's for a remote tmux.
-        return tab.terminal.flatMap { workspace.helper(containing: tab.id)?.node($0)?.key }
+        return tab.terminal.flatMap { workspace.helper(containing: tab.id)?.target($0) }
             .flatMap { $0.split(separator: ":").last.map(String.init) }.flatMap { $0.hasPrefix("%") ? $0 : nil }
     }
 
-    /// tmux target of a window ("@1"), read from the helper's node key.
+    /// tmux target of a window ("@1"): its node's target.
     func target(_ window: Space.Window) -> String? {
         return workspace.spaces.flatMap(\.containers).first { $0.id == window.id }
-            .flatMap { workspace.helper(containing: window.id)?.node($0.node)?.key }
+            .flatMap { workspace.helper(containing: window.id)?.target($0.node) }
             .flatMap { $0.split(separator: ":").last.map(String.init) }.flatMap { $0.hasPrefix("@") ? $0 : nil }
     }
 
     /// The server answers in the helper control client's native focus, not the session's global pane.
     func query(_ format: String) async throws -> String {
         try await wait { self.runtime.helpers.values.allSatisfy { $0.operations == 0 } }
-        let topology = try XCTUnwrap(workspace.helper(workspace.current)?.snapshots.values.first {
+        let topology = try XCTUnwrap(workspace.helper(workspace.current)?.trees.values.first {
             $0.backend == workspace.current?.backend
         })
         let focus = try XCTUnwrap(topology.focus)
-        let node = try XCTUnwrap(topology.nodes.first { $0.id == focus })
-        let target = try XCTUnwrap(node.key.split(separator: ":").last.map(String.init))
-        let output = try server(["display-message", "-p", "-t", target, format])
+        // The node's target is the helper's whole key ("tmux:server:…:$0:%3"): tmux's own id is its last part.
+        let target = try XCTUnwrap(workspace.helper(workspace.current)?.target(focus)?.split(separator: ":").last.map(String.init))
+        let output = try await server(["display-message", "-p", "-t", target, format])
         return output.hasSuffix("\n") ? String(output.dropLast()) : output
     }
 
@@ -1156,12 +1232,12 @@ final class TmuxWalkthrough {
     }
 
     /// Control-mode clients attached to the test server.
-    func controlClients() throws -> Int {
-        try server(["list-clients", "-F", "#{client_control_mode}"]).split(separator: "\n").filter { $0 == "1" }.count
+    func controlClients() async throws -> Int {
+        try await server(["list-clients", "-F", "#{client_control_mode}"]).split(separator: "\n").filter { $0 == "1" }.count
     }
 
     /// The test server's socket path.
-    func socketPath() throws -> String { try server(["display-message", "-p", "#{socket_path}"]).trimmingCharacters(in: .whitespacesAndNewlines) }
+    func socketPath() async throws -> String { try await server(["display-message", "-p", "#{socket_path}"]).trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Detaches the session: every structured space leaves, its work keeps running.
     func detachSession() {
@@ -1177,10 +1253,14 @@ final class TmuxWalkthrough {
     /// The active pane's helper terminal is bound and rendered in this window.
     func ready() async throws {
         try await wait {
-            guard let tab = self.workspace.activeTab, let terminal = tab.terminal, let view = self.runtime.views[tab.id],
-                  let helper = self.workspace.helper(containing: tab.id),
-                  helper.operations == 0, helper.sized[terminal] != nil else { return false }
-            return view.window === self.window && view.surface != nil
+            guard let tab = self.workspace.activeTab, let view = self.runtime.views[tab.id],
+                  let helper = self.workspace.helper(containing: tab.id), helper.operations == 0,
+                  let target = HelperWorkspace.target(of: tab.id, in: self.workspace),
+                  view.window === self.window, let surface = view.surface else { return false }
+            // Its view is bound once it opened its target (pty.open: its pane, or the login another helper observes) and
+            // drew a state of it.
+            guard let pane = surface as? PaneBackend else { return false }
+            return pane.pane.map(UInt64.init) == target.terminal && pane.route == target.route && pane.state != nil
         }
     }
 
@@ -1198,7 +1278,7 @@ final class TmuxWalkthrough {
         }
     }
 
-    func wait(file: StaticString = #filePath, line: UInt = #line, _ condition: () async -> Bool) async throws {
+    func wait(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         try await TestSupport.eventually(timeout: .seconds(5), interval: .milliseconds(25), file: file, line: line,
             diagnostic: "tmux walkthrough: \(runtime.helpers[.local]?.error ?? "No helper error"); active \(workspace.activeSurfaceID.map { String($0.uuidString.prefix(8)) } ?? "none"); views "
                 + runtime.views.map { "\($0.key.uuidString.prefix(8)) surface=\($0.value.surface != nil) text=\($0.value.surface?.readText(.active).count ?? 0)" }
@@ -1208,20 +1288,35 @@ final class TmuxWalkthrough {
     }
 
     @discardableResult
-    func close() -> Task<Void, Never> {
-        if let cleanup { return cleanup }
-        window.orderOut(nil); window.contentView = nil
-        let cleanup = runtime.stop()
+    func close() async -> Task<Void, Never> {
+        if let cleanup { await cleanup.value; return cleanup }
+        let cleanup = Task {
+            let final = AppReplay.retiring
+            window.orderOut(nil); window.contentView = nil
+            await resume()
+            await ssh?.stop()
+            _ = try? await server(["kill-server"])
+            await AppReplay.$retiring.withValue(true) { await runtime.stop().value }
+            restore()
+            await TestSupport.restoreIntegrations()
+            await runtime.chat.integrationChanges?.value
+            if !final { await AppHelper.shared.stop(rotate: true) }
+        }
         self.cleanup = cleanup
-        resume()
-        ssh?.stop()
-        _ = try? server(["kill-server"])
-        restore()
+        await cleanup.value
         return cleanup
     }
 }
 
 extension TmuxWalkthrough {
+    /// Whether a login typed in its pane (no app master: `controlPath` is empty) still runs its ssh: the helper's
+    /// `dispatch-helper ssh` holds it, and the pane's SSH is what the helper reports for that pane (mux_pane.ssh).
+    func held(_ session: SSHCoordinator.Link) -> Bool {
+        guard let tab = workspace.spaces.flatMap(\.tabs).first(where: { $0.id == session.launch.tabID }),
+              let terminal = tab.terminal else { return false }
+        return workspace.helper(containing: tab.id)?.pane(terminal)?.ssh != nil
+    }
+
     /// An interactive SSH login to the test server in `surface`'s shell; returns once its link has the remote shell.
     /// The local shell prints LOCAL_EXIT_<status> when ssh ends.
     func login(_ server: SSHTestServer, surface: UUID) async throws -> SSHCoordinator.Link {
@@ -1229,7 +1324,7 @@ extension TmuxWalkthrough {
         let terminal = try XCTUnwrap(runtime.views[surface])
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ") + "; printf 'LOCAL_EXIT_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "SSH screen: \(TerminalTestSupport.screen(terminal: terminal)); sessions: \(runtime.ssh.links.values.map { ($0.grant.selectedFeatures, $0.shellPID) })") {
-            self.runtime.ssh.links.values.contains { $0.launch.tabID == surface && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(self.runtime, surface)
         }
         return try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == surface })
     }

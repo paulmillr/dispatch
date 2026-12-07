@@ -76,7 +76,7 @@ struct SpaceTabsScreen: View {
             #endif
         }
         // Again once the host connects: a menu's items are fixed when it opens.
-        .task(id: workspace?.client != nil) { await navigator.loadAgents(host: ref.host) }
+        .task(id: workspace?.route != nil) { await navigator.loadAgents(host: ref.host) }
         .task(id: gitWatch) {
             guard let gitWatch, let gitFacts = navigator.gitFacts else { return }
             await gitFacts.watch(gitWatch.key, directory: gitWatch.directory)
@@ -103,7 +103,7 @@ struct SpaceTabsScreen: View {
         // Edit's name fields: never a plain host's shells. They rename (`entities.rename`) only while the host is
         // connected and live; meanwhile they stay, disabled, keeping what was typed.
         let renames = !shells
-        let live = workspace.client != nil && workspace.host.live
+        let live = workspace.route != nil && workspace.host.live
         return List {
             if editing, renames {
                 Section {
@@ -308,7 +308,7 @@ struct SpaceMenuItems: View {
 
     /// New tab, the way to change the space, and in the header the host's Stats.
     @ViewBuilder private func changes(_ workspace: MobileWorkspace?) -> some View {
-        let connected = workspace?.client != nil
+        let connected = workspace?.route != nil
         if newTab, workspace?.canAddTab(to: space) == true {
             Button("New tab", systemImage: "plus") { navigator.newTab(in: space) }
         }
@@ -325,7 +325,7 @@ struct SpaceMenuItems: View {
 
     /// How the space ends: Detach and Terminate…, a Shell space's Close all shells.
     @ViewBuilder private func ending(_ workspace: MobileWorkspace?) -> some View {
-        let connected = workspace?.client != nil
+        let connected = workspace?.route != nil
         let shells = space.kind == .plainShell
         if shells {
             Button(role: .destructive) { navigator.actions.close(.space(space.ref), .close) } label: {
@@ -568,6 +568,7 @@ struct SpaceTabRow: View {
                     } else if !editing, let time = TabsTime.label(entry.activity, now: now) {
                         Text(time)
                             .font(.subheadline)
+                            .monospacedDigit()
                             .foregroundStyle(entry.host.stale ? .tertiary : .secondary)
                             .lineLimit(1)
                             .fixedSize()
@@ -809,7 +810,7 @@ struct SpacesDetachedScreen: View {
     var body: some View {
         let workspace = model.workspace(host)
         let items = workspace?.detached ?? []
-        let connected = workspace?.client != nil && workspace?.host.live == true
+        let connected = workspace?.route != nil && workspace?.host.live == true
         List {
             Section {
                 ForEach(items) { item in

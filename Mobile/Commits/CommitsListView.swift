@@ -130,7 +130,7 @@ struct CommitsListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .refreshable { await log.refresh() }
-        .task(id: Reading(root: queries?.root, host: queries?.host, generation: queries?.git.identity,
+        .task(id: Reading(root: queries?.root, host: queries?.host, generation: queries?.identity,
                           branch: context.git?.branch)) {
             log.attach(queries)
             await log.refresh()

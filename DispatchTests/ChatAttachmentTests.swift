@@ -6,7 +6,7 @@ import XCTest
 
 /// What the composer uploads for a picked, dropped or pasted file (ChatAttachmentImage) and how a transcript names
 /// attachments (HelperChat.Record.attachments, ChatAttachment.merge). Fixture images are drawn here.
-final class ChatAttachmentTests: XCTestCase {
+final class ChatAttachmentTests: RecordedCase {
     /// An opaque sRGB image: a gradient, or deterministic noise that compresses badly (a large PNG and JPEG).
     private func image(width: Int, height: Int, noise: Bool = false) throws -> CGImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -268,16 +268,13 @@ final class ChatAttachmentTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: ChatAttachmentPreview.folder.path), "Quit")
     }
 
-    /// This Mac's helper (feature `chat.attachments`): it keeps a private copy of what the app uploads, reads it back,
-    /// and refuses empty uploads and paths outside its attachment folder.
+    /// The composer's upload to this Mac's helper (ChatCoordinator.put: chat.attachment.put) keeps a private copy, the app
+    /// reads it back through the helper (ChatAttachmentThumbnails.bytes: files.read of the stored path), and an empty upload
+    /// is refused. (A path outside the stored copies reads only with the files grant: on a host whose grant lacks it.)
     @MainActor
     func testTheLocalHelperStoresAndReadsAnAttachment() async throws {
-        let features = await HelperApp.shared.features(.local)
-        XCTAssertTrue(features.contains(ChatAttachment.feature), "\(features)")
-        let connection = try await HelperApp.shared.connection()
         let prepared = try ChatAttachmentImage.prepare(name: "chart.png", data: try encode(try image(width: 64, height: 48), .png))
-        let stored: HelperChat.StoredAttachment = try await connection.request(
-            "attachments.put", params: HelperChat.AttachmentUpload(name: prepared.name, bytes: prepared.bytes))
+        let stored = try await ChatCoordinator.put(prepared, endpoint: .local)
         XCTAssertEqual(stored.kind, "image")
         XCTAssertEqual(stored.name, "chart.png")
         XCTAssertEqual(stored.size, UInt64(prepared.bytes.count))
@@ -286,26 +283,16 @@ final class ChatAttachmentTests: XCTestCase {
         XCTAssertEqual(parts.dropFirst().first?.count, 32, stored.path)
         XCTAssertEqual(parts.last, "chart.png")
         XCTAssertEqual(stored.attachment(id: "a", thumbnail: prepared.thumbnail).kind, .image)
-
-        let read: HelperChat.AttachmentBytes = try await connection.request("attachments.read", params: HelperChat.AttachmentRead(path: stored.path))
-        XCTAssertEqual(read.bytes, prepared.bytes)
-        XCTAssertEqual(read.size, stored.size)
-        // The composer's upload: on the host's helper, not bound to a chat (no terminal needed).
+        let read = try await ChatAttachmentThumbnails.bytes(stored.path, endpoint: .local)
+        XCTAssertEqual(read, prepared.bytes)
         let notes = try await ChatCoordinator.put(.init(name: "log notes.txt", kind: .file, bytes: Data("Moored.\n".utf8)), endpoint: .local)
         XCTAssertEqual(notes.kind, "file")
-
-        for (method, code) in [("attachments.put", "invalid_input"), ("attachments.read", "invalid_request")] {
-            do {
-                if method == "attachments.put" {
-                    let _: HelperChat.StoredAttachment = try await connection.request(
-                        method, params: HelperChat.AttachmentUpload(name: "empty.txt", bytes: Data()))
-                } else {
-                    let _: HelperChat.AttachmentBytes = try await connection.request(method, params: HelperChat.AttachmentRead(path: "/etc/hosts"))
-                }
-                XCTFail("\(method) must refuse")
-            } catch let failure as HelperFailure {
-                XCTAssertEqual(failure.code, code, method)
-            }
+        do {
+            _ = try await ChatCoordinator.put(.init(name: "empty.txt", kind: .file, bytes: Data()), endpoint: .local)
+            XCTFail("An empty upload must be refused")
+        } catch let failure as HelperFailure {
+            // Upstream's refusal code for a put (its ("attachments.put", "invalid_input") case): the helper's own.
+            XCTAssertEqual([failure.code, failure.message], ["invalid_input", "The attachment is empty"])
         }
     }
 }

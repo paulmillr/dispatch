@@ -82,6 +82,17 @@ public struct KittyImage {
     public var rgba: [UInt8] { KittyPixels.rgba(format, animation.flatMap { $0.currentIndex > 0 ? $0.frames[Int($0.currentIndex) - 1].data : nil } ?? data) }
 }
 
+/// A placement already resolved by the terminal owner, not a graphics command to execute.
+public struct KittyImagePlacement {
+    public var image: KittyImage
+    public var column: Int, row: Int
+    public var id: UInt32 = 0, virtual = false
+    public var xOffset: UInt32 = 0, yOffset: UInt32 = 0, sourceX: UInt32 = 0, sourceY: UInt32 = 0, sourceWidth: UInt32 = 0, sourceHeight: UInt32 = 0
+    public var columns: UInt32 = 0, rows: UInt32 = 0, z: Int32 = 0
+
+    public init(image: KittyImage, column: Int, row: Int) { (self.image, self.column, self.row) = (image, column, row) }
+}
+
 public struct KittyPlacementKey: Hashable {
     public var imageID: UInt32, external: Bool, id: UInt32
     func preferred(over o: KittyPlacementKey) -> Bool { external != o.external ? external : id < o.id }
@@ -229,6 +240,17 @@ struct LoadingImage {
     }
 
     mutating func complete(_ sys: KittySystem) throws(KittyError) -> KittyImage {
+        let result = try image.decoded(data, sys, frame: frame != nil)
+        (data, image) = ([], KittyImage())
+        return result
+    }
+}
+
+extension KittyImage {
+    /// Pixel decoding is shared by locally parsed graphics and helper-supplied immutable blobs. Neither path here
+    /// reads a media filename or shared memory: those belong to the terminal owner before it publishes the blob.
+    fileprivate func decoded(_ bytes: [UInt8], _ sys: KittySystem, frame: Bool = false) throws(KittyError) -> KittyImage {
+        var image = self, data = bytes
         if image.zlib {
             guard let inflate = sys.inflate, let d = inflate(data, KittyError.maxSize) else { throw .decompressionFailed }
             (data, image.zlib) = (d, false)
@@ -244,14 +266,27 @@ struct LoadingImage {
               let expected = KittyPixels.byteCount(image.width, image.height, image.format.bpp, limit: KittyError.maxSize) else {
             throw .dimensionsTooLarge
         }
-        if frame != nil {
+        if frame {
             guard data.count >= expected else { throw .insufficientData }
             data.removeLast(data.count - expected)
         } else if data.count != expected { throw .invalidData }
-        var result = image
-        (result.data, data, image) = (data, [], KittyImage())
-        return result
+        image.data = data
+        return image
     }
+}
+
+extension Terminal {
+    /// The painting resource budget currently allowed by this view's settings.
+    public var imageStorageLimit: Int { kittyImageStorageLimit }
+
+    /// Decode an immutable image for painting. `version` is the caller's content identity, not a terminal command.
+    public func image(id: UInt32, format: KittyFormat, width: UInt32, height: UInt32, zlib: Bool, bytes: [UInt8], version: UInt64) throws(KittyError) -> KittyImage {
+        let image = KittyImage(id: id, width: width, height: height, format: format, zlib: zlib, generation: version)
+        return try image.decoded(bytes, kittySystem)
+    }
+
+    /// Paint the already-normalized placements in this view. No parser, program replies or terminal I/O.
+    public func projectImages(_ values: [KittyImagePlacement]) { active.images.project(values, on: self) }
 }
 
 enum KittyPixels {
@@ -318,6 +353,8 @@ public final class ImageStorage {
     var totalLimit = ImageStorage.defaultTotalLimit
     /// Bumped on every change (renderers key their caches off it).
     public internal(set) var generation: UInt64 = 0
+    /// The caller's immutable content versions; independent of the renderer's mutation generations.
+    private var projected: [UInt32: UInt64] = [:]
     var nextImageID: UInt32 = 2147483647, nextInternalPlacement: UInt32 = 0
 
     public var isLoading: Bool { loading != nil }
@@ -325,6 +362,39 @@ public final class ImageStorage {
     func reset(_ s: Screen) {
         for p in placements.values { if let t = p.pin { s.pages.untrack(t) } }
         (images, placements, loading, totalBytes, nextImageID, nextInternalPlacement) = ([:], [:], nil, 0, 2147483647, 0)
+        markMutated()
+        projected.removeAll()
+    }
+
+    /// Replace a synced view's placements, retaining decoded/GPU content while its caller's version is unchanged.
+    fileprivate func project(_ values: [KittyImagePlacement], on t: Terminal) {
+        let s = t.active
+        if values.isEmpty, placements.isEmpty, images.isEmpty { return }
+        for key in placements.keys { removePlacement(s, key) }
+        let wanted = Set(values.map { $0.image.id })
+        for id in images.keys where !wanted.contains(id) { totalBytes -= images.removeValue(forKey: id)!.storageSize }
+        projected = projected.filter { images[$0.key] != nil }
+        guard t.kittyGraphicsEnabled else { reset(s); return }
+        for value in values.prefix(Self.maxPlacements) {
+            let image = value.image
+            if images[image.id] == nil || projected[image.id] != image.generation {
+                do { try addImage(s, image); projected[image.id] = image.generation }
+                catch { continue }
+            }
+            var placement: KittyPlacement
+            if value.virtual { placement = KittyPlacement(location: .virtual) }
+            else {
+                guard value.column >= 0, value.row >= 0, value.row < t.rows,
+                      let pin = s.pages.pin(.active, x: value.column, y: value.row) else { continue }
+                placement = KittyPlacement(location: .pin(s.pages.track(pin)))
+            }
+            (placement.xOffset, placement.yOffset) = (value.xOffset, value.yOffset)
+            (placement.sourceX, placement.sourceY, placement.sourceWidth, placement.sourceHeight) =
+                (value.sourceX, value.sourceY, value.sourceWidth, value.sourceHeight)
+            (placement.columns, placement.rows, placement.z) = (value.columns, value.rows, value.z)
+            do { try addPlacement(s, image.id, value.id, placement) }
+            catch { if let pin = placement.pin { s.pages.untrack(pin) } }
+        }
         markMutated()
     }
 

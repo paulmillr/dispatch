@@ -324,6 +324,7 @@ private struct MobileCommandHost: ViewModifier {
             } message: { _ in
                 Text(SpaceCloseCopy.message)
             }
+            .keyMetadata(composition.hosts.keys)
             .sheet(isPresented: $shortcuts) {
                 MobileShortcutsSheet().tint(.dispatchPink)
             }
@@ -344,7 +345,7 @@ private struct MobileCommandHost: ViewModifier {
         case .newTab: navigator.newTabHere()
         case .newSpace: navigator.newSpace = NewSpaceRequest(host: navigator.shownSpace?.host ?? navigator.model.recentSpace?.ref.host)
         case .newChat: sheet = .newChat
-        case .newHost: sheet = .newHost
+        case .newHost: composition.hosts.keys.prepare { sheet = .newHost }
         case .renameTab: if let tab = navigator.shownTab { navigator.actions.rename(.tab(tab)) }
         case .renameSpace: if let space = navigator.shownSpace { navigator.actions.rename(.space(space)) }
         case .closeTab: if let tab = navigator.closableTab { navigator.actions.close(.tab(tab), .close) }

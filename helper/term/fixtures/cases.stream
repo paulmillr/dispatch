@@ -1,0 +1,807 @@
+case text, carriage return and line feed
+size 10 4 0 0
+out 12
+abc
+defX
+Y
+text 3
+abc
+text 3
+Xef
+text 2
+ Y
+text 0
+
+cursor 2 2
+case autowrap at the last column
+size 10 4 0 0
+out 13
+abcdefghijklm
+text 10
+abcdefghij
+text 3
+klm
+text 0
+
+text 0
+
+cursor 3 1
+case a full row waits to wrap: carriage return stays on it
+size 10 4 0 0
+out 12
+abcdefghijX
+text 10
+Xbcdefghij
+text 0
+
+text 0
+
+text 0
+
+cursor 1 0
+case a full row waits to wrap: line feed keeps the column
+size 10 4 0 0
+out 12
+abcdefghij
+X
+text 10
+abcdefghij
+text 10
+         X
+text 0
+
+text 0
+
+cursor 9 1
+case a full row waits to wrap: a cursor move cancels it
+size 10 4 0 0
+out 15
+abcdefghij[1DX
+text 10
+abcdefghXj
+text 0
+
+text 0
+
+text 0
+
+cursor 9 0
+case autowrap off overwrites the last column
+size 10 4 0 0
+out 23
+[?7labcdefghijklm[?7h
+text 10
+abcdefghim
+text 0
+
+text 0
+
+text 0
+
+cursor 9 0
+case wrapping on the last row scrolls
+size 5 3 0 0
+out 17
+aaaaabbbbbcccccdd
+text 5
+bbbbb
+text 5
+ccccc
+text 2
+dd
+cursor 2 2
+case line feeds on the last row scroll
+size 10 4 0 0
+out 16
+1
+2
+3
+4
+5
+6
+text 1
+3
+text 1
+4
+text 1
+5
+text 1
+6
+cursor 1 3
+case scroll region: line feed at its bottom scrolls only the region
+size 10 5 0 0
+out 27
+1
+2
+3
+4
+5[2;4r[4;1H
+X
+text 1
+1
+text 1
+3
+text 1
+4
+text 1
+X
+text 1
+5
+cursor 1 3
+case scroll region: reverse index at its top
+size 10 5 0 0
+out 28
+1
+2
+3
+4
+5[2;4r[2;1HMX
+text 1
+1
+text 1
+X
+text 1
+2
+text 1
+3
+text 1
+5
+cursor 1 1
+case scroll region: a line feed below it moves without scrolling
+size 10 5 0 0
+out 27
+1
+2
+3
+4
+5[1;3r[5;1H
+X
+text 1
+1
+text 1
+2
+text 1
+3
+text 1
+4
+text 1
+X
+cursor 1 4
+case setting a scroll region homes the cursor
+size 10 5 0 0
+out 10
+abc[2;4rX
+text 3
+Xbc
+text 0
+
+text 0
+
+text 0
+
+text 0
+
+cursor 1 0
+case origin mode addresses inside the region
+size 10 5 0 0
+out 37
+[2;4r[?6h[1;1HX[9;1HY[?6l[1;1HZ
+text 1
+Z
+text 1
+X
+text 0
+
+text 1
+Y
+text 0
+
+cursor 1 0
+case index, next line and reverse index
+size 10 4 0 0
+out 11
+abDcEdMe
+text 2
+ab
+text 3
+ ec
+text 1
+d
+text 0
+
+cursor 2 1
+case insert and delete lines
+size 10 5 0 0
+out 33
+1
+2
+3
+4
+5[2;1H[2L[5;1H[1M
+text 1
+1
+text 0
+
+text 0
+
+text 1
+2
+text 0
+
+cursor 0 4
+case insert and delete lines inside a scroll region
+size 10 5 0 0
+out 38
+1
+2
+3
+4
+5[2;4r[3;1H[L[2;1H[2M
+text 1
+1
+text 1
+3
+text 0
+
+text 0
+
+text 1
+5
+cursor 0 1
+case insert, delete and erase characters
+size 10 3 0 0
+out 60
+abcdefgh[1;3H[2@XY
+12345678[2;2H[2P
+qwertyui[3;3H[3X
+text 10
+abXYcdefgh
+text 6
+145678
+text 8
+qw   yui
+cursor 2 2
+case scroll up and down
+size 10 5 0 0
+out 21
+1
+2
+3
+4
+5[2S[1T
+text 0
+
+text 1
+3
+text 1
+4
+text 1
+5
+text 0
+
+cursor 1 4
+case scroll up and down inside a scroll region
+size 10 5 0 0
+out 27
+1
+2
+3
+4
+5[2;4r[1S[2T
+text 1
+1
+text 0
+
+text 0
+
+text 1
+3
+text 1
+5
+cursor 0 0
+case erase in display and in line
+size 10 4 0 0
+out 85
+aaaaaaaaaa
+bbbbbbbbbb
+cccccccccc
+dddddddddd[2;5H[1J[3;5H[0J[1;3H[1K[1;8H[K
+text 0
+
+text 10
+     bbbbb
+text 4
+cccc
+text 0
+
+cursor 7 0
+case erase the whole display keeps the cursor
+size 10 4 0 0
+out 13
+abc
+def[2JX
+text 0
+
+text 4
+   X
+text 0
+
+text 0
+
+cursor 4 1
+case cursor moves stop at the edges
+size 10 4 0 0
+out 33
+[99;99HA[99AB[99DC[99BD[99CE
+text 10
+C        B
+text 0
+
+text 0
+
+text 10
+ D       E
+cursor 9 3
+case column, row and relative moves
+size 10 5 0 0
+out 35
+[3GA[3dB[2EC[1FD[2aE[1eF[7`G
+text 3
+  A
+text 0
+
+text 4
+   B
+text 4
+D  E
+text 7
+C   F G
+cursor 7 4
+case cursor up and down stop at the scroll region
+size 10 5 0 0
+out 22
+[2;4r[3;1H[9AX[9BY
+text 0
+
+text 1
+X
+text 0
+
+text 2
+ Y
+text 0
+
+cursor 2 3
+case tab stops: default, set and clear
+size 20 3 0 0
+out 24
+a	b	c
+[4GH	1[3g
+	2
+text 17
+a       b       c
+text 4
+   1
+text 20
+                   2
+cursor 19 2
+case repeat the last character
+size 10 3 0 0
+out 7
+ab[3bc
+text 6
+abbbbc
+text 0
+
+text 0
+
+cursor 6 0
+case save and restore the cursor
+size 10 4 0 0
+out 28
+ab7[3;5Hx8c[s[4;1Hy[uZ
+text 4
+abcZ
+text 0
+
+text 5
+    x
+text 1
+y
+cursor 4 0
+case alternate screen 1049 keeps the main screen and cursor
+size 10 4 0 0
+out 36
+main
+line[?1049h[2;2Halt[?1049lX
+text 4
+main
+text 5
+lineX
+text 0
+
+text 0
+
+cursor 5 1
+case alternate screen while it is shown
+size 10 4 0 0
+out 21
+main[?1049h[3;3Halt
+text 0
+
+text 0
+
+text 5
+  alt
+text 0
+
+cursor 5 2
+case alternate screen 47 and 1047
+size 10 4 0 0
+out 41
+main[?47hone[?47l
+[?1047htwo[?1047lX
+text 4
+main
+text 4
+   X
+text 0
+
+text 0
+
+cursor 4 1
+case full reset
+size 10 4 0 0
+out 17
+abc[2;3r[?6hcX
+text 1
+X
+text 0
+
+text 0
+
+text 0
+
+cursor 1 0
+case wide characters take two cells and wrap whole
+size 5 3 0 0
+out 12
+漢字ab漢c
+text 5
+????a
+text 4
+b??c
+text 0
+
+cursor 4 1
+case a combining mark adds no cell
+size 10 3 0 0
+out 7
+éxéy
+text 4
+ex?y
+text 0
+
+text 0
+
+cursor 4 0
+case other sequences draw nothing
+size 10 3 0 0
+out 66
+[1;31ma[0m]0;titleb]8;;http://x\cPq#0\d(Be[?25lf[>4;1mg
+text 7
+abcdefg
+text 0
+
+text 0
+
+cursor 7 0
+case a redraw jumps over a cell that already shows the right character
+size 20 3 0 0
+out 7
+secret7
+out 18
+[1;1Hsecr[1;7H7
+text 7
+secret7
+text 0
+
+text 0
+
+cursor 7 0
+case narrower: wrapped lines rewrap
+size 10 4 0 0
+out 17
+abcdefghijkl
+xyz
+size 6 4 0 0
+text 6
+abcdef
+text 6
+ghijkl
+text 3
+xyz
+text 0
+
+cursor 3 2
+case wider: wrapped lines join again
+size 6 5 0 0
+out 17
+abcdefghijkl
+xyz
+size 12 5 0 0
+text 12
+abcdefghijkl
+text 3
+xyz
+text 0
+
+text 0
+
+text 0
+
+cursor 3 1
+case fewer rows: lines above the cursor go
+size 10 5 0 0
+out 13
+1
+2
+3
+4
+5
+size 10 3 0 0
+text 1
+3
+text 1
+4
+text 1
+5
+cursor 1 2
+case fewer rows: blank rows below the cursor go first
+size 10 5 0 0
+out 4
+1
+2
+size 10 3 0 0
+text 1
+1
+text 1
+2
+text 0
+
+cursor 1 1
+case more rows: lines scrolled out come back
+size 10 3 0 0
+out 13
+1
+2
+3
+4
+5
+size 10 5 0 0
+text 1
+1
+text 1
+2
+text 1
+3
+text 1
+4
+text 1
+5
+cursor 1 4
+case after a resize text goes on at the new size
+size 10 3 0 0
+out 3
+abc
+size 5 4 0 0
+out 7
+defghij
+text 5
+abcde
+text 5
+fghij
+text 0
+
+text 0
+
+cursor 4 1
+case insert mode pushes the rest of the row right
+size 10 3 0 0
+out 23
+abcdef[1;2H[4hXY[4lZ
+text 8
+aXYZcdef
+text 0
+
+text 0
+
+cursor 4 0
+case tab forward and back by count
+size 30 3 0 0
+out 15
+a[2Ib[Zc[3Zd
+text 17
+d               c
+text 0
+
+text 0
+
+cursor 1 0
+case an invalid scroll region is ignored
+size 10 4 0 0
+out 24
+1
+2
+3
+4[3;2r[4;1H
+X
+text 1
+2
+text 1
+3
+text 1
+4
+text 1
+X
+cursor 1 3
+case a wide character that does not fit wraps and leaves the last cell
+size 5 3 0 0
+out 8
+abcd漢e
+text 4
+abcd
+text 3
+??e
+text 0
+
+cursor 3 1
+case writing over half of a wide character clears it
+size 10 3 0 0
+out 20
+漢字[1;2Hx[1;3Hy
+text 3
+ xy
+text 0
+
+text 0
+
+cursor 3 0
+case erasing while a wrap is pending
+size 10 3 0 0
+out 29
+abcdefghij[K
+0123456789[1P
+text 9
+abcdefghi
+text 9
+012345678
+text 0
+
+cursor 9 1
+case erasing the scrollback leaves nothing to bring back
+size 10 3 0 0
+out 17
+1
+2
+3
+4
+5[3J
+size 10 5 0 0
+text 1
+3
+text 1
+4
+text 1
+5
+text 0
+
+text 0
+
+cursor 1 2
+case a resize while the alternate screen is up
+size 10 3 0 0
+out 24
+main[?1049habcdefghijkl
+size 6 3 0 0
+text 6
+    ab
+text 6
+ghijkl
+text 0
+
+cursor 5 1
+case a resize resets the scroll region
+size 10 5 0 0
+out 6
+[2;3r
+size 10 6 0 0
+out 10
+[6;1H1
+2
+text 0
+
+text 0
+
+text 0
+
+text 0
+
+text 1
+1
+text 1
+2
+cursor 1 5
+case soft reset changes nothing here
+size 10 4 0 0
+out 41
+abc[2;3r[?6h[?7l[!p[4;1Hx[1;8Habcde
+text 3
+abc
+text 10
+       abe
+text 1
+x
+text 0
+
+cursor 9 1
+case backspace while a wrap is pending
+size 10 3 0 0
+out 12
+abcdefghijX
+text 10
+abcdefghXj
+text 0
+
+text 0
+
+cursor 9 0
+case tab while a wrap is pending
+size 10 3 0 0
+out 12
+abcdefghij	X
+text 10
+abcdefghij
+text 1
+X
+text 0
+
+cursor 1 1
+case the alternate screen when rows shrink
+size 10 5 0 0
+out 21
+[?1049h1
+2
+3
+4
+5
+size 10 3 0 0
+text 1
+3
+text 1
+4
+text 1
+5
+cursor 1 2
+case an escape inside a control sequence starts a new one
+size 10 3 0 0
+out 12
+ab[1[2;1HX
+text 2
+ab
+text 1
+X
+text 0
+
+cursor 1 1
+case a carriage return inside a control sequence acts
+size 10 3 0 0
+out 9
+abc[2CX
+text 3
+abX
+text 0
+
+text 0
+
+cursor 3 0

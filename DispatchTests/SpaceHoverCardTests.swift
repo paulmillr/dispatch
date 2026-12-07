@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SpaceHoverCardTests: XCTestCase {
+final class SpaceHoverCardTests: RecordedCase {
     func testBottomEdgeTabHoverOpensAboveAndStaysAboveOnRefresh() throws {
         try DesktopTestSupport.requireUnlocked()
         let screen = try XCTUnwrap(NSScreen.main).visibleFrame
@@ -16,7 +16,7 @@ final class SpaceHoverCardTests: XCTestCase {
             spaceHover: .init(remote: false, route: "", backend: "terminal", title: "Bottom tab"),
             accepts: { _ in false }, drop: { _, _ in }))
         window.contentView = row; window.orderFront(nil)
-        defer { row.hover.dismiss(); window.close(); window.contentView = nil }
+        defer { AppReplay.retire { row.hover.dismiss(); window.close(); window.contentView = nil } }
         row.hover.present(from: row)
         let panel = try XCTUnwrap(row.hover.panel)
         let frame = window.convertToScreen(row.convert(row.bounds, to: nil))
@@ -30,7 +30,7 @@ final class SpaceHoverCardTests: XCTestCase {
 
     /// One line: "local · tmux · 3 tabs", "ssh build-box · tmux · 3 tabs" (the host by its name, a login without a host of
     /// its own by its route); never a folder, the space's launch folder least of all.
-    func testRouteUsesTheSpacesAccountAndNeverItsLocalSSHLaunchDirectory() {
+    func testRouteUsesTheSpacesAccountAndNeverItsLocalSSHLaunchDirectory() async {
         let runtime = TerminalRuntime()
         var space = Space(name: "nightly", directory: System.home.path + "/src/nightly")
         let host = HostRecord(id: .authenticated("fixture"), name: "homelab", destinations: ["wrong@other", "ops@10.0.0.12"], order: 0)
@@ -107,7 +107,7 @@ final class SpaceHoverCardTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked()
         // A real tmux pane: the helper names its multiplexer. Flat, because the card's text is read from offscreen
         // captures, which cannot draw Liquid Glass.
-        let app = try TmuxWalkthrough(liquidGlass: false); defer { app.close() }
+        let app = try await TmuxWalkthrough(liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let runtime = app.runtime
         var tab = try XCTUnwrap(app.workspace.activeTab)
@@ -132,7 +132,7 @@ final class SpaceHoverCardTests: XCTestCase {
         let row = ReorderTrackingView(configuration: LocalReorder(item: .tab(tab.id), edge: .horizontal,
             spaceHover: details, accepts: { _ in false }, drop: { _, _ in }))
         window.contentView = row; window.makeKeyAndOrderFront(nil)
-        defer { row.hover.dismiss(); window.close(); window.contentView = nil; runtime.chat.close(tab.id) }
+        defer { AppReplay.retire { row.hover.dismiss(); window.close(); window.contentView = nil; runtime.chat.close(tab.id) } }
         let key = NSApp.keyWindow
         row.hover.present(from: row)
         let panel = try XCTUnwrap(row.hover.panel)
@@ -208,7 +208,7 @@ final class SpaceHoverCardTests: XCTestCase {
             spaceHover: details, select: { selections += 1 }, accepts: { _ in false }, drop: { _, _ in }))
         window.contentView = row
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        defer { row.hover.dismiss(); window.close(); window.contentView = nil }
+        defer { AppReplay.retire { row.hover.dismiss(); window.close(); window.contentView = nil } }
         let point = NSPoint(x: 80, y: 40)
         // Exercise presentation directly: the hover timer requires foreground
         // activation, which macOS may withhold from a background test runner.
@@ -234,7 +234,7 @@ final class SpaceHoverCardTests: XCTestCase {
         // AppKit can immediately send another entered event and reopen it.
         let pointer = NSEvent.mouseLocation
         let desktop = try XCTUnwrap(NSScreen.screens.first).frame
-        defer { CGWarpMouseCursorPosition(CGPoint(x: pointer.x, y: desktop.maxY - pointer.y)) }
+        defer { AppReplay.retire { CGWarpMouseCursorPosition(CGPoint(x: pointer.x, y: desktop.maxY - pointer.y)) } }
         XCTAssertEqual(CGWarpMouseCursorPosition(CGPoint(x: window.frame.maxX + 20,
             y: desktop.maxY - window.frame.midY)), .success)
         row.hover.schedule(from: row)

@@ -5,7 +5,7 @@ import XCTest
 
 /// Settings › Vertical tabs: no tab strips; the sidebar goes into the shown space and lists its tabs (SpaceTabsList).
 @MainActor
-final class VerticalTabsTests: XCTestCase {
+final class VerticalTabsTests: RecordedCase {
     /// Off by default, and stored under the key of the mode it replaced (tabs only), so a choice made there carries over.
     func testPreferenceCarriesOverTheTabsOnlyChoice() throws {
         func decode(_ json: String) throws -> Preferences { try JSONDecoder().decode(Preferences.self, from: Data(json.utf8)) }
@@ -232,6 +232,9 @@ final class VerticalTabsTests: XCTestCase {
         defer { restore() }
         for (vertical, split) in [(false, false), (true, false), (false, true), (true, true)] {
             let runtime = TerminalRuntime.shared
+            // The last pass's stop ends its chats and views in a task (after file transfers): this pass's start
+            // waits for it, its own tabs and chat made meanwhile would go with it.
+            await runtime.shutdown?.value
             let controller = AppDelegate(), workspace = controller.workspace
             controller.settings.values = Preferences()
             controller.settings.values.attentionNotifications = false

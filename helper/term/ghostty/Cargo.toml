@@ -1,0 +1,13 @@
+[package]
+name = "dispatch-protocol-term-ghostty"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+# Compares the term crate with upstream Ghostty's terminal (libghostty-vt, its C API) on the same bytes; a tool, not a
+# dependency of the crate. GHOSTTY_VT names the install prefix of a libghostty-vt build (lib/, include/).
+[dependencies]
+dispatch-protocol-term = { path = ".." }
+
+[workspace]

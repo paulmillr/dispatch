@@ -117,7 +117,7 @@ struct WatchSnapshotBuilder {
         let status = row.urgency == .running ? MobileComposition.status(row, session: session, detail: false) : nil
         return WatchConversation(
             host: row.key.host.uuidString, node: row.key.node, name: row.name, space: row.space,
-            tab: composition.tab(for: row.key)?.key, agent: agent(row.key, binding: row.binding),
+            tab: composition.tab(for: row.key)?.key, agent: agent(row.key, app: row.agent?.app),
             preview: summary.preview.map(WatchText.preview), attention: summary.attention, dot: row.dot.map(WatchDot.init),
             needsYou: summary.needsYou, busy: summary.busy, muted: row.muted, lastActivity: summary.lastActivity, stale: row.stale,
             step: status.map(AgentRow.progress), stepSymbol: status.flatMap(AgentRow.progressSymbol),
@@ -206,10 +206,8 @@ struct WatchSnapshotBuilder {
     }
 
     /// The agent's key once its thread named it (`MobileChatSession.agentKey`), else the bound executable's file name.
-    func agent(_ key: ChatConversationKey, binding: HelperTopology.Binding?) -> String? {
-        if let known = composition.conversations.sessions[key]?.agentKey { return known }
-        guard let executable = binding?.executable, !executable.isEmpty else { return nil }
-        return (executable as NSString).lastPathComponent
+    func agent(_ key: ChatConversationKey, app: String?) -> String? {
+        composition.conversations.sessions[key]?.agentKey ?? app?.nilIfEmpty
     }
 
     // MARK: Spaces
@@ -246,7 +244,7 @@ struct WatchSnapshotBuilder {
                     let pane = tab.agentPane
                     return WatchTab(host: workspace.id.uuidString, space: space.ref.key, key: tab.ref.key, name: label,
                                     program: tab.program, folder: workspace.host.abbreviate(tab.cwd), chat: tab.isChat,
-                                    agent: pane.flatMap { agent(ChatConversationKey(host: workspace.id, node: $0.key), binding: $0.agent) },
+                                    agent: pane.flatMap { agent(ChatConversationKey(host: workspace.id, node: $0.key), app: $0.agent?.app) },
                                     conversation: pane?.key, urgency: model.urgency(of: tab).map(WatchUrgency.init),
                                     status: TabsTabLine.line(tab, label: label, status: model.status),
                                     workingSince: tab.shell == nil ? pane.flatMap { model.status(workspace.id, $0.id)?.since } : nil,

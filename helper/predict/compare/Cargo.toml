@@ -1,0 +1,15 @@
+[package]
+name = "dispatch-protocol-predict-compare"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Stock mosh against this crate on the same sessions (bed records, helper/interop's format); a tool, not a
+# dependency of the crate.
+[dependencies]
+interop = { package = "dispatch-protocol-interop", path = "../../interop" }
+predict = { package = "dispatch-protocol-predict", path = ".." }
+ssp = { package = "dispatch-protocol-ssp", path = "../../protocol/ssp" }
+term = { package = "dispatch-protocol-term", path = "../../term" }
+
+[workspace]

@@ -5,7 +5,7 @@ import XCTest
 /// with Chat on, one notification per conversation that newly needs the user (never for a muted one), seen markers
 /// untouched, the cache updated, and a tap opening the thread.
 @MainActor
-final class BackgroundRefreshTests: XCTestCase {
+final class BackgroundRefreshTests: RecordedCase {
     private let now = Date(timeIntervalSince1970: 1_800_001_000)
     private let studio = ResilienceFixture.host("studio")
 
@@ -22,7 +22,7 @@ final class BackgroundRefreshTests: XCTestCase {
 
     /// The fixture's agents as a refresh finds them: billing waits for an approval, docs has finished.
     private func found(billing attention: String? = "approval") -> HostRefresh {
-        var result = HostRefresh(hello: ResilienceFixture.hello(), following: "tmux", topology: HostFixture.topology())
+        var result = HostRefresh(machine: ResilienceFixture.machine(), following: "tmux", topology: HostFixture.topology())
         result.conversations = [
             ResilienceFixture.docsAgent: ChatConversationSummary(preview: "Docs are rebuilt.", finished: true,
                                                                  lastActivity: Date(timeIntervalSince1970: 1_800_000_900)),
@@ -151,31 +151,6 @@ final class BackgroundRefreshTests: XCTestCase {
         XCTAssertEqual(scheduler.cancelled.count, 2)
     }
 
-    /// The app's source: a session that asks nothing, `chat.list` once, the previews' last lines, then disconnected.
-    func testTheSourceConnectsReadsAndDisconnects() async throws {
-        let helper = ScriptedHelper.scripted { request in
-            guard request.method == "chat.list" else { return nil }
-            return .result([["terminal": 10, "busy": false, "attention": "approval", "preview": "Plan ready.\nRun the migration?",
-                             "time_ms": 1_800_000_950_000] as [String: Any],
-                            ["terminal": 5, "busy": true, "attention": NSNull(), "preview": "Rebuilding", "time_ms": 1_800_000_900_000]])
-        }
-        let driver = ClientDriver { _ in helper }
-        let hosts = ResilienceFixture.sessions([studio], driver: driver, active: false)
-        let source = HostSessionsRefreshSource(hosts: hosts)
-        let result = try await XCTUnwrapAsync(await source.refresh(studio, until: .now + .seconds(5)))
-        XCTAssertEqual(result.conversations[ResilienceFixture.billingAgent]?.attention, "approval")
-        XCTAssertEqual(result.conversations[ResilienceFixture.docsAgent]?.busy, true)
-        XCTAssertEqual(result.texts[ResilienceFixture.billingAgent], "Plan ready.\nRun the migration?")
-        XCTAssertEqual(helper.requests("chat.list").count, 1, "one request for the whole host")
-        XCTAssertEqual(driver.runs, 1)
-        XCTAssertTrue(hosts.trustRequests.isEmpty)
-        XCTAssertNil(hosts.session(studio.id)?.client, "the app's own session was never connected")
-
-        let refresh = refresh(hosts: [studio], source: FakeRefreshSource())
-        let notifications = refresh.apply(result, to: studio)
-        XCTAssertEqual(notifications.map(\.body), ["Run the migration?"])
-    }
-
     /// Plain SSH hosts are never refreshed (docs/ios.md): a host with its Helper switch off (its Chat is off with it) is
     /// neither scheduled for nor connected, and a connection that fell back to plain SSH reads nothing.
     func testPlainSSHHostsAreSkipped() async throws {
@@ -196,8 +171,9 @@ final class BackgroundRefreshTests: XCTestCase {
         XCTAssertEqual(source.asked, [studio.id], "the plain host is not connected")
         XCTAssertEqual(posted.map(\.key.host), [studio.id])
 
-        let fallback = ScriptedHostSessionDriver { _ in [.event(.link(.connecting)), .plain(reason: "unsupported system"), .hold] }
-        let hosts = ResilienceFixture.sessions([studio], driver: fallback, active: false)
+        addTeardownBlock { try await TestSupport.ask("platform") }
+        try await TestSupport.ask("platform", text: "Unknown")
+        let hosts = try await TestSupport.fixtureSessions([studio])
         let result = await HostSessionsRefreshSource(hosts: hosts).refresh(studio, until: .now + .seconds(5))
         XCTAssertNil(result, "connected without a helper: nothing to read")
     }
@@ -205,8 +181,8 @@ final class BackgroundRefreshTests: XCTestCase {
     /// A host the user disconnected (Disconnect in its stats) is left alone: background refresh and watch requests do not
     /// connect it; Connect does.
     func testADisconnectedHostIsLeftAlone() async throws {
-        let driver = ScriptedHostSessionDriver()
-        let hosts = ResilienceFixture.sessions([studio], driver: driver, active: false)
+        let before = AppHelper.asked.withLock { $0.count }
+        let hosts = try await TestSupport.fixtureSessions([studio])
         let session = try XCTUnwrap(hosts.session(studio.id))
         session.park()
         XCTAssertTrue(hosts.isParked(studio.id))
@@ -214,23 +190,52 @@ final class BackgroundRefreshTests: XCTestCase {
         XCTAssertNil(result)
         await hosts.hold(studio.id)
         XCTAssertFalse(hosts.isHeld(studio.id))
-        XCTAssertEqual(driver.runs(studio.id), 0, "nothing connected it")
+        XCTAssertFalse(AppHelper.asked.withLock { Array($0.dropFirst(before)) }.contains { ask in
+            if case .ssh(.open) = ask.command { return true }
+            return false
+        }, "nothing connected it")
         session.connectByUser()
         try await TestSupport.eventually { session.link == .connected }
         XCTAssertFalse(hosts.isParked(studio.id))
     }
 
+    /// The app's source (upstream testTheSourceConnectsReadsAndDisconnects, on the real fixture host): a session that
+    /// asks nothing reads the followed topology's agents and their chat rows in one list, the previews' text with them,
+    /// then disconnects; the app's own session is never connected, and nothing asks the user.
+    func testTheSourceConnectsReadsAndDisconnects() async throws {
+        let route = try await TestSupport.open().route
+        let row = try await TestSupport.claude("background refresh", route: route, mux: .tmux)
+        // The agent has answered: its row has a preview to read.
+        do {
+            try await TestSupport.eventually(timeout: .seconds(30)) {
+                try await MobileParts.chats(route).first { $0.terminal == row.terminal }?.preview != nil
+            }
+        } catch {
+            XCTFail("tmux:\n\(await TestSupport.tmuxScreens())")
+            throw error
+        }
+        let hosts = try await TestSupport.fixtureSessions([studio])
+        // The saved record: the fixture's address and login (`fixtureSessions`), as the app's refresh reads it.
+        let record = try XCTUnwrap(hosts.store.record(studio.id))
+        let source = HostSessionsRefreshSource(hosts: hosts)
+        let result = try XCTUnwrapAsync(await source.refresh(record, until: .now + .seconds(30)))
+        XCTAssertTrue(result.texts.values.contains { $0.contains("Local Claude fixture reply: background refresh") }, "\(result.texts)")
+        XCTAssertEqual(Set(result.texts.keys), Set(result.conversations.keys), "a row's preview with its summary")
+        XCTAssertTrue(hosts.trustRequests.isEmpty)
+        XCTAssertNil(hosts.session(studio.id)?.route, "the app's own session was never connected")
+    }
+
     /// A background session never asks: a host key that is not trusted yet fails it, with no sheet queued.
     func testABackgroundSessionAsksNothing() async throws {
-        let offer = HostKeyOffer(host: "studio.local", port: 22, algorithm: "ssh-ed25519", key: Data([1, 2, 3]))
-        let driver = ScriptedHostSessionDriver { host in [.hostKey(offer)] + ScriptedHostSessionDriver.connects(host) }
-        let hosts = ResilienceFixture.sessions([studio], driver: driver, active: false)
-        let session = hosts.backgroundSession(studio)
+        let hosts = try await TestSupport.fixtureSessions([studio], trusted: false)
+        let record = try XCTUnwrap(hosts.store.record(studio.id))
+        let key = try await TestSupport.fixtureHostKey()
+        let session = hosts.backgroundSession(record)
         session.connect()
         try await TestSupport.eventually { if case .failed = session.link { true } else { false } }
         XCTAssertTrue(hosts.trustRequests.isEmpty)
-        hosts.knownHosts.trust(host: offer.host, port: offer.port, algorithm: offer.algorithm, key: offer.key)
-        let trusted = hosts.backgroundSession(studio)
+        hosts.knownHosts.trust(host: record.address, port: record.port, algorithm: key.algorithm, key: key.key)
+        let trusted = hosts.backgroundSession(record)
         trusted.connect()
         try await TestSupport.eventually { trusted.link == .connected }
         trusted.disconnect()
@@ -241,36 +246,53 @@ final class BackgroundRefreshTests: XCTestCase {
     func testABackgroundSessionNeverPromptsForAFaceIDKey() async throws {
         let vault = MemoryVault()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
-        let key = try keys.generateED25519(label: "phone")
-        // As an older build stored software keys (new ones read without Face ID, `testABackgroundSessionReadsANewKey`).
+        let key = try await keys.generateED25519(label: "phone")
+        // As an older build stored software keys.
         vault.protect(KeyStore.privateAccount(key.id), .biometry)
         var record = studio
         record.auth = .key(key.id)
-        /// Reads the host's key through the context it is given and reports the outcome as the link.
-        struct KeyReader: HostSessionDriver {
-            func run(_ host: HostRecord, context: HostSessionContext) -> AsyncStream<HostSessionEvent> {
-                AsyncStream { continuation in
-                    Task {
-                        do {
-                            let material = try await context.key()
-                            continuation.yield(.link(.failed(material == nil ? "none" : "read")))
-                        } catch {
-                            continuation.yield(.link(.failed(error.localizedDescription)))
-                        }
-                        continuation.finish()
-                    }
-                }
-            }
-        }
-        let hosts = HostSessions(store: HostStore(url: nil, hosts: [record]), keys: keys, knownHosts: KnownHostStore(url: nil),
-                                 driver: KeyReader())
+        let hosts = try await keyHosts(keys, key: key, record: record)
+        record = try XCTUnwrap(hosts.store.record(record.id))
         let background = hosts.backgroundSession(record)
         background.connect()
         try await TestSupport.eventually { if case .failed = background.link { true } else { false } }
         XCTAssertEqual(background.link, .failed(SecretVaultError.interactionNotAllowed.localizedDescription))
         let foreground = try XCTUnwrap(hosts.session(record.id))
         foreground.connect()
-        try await TestSupport.eventually { foreground.link == .failed("read") }
+        try await TestSupport.eventually { foreground.link == .connected }
+    }
+
+    /// Authorize the generated key on the private sshd; the shipping driver must use that key to log in.
+    private func keyHosts(_ keys: KeyStore, key: KeyRecord, record: HostRecord) async throws -> HostSessions {
+        let live = try await TestSupport.world().live
+        var record = record
+        (record.address, record.port, record.user) = (live.host, Int(live.port), live.user)
+        let hostKey = try await TestSupport.fixtureHostKey()
+        let known = KnownHostStore(url: nil)
+        known.trust(host: record.address, port: record.port, algorithm: hostKey.algorithm, key: hostKey.key)
+        let hosts = TestSupport.owned(HostSessions(store: HostStore(url: nil, hosts: [record]), keys: keys,
+                                                  knownHosts: known, driver: MobileHostSessionDriver()))
+        let original: Data = try await AppReplay.call("test.fixture.authorize-generated", key.publicKey) {
+            let fixture = try XCTUnwrap(ProcessInfo.processInfo.environment["DISPATCH_LIVE_FIXTURE"])
+            let path = URL(fileURLWithPath: fixture).deletingLastPathComponent().appendingPathComponent("authorized_keys")
+            let original = try Data(contentsOf: path)
+            var authorized = original
+            authorized.append(Data(("\n" + key.publicKey + "\n").utf8))
+            try authorized.write(to: path)
+            return original
+        }
+        addTeardownBlock { @MainActor in
+            for session in hosts.all { await session.disconnect().value }
+            try await AppReplay.retire {
+                _ = try await AppReplay.call("test.fixture.restore-authorized", original) {
+                    let fixture = try XCTUnwrap(ProcessInfo.processInfo.environment["DISPATCH_LIVE_FIXTURE"])
+                    let path = URL(fileURLWithPath: fixture).deletingLastPathComponent().appendingPathComponent("authorized_keys")
+                    try original.write(to: path)
+                    return AppReplay.Nothing()
+                }
+            }
+        }
+        return hosts
     }
 
     /// With previews hidden, the lock screen shows the category's placeholder: not the agent's last line, and not the
@@ -302,10 +324,10 @@ final class BackgroundRefreshTests: XCTestCase {
         route.route(["host": "nonsense"])
         XCTAssertEqual(opened.count, 1)
 
-        let hosts = ResilienceFixture.sessions([studio])
+        let (hosts, _, actual) = try await notificationHost()
         let app = ResilienceFixture.composition(hosts)
-        try await TestSupport.eventually { !app.conversations.conversations.isEmpty }
-        let target = ChatConversationKey(host: studio.id, node: ResilienceFixture.billingAgent)
+        try await TestSupport.eventually { app.conversations.conversation(actual) != nil }
+        let target = actual
         NotificationRoute.shared.route(RefreshNotification(id: "y", title: "t", body: "b", key: target).userInfo)
         let ref = try XCTUnwrap(app.tab(for: target))
         XCTAssertEqual(app.navigator.path, [.tab(ref)])
@@ -370,33 +392,40 @@ extension BackgroundRefreshTests {
     func testABackgroundSessionReadsANewKey() async throws {
         let vault = MemoryVault()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
-        let key = try keys.generateED25519(label: "phone")
+        let key = try await keys.generateED25519(label: "phone")
         var record = ResilienceFixture.host("studio")
         record.auth = .key(key.id)
-        struct KeyReader: HostSessionDriver {
-            func run(_ host: HostRecord, context: HostSessionContext) -> AsyncStream<HostSessionEvent> {
-                AsyncStream { continuation in
-                    Task {
-                        do {
-                            let material = try await context.key()
-                            continuation.yield(.link(.failed(material == nil ? "none" : "read")))
-                        } catch {
-                            continuation.yield(.link(.failed(error.localizedDescription)))
-                        }
-                        continuation.finish()
-                    }
-                }
-            }
-        }
-        let hosts = HostSessions(store: HostStore(url: nil, hosts: [record]), keys: keys, knownHosts: KnownHostStore(url: nil),
-                                 driver: KeyReader())
+        let hosts = try await keyHosts(keys, key: key, record: record)
+        record = try XCTUnwrap(hosts.store.record(record.id))
         let background = hosts.backgroundSession(record)
         background.connect()
-        try await TestSupport.eventually { background.link == .failed("read") }
+        try await TestSupport.eventually { background.link == .connected }
         XCTAssertEqual(vault.prompts, 0, "no Face ID")
         vault.locked = true
         let locked = hosts.backgroundSession(record)
         locked.connect()
-        try await TestSupport.eventually { locked.link == .failed("read") }
+        try await TestSupport.eventually { locked.link == .connected }
+    }
+}
+
+extension BackgroundRefreshTests {
+    /// A native question in the followed real tmux server, with its actual topology key and summary.
+    private func notificationHost() async throws -> (HostSessions, HostRecord, ChatConversationKey) {
+        var record = studio
+        record.multiplexer = .tmux
+        let hosts = try await TestSupport.fixtureSessions([record], active: true)
+        record = try XCTUnwrap(hosts.store.record(record.id))
+        let session = try XCTUnwrap(hosts.session(record.id))
+        try await TestSupport.eventually { session.link.isConnected && session.topologyIsLive }
+        let route = try XCTUnwrap(session.route)
+        let row = try await TestSupport.claude("Ask a question for the case", route: route, mux: .tmux)
+        let terminal = UInt64(try XCTUnwrap(row.terminal))
+        var node: Mux.Tree.Node?
+        try await TestSupport.eventually {
+            node = session.topology?.order.first { $0.id == terminal && $0.kind == .pane }
+            let rows = try await MobileParts.chats(route)
+            return session.topology?.panes[terminal]?.chat == row.chat && rows.first { $0.terminal == row.terminal }?.summary.attention != nil
+        }
+        return (hosts, record, ChatConversationKey(host: record.id, node: try XCTUnwrap(node).key))
     }
 }

@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ToolReadCommandTests: XCTestCase {
+final class ToolReadCommandTests: RecordedCase {
     func testLiteralReadSummariesAndLineOrigins() throws {
         let examples: [(String, String, Int?)] = [
             ("sed -n '40,51p' file.swift", "file.swift · lines 40–51", 40),
@@ -90,7 +90,7 @@ final class ToolReadCommandTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 440),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView:
             ChatToolCard(item: item, expanded: .constant(true), directory: "/no-such-read-preview-directory")
                 .environment(\.chatTheme, theme).padding(22)

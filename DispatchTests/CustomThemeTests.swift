@@ -5,14 +5,14 @@ import TermApple
 
 /// The user's own color schemes: Ghostty theme files Dispatch reads, writes, resolves for the terminal, and exports.
 @MainActor
-final class CustomThemeTests: XCTestCase {
-    override func setUp() async throws {
+final class CustomThemeTests: RecordedCase {
+    override func setUpCase() async throws {
         try? FileManager.default.removeItem(at: CustomThemes.directory)
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         try? FileManager.default.removeItem(at: CustomThemes.directory)
-    }
+    } }
 
     private func sample() -> TerminalTheme {
         var theme = TerminalTheme()
@@ -188,7 +188,7 @@ final class CustomThemeTests: XCTestCase {
             XCTAssertTrue(config.contains(line + "\n"), "\(line) in:\n\(config)")
         }
         let folder = System.home.appendingPathComponent("Exported Settings", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: folder) } }
         XCTAssertEqual(try SettingsExport.write(preferences, to: folder), ["dispatch-black", "Harbor Night"])
         XCTAssertNotNil(ColorSchemeGallery.theme(from: folder.appendingPathComponent("themes/Harbor Night")))
 

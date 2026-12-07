@@ -1,16 +1,17 @@
+import DispatchWire
 import Foundation
 import Observation
 import SwiftUI
 
-/// One agent conversation on the phone: a terminal whose topology node carries an agent `Binding`, read and driven
-/// over the helper's `chat.*`, `interaction.*` and `queue.*` operations (helper/PROTOCOL.md). The phone's counterpart
+/// One agent conversation on the phone: a terminal whose tree pane carries a chat, read and driven over the helper's
+/// chat part (`ChatLink`: its value, records and interactions, and the typed commands). The phone's counterpart
 /// of the Mac's `ChatSession` plus the helper half of `ChatCoordinator` (ChatCoordinator+Helper.swift), without the
 /// Mac's view state. It keeps docs/architecture.md's agent-request and delivery invariants:
 ///
-/// - It attaches (`chat.open`) only for a terminal the topology binds to an agent, and treats the conversation as
-///   verified only when the helper's history names that same process.
+/// - It attaches (chat.open) only for a terminal the tree binds a chat to, and treats the conversation as verified
+///   once the helper's history for it arrives.
 /// - Approvals and question replies belong to the subscription that delivered them; a lost link retires them.
-/// - Losing the link or the binding pauses input but keeps the transcript and the drafts.
+/// - Losing the link or the chat pauses input but keeps the transcript and the drafts.
 /// - Queued messages live on the device (`ChatOutbox`) until delivered and are mirrored into the helper's queue while
 ///   connected; a message whose delivery the device cannot establish is paused for the user, never sent again.
 ///
@@ -19,11 +20,11 @@ import SwiftUI
 @MainActor @Observable
 final class MobileChatSession: Identifiable {
     enum Phase: Equatable {
-        /// No live subscription: no client, no binding yet, or before the first open.
+        /// No live subscription: no route, no chat yet, or before the first open.
         case detached
         /// `chat.open` sent; the helper has not named the conversation yet.
         case opening
-        /// The helper's history names the bound process: input goes to the agent.
+        /// The helper's history arrived: input goes to the agent.
         case verified
         /// Input is paused (the reason is shown); history and drafts stay.
         case paused(String)
@@ -51,13 +52,17 @@ final class MobileChatSession: Identifiable {
     private(set) var link: HostLink = .disconnected
     /// Why the host is not connected yet (`HostSession.problem`), for the banner.
     private(set) var linkProblem: String?
-    @ObservationIgnored private(set) var client: HelperClient?
-    /// Names the helper process behind `client`: a new client is a new helper, whose queue starts empty.
+    /// The host's route; nil while not connected.
+    @ObservationIgnored private(set) var route: UInt64?
+    /// Names the connection behind `route`: a new route is a new helper, whose queue starts empty.
     @ObservationIgnored private var helperToken = UUID()
-    /// The terminal's node id in the current helper's topology.
+    /// The terminal's node id on this host.
     private(set) var terminal: UInt64?
-    /// The agent the topology binds to this terminal (discovery).
-    private(set) var binding: HelperTopology.Binding?
+    /// The chat the tree binds in this terminal (the host's chat list id): another agent session there is another chat.
+    private(set) var chat: UInt32?
+    /// The agent session the helper's history names (its process: what a queued message was typed for).
+    private(set) var binding: HelperChat.Binding?
+    @ObservationIgnored private var boundProcess: Api.ChatProcess?
     private(set) var phase = Phase.detached {
         didSet { if phase != oldValue { phaseChanged?(self) } }
     }
@@ -240,8 +245,6 @@ final class MobileChatSession: Identifiable {
     @ObservationIgnored private var lastCommand: String?
 
     // Attachments (docs/ios.md, Attachments).
-    /// The opt-in features the connected helper's hello accepted (`HelperSession.Info.features`).
-    private(set) var features: Set<String> = []
     /// Files on their way to the host (`attachments.put`), in the composer's strip until stored; never saved, so a quit
     /// mid-upload drops them. Each belongs to the draft it was started for, and lands there.
     private(set) var uploads: [ChatUpload] = []
@@ -274,13 +277,8 @@ final class MobileChatSession: Identifiable {
     @ObservationIgnored private var generation = UUID()
     /// The send `sending` stands for: one that ends after a reconnect started another still clears its own flag only.
     @ObservationIgnored private var sendTicket = 0
-    @ObservationIgnored private var observation: (id: UInt64, client: HelperClient)? {
-        didSet { if observation?.id != oldValue?.id { toldBackground = nil } }
-    }
-    /// What the helper was last told of this subscription (`markBackground`); nil: nothing yet.
-    @ObservationIgnored private var toldBackground: Bool?
-    /// The last `chat.background` sent: the next waits for it, so the helper hears them in order.
-    @ObservationIgnored private var backgroundRequest: Task<Void, Never>?
+    /// The chat part on this terminal's chat while open (side conversations start their forks on it).
+    @ObservationIgnored private(set) var part: ChatLink?
     @ObservationIgnored private var retained = false
     @ObservationIgnored private var reconciling = false
     /// Device queue items with a helper operation in flight (a snapshot without them proves nothing yet).
@@ -305,37 +303,36 @@ final class MobileChatSession: Identifiable {
         self.outbox = outbox
     }
 
-    /// The host's link and client changed (HostSession.link, .client), with the features its hello accepted.
-    func update(link: HostLink, client: HelperClient?, problem: String? = nil, features: Set<String> = []) {
-        let previous = self.client
+    /// The host's link and route changed (HostSession.link, .route).
+    func update(link: HostLink, route: UInt64?, problem: String? = nil) {
+        let previous = self.route
         if linkProblem != problem { linkProblem = problem }
-        if self.features != features { self.features = features }
         self.link = link
-        self.client = link == .connected ? client : nil
-        if self.client !== previous { helperToken = UUID() }
-        if self.client == nil {
+        self.route = link == .connected ? route : nil
+        if self.route != previous { helperToken = UUID() }
+        if self.route == nil {
             if previous != nil || phase != .detached { suspend(reason: nil) }
-        } else if previous !== self.client || phase == .detached {
+        } else if previous != self.route || phase == .detached {
             open()
         }
     }
 
-    /// The topology's node for this conversation's key: its current id and binding (nil: no agent runs there now).
-    func update(terminal: UInt64?, binding: HelperTopology.Binding?) {
-        let previous = (self.terminal, self.binding)
+    /// The tree's pane for this conversation's key: its current id and chat (nil: no agent session there now).
+    func update(terminal: UInt64?, chat: UInt32?, process: Api.ChatProcess? = nil) {
+        let previous = (self.terminal, self.chat, boundProcess)
         self.terminal = terminal
-        self.binding = binding
-        guard terminal != previous.0 || binding != previous.1 else { return }
-        if binding == nil || terminal == nil {
+        self.chat = chat
+        boundProcess = process
+        guard terminal != previous.0 || chat != previous.1 || process != previous.2 else { return }
+        if chat == nil || terminal == nil {
             if previous.1 != nil {
                 busy = false; subagents = []; shells = []; showingShells = false; awaitingAck = false; starting = false; updateWorkingSince()
                 suspend(reason: "\(agentName) exited. This transcript is read-only.")
             }
             return
         }
-        // A new process, a new node id, or the agent naming its conversation (Codex's thread id arrives with the first
-        // prompt): reopen, and the history decides what changed.
-        if client != nil { open() }
+        // A new chat or a new node id: reopen, and the history decides what changed.
+        if route != nil { open() }
     }
 
     var agentName: String { agentLabel ?? agentKey ?? "The agent" }
@@ -467,20 +464,12 @@ final class MobileChatSession: Identifiable {
         markBackground()
     }
 
-    /// Tells the helper whether this chat's subscription is in the background (no thread shows it: a warm or kept
-    /// session), so that while the phone is frugal its records and state wait for a paced batch
-    /// (`HelperClient.background(subscription:_:)`, `HostSession.notificationPace`); it changes nothing while pacing
-    /// is off. Sent only when the answer changes, and only to a helper that accepted `notify.pace`.
+    /// Tells the helper whether this chat is in the background (no thread shows it: a warm or kept session), so that
+    /// while the connection is paced (`HostSession.notificationPace`) its listing and records wait for a paced batch
+    /// (`ChatLink.markBackground`, upstream aa2ec15); it changes nothing while pacing is off. The link sends only
+    /// changes, in order.
     private func markBackground() {
-        guard let observation, features.contains(HelperClient.notifyPace) else { return }
-        let background = threadsShown == 0
-        guard background != toldBackground else { return }
-        toldBackground = background
-        let previous = backgroundRequest
-        backgroundRequest = Task {
-            await previous?.value
-            try? await observation.client.background(subscription: observation.id, background)
-        }
+        part?.markBackground(threadsShown == 0)
     }
 
     /// The shown thread follows its end, or stopped (`ChatFollow`): following again shows what is held at once.
@@ -508,10 +497,10 @@ final class MobileChatSession: Identifiable {
         presence?.sending(key, busy)
     }
 
-    /// The terminal is attached, so the helper can read its screen: chat input can be verified (ChatTerminalPresence).
+    /// The terminal is attached and publishes its screen: chat input can be verified (ChatTerminalPresence).
     var terminalAttached: Bool {
         guard let presence else { return true }
-        return terminal != nil && client != nil && presence.attached(key)
+        return terminal != nil && route != nil && presence.attached(key)
     }
     /// Codex asks an approval in its own terminal (the helper's `dialog` "approval"): its hooks are not trusted yet (or
     /// off, or fell back), so the thread says where it waits and how to bring the next ones here (docs/ios.md, Helper
@@ -519,40 +508,31 @@ final class MobileChatSession: Identifiable {
     var approvalInTerminal: Bool { agentKey == "codex" && dialog == "approval" }
 
     private func open() {
-        guard let client, let terminal, binding != nil else { return }
+        guard let route, let terminal, let chat else { return }
         closeObservation()
         let generation = UUID()
         self.generation = generation
         phase = .opening
         if latest.isEmpty { loadingHistory = true }
-        struct Open: Encodable { let terminal: UInt64 }
-        let connection = client.connection
-        // Immediately: the request is encoded and handed to the transport in this turn (the subscribe suspends only
-        // once it is queued), not after whatever the main actor runs first. A tap that pushes a thread opens its
-        // session in the tap's turn (`ChatConversations.opening`), and the push's build and layout took 75–100 ms
-        // before this ran.
+        let part = ChatLink(route: route, pane: UInt16(exactly: terminal), chat: chat)
+        self.part = part
+        part.receive = { [weak self] event in self?.deliver { self?.receive(event, generation: generation) } }
+        part.failed = { [weak self] error in
+            guard let self, self.generation == generation else { return }
+            self.fail(error)
+        }
+        #if DEBUG
+        // A demo host's chat (DemoHelper): its recorded conversation, as chat.open shows one.
+        if let demo = DemoHelper.chat(route: route, terminal: terminal) { return part.show(demo: demo.value, records: demo.records) }
+        #endif
+        // Immediately: the request is encoded and handed to the transport in this turn, not after whatever the main actor
+        // runs first. A tap that pushes a thread opens its session in the tap's turn (`ChatConversations.opening`), and the
+        // push's build and layout took 75–100 ms before this ran.
         Task.immediate { [weak self] in
             do {
-                let id = try await connection.subscribe(
-                    "chat.open", params: Open(terminal: terminal),
-                    notify: { [weak self] method, value in
-                        // One serial queue keeps the helper's order (a Task per notification would not).
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated { self?.deliver { self?.notify(method, value, generation: generation) } }
-                        }
-                    },
-                    ended: { [weak self] result in
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated { self?.deliver { self?.ended(result, generation: generation) } }
-                        }
-                    })
-                guard let self, self.generation == generation else { connection.cancel(id); return }
-                self.observation = (id, client)
-                self.markBackground()
-            } catch {
-                guard let self, self.generation == generation else { return }
-                self.fail(error)
-            }
+                try await part.open()
+                if self?.generation == generation { self?.markBackground() }
+            } catch { if self?.generation == generation { self?.fail(error) } }
         }
     }
 
@@ -572,6 +552,8 @@ final class MobileChatSession: Identifiable {
         let readingPosition: ChatReadingPosition?
         /// `MobileTranscript.estimatedBytes`, for the store's bound.
         let bytes: Int
+        /// The chat the transcript was read from (the pane's binding in the topology): only a session of that chat takes it.
+        var chat: UInt32? = nil
         /// When it was kept: the "saved" line of a thread showing it without its host (`savedAt`).
         var saved = Date()
     }
@@ -602,14 +584,14 @@ final class MobileChatSession: Identifiable {
         transcript.releaseHeldThinking()
         // A copy shown without its host keeps its own time: nothing newer came.
         return Kept(transcript: transcript, conversation: conversation, earlier: earlier, readingPosition: readingPosition,
-                    bytes: transcript.estimatedBytes, saved: seed?.saved ?? Date())
+                    bytes: transcript.estimatedBytes, chat: chat, saved: seed?.saved ?? Date())
     }
 
     /// A new session, before its first `chat.open`: the kept transcript shows (and the place it was read at) while the
     /// helper's history decides whether it still stands. Nothing else is taken over: the phase stays as it is (no
     /// input, no paging, no approvals), and the working row, the agent's state and its requests wait for the helper.
     func seed(_ kept: Kept) {
-        guard latest.isEmpty, phase == .detached, observation == nil else { return }
+        guard latest.isEmpty, phase == .detached, part == nil else { return }
         latest = kept.transcript
         earlier = kept.earlier
         readingPosition = kept.readingPosition
@@ -629,8 +611,8 @@ final class MobileChatSession: Identifiable {
     /// verification, or for a session that deferred it, when its thread shows.
     func attachTerminal() {
         defersTerminal = false
-        guard phase == .verified, let client, let terminal, !retained else { return }
-        presence?.retain(key, terminal: terminal, client: client, features: features)
+        guard phase == .verified, let route, let terminal, !retained else { return }
+        presence?.retain(key, terminal: terminal, route: route)
         retained = true
     }
 
@@ -700,7 +682,7 @@ final class MobileChatSession: Identifiable {
         held = nil
         holdTicket += 1
         seededLive = []
-        guard phase != .detached || observation != nil else { return }
+        guard phase != .detached || part != nil else { return }
         closeObservation()
         generation = UUID()
         retireRequests()
@@ -710,8 +692,8 @@ final class MobileChatSession: Identifiable {
     }
 
     private func closeObservation() {
-        if let observation { observation.client.connection.cancel(observation.id) }
-        observation = nil
+        part?.close()
+        part = nil
         if retained { presence?.release(key) }
         retained = false
     }
@@ -745,12 +727,6 @@ final class MobileChatSession: Identifiable {
         questions.removeAll { !$0.submitted }
     }
 
-    private func ended(_ result: Result<HelperBinary.Value, any Error>, generation: UUID) {
-        guard self.generation == generation else { return }
-        observation = nil
-        if case .failure(let error) = result, !(error is CancellationError) { fail(error) }
-    }
-
     private func fail(_ error: any Error) {
         loadingHistory = false
         let code = (error as? HelperFailure)?.code
@@ -762,57 +738,36 @@ final class MobileChatSession: Identifiable {
         } else { suspend(reason: nil) }
     }
 
-    private func notify(_ method: String, _ value: HelperBinary.Value, generation: UUID) {
+    private func receive(_ event: HelperChat.Event, generation: UUID) {
         guard self.generation == generation else { return }
-        do {
-            guard let notification = try HelperChat.Notification.decode(method, from: value) else { return }
-            switch notification {
-            case .history(let history): receive(history: history)
-            case .records(let records):
-                guard accepts(records.terminal, records.session) else { return }
-                if records.replace == true {
-                    seed = nil; seededLive = []
-                    latest.clear(); typing.reset()
-                    latest.apply(records.records, historical: true)
-                    earlier = records.earlier
-                } else if seed != nil {
-                    seededLive.append(records.records)
-                } else { receive(live: records.records) }
-            case .state(let status):
-                guard accepts(status.terminal, status.session) else { return }
-                receive(state: status.state)
-            case .queue(let items):
-                guard accepts(items.terminal, items.session) else { return }
-                receive(queue: items.items)
-                queueError = items.error?.localizedDescription
-            case .interaction(let opened):
-                guard accepts(opened.terminal, opened.session) else { return }
-                receive(interaction: opened.interaction, generation: generation)
-            case .exit(let terminal):
-                guard terminal == self.terminal else { return }
-                busy = false; subagents = []; shells = []; showingShells = false; awaitingAck = false; starting = false; updateWorkingSince()
-                suspend(reason: "\(agentName) exited. This transcript is read-only.")
-            case .archive: return
-            }
-        } catch {
-            failure = error.localizedDescription
+        switch event {
+        case .history(let history): receive(history: history)
+        case .records(let records):
+            if seed != nil { seededLive.append(records) } else { receive(live: records) }
+        case .page(let page), .archive(let page), .replacement(let page):
+            seed = nil; seededLive = []
+            latest.clear(); typing.reset()
+            latest.apply(page.records, historical: true)
+            earlier = page.earlier
+        case .state(let state): receive(state: state)
+        case .queue(let items, let error): receive(queue: items); queueError = error?.localizedDescription
+        case .interaction(let interaction): receive(interaction: interaction, generation: generation)
+        case .exit:
+            busy = false; subagents = []; shells = []; showingShells = false; awaitingAck = false; starting = false; updateWorkingSince()
+            suspend(reason: "\(agentName) exited. This transcript is read-only.")
         }
         changed?(self)
     }
 
-    /// Updates for this terminal's current conversation only.
-    private func accepts(_ terminal: UInt64, _ session: String) -> Bool {
-        terminal == self.terminal && phase == .verified && (conversation == nil || conversation == session || session.isEmpty)
-    }
-
     private func receive(history: HelperChat.History) {
         guard history.terminal == terminal else { return }
-        // Ownership: the helper must name the process discovery bound to this terminal.
-        if let expected = binding, expected.pid != nil,
-           expected.pid != history.binding.pid || expected.start != history.binding.start {
+        // The mux topology named this process before chat.open returned its history.
+        if let expected = boundProcess,
+           UInt64(expected.pid) != history.binding.pid || expected.start != history.binding.start {
             suspend(reason: "The agent in this terminal changed. Reopen the conversation.")
             return
         }
+        binding = history.binding
         let named = history.session.isEmpty ? nil : history.session
         if let seeded = seed, seeded.conversation != named {
             // The kept rows were another conversation's (/clear, a new conversation in the pane, or one not named yet):
@@ -887,7 +842,8 @@ final class MobileChatSession: Identifiable {
         if reconciling, !loadingHistory { Task { await self.reconcileQueue() } }
     }
 
-    private func receive(live records: [HelperChat.Record]) {
+    /// The helper's live records of the open conversation (internal: tests feed it as the link does).
+    func receive(live records: [HelperChat.Record]) {
         holdingPresentation = true
         let applied = latest.apply(records, historical: false, prepare: reconcile) { [typing, agentKey] row, completed, thought in
             typing.arrived(row, agent: agentKey, completed: completed, thought: thought)
@@ -964,7 +920,8 @@ final class MobileChatSession: Identifiable {
         if self[keyPath: property] != value { self[keyPath: property] = value }
     }
 
-    private func receive(state: HelperChat.State) {
+    /// A `chat.state` as the link delivers it (`receive(_:generation:)`); tests feed it as they feed `receive(live:)`.
+    func receive(state: HelperChat.State) {
         if let version = state.version { update(\.version, version) }
         let agents = ChatSubagent.merge(state.agents ?? [], previous: subagents)
         if subagents != agents { subagents = agents }
@@ -972,7 +929,9 @@ final class MobileChatSession: Identifiable {
         update(\.shells, shells)
         if shells.isEmpty { update(\.showingShells, false) }
         update(\.busy, state.busy)
-        if state.busy { update(\.awaitingAck, false) }
+        // Claude can publish a busy/idle pulse before the submitted prompt starts. While
+        // its bubble is still optimistic, let a turn, matching user record or question acknowledge it.
+        if state.busy, agentKey != "claude" || optimisticPrompt == nil { update(\.awaitingAck, false) }
         update(\.starting, false)
         update(\.activity, state.activity)
         if let model = state.model {
@@ -983,11 +942,10 @@ final class MobileChatSession: Identifiable {
         update(\.dialog, state.dialog)
         if let title = state.title { update(\.title, title) }
         update(\.compacting, state.compacting)
-        // Core's State.usage is ChatUsage's object; State.goal the harness's goal, nil without one (the Mac's reading,
-        // ChatCoordinator+Helper).
-        let usage = state.usage.flatMap { HelperBinary.foundation($0) as? [String: Any] }.flatMap(ChatUsage.init)
+        // State.goal: the harness's goal, nil without one (the Mac's reading, ChatCoordinator+Helper).
+        let usage = state.usage.flatMap(ChatUsage.init)
         if usage != nil, usage != self.usage { self.usage = usage }
-        let goal = state.goal.flatMap { HelperBinary.foundation($0) as? [String: Any] }.flatMap(ChatGoal.init)
+        let goal = state.goal.map(ChatGoal.init)
         if goal != self.goal { self.goal = goal; goalUpdatedAt = Date() }
         if goal == nil { update(\.managingGoal, false) }
         if !working { update(\.submittedAt, nil) }
@@ -1012,12 +970,10 @@ final class MobileChatSession: Identifiable {
         if let objective = goalEdit, interaction.id.hasPrefix("command:"), interaction.questions.count == 1,
            let question = interaction.questions.first, question.id == "goal" {
             goalEdit = nil
-            var input = route()
-            input.interaction = interaction.id
-            input.answers = [question.id: .text(objective)]
+            let session = conversation
             Task {
                 do {
-                    let sent: HelperChat.Sent = try await call("interactions.answer", input, generation: generation)
+                    let sent = try await linked(generation).answer(interaction.id, answers: [question.id: .text(objective)], session: session)
                     try sent.confirmed()
                 } catch { self.failure = self.explain(error) }
             }
@@ -1109,13 +1065,12 @@ final class MobileChatSession: Identifiable {
             response = .option(card.chosen?.index ?? (pending.decision == .allow ? 0 : 1))
         default: return
         }
-        let current = route()
-        guard let input = card.interaction.answerInput(
-            route: .init(terminal: current.terminal ?? 0, session: current.session), response: response) else { return }
-        let generation = generation
+        guard let terminal, let input = card.interaction.answerInput(route: .init(terminal: terminal, session: conversation), response: response),
+              let interaction = input.interaction, let answers = input.answers else { return }
+        let generation = generation, session = input.session
         Task {
             do {
-                let sent: HelperChat.Sent = try await call("interactions.answer", input, generation: generation)
+                let sent = try await linked(generation).answer(interaction, answers: answers, session: session)
                 try sent.confirmed()
             } catch {
                 guard self.generation == generation else { return }
@@ -1127,14 +1082,12 @@ final class MobileChatSession: Identifiable {
 
     func answer(_ question: ChatSideQuestion, skip: Bool) {
         guard phase == .verified, questions.contains(where: { $0 === question }), question.canSubmit(skip: skip) else { return }
-        var input = route()
-        input.interaction = question.id
-        input.answers = skip ? Dictionary(uniqueKeysWithValues: question.questions.map { ($0.id, .skip) }) : question.answers
+        let answers = skip ? Dictionary(uniqueKeysWithValues: question.questions.map { ($0.id, .skip) }) : question.answers ?? [:]
         question.submitted = true
-        let generation = generation
+        let generation = generation, session = conversation
         Task {
             do {
-                let sent: HelperChat.Sent = try await call("interactions.answer", input, generation: generation)
+                let sent = try await linked(generation).answer(question.id, answers: answers, session: session)
                 try sent.confirmed()
                 question.clearAnswers()
             } catch {
@@ -1162,7 +1115,7 @@ final class MobileChatSession: Identifiable {
     /// Where the composer's text goes now. A command (`/…`, `!…`) goes at once whenever the agent can take input, even
     /// with messages queued, and is never steered (ChatCoordinator.sendFromComposer).
     func route(steer: Bool, command: Bool = false) -> Route {
-        guard phase == .verified, client != nil, terminal != nil else { return .outbox }
+        guard phase == .verified, route != nil, terminal != nil else { return .outbox }
         if command { return idle ? .prompt : .queue }
         if steer, working, terminalAttached { return .steer }
         if working || sending || !queueRows.isEmpty || waitingForUser || !terminalAttached { return .queue }
@@ -1276,10 +1229,7 @@ final class MobileChatSession: Identifiable {
 
     private func prompt(_ text: String, attachments: [ChatAttachment], steer: Bool, delivery: ChatDraftDelivery?,
                         keepUnsent: Bool = false, completed: (@MainActor (Route, String?) -> Void)? = nil) {
-        var input = route()
-        input.text = text
-        input.mode = steer ? "steer" : "prompt"
-        input.attachments = Self.paths(attachments)
+        let input = Delivery(text: text, mode: steer ? .steer : .prompt, attachments: Self.paths(attachments), session: conversation)
         let generation = generation
         var pending = ChatItem(id: "pending-" + UUID().uuidString, kind: .user, text: text)
         pending.attachments = attachments
@@ -1336,16 +1286,22 @@ final class MobileChatSession: Identifiable {
 
     /// `chat.send`, sent once more after half a second when the agent refused it as still starting: `input` means
     /// nothing was typed (docs/ios.md, Helper contract: "Expect input refusals").
-    private func deliver(_ input: HelperChat.Input, generation: UUID) async throws {
+    private func deliver(_ input: Delivery, generation: UUID) async throws {
         do {
-            let sent: HelperChat.Sent = try await call("chat.send", input, generation: generation)
-            try sent.confirmed()
+            try await linked(generation).send(input.text, mode: input.mode, attachments: input.attachments, session: input.session).confirmed()
         } catch let error as HelperFailure where error.code == "input" {
             try await Task.sleep(for: .milliseconds(500))
             // The destination is checked again: after a reconnect the input's terminal id names another helper's node.
-            let sent: HelperChat.Sent = try await call("chat.send", input, generation: generation)
-            try sent.confirmed()
+            try await linked(generation).send(input.text, mode: input.mode, attachments: input.attachments, session: input.session).confirmed()
         }
+    }
+
+    /// A chat.send as it was made: the text, how, the host copies it carries and the conversation it was typed in.
+    private struct Delivery {
+        let text: String
+        let mode: Api.ChatMode
+        let attachments: [String]?
+        let session: String?
     }
 
     private func beginSending() -> Int {
@@ -1355,8 +1311,7 @@ final class MobileChatSession: Identifiable {
     }
 
     private func command(_ text: String, delivery: ChatDraftDelivery?) {
-        var input = route()
-        input.text = text
+        let session = conversation
         lastCommand = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let generation = generation
         let ticket = beginSending()
@@ -1366,7 +1321,7 @@ final class MobileChatSession: Identifiable {
             // no later question is the edit's.
             defer { if text == "/goal edit" { self.goalEdit = nil } }
             do {
-                let outcome: HelperChat.Outcome = try await call("chat.command", input, generation: generation)
+                let outcome = try await self.linked(generation).command(text, session: session)
                 try outcome.confirmed()
                 self.finish(delivery, success: true)
                 self.commandResult = outcome.result(agent: self.agentName)
@@ -1389,7 +1344,7 @@ final class MobileChatSession: Identifiable {
         for item in queueItems where item.state == .waiting { outbox.update(item.id) { $0.state = .paused(Self.stopped) } }
         Task {
             do {
-                let sent: HelperChat.Sent = try await call("chat.stop", route())
+                let sent = try await self.linked().stop(session: self.conversation)
                 try sent.confirmed()
             } catch {
                 if self.stopToken == token { self.stopping = false; self.stopToken = nil }
@@ -1505,15 +1460,14 @@ final class MobileChatSession: Identifiable {
     private func mirror(_ id: UUID) async -> Bool {
         guard let item = queueItems.first(where: { $0.id == id }), item.state == .waiting, !item.shell,
               phase == .verified else { return false }
-        var input = route()
-        input.text = item.text; input.mode = "prompt"; input.command = item.command
-        input.attachments = Self.paths(item.attachments)
+        let session = conversation
         let token = helperToken
         outbox.update(id) { $0.state = .adding }
         inFlight.insert(id)
         defer { inFlight.remove(id) }
         do {
-            let queued: HelperChat.Queued = try await call("queue.add", input)
+            let queued = try await linked().queue(item.text, mode: .prompt, command: item.command, attachments: Self.paths(item.attachments),
+                                                  session: session)
             outbox.update(id) { $0.state = .queued(id: queued.id, revision: queued.revision, helper: token) }
             if !queue.contains(where: { $0.id == queued.id }) { queue.append(queued) }
             return true
@@ -1540,7 +1494,7 @@ final class MobileChatSession: Identifiable {
         reconciling = false
         let generation = generation
         let snapshot: [HelperChat.Queued]
-        do { snapshot = try await call("queue.list", route()) } catch {
+        do { snapshot = try linked().queued } catch {
             queueError = error.localizedDescription
             return
         }
@@ -1616,7 +1570,7 @@ final class MobileChatSession: Identifiable {
     }
 
     private func drainOnce() async {
-        guard phase == .verified, let client else { return }
+        guard phase == .verified, route != nil else { return }
         adoptProcess()
         // Stop paused the device's items: nothing new goes ahead of them until Resume.
         guard !queueItems.contains(where: { $0.state == .paused(Self.stopped) }) else { return }
@@ -1626,17 +1580,17 @@ final class MobileChatSession: Identifiable {
         let generation = generation, hold = !nativeQueue && waiting.count > 1
         // The hold is released on the helper that took it, with the route it was taken for, whatever happened meanwhile
         // (a reconnect must not release the next helper's hold halfway through its own drain).
-        let route = route()
-        if hold { try? await setHeld(true, client: client, route: route) }
+        let part = self.part, session = conversation
+        if hold { try? await part?.hold(true, session: session) }
         var mirrored = true
         for item in waiting {
             guard self.generation == generation, phase == .verified else { mirrored = false; break }
             guard await mirror(item.id) else { mirrored = false; break }
         }
         if hold {
-            do { try await setHeld(false, client: client, route: route) } catch {
+            do { try await part?.hold(false, session: session) } catch {
                 // Still that helper: once more, then say so (a held queue never starts the agent).
-                if self.client === client, (try? await setHeld(false, client: client, route: route)) == nil {
+                if self.part === part, (try? await part?.hold(false, session: session)) == nil {
                     queueError = "The queue could not be released: \(error.localizedDescription)"
                     failure = queueError
                 }
@@ -1661,8 +1615,7 @@ final class MobileChatSession: Identifiable {
     /// A queued shell command at the head of an idle conversation: `chat.command`, as the composer sends one.
     private func runShell(_ id: UUID, generation: UUID) async {
         guard let item = queueItems.first(where: { $0.id == id }), item.state == .waiting else { return }
-        var input = route()
-        input.text = item.text
+        let session = conversation
         lastCommand = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         outbox.update(id) { $0.state = .adding }
         inFlight.insert(id)
@@ -1670,7 +1623,7 @@ final class MobileChatSession: Identifiable {
         let ticket = beginSending()
         defer { if sendTicket == ticket { sending = false } }
         do {
-            let outcome: HelperChat.Outcome = try await call("chat.command", input, generation: generation)
+            let outcome = try await linked(generation).command(item.text, session: session)
             try outcome.confirmed()
             outbox.remove(id)
             commandResult = outcome.result(agent: agentName)
@@ -1689,12 +1642,6 @@ final class MobileChatSession: Identifiable {
         }
     }
 
-    private func setHeld(_ held: Bool, client: HelperClient, route: HelperChat.Input) async throws {
-        var input = route
-        input.held = held
-        let _: HelperClient.Empty = try await client.connection.request("queue.hold", params: input)
-    }
-
     func editQueued(_ row: QueueRow, text: String) {
         guard row.editable, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         switch row.source {
@@ -1702,20 +1649,18 @@ final class MobileChatSession: Identifiable {
             guard let item = queueItems.first(where: { $0.id == id }) else { return }
             let command = AgentInput.isCommand(text, multiline: text.contains("\n"))
             if case .queued(let helperID, let revision, _) = item.state {
-                var input = route()
-                input.item = helperID; input.revision = revision; input.text = text; input.command = command
-                changeQueue("queue.update", input, item: id, succeeded: {
+                let session = conversation
+                changeQueue(item: id, succeeded: {
                     self.outbox.update(id) { $0.text = text; $0.command = command }
-                })
+                }) { try await $0.edit(helperID, revision: revision, text: text, session: session) }
             } else {
                 outbox.update(id) { $0.text = text; $0.command = command }
                 if item.state == .waiting { Task { await self.drainQueue() } }
             }
         case .helper(let helperID):
             guard let native = queue.first(where: { $0.id == helperID }) else { return }
-            var input = route()
-            input.item = native.id; input.revision = native.revision; input.text = text; input.command = false
-            changeQueue("queue.update", input)
+            let session = conversation
+            changeQueue { try await $0.edit(native.id, revision: native.revision, text: text, session: session) }
         }
     }
 
@@ -1741,12 +1686,11 @@ final class MobileChatSession: Identifiable {
                     try? await Task.sleep(for: .milliseconds(300))
                     continue
                 }
-                var input = route()
-                input.item = helperID; input.revision = revision
+                let session = conversation
                 queueBusy = true; inFlight.insert(id)
                 defer { queueBusy = false; inFlight.remove(id) }
                 do {
-                    let _: HelperClient.Empty = try await call("queue.remove", input, generation: generation)
+                    try await linked(generation).edit(helperID, revision: revision, text: nil, session: session)
                     outbox.remove(id)
                     return true
                 } catch {
@@ -1763,14 +1707,15 @@ final class MobileChatSession: Identifiable {
         case .device(let id):
             guard let item = queueItems.first(where: { $0.id == id }) else { return }
             if case .queued(let helperID, let revision, _) = item.state, phase == .verified {
-                var input = route()
-                input.item = helperID; input.revision = revision
+                let session = conversation
                 leaving.insert(row.id)
-                changeQueue("queue.remove", input, item: id, succeeded: {
+                changeQueue(item: id, succeeded: {
                     self.outbox.remove(id)
                     self.queue.removeAll { $0.id == helperID }
                     self.leaving.remove(row.id)
-                }, failed: { self.leaving.remove(row.id) })
+                }, failed: { self.leaving.remove(row.id) }) {
+                    try await $0.edit(helperID, revision: revision, text: nil, session: session)
+                }
             } else {
                 outbox.remove(id)
                 // What waited behind it (a shell command, Stop's paused items) may go now.
@@ -1778,13 +1723,14 @@ final class MobileChatSession: Identifiable {
             }
         case .helper(let helperID):
             guard let native = queue.first(where: { $0.id == helperID }) else { return }
-            var input = route()
-            input.item = native.id; input.revision = native.revision
+            let session = conversation
             leaving.insert(row.id)
-            changeQueue("queue.remove", input, succeeded: {
+            changeQueue(succeeded: {
                 self.queue.removeAll { $0.id == helperID }
                 self.leaving.remove(row.id)
-            }, failed: { self.leaving.remove(row.id) })
+            }, failed: { self.leaving.remove(row.id) }) {
+                try await $0.edit(native.id, revision: native.revision, text: nil, session: session)
+            }
         }
     }
 
@@ -1805,22 +1751,25 @@ final class MobileChatSession: Identifiable {
     /// paused or uncertain, saying why).
     func sendQueuedNow(_ row: QueueRow) {
         guard canSendNow(row) else { return }
-        let mode = working ? "steer" : "prompt"
+        let mode: Api.ChatMode = working ? .steer : .prompt
         failure = nil
         let device: UUID? = if case .device(let id) = row.source { id } else { nil }
         let item = device.flatMap { id in queueItems.first { $0.id == id } }
         let helperID: String? = if case .helper(let id) = row.source { id } else { item?.helperID }
-        var input = route()
-        let method: String
-        if let helperID, let native = queue.first(where: { $0.id == helperID }) {
-            method = "queue.start"
-            input.item = native.id; input.revision = native.revision; input.mode = mode
+        let session = conversation
+        /// The one request that sends it: the helper's row starts, else a device command or message goes by itself.
+        let send: @MainActor (ChatLink) async throws -> Void
+        let native = helperID.flatMap { id in queue.first { $0.id == id } }
+        if let native {
+            send = { try await $0.start(native.id, revision: native.revision, mode: mode, session: session).confirmed() }
         } else if let item, item.command {
-            method = "chat.command"
-            input.text = item.text
+            send = { link in
+                let outcome = try await link.command(item.text, session: session)
+                try outcome.confirmed()
+                self.commandResult = outcome.result(agent: self.agentName)
+            }
         } else if let item {
-            method = "chat.send"
-            input.text = item.text; input.mode = mode; input.attachments = Self.paths(item.attachments)
+            send = { try await $0.send(item.text, mode: mode, attachments: Self.paths(item.attachments), session: session).confirmed() }
         } else { return }
         queueBusy = true
         if let device { inFlight.insert(device) }
@@ -1833,16 +1782,10 @@ final class MobileChatSession: Identifiable {
                 self.leaving.remove(row.id)
             }
             do {
-                if method == "chat.command" {
-                    let outcome: HelperChat.Outcome = try await call(method, input, generation: generation)
-                    try outcome.confirmed()
-                    self.commandResult = outcome.result(agent: self.agentName)
-                } else {
-                    let sent: HelperChat.Sent = try await call(method, input, generation: generation)
-                    try sent.confirmed()
-                }
+                try await send(self.linked(generation))
                 if let device { self.outbox.remove(device) }
-                if method == "queue.start", let helperID { self.queue.removeAll { $0.id == helperID } }
+                // Upstream's `method == "queue.start"`: ours starts the helper's row by `start`.
+                if native != nil, let helperID { self.queue.removeAll { $0.id == helperID } }
             } catch {
                 let uncertain = ChatInputNotSent.deliveryUncertain(error, started: true)
                 if let device {
@@ -1873,15 +1816,14 @@ final class MobileChatSession: Identifiable {
         }
         guard phase == .verified, helperOrder.count > 1, Set(helperOrder) == Set(queue.map(\.id)),
               helperOrder != queue.map(\.id) else { return }
-        var input = route()
-        input.items = helperOrder
+        let session = conversation
         // The rows move at once; a refusal puts them back.
         let previousQueue = queue
         queue = helperOrder.compactMap { id in previousQueue.first { $0.id == id } }
-        changeQueue("queue.reorder", input, failed: {
+        changeQueue(failed: {
             self.outbox.reorder(self.key, previous)
             self.queue = previousQueue
-        })
+        }) { try await $0.order(helperOrder, session: session) }
     }
 
     /// A message the device itself paused or holds as uncertain (not one the helper's queue holds and paused, whose
@@ -1962,13 +1904,14 @@ final class MobileChatSession: Identifiable {
     func resumeQueue() {
         for item in queueItems where item.state == .paused(Self.stopped) { outbox.update(item.id) { $0.state = .waiting } }
         if queue.contains(where: { $0.paused == "stopped" }) {
-            changeQueue("queue.restore", route(), succeeded: { Task { await self.drainQueue() } })
+            let session = conversation
+            changeQueue(succeeded: { Task { await self.drainQueue() } }) { try await $0.resume(session: session) }
         } else if phase == .verified { Task { await self.drainQueue() } }
     }
 
-    /// One queue change at a time; the helper's `chat.queue` snapshot follows each.
-    private func changeQueue(_ method: String, _ input: HelperChat.Input, item: UUID? = nil,
-                             succeeded: (@MainActor () -> Void)? = nil, failed: (@MainActor () -> Void)? = nil) {
+    /// One queue change at a time; the chat's next value carries the queue it made.
+    private func changeQueue(item: UUID? = nil, succeeded: (@MainActor () -> Void)? = nil, failed: (@MainActor () -> Void)? = nil,
+                             _ change: @escaping @MainActor (ChatLink) async throws -> Void) {
         guard phase == .verified, !queueBusy else { failed?(); return }
         queueBusy = true; failure = nil
         if let item { inFlight.insert(item) }
@@ -1976,7 +1919,7 @@ final class MobileChatSession: Identifiable {
         Task {
             defer { self.queueBusy = false; if let item { self.inFlight.remove(item) } }
             do {
-                let _: HelperClient.Empty = try await call(method, input, generation: generation)
+                try await change(self.linked(generation))
                 succeeded?()
             } catch {
                 failed?()
@@ -1985,11 +1928,11 @@ final class MobileChatSession: Identifiable {
         }
     }
 
-    /// The helper takes attachments (hello feature `chat.attachments`) and the conversation takes input: the composer
+    /// The host is connected and the conversation takes input: the composer
     /// offers "+", paste and drop. A command draft takes none.
-    var attachmentsAvailable: Bool { features.contains(ChatAttachment.feature) && client != nil && phase == .verified }
+    var attachmentsAvailable: Bool { route != nil && phase == .verified }
     /// The helper reads the agent's plan limits (`chat.limits`) and the conversation can ask.
-    var limitsAvailable: Bool { features.contains(HelperSession.chatLimits) && client != nil && phase == .verified }
+    var limitsAvailable: Bool { route != nil && phase == .verified }
     var canAttach: Bool { attachmentsAvailable && !drafts.shape.command }
 
     /// Picked, pasted or dropped files: each is read and prepared off the main actor (`ChatAttachmentImage.prepare`),
@@ -2030,8 +1973,7 @@ final class MobileChatSession: Identifiable {
     }
 
     private func start(_ id: String) {
-        guard let source = uploadSources[id], let client else { return }
-        let connection = client.connection
+        guard let source = uploadSources[id], let route else { return }
         Task {
             do {
                 let prepared = try await Task.detached(priority: .userInitiated) {
@@ -2039,8 +1981,7 @@ final class MobileChatSession: Identifiable {
                 }.value
                 guard uploads.contains(where: { $0.id == id }) else { return }
                 updateUpload(id) { $0.name = prepared.name; $0.kind = prepared.kind; $0.thumbnail = prepared.thumbnail }
-                let stored: HelperChat.StoredAttachment = try await connection.request(
-                    "attachments.put", params: HelperChat.AttachmentUpload(name: prepared.name, bytes: prepared.bytes))
+                let stored = try await ChatLink.put(route: route, name: prepared.name, bytes: prepared.bytes)
                 // Removed meanwhile: the copy stays unnamed on the host until its sweep.
                 guard let upload = uploads.first(where: { $0.id == id }) else { return }
                 // Into the draft it was for, wherever the user switched meanwhile; that draft gone (sent, discarded, or
@@ -2073,13 +2014,10 @@ final class MobileChatSession: Identifiable {
         change(&uploads[index])
     }
 
-    /// A stored attachment's bytes (`attachments.read`), for a thumbnail or a preview the device does not have; nil when
-    /// this helper cannot say (not connected, or without the feature).
+    /// A stored attachment's bytes, for a thumbnail or a preview the device does not have; nil while not connected.
     func attachmentBytes(_ path: String) async throws -> Data? {
-        guard let client, features.contains(ChatAttachment.feature) else { return nil }
-        let read: HelperChat.AttachmentBytes = try await client.connection.request(
-            "attachments.read", params: HelperChat.AttachmentRead(path: path))
-        return read.bytes
+        guard let route else { return nil }
+        return try await ChatLink.bytes(route: route, path: path)
     }
 
     // MARK: The composer's slash list (C2)
@@ -2143,11 +2081,11 @@ final class MobileChatSession: Identifiable {
     /// Asks the connection now verified to close the forks this phone started and never saw closed (one try each:
     /// a helper that does not know the fork refuses, and it is forgotten), before anything else is sent on the side.
     private func closeOrphanedSides() {
-        guard let client, let terminal else { return }
+        guard let part else { return }
         let live = side.flatMap { $0.ended ? nil : $0.session }
         for fork in openForks where fork != live {
             openForks.remove(fork)
-            MobileSideConversation.close(client.connection, terminal: terminal, session: fork)
+            MobileSideConversation.close(part, session: fork)
         }
     }
 
@@ -2196,7 +2134,7 @@ final class MobileChatSession: Identifiable {
 
     /// A command the UI issues (not the composer's draft), run by the agent's harness (`chat.command`).
     private func runCommand(_ text: String) {
-        guard phase == .verified, client != nil else {
+        guard phase == .verified, route != nil else {
             failure = "\(hostName) is not connected."
             return
         }
@@ -2217,12 +2155,10 @@ final class MobileChatSession: Identifiable {
     func loadEarlier() {
         guard canLoadEarlier, let earlier, !loadingEarlier else { return }
         loadingEarlier = true; earlierError = nil
-        var input = route()
-        input.earlier = earlier
         Task {
             defer { self.loadingEarlier = false }
             do {
-                let page: HelperChat.Page = try await call("chat.page", input)
+                let page = try await self.linked().page(earlier: earlier)
                 self.latest.apply(page.records, historical: true, earlier: true)
                 self.earlier = page.earlier
             } catch { self.earlierError = error.localizedDescription }
@@ -2234,12 +2170,7 @@ final class MobileChatSession: Identifiable {
         if let catalog = modelChoices.catalog { return catalog.models }
         modelsLoading = true
         defer { modelsLoading = false }
-        let input = route(), generation = generation
-        let menu = try await HelperChat.ModelTransport.menu(route: .init(terminal: input.terminal ?? 0, session: input.session)) { method, input in
-            try await self.call(method, input, generation: generation)
-        }
-        try Task.checkCancellation()
-        guard self.generation == generation else { throw CancellationError() }
+        let menu = try await linked().modelMenu(route: modelRoute())
         let choices = HelperChat.ModelTransport.choices(menu, detail: .label)
         modelChoices.store(models: choices, quickModels: [])
         return choices
@@ -2248,12 +2179,7 @@ final class MobileChatSession: Identifiable {
     /// A model's efforts (`chat.settings`).
     func efforts(for model: String) async throws -> [AgentModelMenu.Choice] {
         if let cached = modelChoices.efforts(for: model) { return cached }
-        let input = route(), generation = generation
-        let menu = try await HelperChat.ModelTransport.menu(route: .init(terminal: input.terminal ?? 0, session: input.session), model: model) { method, input in
-            try await self.call(method, input, generation: generation)
-        }
-        try Task.checkCancellation()
-        guard self.generation == generation else { throw CancellationError() }
+        let menu = try await linked().modelMenu(route: modelRoute(), model: model)
         let choices = HelperChat.ModelTransport.choices(menu, detail: .label)
         modelChoices.store(efforts: choices, for: model)
         return choices
@@ -2264,16 +2190,20 @@ final class MobileChatSession: Identifiable {
     /// change was declined, and only the reported choice is remembered.
     @discardableResult
     func select(model: String, effort: String?) async throws -> (model: String, effort: String?) {
-        let input = route(), generation = generation
-        let chosen = try await HelperChat.ModelTransport.select(
-            route: .init(terminal: input.terminal ?? 0, session: input.session), model: model, effort: effort,
-            set: { try await self.call("chat.settings.set", $0, generation: generation) },
-            read: { try await self.call("chat.state", $0, generation: generation) })
-        guard self.generation == generation else { throw CancellationError() }
-        self.model = chosen.model
-        self.effort = chosen.effort
-        return chosen
+        let generation = generation, link = try linked()
+        let choice = try await HelperChat.ModelTransport.select(route: modelRoute(), model: model, effort: effort, set: { input in
+            try await link.choose(model: input.model ?? model, effort: input.effort, session: input.session)
+        }, read: { input in
+            let observed = try await link.refresh(session: input.session).state
+            guard self.generation == generation else { throw CancellationError() }
+            return .init(state: observed)
+        })
+        self.model = choice.model
+        self.effort = choice.effort
+        return choice
     }
+
+    private func modelRoute() -> HelperChat.Route { .init(terminal: terminal ?? 0, session: conversation) }
 
     private func applyPendingSettings() {
         guard let pending = pendingSettings, phase == .verified, model != nil else { return }
@@ -2293,19 +2223,13 @@ final class MobileChatSession: Identifiable {
         guard !seeded else {
             throw ChatInputNotSent(HelperFailure(code: "connection_closed", message: "\(agentName)'s conversation is still opening."))
         }
-        var input = route()
-        input.record = item.source?.id ?? item.id
-        let record: HelperChat.Record = try await call("chat.tools", input)
+        let record = try await linked().tool(item.source?.id ?? item.id)
         latest.replaceTool(record)
         return record
     }
 
     /// The plan's usage windows the agent reports now (`chat.limits`): the working row's limits (`ChatLimitsReader`).
-    func limits() async throws -> [ChatLimitWindow] { try await call("chat.limits", route()) }
-
-    private func route() -> HelperChat.Input {
-        HelperChat.Input(HelperChat.Route(terminal: terminal ?? 0, session: conversation))
-    }
+    func limits() async throws -> [ChatLimitWindow] { try await linked().limits() }
 
     /// `chat.send`'s and `queue.add`'s `attachments`: the host copies, nil without any.
     private static func paths(_ attachments: [ChatAttachment]) -> [String]? {
@@ -2313,18 +2237,19 @@ final class MobileChatSession: Identifiable {
         return paths.isEmpty ? nil : paths
     }
 
-    /// One request on the current client. No client: nothing was sent (ChatInputNotSent). `generation`: the
-    /// subscription the input was made for; a request built before a reconnect or a reopen is not sent to the new
-    /// one (its terminal id and requests belong to the old helper), as docs/architecture.md's Delivery asks.
-    private func call<R: Decodable>(_ method: String, _ input: HelperChat.Input, generation: UUID? = nil) async throws -> R {
-        guard let client, terminal != nil else {
+    /// The chat on the current route. None: nothing was sent (ChatInputNotSent). `generation`: the subscription the
+    /// input was made for; a request built before a reconnect or a reopen is not sent to the new one (its terminal id and
+    /// requests belong to the old helper), as docs/architecture.md's Delivery asks.
+    private func linked(_ generation: UUID? = nil) throws -> ChatLink {
+        guard route != nil, terminal != nil else {
             throw ChatInputNotSent(HelperFailure(code: "connection_closed", message: "\(hostName) is not connected."))
         }
-        if let generation, generation != self.generation || input.terminal != terminal {
+        if let generation, generation != self.generation {
             throw ChatInputNotSent(HelperFailure(code: "destination_changed",
                                                  message: "The connection to \(agentName) changed before this was sent. Nothing was sent."))
         }
-        return try await client.connection.request(method, params: input)
+        guard let part else { throw ChatInputNotSent(HelperFailure(code: "unavailable", message: "No chat is bound in this terminal yet.")) }
+        return part
     }
 }
 
@@ -2332,7 +2257,7 @@ final class MobileChatSession: Identifiable {
 struct ApprovalChoice: Identifiable, Equatable {
     enum Role: Equatable { case deny, session, allow }
     let role: Role
-    /// The option index in the interaction's question (option 0 allows, 1 denies: PROTOCOL.md Interaction.approval).
+    /// The option index in the interaction's question (option 0 allows, 1 denies: the chat_interaction schema, helper/protocol/messages/versions).
     let index: Int
     var id: Int { index }
     var label: String {

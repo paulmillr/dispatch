@@ -1,0 +1,83 @@
+{
+ "id": "E1",
+ "title": "stock client: outer terminal row shifted by characters whose width the outer terminal disagrees on",
+ "setup": "stock mosh-client 1.4.0, LANG=C.UTF-8, inside tmux 3.5a (default-terminal xterm-256color), 40x6; server sends exactly the host bytes below, one host-bytes item per state, no resize item",
+ "input": {
+  "host_bytes_by_state": [
+   {
+    "state": 1,
+    "hex": "1b5b333b3148f09f87ba78",
+    "text": "ESC[3;1H U+1F1FA x"
+   },
+   {
+    "state": 2,
+    "hex": "1b5b333b31486162",
+    "text": "ESC[3;1H ab"
+   }
+  ]
+ },
+ "observed_stock": {
+  "outer_terminal_row_3": "abx",
+  "row_3_after_ctrl_l_repaint": "ab"
+ },
+ "variants_observed_stock": [
+  {
+   "state1_hex": "1b5b333b3148f09f87baefbc9f",
+   "state2_hex": "1b5b333b31486162",
+   "outer_terminal_row_3": "ab？",
+   "after_repaint": "ab"
+  },
+  {
+   "state1_hex": "1b5b333b3148f09f87ba78",
+   "state2_hex": "1b5b333b31481b5b4b6162",
+   "outer_terminal_row_3": "abx",
+   "after_repaint": "ab"
+  },
+  {
+   "note": "regional indicator pair: stays aligned",
+   "state1_hex": "1b5b333b3148f09f87baf09f87b8efbc9f",
+   "state2_hex": "1b5b333b31486162",
+   "outer_terminal_row_3": "ab？",
+   "after_repaint": "ab？"
+  },
+  {
+   "note": "same through a stock mosh-server: application prints these bytes",
+   "app_output_hex": [
+    "1b5b481b5b324ae29da4efb88f78",
+    "1b5b313b31486162"
+   ],
+   "outer_terminal_row_1": "abx",
+   "client_state_row_1": "ab"
+  },
+  {
+   "note": "same through a stock mosh-server, lone regional indicator",
+   "app_output_hex": [
+    "1b5b481b5b324a1b5b333b3148f09f87ba78",
+    "1b5b333b31486162"
+   ],
+   "outer_terminal_row_3": "abx",
+   "client_state_row_3": "ab"
+  }
+ ],
+ "outer_terminal_widths_observed": {
+  "tmux 3.5a": {
+   "U+1F1FA alone": 2,
+   "U+1F1FA U+1F1F8": 2,
+   "U+2764 U+FE0F": 2,
+   "U+1F469 U+200D U+1F4BB": 2,
+   "U+1F44D U+1F3FD": 2
+  },
+  "client C library (glibc 2.41 wcwidth, C.UTF-8)": {
+   "U+1F1FA": 1,
+   "U+1F1F8": 1,
+   "U+2764": 1,
+   "U+FE0F": 0,
+   "U+1F469": 2,
+   "U+200D": 0,
+   "U+1F4BB": 2,
+   "U+1F44D": 2,
+   "U+1F3FD": 2
+  }
+ },
+ "behavior": "The stock client redraws its outer terminal assuming each character takes the width its own C library gives it, so after a character the outer terminal draws wider (a lone regional indicator, or an emoji followed by U+FE0F) the rest of that row is one column off on screen, and a later update that changes only part of the row leaves stale glyphs there until a full repaint; this happens with a stock server too."
+}

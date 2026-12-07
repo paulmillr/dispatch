@@ -5,7 +5,7 @@ import XCTest
 /// The list's pure logic: rows from listings, expansion, the filter, hidden
 /// files, sorting, crumbs, the open and parent keys, the texts and selection across refreshes.
 @MainActor
-final class FilesListTests: XCTestCase {
+final class FilesListTests: RecordedCase {
     private let home = "/Users/ivan"
     private let root = "/Users/ivan/src/api"
     /// The mockup's "now": the fake tree's ages are relative to it.
@@ -533,7 +533,7 @@ final class FilesListTests: XCTestCase {
                                     style: FilesOutlineStyle.cached(typography: AppTypography()),
                                     rebuild: { builder.rows(for: session, root: root, hidden: true).rows }))
         }
-        addTeardownBlock { @MainActor in controller.dismantle() }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { controller.dismantle() } }
         return (controller, container.outline, update)
     }
 
@@ -609,7 +609,7 @@ final class FilesListTests: XCTestCase {
         let container = FilesOutlineContainer(controller: controller)
         container.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
         container.layoutSubtreeIfNeeded()
-        addTeardownBlock { @MainActor in controller.dismantle() }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { controller.dismantle() } }
         let outline = container.outline
         let folder = root
         func update(_ now: Date) {
@@ -813,7 +813,7 @@ final class FilesListTests: XCTestCase {
     func testReviewCommentCountIsTheReviewsComments() throws {
         let repository = ReviewRepository(store: MemoryReviewStore())
         ReviewRepository.use(repository)
-        defer { ReviewRepository.use(nil) }
+        defer { AppReplay.retire { ReviewRepository.use(nil) } }
         let source = FakeFilesSource.mockupAPI()
         let session = FilesSession(id: System.uuid())
         session.availability = .available(source)

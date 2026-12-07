@@ -7,7 +7,7 @@ import XCTest
 /// the stack and in the split, and the moves they make, on the Spaces sample (`TabsSample`: three connected hosts, two
 /// tabs that need the user and an unseen result). The menu bar's own cases run on an iPad only.
 @MainActor
-final class MobileCommandsTests: XCTestCase {
+final class MobileCommandsTests: RecordedCase {
     private let mba2 = TabsSample.mba2.id, studio = TabsSample.studio.id, ai = TabsSample.ai.id
 
     private func navigator() -> SpacesNavigator { SpacesNavigator(model: TabsSample.model()) }
@@ -39,7 +39,7 @@ final class MobileCommandsTests: XCTestCase {
         XCTAssertEqual(MobileCommand.toggleSidebarAlias.key, "\\")
         XCTAssertEqual(MobileCommand.toggleSidebarAlias.modifiers, .command)
 
-        let controller = TerminalController(feed: ScriptedTerminalFeed(output: Data()), configuration: TerminalConfiguration())
+        let controller = TerminalController.testing(feed: ScriptedTerminalFeed(output: Data()), configuration: TerminalConfiguration())
         let terminal = try XCTUnwrap(controller.hostView.keyCommands)
         XCTAssertGreaterThan(terminal.count, 100)
         XCTAssertTrue(terminal.allSatisfy { !$0.modifierFlags.contains(.command) }, "The terminal claims no ⌘ chord")
@@ -135,7 +135,7 @@ final class MobileCommandsTests: XCTestCase {
     func testADisconnectedHostAndALoneTab() {
         let model = TabsSample.model()
         let navigator = SpacesNavigator(model: model)
-        let offline = MobileWorkspace(host: TabsFixtures.host, client: nil, activity: TabActivityStore(url: nil))
+        let offline = MobileWorkspace(host: TabsFixtures.host, activity: TabActivityStore(url: nil))
         offline.apply(TabsFixtures.app().topology)
         model.insert(offline)
         let shown = tab(TabsFixtures.host.id, "herdr:docs:1")
@@ -246,7 +246,7 @@ final class MobileCommandsTests: XCTestCase {
         navigator.model.setMode(.commits, for: claude)
         XCTAssertEqual(navigator.shownSegment(navigator.model.tab(claude)!), .files)
 
-        let denied = MobileWorkspace(host: { var host = TabsFixtures.host; host.files = false; return host }(), client: nil,
+        let denied = MobileWorkspace(host: { var host = TabsFixtures.host; host.files = false; return host }(),
                                      activity: TabActivityStore(url: nil))
         denied.apply(TabsFixtures.app().topology)
         navigator.model.insert(denied)

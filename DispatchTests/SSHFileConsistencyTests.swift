@@ -3,12 +3,13 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHFileConsistencyTests: XCTestCase {
+final class SSHFileConsistencyTests: RecordedCase {
     func testSameInodeMiddleRewriteInvalidatesRemoteHistoryAndLiveGeneration() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let link = try await app.login(server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
-        try await TestSupport.eventually(timeout: .seconds(20)) { app.runtime.ssh.helper(for: link.launch.tabID) != nil }
+        let id = link.launch.connectionID
+        try await TestSupport.eventually(timeout: .seconds(20)) { AppHelper.routes.withLock { $0[id] } != nil }
         let path = server.root.appendingPathComponent("rollout.jsonl"), session = System.uuid().uuidString
         func line(_ type: String, _ payload: [String: String]) throws -> Data {
             try JSONSerialization.data(withJSONObject: ["type": type, "timestamp": "2000-01-01T00:00:00Z", "payload": payload], options: .sortedKeys) + Data([10])
@@ -19,14 +20,14 @@ final class SSHFileConsistencyTests: XCTestCase {
             bytes += try line("event_msg", ["type": "user_message", "message": "ORIGINAL_\(index)", "turn_id": "turn-\(index)"])
             bytes += try line("event_msg", ["type": "task_complete", "turn_id": "turn-\(index)"])
         }
-        try System.write(bytes, to: path)
+        try await System.write(bytes, to: path)
         let chat = HelperChat(archive: .init(key: "codex", path: path.path, session: session), endpoint: .remote(link.launch.connectionID))
         let initial = try await chat.page(earlier: nil), cursor = try XCTUnwrap(initial.earlier)
         let range = try XCTUnwrap(bytes.range(of: Data("ORIGINAL_280".utf8)))
         XCTAssertGreaterThan(range.lowerBound, 256); XCTAssertLessThan(range.upperBound, bytes.count - 256)
         // The rewrite in place (modification date kept) is one recorded action on the fixture's file: its outcome is
         // the file's identity (inode, size) before and after.
-        let identities = try System.act("file.rewrite", [path.path, String(range.lowerBound), "REPLACED_280"]) { () -> [[UInt64?]] in
+        let identities = try await System.act("file.rewrite", [path.path, String(range.lowerBound), "REPLACED_280"]) { () -> [[UInt64?]] in
             let before = try FileManager.default.attributesOfItem(atPath: path.path)
             let file = try FileHandle(forWritingTo: path)
             try file.seek(toOffset: UInt64(range.lowerBound)); try file.write(contentsOf: Data("REPLACED_280".utf8)); try file.close()
@@ -44,19 +45,19 @@ final class SSHFileConsistencyTests: XCTestCase {
         XCTAssertFalse(fresh.records.contains { $0.text == "ORIGINAL_280" })
     }
     func testConcurrentFileRangesAndPreviewsShareTheBoundedWorker() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[origin]?.surface != nil }
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "),
                                  to: try XCTUnwrap(app.runtime.views[origin]))
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, origin)
         }
         let endpoint = HelperWorkspace.Endpoint.remote(try XCTUnwrap(app.runtime.link(of: origin)).launch.connectionID)
         let path = server.root.appendingPathComponent("ssh-concurrent-" + System.uuid().uuidString + ".txt")
         let contents = String(repeating: "Stable remote content · λ\n", count: 4096)
-        try System.write(Data(contents.utf8), to: path)
+        try await System.write(Data(contents.utf8), to: path)
         let responses = try await withThrowingTaskGroup(of: String.self, returning: [String].self) { group in
             for _ in 0..<24 {
                 group.addTask { try await ToolDocument(path: path.path, diff: "").source(in: "/", endpoint: endpoint) }

@@ -6,17 +6,18 @@ import XCTest
 /// Create review's Send, Copy and Undo (R5, S4), its targets and sheet, and `reviews.json`: through a scripted outlet,
 /// a test clock and a sleep the test ends, so nothing waits for real time.
 @MainActor
-final class ReviewSendingTests: XCTestCase {
-    private let now = Date(timeIntervalSince1970: 1_800_000_000)
-    private let place = ReviewPlace(host: TabsSample.mba2.id, root: "/Users/alex/src/app")
+final class ReviewSendingTests: RecordedCase {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    var place = ReviewPlace(host: TabsSample.mba2.id, root: "/Users/alex/src/app")
+    private var head = "3f2c1a0"
     private let tab = TabRef(host: TabsSample.mba2.id, key: "herdr:app:1")
 
     // MARK: Text
 
     /// The phone's review text is the Mac's (`ReviewText`, shared) for the same comments: host, branch and HEAD from the
     /// helper's status, the lines found again in the files as they are now.
-    func testTheTextIsTheMacsFormat() async {
-        let (review, _) = fixture()
+    func testTheTextIsTheMacsFormat() async throws {
+        let (review, _) = try await fixture()
         let rendered = await review.rendered(context: context(review))
         XCTAssertEqual(rendered, expected)
         // The preview has not read the status: no head in the envelope, the same text otherwise.
@@ -25,8 +26,8 @@ final class ReviewSendingTests: XCTestCase {
     }
 
     /// A comment whose line moved is sent at its new number; one whose file is gone says it changed.
-    func testTheLinesAreFoundAgainBeforeSending() async {
-        let (review, outlet) = fixture()
+    func testTheLinesAreFoundAgainBeforeSending() async throws {
+        let (review, outlet) = try await realFixture(working: false)
         var moved = ReviewSample.comments(now: now)[2]
         moved.start = ReviewLine(side: .new, number: 9)
         moved.end = ReviewLine(side: .new, number: 9)
@@ -37,15 +38,11 @@ final class ReviewSendingTests: XCTestCase {
         review.repository.remove(moved.id, from: place.scope)
         review.repository.add(moved, to: place.scope)
         review.repository.add(gone, to: place.scope)
-        var reader = ReviewSample.reader
-        let sample = reader.text
-        reader.text = { path in
-            if path.hasSuffix("Removed.tsx") { throw HelperFailure(code: "not_found", message: "") }
-            return try await sample(path)
-        }
-        review.reader = { [reader] _ in reader }
         await review.send(to: target(), context: context(review))
         let text = try? XCTUnwrap(outlet.sent.first?.text)
+        XCTAssertTrue(AppHelper.asked.withLock { $0.contains {
+            if case .chat(.send(let params)) = $0.command { return params.text == text }; return false
+        } }, "The formatted review was confirmed by the real helper send")
         XCTAssertTrue(text?.contains("## File 2: \"src/components/ThemeToggle.tsx\"\n\nLine 12:") == true, text ?? "")
         XCTAssertTrue(text?.contains("## File 3: \"src/old/Removed.tsx\"\n\nLine 42 (the line has changed since; the quote is what it said):") == true,
                       text ?? "")
@@ -54,7 +51,7 @@ final class ReviewSendingTests: XCTestCase {
     // MARK: Send and Undo
 
     func testSendTakesTheCommentsAndPostsToTheWatch() async throws {
-        let (review, outlet) = fixture()
+        let (review, outlet) = try await realFixture()
         review.sheet = tab
         await review.send(to: target(), context: context(review))
         XCTAssertEqual(outlet.sent.map(\.text), [expected])
@@ -79,7 +76,7 @@ final class ReviewSendingTests: XCTestCase {
     }
 
     func testUndoBeforeTheWindowBringsTheCommentsBackAndWithdraws() async throws {
-        let (review, outlet) = fixture()
+        let (review, outlet) = try await realFixture()
         await review.send(to: target(), context: context(review))
         await review.undo(place)
         XCTAssertEqual(review.repository.review(place.scope).comments.count, 3)
@@ -91,8 +88,8 @@ final class ReviewSendingTests: XCTestCase {
 
     /// The phone's Undo brings the comments back even when the helper refused to take the message back; the accessory
     /// says it was sent already.
-    func testUndoAfterDeliveryStillRestores() async {
-        let (review, outlet) = fixture()
+    func testUndoAfterDeliveryStillRestores() async throws {
+        let (review, outlet) = try await fixture()
         outlet.withdrawable = false
         await review.send(to: target(), context: context(review))
         await review.undo(place)
@@ -104,8 +101,7 @@ final class ReviewSendingTests: XCTestCase {
     /// An idle agent got the review at once: Undo restores the comments, withdraws nothing and says the agent has it; the
     /// watch never offers an Undo for it.
     func testUndoOfADeliveredReviewSaysTheAgentHasIt() async throws {
-        let (review, outlet) = fixture()
-        outlet.delivered = true
+        let (review, outlet) = try await realFixture(working: false)
         await review.send(to: target(), context: context(review))
         XCTAssertEqual(review.watch?.open(at: now).count, 0, "no Undo on the watch")
         let id = try XCTUnwrap(review.watch?.events.first?.id)
@@ -121,8 +117,8 @@ final class ReviewSendingTests: XCTestCase {
     }
 
     /// A comment written during the window ends the repository's own Undo; the phone's still brings the sent ones back.
-    func testUndoAfterANewCommentKeepsBoth() async {
-        let (review, _) = fixture()
+    func testUndoAfterANewCommentKeepsBoth() async throws {
+        let (review, _) = try await realFixture()
         await review.send(to: target(), context: context(review))
         var extra = ReviewSample.comments(now: now)[0]
         extra.id = UUID()
@@ -133,7 +129,7 @@ final class ReviewSendingTests: XCTestCase {
     }
 
     func testTheWindowsEndClearsTheNote() async throws {
-        let (review, outlet) = fixture()
+        let (review, outlet) = try await realFixture()
         await review.send(to: target(), context: context(review))
         XCTAssertNotNil(review.repository.copied[place.scope])
         try await TestSupport.eventually { outlet.gate.waiting == 1 }
@@ -147,8 +143,8 @@ final class ReviewSendingTests: XCTestCase {
         XCTAssertTrue(review.repository.review(place.scope).isEmpty, "nothing to undo after the window")
     }
 
-    func testAFailedSendRestoresTheComments() async {
-        let (review, outlet) = fixture()
+    func testAFailedSendRestoresTheComments() async throws {
+        let (review, outlet) = try await fixture()
         outlet.failure = ReviewSendError(message: "claude is not connected.")
         review.sheet = tab
         await review.send(to: target(), context: context(review))
@@ -167,8 +163,34 @@ final class ReviewSendingTests: XCTestCase {
         XCTAssertNil(review.failures[place], "the next try clears it")
     }
 
-    func testCopyClearsWithTheSameUndo() async {
-        let (review, outlet) = fixture()
+    /// A prompt the agent refuses keeps the comments and puts the review in the conversation's draft, the draft that was
+    /// there kept among the saved ones (upstream testAFailedPromptKeepsTheCommentsAndDraftsTheReview; the refusal is real
+    /// Claude Code's prompt occupied by typed text. A link that is down queues on the phone instead:
+    /// testWithdrawAgainstTheDeviceQueue).
+    func testAFailedPromptKeepsTheCommentsAndDraftsTheReview() async throws {
+        let (review, outlet) = try await realFixture(working: false)
+        let session = outlet.chat
+        let route = try XCTUnwrap(session.route), pane = UInt16(try XCTUnwrap(session.terminal))
+        try await TestSupport.type("An unfinished terminal draft", pane: pane, route: route)
+        addTeardownBlock { try await TestSupport.type("\u{15}", pane: pane, route: route) }
+        session.drafts.edit(text: "A message I was writing")
+        review.sheet = tab
+        let before = AppHelper.asked.withLock { $0.count }
+        await review.send(to: target(), context: context(review))
+        XCTAssertEqual(AppHelper.asked.withLock { $0 }.dropFirst(before).filter { if case .chat(.send) = $0.command { true } else { false } }.count, 1,
+                       "a refusal naming the prompt's text (terminal_draft, 0.1.9 10df29d1e) is not tried again, as 0.1.9's refusals are not")
+        XCTAssertEqual(review.repository.review(place.scope).comments.count, 3, "the comments stay")
+        XCTAssertNil(review.sent[place])
+        XCTAssertEqual(review.sheet, tab, "the sheet stays to say why")
+        let failure = try XCTUnwrap(review.failures[place])
+        XCTAssertTrue(failure.hasSuffix("The review is in claude’s draft; the comments are still here."), failure)
+        XCTAssertEqual(session.drafts.current.text, expected, "the review is the draft")
+        XCTAssertTrue(session.drafts.saved.contains { $0.text == "A message I was writing" }, "the old draft is kept")
+        XCTAssertEqual(review.watch?.events.count, 0)
+    }
+
+    func testCopyClearsWithTheSameUndo() async throws {
+        let (review, outlet) = try await fixture()
         review.sheet = tab
         await review.copy(context: context(review))
         XCTAssertEqual(outlet.copied, [expected])
@@ -183,8 +205,8 @@ final class ReviewSendingTests: XCTestCase {
         XCTAssertNil(review.sent[place])
     }
 
-    func testAnEmptyReviewSendsNothing() async {
-        let (review, outlet) = fixture(comments: [])
+    func testAnEmptyReviewSendsNothing() async throws {
+        let (review, outlet) = try await fixture(comments: [])
         await review.send(to: target(), context: context(review))
         await review.copy(context: context(review))
         XCTAssertTrue(outlet.sent.isEmpty)
@@ -194,7 +216,7 @@ final class ReviewSendingTests: XCTestCase {
 
     /// The watch's Undo takes the review back while the message can be withdrawn, else says it is too late.
     func testTheWatchsUndo() async throws {
-        let (review, outlet) = fixture()
+        let (review, outlet) = try await fixture()
         await review.send(to: target(), context: context(review))
         let id = try XCTUnwrap(review.watch?.events.first?.id)
         let undone = await review.watch?.undo(id)
@@ -214,132 +236,6 @@ final class ReviewSendingTests: XCTestCase {
 
     // MARK: Delivery into a conversation
 
-    /// A review queued on the device is withdrawn while still queued; once delivered (no longer queued) it is not.
-    func testWithdrawAgainstTheDeviceQueue() async throws {
-        let outbox = ChatOutbox(store: ChatOutboxMemoryStore())
-        let session = MobileChatSession.scripted(ScriptedHelper(), outbox: outbox, connected: false)
-        let delivery = try await MobileComposition.send("Code review …", to: session).get()
-        XCTAssertFalse(delivery.delivered)
-        XCTAssertEqual(outbox.items.map(\.text), ["Code review …"])
-        let first = await delivery.withdraw()
-        XCTAssertTrue(first)
-        XCTAssertTrue(outbox.items.isEmpty)
-        let again = await delivery.withdraw()
-        XCTAssertFalse(again, "gone already")
-
-        let second = try await MobileComposition.send("Code review again", to: session).get()
-        outbox.remove(try XCTUnwrap(outbox.items.first?.id))
-        let delivered = await second.withdraw()
-        XCTAssertFalse(delivered, "delivered: the agent has it")
-    }
-
-    /// Queued in the helper behind a running turn: Undo removes it there (`queue.remove`); sent at once to an idle agent
-    /// it cannot come back.
-    func testWithdrawAgainstTheHelpersQueueAndAPrompt() async throws {
-        let helper = ScriptedHelper()
-        helper.script { request in
-            switch request.method {
-            case "chat.open": .open
-            case "queue.list": .result([Any]())
-            case "queue.add": .result(ChatFixture.queued("held-1", request.params["text"] as! String))
-            case "chat.send": .result(ChatFixture.sent())
-            default: .result(NSNull())
-            }
-        }
-        let outbox = ChatOutbox(store: ChatOutboxMemoryStore())
-        let session = MobileChatSession.scripted(helper, outbox: outbox)
-        try await TestSupport.eventually { helper.subscription("chat.open") != nil }
-        let id = try XCTUnwrap(helper.subscription("chat.open"))
-        let conversation = "00000000-0000-4000-8000-000000000201"
-        helper.notify(id, "chat.history", ChatFixture.history(session: conversation, state: ChatFixture.state(busy: true), pending: true))
-        helper.notify(id, "chat.history", ChatFixture.history(session: conversation, records: []))
-        try await TestSupport.eventually { session.phase == .verified && !session.loadingHistory }
-
-        let queued = try await MobileComposition.send("Code review of the uncommitted changes", to: session).get()
-        XCTAssertFalse(queued.delivered)
-        try await TestSupport.eventually { session.queueItems.first?.helperID == "held-1" }
-        let withdrawn = await queued.withdraw()
-        XCTAssertTrue(withdrawn, "queue.remove answered")
-        XCTAssertEqual(helper.requests("queue.remove").count, 1)
-        XCTAssertEqual(helper.requests("queue.remove").first?.params["item"] as? String, "held-1")
-        XCTAssertTrue(session.queueItems.isEmpty)
-
-        // The helper's queue says it is gone, and the agent is idle.
-        helper.notify(id, "chat.queue", ["terminal": 7, "session": conversation, "error": NSNull(), "items": []])
-        helper.notify(id, "chat.state", ["terminal": 7, "session": conversation, "state": ChatFixture.state(busy: false)])
-        try await TestSupport.eventually { !session.working && session.queueItems.isEmpty && session.queueRows.isEmpty }
-        XCTAssertEqual(session.route(steer: false), .prompt)
-        let prompt = try await MobileComposition.send("Another review", to: session).get()
-        XCTAssertEqual(helper.requests("chat.send").count, 1, "confirmed before Send returns")
-        XCTAssertTrue(prompt.delivered)
-        let back = await prompt.withdraw()
-        XCTAssertFalse(back, "sent to an idle agent at once")
-    }
-
-    /// A queued review the helper is already typing (`queue.remove` refused `busy`): Undo restores the comments, says it
-    /// was sent, and the watch's Undo answers too late.
-    func testABusyQueueRemoveIsNotAWithdrawal() async throws {
-        let helper = ScriptedHelper()
-        helper.script { request in
-            switch request.method {
-            case "chat.open": .open
-            case "queue.list": .result([Any]())
-            case "queue.add": .result(ChatFixture.queued("held-1", request.params["text"] as! String))
-            case "queue.remove": .error(code: "busy", message: "The message is being typed.")
-            default: .result(NSNull())
-            }
-        }
-        let outbox = ChatOutbox(store: ChatOutboxMemoryStore())
-        let session = try await busySession(helper, outbox: outbox)
-        let (review, outlet) = fixture()
-        review.outlet.send = { text, _ in await MobileComposition.send(text, to: session) }
-        await review.send(to: target(), context: context(review))
-        try await TestSupport.eventually { session.queueItems.first?.helperID == "held-1" }
-        let id = try XCTUnwrap(review.watch?.events.first?.id)
-        XCTAssertEqual(review.watch?.open(at: now).count, 1, "queued: the watch offers Undo")
-        let watchUndo = await review.watch?.undo(id)
-        XCTAssertEqual(watchUndo?.failureValue, .tooLate, "the helper refused")
-        XCTAssertTrue(review.repository.review(place.scope).isEmpty, "the agent gets it: the comments stay sent")
-        await review.undo(place)
-        XCTAssertEqual(helper.requests("queue.remove").count, 2)
-        XCTAssertEqual(review.repository.review(place.scope).comments.count, 3)
-        XCTAssertEqual(review.notices[place], "Already sent · comments restored")
-        XCTAssertEqual(session.queueItems.count, 1, "still queued: the helper sends it")
-        _ = outlet
-    }
-
-    /// A review to an idle agent whose `chat.send` fails (the terminal went, the link dropped): the comments stay, the
-    /// review is in the conversation's draft and the sheet says why.
-    func testAFailedPromptKeepsTheCommentsAndDraftsTheReview() async throws {
-        for (code, message) in [("terminal_unavailable", "The terminal is gone."), ("connection_closed", "mba2 is not connected.")] {
-            let helper = ScriptedHelper()
-            helper.script { request in
-                switch request.method {
-                case "chat.open": .open
-                case "queue.list": .result([Any]())
-                case "chat.send": .error(code: code, message: message)
-                default: .result(NSNull())
-                }
-            }
-            let session = try await idleSession(helper)
-            session.drafts.edit(text: "A message I was writing")
-            let (review, _) = fixture()
-            review.sheet = tab
-            review.outlet.send = { text, _ in await MobileComposition.send(text, to: session) }
-            review.outlet.draft = { text, _ in MobileComposition.draft(text, in: session) }
-            await review.send(to: target(), context: context(review))
-            XCTAssertEqual(helper.requests("chat.send").count, 1, code)
-            XCTAssertEqual(review.repository.review(place.scope).comments.count, 3, "\(code): the comments stay")
-            XCTAssertNil(review.sent[place], code)
-            XCTAssertEqual(review.sheet, tab, "\(code): the sheet stays to say why")
-            let failure = try XCTUnwrap(review.failures[place], code)
-            XCTAssertTrue(failure.hasSuffix("The review is in claude’s draft; the comments are still here."), failure)
-            XCTAssertEqual(session.drafts.current.text, expected, "\(code): the review is the draft")
-            XCTAssertTrue(session.drafts.saved.contains { $0.text == "A message I was writing" }, "\(code): the old draft is kept")
-            XCTAssertEqual(review.watch?.events.count, 0, code)
-        }
-    }
-
     // MARK: Targets
 
     /// The tab's own agent first, then the space's other agents in order; a tab without one lists the others.
@@ -355,7 +251,7 @@ final class ReviewSendingTests: XCTestCase {
                 .init(key: "herdr:api:1", name: "pi", renamed: true, panes: [.init(key: "p:pi", agent: "s3")]),
             ]),
         ])
-        tabs.sync([TabsHostInput(host: TabsFixtures.host, client: nil, topology: sketch.topology)])
+        tabs.sync([TabsHostInput(host: TabsFixtures.host, topology: sketch.topology)])
         let describe: (ChatConversationKey, MobilePane) -> (agent: String, model: String?) = { key, _ in
             (String(key.node.dropFirst(2)), key.node == "p:claude" ? "fable-5.1" : nil)
         }
@@ -379,8 +275,8 @@ final class ReviewSendingTests: XCTestCase {
 
     /// The Spaces sample's targets as R5 and R5c read them.
     func testTheSamplesTargets() async {
-        let composition = MobileComposition(hosts: ResilienceFixture.sessions([]), tabs: TabsSample.model(now: now),
-                                            outbox: ChatOutbox(store: ChatOutboxMemoryStore()), feedsTabs: false,
+        let composition = MobileComposition(hosts: ResilienceFixture.sessions([]), tabs: TabsSample.model(now: now), presences: TerminalPresences(), markers: ChatMarkers(store: ChatMarkerMemoryStore()),
+                                            outbox: ChatOutbox(store: ChatOutboxMemoryStore()), drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), settings: MobileSettings(defaults: TestSupport.defaults()), modelMemory: ChatModelMemory(url: nil), feedsTabs: false,
                                             splitMemory: nil, review: MobileReview(repository: ReviewRepository(store: ReviewMemoryStore())))
         let claude = composition.review.targets(tab)
         XCTAssertEqual(claude.map(\.agent), ["claude"])
@@ -395,7 +291,7 @@ final class ReviewSendingTests: XCTestCase {
     /// `reviews.json` keeps the comments across launches, owner-only and out of backups; Remove all data empties it.
     func testCommentsSurviveRelaunchAndRemoveAllClearsThem() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reviews-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: folder) } }
         let url = folder.appendingPathComponent("reviews.json")
         let first = ReviewRepository(store: ReviewFileStore(url: url))
         for comment in ReviewSample.comments(now: now) { first.add(comment, to: place.scope) }
@@ -421,7 +317,7 @@ final class ReviewSendingTests: XCTestCase {
     /// written over, the list says so, and comments are still taken in memory until Remove all data starts over.
     func testTheFileIsReadLazilyAndAnUnreadableOneIsKept() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reviews-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: folder) } }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent("reviews.json")
         try Data("not json".utf8).write(to: url)
@@ -439,7 +335,7 @@ final class ReviewSendingTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "not json", "never written over")
         let banner = ReviewStoreBanner(error: error)
         let (window, host) = try show(banner, size: CGSize(width: 400, height: 120))
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         XCTAssertTrue(accessibilityElements(host.view).contains { ($0.accessibilityLabel ?? "").contains("Comments are kept until Dispatch quits") })
         review.removeAll()
         XCTAssertNil(review.repository.error)
@@ -448,23 +344,12 @@ final class ReviewSendingTests: XCTestCase {
         XCTAssertEqual(made, 1)
     }
 
-    /// The helper reader's memory keys a connection by a token of its own: another client is another connection.
-    func testTheGitMemoryKeysEachConnectionApart() {
-        let memory = ReviewGitMemory()
-        let first = ScriptedHelper().client, second = ScriptedHelper().client
-        XCTAssertEqual(memory.token(first), memory.token(first))
-        XCTAssertNotEqual(memory.token(first), memory.token(second))
-        let git = ReviewHelperGit(client: first, memory: memory)
-        XCTAssertEqual(git.key("/r"), git.key("/r"))
-        XCTAssertNotEqual(git.key("/r"), ReviewHelperGit(client: second, memory: memory).key("/r"))
-    }
-
     // MARK: Sheet
 
-    func testTheSheetReadsItsLabelsWithAndWithoutAnAgent() throws {
-        let (review, _) = fixture()
+    func testTheSheetReadsItsLabelsWithAndWithoutAnAgent() async throws {
+        let (review, _) = try await fixture()
         let (window, host) = try show(CreateReviewSheet(context: context(review)))
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         let labels = Set(accessibilityElements(host.view).compactMap(\.accessibilityLabel))
         for label in ["To claude", "Send to claude", "Copy review", "Preview", "Overall comment", "Dictate",
                       "Sidebar.tsx, Line 42: Use a data-theme attribute instead of a class per theme, the CSS tokens key off it already.",
@@ -480,7 +365,7 @@ final class ReviewSendingTests: XCTestCase {
                           space: "app", model: "fable-5.1", here: false)]
         }
         let (other, noAgent) = try show(CreateReviewSheet(context: context(review)))
-        defer { other.isHidden = true }
+        defer { AppReplay.retire { other.isHidden = true } }
         let elements = accessibilityElements(noAgent.view)
         let none = Set(elements.compactMap(\.accessibilityLabel))
         XCTAssertTrue(none.contains("No agent in this tab"), "\(none.sorted())")
@@ -501,10 +386,10 @@ final class ReviewSendingTests: XCTestCase {
         here and in each file's heading.
         ```json
         {
-          "repository": "/Users/alex/src/app",
+          "repository": "\(place.root)",
           "host": "mba2",
           "branch": "dark-mode",
-          "head": "3f2c1a0",
+          "head": "\(head)",
           "files": [
             "src/components/Sidebar.tsx",
             "src/components/ThemeToggle.tsx"
@@ -543,8 +428,31 @@ final class ReviewSendingTests: XCTestCase {
         """
     }
 
-    private func fixture(comments: [ReviewComment]? = nil) -> (MobileReview, ScriptedOutlet) {
+    private func realReview(comments: [ReviewComment]? = nil) async throws -> MobileReview {
+        let root = try await TestSupport.work() + "/files/review"
+        place = ReviewPlace(host: place.host, root: root)
+        _ = try await AppReplay.call("test.review.files", root) {
+            for change in ReviewSample.changes {
+                let url = URL(fileURLWithPath: root + "/" + change.path)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try ReviewSample.text(change.path)!.write(to: url, atomically: true, encoding: .utf8)
+            }
+            return AppReplay.Nothing()
+        }
+        for name in ["src", "docs", "tests"] { TestSupport.temporary(root + "/" + name) }
+        let reader = TestSupport.reviewReader(try await TestSupport.open().route)
+        let status = try await reader.status(root)
+        head = String(try XCTUnwrap(status.head).prefix(7))
         let store = ReviewMemoryStore([place.scope: Review(comments: comments ?? ReviewSample.comments(now: now), modified: now)])
+        let review = MobileReview(repository: ReviewRepository(store: store), clock: { [now] in now })
+        review.reader = { _ in reader }
+        review.targets = { [tab] _ in [Self.target(tab)] }
+        review.watch = WatchReviewEvents(clock: { [now] in now })
+        return review
+    }
+
+    func stockOutletFixture() -> (MobileReview, ScriptedOutlet) {
+        let store = ReviewMemoryStore([place.scope: Review(comments: ReviewSample.comments(now: now), modified: now)])
         let review = MobileReview(repository: ReviewRepository(store: store), clock: { [now] in now })
         review.reader = { _ in ReviewSample.reader }
         review.targets = { [tab] _ in [Self.target(tab)] }
@@ -556,37 +464,43 @@ final class ReviewSendingTests: XCTestCase {
         return (review, outlet)
     }
 
-    private func target() -> ReviewTarget { Self.target(tab) }
-
-    /// A verified session whose agent is idle.
-    private func idleSession(_ helper: ScriptedHelper, outbox: ChatOutbox = ChatOutbox(store: ChatOutboxMemoryStore())) async throws
-        -> MobileChatSession {
-        try await verifiedSession(helper, outbox: outbox, busy: false)
+    private func fixture(comments: [ReviewComment]? = nil) async throws -> (MobileReview, ScriptedOutlet) {
+        let review = try await realReview(comments: comments)
+        let outlet = ScriptedOutlet()
+        review.outlet = outlet.outlet
+        let gate = outlet.gate
+        review.sleep = { duration in try await gate.sleep(duration) }
+        return (review, outlet)
     }
 
-    /// A verified session whose agent works: a review is queued in the helper.
-    private func busySession(_ helper: ScriptedHelper, outbox: ChatOutbox) async throws -> MobileChatSession {
-        try await verifiedSession(helper, outbox: outbox, busy: true)
+    private func realFixture(working: Bool = true) async throws -> (MobileReview, RealReviewOutlet) {
+        let review = try await realReview()
+        let route = try await TestSupport.open().route
+        let barrier = working ? TestSupport.barrier() : nil
+        let row = try await TestSupport.claude((barrier.map { $0 + " " } ?? "") + "Review the fixture", route: route)
+        let chat = MobileChatSession(key: target().key, hostName: "mba2",
+                                     drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
+        _ = try await TestSupport.open(chat, row, route: route)
+        if let barrier { try await TestSupport.held(barrier) }
+        try await TestSupport.eventually { working ? chat.working : chat.transcript.rows.count >= 2 && !chat.working }
+        let outlet = RealReviewOutlet(chat: chat, barrier: barrier)
+        review.outlet = outlet.outlet
+        review.sleep = { duration in try await outlet.gate.sleep(duration) }
+        addTeardownBlock { @MainActor in
+            if let barrier { try await TestSupport.release(barrier) }
+            chat.stop()
+        }
+        return (review, outlet)
     }
 
-    private func verifiedSession(_ helper: ScriptedHelper, outbox: ChatOutbox, busy: Bool) async throws -> MobileChatSession {
-        let session = MobileChatSession.scripted(helper, outbox: outbox)
-        try await TestSupport.eventually { helper.subscription("chat.open") != nil }
-        let id = try XCTUnwrap(helper.subscription("chat.open"))
-        let conversation = "00000000-0000-4000-8000-000000000201"
-        helper.notify(id, "chat.history", ChatFixture.history(session: conversation, state: ChatFixture.state(busy: busy), pending: true))
-        helper.notify(id, "chat.history", ChatFixture.history(session: conversation, records: []))
-        try await TestSupport.eventually { session.phase == .verified && !session.loadingHistory }
-        XCTAssertEqual(session.route(steer: false), busy ? .queue : .prompt)
-        return session
-    }
+    func target() -> ReviewTarget { Self.target(tab) }
 
     private static func target(_ tab: TabRef) -> ReviewTarget {
         ReviewTarget(key: ChatConversationKey(host: tab.host, node: "p:app:claude"), agent: "claude", tab: "claude", space: "app",
                      model: "fable-5.1", here: true)
     }
 
-    private func context(_ review: MobileReview) -> ReviewContext {
+    func context(_ review: MobileReview) -> ReviewContext {
         ReviewContext(review: review, place: place, tab: tab, host: "mba2", branch: "dark-mode", offline: false, push: { _ in })
     }
 
@@ -620,9 +534,35 @@ final class ReviewSendingTests: XCTestCase {
     }
 }
 
+/// Observes actual production delivery; the native conversation owns every send and withdrawal.
+@MainActor
+private final class RealReviewOutlet {
+    let chat: MobileChatSession
+    let barrier: String?
+    let gate = ReviewSleepGate()
+    var sent: [(text: String, target: ReviewTarget)] = []
+    var withdrawn = 0
+
+    init(chat: MobileChatSession, barrier: String?) { self.chat = chat; self.barrier = barrier }
+
+    var outlet: ReviewOutlet {
+        ReviewOutlet(send: { [self] text, target in
+            switch await MobileComposition.send(text, to: chat) {
+            case .failure(let error): return .failure(error)
+            case .success(let delivery):
+                sent.append((text, target))
+                return .success(ReviewDelivery(delivered: delivery.delivered, withdraw: { [self] in
+                    withdrawn += 1
+                    return await delivery.withdraw()
+                }))
+            }
+        }, copy: { UIPasteboard.general.string = $0 }, draft: { [self] text, _ in MobileComposition.draft(text, in: chat) })
+    }
+}
+
 /// An outlet that records what it was given, fails when told to, and counts withdrawals.
 @MainActor
-private final class ScriptedOutlet {
+final class ScriptedOutlet {
     var sent: [(text: String, target: ReviewTarget)] = []
     var copied: [String] = []
     var failure: ReviewSendError?
@@ -631,7 +571,7 @@ private final class ScriptedOutlet {
     /// The agent got it at once (an idle agent's prompt).
     var delivered = false
     var drafted: [(text: String, target: ReviewTarget)] = []
-    let gate = ReviewSleepGate()
+    fileprivate let gate = ReviewSleepGate()
 
     var outlet: ReviewOutlet {
         // Held strongly: a test may drop the outlet and still Undo.
@@ -680,9 +620,77 @@ private final class ReviewSleepGate {
     }
 }
 
-private extension Result {
+extension Result {
     var failureValue: Failure? {
         if case .failure(let failure) = self { return failure }
         return nil
+    }
+}
+
+extension ReviewSendingTests {
+    func testTheGitMemoryKeysEachConnectionApart() {
+        let memory = ReviewGitMemory()
+        // Helper routes replace the old client-to-token table; no I/O is needed to check cache keys.
+        let first = HelperMobileFilesSource(route: 1, host: "fixture")
+        let second = HelperMobileFilesSource(route: 2, host: "fixture")
+        let git = ReviewHelperGit(source: first, memory: memory)
+        XCTAssertEqual(git.key("/r"), git.key("/r"))
+        XCTAssertNotEqual(git.key("/r"), ReviewHelperGit(source: second, memory: memory).key("/r"))
+    }
+}
+
+extension ReviewSendingTests {
+    func testWithdrawAgainstTheDeviceQueue() async throws {
+        let outbox = ChatOutbox(store: ChatOutboxMemoryStore())
+        let session = MobileChatSession(key: ChatConversationKey(host: UUID(), node: ChatFixture.node), hostName: "mba2",
+                                        drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: outbox)
+        session.update(terminal: 7, chat: 7)
+        session.update(link: .reconnecting(attempt: 1, since: Date()), route: nil)
+        let delivery = try await MobileComposition.send("Code review …", to: session).get()
+        XCTAssertFalse(delivery.delivered)
+        XCTAssertEqual(outbox.items.map(\.text), ["Code review …"])
+        let first = await delivery.withdraw()
+        XCTAssertTrue(first)
+        XCTAssertTrue(outbox.items.isEmpty)
+        let again = await delivery.withdraw()
+        XCTAssertFalse(again, "gone already")
+
+        let second = try await MobileComposition.send("Code review again", to: session).get()
+        outbox.remove(try XCTUnwrap(outbox.items.first?.id))
+        let delivered = await second.withdraw()
+        XCTAssertFalse(delivered, "delivered: the agent has it")
+    }
+}
+
+extension ReviewSendingTests {
+    func testWithdrawAgainstTheHelpersQueueAndAPrompt() async throws {
+        let (_, outlet) = try await realFixture()
+        let session = outlet.chat
+        let before = AppHelper.asked.withLock { $0.count }
+        let queued = try await MobileComposition.send("Code review of the uncommitted changes", to: session).get()
+        XCTAssertFalse(queued.delivered)
+        try await TestSupport.eventually { session.queueItems.first?.helperID != nil }
+        let held = try XCTUnwrap(session.queueItems.first?.helperID)
+        let withdrawn = await queued.withdraw()
+        XCTAssertTrue(withdrawn, "queue.remove answered")
+        let removes = AppHelper.asked.withLock { asks in asks.dropFirst(before).compactMap { ask -> String? in
+            guard case .chat(.queueEdit(let params)) = ask.command, params.text == nil else { return nil }
+            return params.item
+        } }
+        XCTAssertEqual(removes.count, 1)
+        XCTAssertEqual(removes.first, held)
+        XCTAssertTrue(session.queueItems.isEmpty)
+
+        try await TestSupport.release(try XCTUnwrap(outlet.barrier))
+        try await TestSupport.eventually { !session.working && session.queueItems.isEmpty && session.queueRows.isEmpty }
+        XCTAssertEqual(session.route(steer: false), .prompt)
+        let next = AppHelper.asked.withLock { $0.count }
+        let prompt = try await MobileComposition.send("Another review", to: session).get()
+        XCTAssertEqual(AppHelper.asked.withLock { asks in asks.dropFirst(next).filter {
+            if case .chat(.send) = $0.command { return !$0.refused }; return false
+        }.count }, 1, "confirmed before Send returns (a send the agent refused as still starting typed nothing)")
+        XCTAssertTrue(prompt.delivered)
+        let back = await prompt.withdraw()
+        XCTAssertFalse(back, "sent to an idle agent at once")
     }
 }

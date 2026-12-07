@@ -6,10 +6,10 @@ import Vision
 @testable import DispatchApp
 
 @MainActor
-final class SSHReconnectIntegrationTests: XCTestCase {
+final class SSHReconnectIntegrationTests: RecordedCase {
     func testOfflineSpaceGroupingAndNameArePersistedAfterReconnect() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: source)
         try await app.attach(); try await app.ready()
@@ -19,7 +19,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         let original = try XCTUnwrap(app.workspace.current)
         let window = try XCTUnwrap(original.containers.first { $0.terminals.contains { $0.id == tab.id } })
         let host = try XCTUnwrap(app.workspace.hosts.terminals[tab.id]).host
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         app.runtime.hosts.disconnect(host)
         try await app.wait { app.runtime.hosts.reconnect.state(for: tab.id) != nil }
         app.workspace.moveWindowToNewSpace(window.id)
@@ -33,18 +33,19 @@ final class SSHReconnectIntegrationTests: XCTestCase {
             app.workspace.spaces.first { $0.id == moved.id }?.name == "Offline research"
                 && app.workspace.spaces.first { $0.id == moved.id }?.containers.map(\.id) == [window.id]
         }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got, processes)
     }
 
     func testStoppingDisconnectedTmuxClearsRetainedSessionsWithoutKillingServer() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: source)
         try await app.attach(); try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[tab.id]).host
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         app.runtime.hosts.disconnect(host)
         try await app.wait { app.runtime.hosts.reconnect.state(for: tab.id) != nil }
         var preferences = app.runtime.preferences
@@ -52,21 +53,23 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         try app.runtime.apply(preferences)
         XCTAssertFalse(app.workspace.spaces.contains(where: \.structured))
         XCTAssertTrue(app.workspace.spaces.allSatisfy { !$0.shows("tmux") })
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got2 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got2, processes)
     }
 
     func testTmuxSuspensionDropsInputAndPreservesBackendState() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab), view = try XCTUnwrap(app.runtime.views[tab.id])
         let host = try XCTUnwrap(app.workspace.hosts.terminals[tab.id]?.host)
-        let panes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let panes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         app.runtime.hosts.disconnect(host)
         try await app.wait { app.runtime.hosts.reconnect.state(for: tab.id) != nil }
         TerminalTestSupport.send("printf 'NEVER_%s\\n' REPLAY", to: view)
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), panes)
+        let got3 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got3, panes)
         app.runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: tab.id)
         try await TestSupport.eventually(timeout: .seconds(30)) {
             app.runtime.hosts.reconnect.state(for: tab.id) == nil && app.workspace.activeTab?.id == tab.id
@@ -76,14 +79,15 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         try await app.wait { app.runtime.views[tab.id].map { TerminalTestSupport.screen(terminal: $0).contains("RESUMED_READY") } == true }
         let screen = TerminalTestSupport.screen(terminal: try XCTUnwrap(app.runtime.views[tab.id]))
         XCTAssertFalse(screen.contains("NEVER_REPLAY"))
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), panes)
+        let got4 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got4, panes)
     }
     func testResetSSHInsideLocalTmuxKeepsNativePaneAndReturnsToLocalShell() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let pane = try XCTUnwrap(app.workspace.activeTab)
         let terminal = try XCTUnwrap(app.runtime.views[pane.id])
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         // The fixture server predates Dispatch; explicitly supply the gateway
         // capability just as the native shell integration does for new servers.
         let environment = app.runtime.herdrLaunch.environment(for: try XCTUnwrap(app.origin?.id))
@@ -93,7 +97,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         let command = arguments.map(HerdrLaunch.quote).joined(separator: " ")
         TerminalTestSupport.send(command + "; printf 'LOCAL_EXIT_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == pane.id && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, pane.id)
         }
         try await app.runtime.resetSSHState()
         XCTAssertTrue(app.attached, "Reset keeps the local tmux session")
@@ -107,11 +111,11 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     }
 
     func testResetAllDisconnectsSSHAndForgetsTmuxWithoutKillingRemoteJobs() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         let preferences = app.runtime.preferences
         XCTAssertTrue(app.runtime.hasActiveSSHConnections)
         try await app.controller.resetSSHState()
@@ -125,31 +129,33 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         XCTAssertEqual(Set(app.workspace.hosts.records.keys), [.local])
         XCTAssertTrue(app.workspace.spaces.allSatisfy { $0.hostID == .local && !$0.structured })
         XCTAssertEqual(app.runtime.preferences, preferences)
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got5 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got5, processes)
         try await TestSupport.pause(for: .seconds(1))
         XCTAssertEqual(Set(app.workspace.hosts.records.keys), [.local], "Late discovery must not restore reset hosts")
     }
 
     func testForgettingDisconnectedTmuxHostPreservesRemoteJobs() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[tab.id]?.host)
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         app.runtime.hosts.disconnect(host)
         try await TestSupport.eventually { app.runtime.hosts.canForget(host) }
         app.runtime.hosts.forget(host)
         XCTAssertFalse(app.workspace.liveHosts.contains { $0.id == host })
         XCTAssertFalse(app.workspace.allTabIDs.contains(tab.id))
         XCTAssertFalse(app.workspace.detached.contains { $0.host == host })
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got6 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got6, processes)
     }
 
     func testQuitAndRelaunchKeepsShellOfflineUntilReconnect() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: source)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[source]?.host)
@@ -167,7 +173,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         XCTAssertTrue(app.runtime.ssh.links.isEmpty)
         app.runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: source)
         try await TestSupport.eventually(timeout: .seconds(30)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, source)
         }
         XCTAssertEqual(app.workspace.hosts.state(host), .connected)
         let terminal = try XCTUnwrap(app.runtime.views[source])
@@ -179,13 +185,13 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     }
 
     func testQuitAndRelaunchRetainsTmuxUntilExplicitReconnect() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[tab.id]?.host)
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         let store = HostSessionStore(url: server.root.appendingPathComponent("host-session.json"))
         try store.save(runtime: app.runtime)
         app.window.contentView = nil
@@ -217,8 +223,33 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         XCTAssertEqual(app.runtime.ssh.integrationEntries(for: host).map(\.id), choices, "Reconnected")
         XCTAssertEqual(app.workspace.spaces.map(\.id), spaces)
         XCTAssertEqual(app.workspace.selectedSpace, selected)
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got7 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got7, processes)
         XCTAssertEqual(app.workspace.activeTab?.id, tab.id)
+    }
+
+    /// A Reconnect brings a dropped host's spaces back where they are: the space the user is in stays selected (0.1.9).
+    func testReconnectAfterLiveDropKeepsTheSelection() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        app.controller.settings.values.hideSingleSpace = false
+        _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
+        try await app.attach(); try await app.ready()
+        let remote = try XCTUnwrap(app.workspace.current)
+        let retained = try XCTUnwrap(remote.tabs.first)
+        let host = try XCTUnwrap(app.workspace.hosts.terminals[retained.id]).host
+        app.runtime.hosts.disconnect(host)
+        try await app.wait { app.runtime.hosts.reconnect.state(for: retained.id) != nil }
+        app.workspace.newLocalSpace()
+        let local = try XCTUnwrap(app.workspace.selectedSpace)
+        XCTAssertNotEqual(local, remote.id)
+        let controller = app.runtime.hosts.reconnect
+        controller.reconnect(hostID: host, sourceSurfaceID: retained.id)
+        try await TestSupport.eventually(timeout: .seconds(45), diagnostic: controller.state(for: retained.id)?.error ?? "Reconnect pending") {
+            controller.state(for: retained.id) == nil
+        }
+        XCTAssertEqual(app.workspace.hosts.state(host), .connected)
+        XCTAssertEqual(app.workspace.selectedSpace, local, "reconnect keeps the selection")
     }
 
     func testRemovingTmuxPermissionRetainsRecovery() async throws {
@@ -230,13 +261,13 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     }
 
     private func checkRemovingTmuxPermission(grant: SSHIntegrationGrant) async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let login = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
         let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[surface]?.host)
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         app.runtime.ssh.permissions.save(grant, for: login.scope)
         if grant.profile == .ordinary {
             try await app.wait { app.runtime.ssh.links[login.launch.connectionID] == nil }
@@ -248,7 +279,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
             app.runtime.hosts.reconnect.state(for: surface) == nil && app.attached
         }
         try await app.ready()
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got8 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got8, processes)
         XCTAssertEqual(app.workspace.spaces.filter { $0.structured }.count, 1)
     }
 
@@ -261,7 +293,10 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     }
 
     func testRepeatedHelperDisableAndExitReturnsToLocalShell() async throws {
-        for _ in 0..<20 { try await checkDisablingRemoteChat(grant: .init(profile: .ordinary)) }
+        let iterations = 0..<20
+        for index in iterations {
+            try await AppReplay.lifetime(index == iterations.last) { try await checkDisablingRemoteChat(grant: .init(profile: .ordinary)) }
+        }
     }
 
     func testHelperDisableThenControlDReturnsToLocalShell() async throws {
@@ -269,8 +304,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     }
 
     private func checkDisablingRemoteChat(grant: SSHIntegrationGrant, controlD: Bool = false) async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let login = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         let source = login.launch.tabID, shell = try XCTUnwrap(login.shellPID)
         let chat = app.runtime.chat.session(for: source)
@@ -302,8 +337,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     }
 
     func testGranularTmuxGrantPublishesShellLifecycle() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: .init(helperEnabled: true, features: [.statistics, .tmux])); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(helperEnabled: true, features: [.statistics, .tmux])); defer { await AppReplay.retire { await server.stop() } }
         let login = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         XCTAssertNotNil(login.shellPID)
         XCTAssertEqual(login.grant.selectedFeatures, [.statistics, .tmux])
@@ -312,16 +347,17 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         try await TestSupport.eventually(diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.screen(terminal: terminal).contains("NO_HERDR_WRAPPER")
         }
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         try await app.attach(); try await app.ready()
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got9 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got9, processes)
     }
 
     func testIntegrationReconnectIncludesConnectionsStartedWhileSheetWasOpen() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
         let first = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
-        XCTAssertEqual(first.grant.selectedFeatures, [.statistics])
+        XCTAssertEqual(first.grant.selectedFeatures, [.statistics, .udp])
         try await TestSupport.eventually {
             NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
             NSApp.activate(ignoringOtherApps: true)
@@ -329,7 +365,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
             return NSApp.keyWindow === app.window
         }
         app.runtime.ssh.editIntegration(first.scope)
-        defer { if let sheet = app.window.attachedSheet { sheet.cancelOperation(nil) } }
+        defer { AppReplay.retire { if let sheet = app.window.attachedSheet { sheet.cancelOperation(nil) } } }
         try await TestSupport.eventually { app.window.attachedSheet != nil }
         app.workspace.newLocalSpace()
         let second = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
@@ -341,7 +377,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         let reconnect = app.runtime.hosts.reconnect
         let previousAttempt = reconnect.attempt
         reconnect.attempt = { attempted.insert($0.connection) }
-        defer { reconnect.attempt = previousAttempt }
+        defer { AppReplay.retire { reconnect.attempt = previousAttempt } }
         try XCTUnwrap(PresentationTestSupport.views(of: NSButton.self, in: root).first { $0.title == "Save & reconnect" }).performClick(nil)
         try await TestSupport.eventually(diagnostic: "attempted=\(attempted), expected=\([first.launch.connectionID, second.launch.connectionID])") {
             attempted == [first.launch.connectionID, second.launch.connectionID]
@@ -351,11 +387,11 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// A detached remote space restores, detaches again and restores cleanly: same panes, same processes,
     /// no leftover entry or error.
     func testClosingRemoteDetachedRestoreAfterSSHStartsAllowsCleanRetry() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         let panes = Set(app.visiblePanes)
         for _ in 0..<2 {
             app.workspace.detachSpace(try XCTUnwrap(app.workspace.spaces.first(where: \.structured)).id)
@@ -369,20 +405,22 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         XCTAssertEqual(app.workspace.spaces.filter { $0.structured }.count, 1)
         XCTAssertEqual(Set(app.visiblePanes), panes)
         XCTAssertTrue(app.workspace.detached.isEmpty)
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got10 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got10, processes)
     }
 
     func testDetachedSSHRestoreRejectsMissingAndReplacementServers() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
-        let original = try XCTUnwrap(Int32(app.server(["display-message", "-p", "#{pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
-        let socket = try app.socketPath()
+        let got11 = try await app.server(["display-message", "-p", "#{pid}"])
+        let original = try XCTUnwrap(Int32(got11.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let socket = try await app.socketPath()
         app.workspace.detachSpace(try XCTUnwrap(app.workspace.current).id)
         try await app.wait { !app.workspace.spaces.contains(where: \.structured) }
         let entry = try XCTUnwrap(app.workspace.detached.first)
-        _ = try app.server(["kill-server"])
+        _ = try await app.server(["kill-server"])
         try await TestSupport.eventually { AgentProcess.capture(original) == nil }
         // tmux may leave its socket file after exiting. Remove this fixture's
         // stale socket so an unexpected replacement is observable below.
@@ -391,10 +429,10 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         for replacement in [false, true] {
             var processes: String?
             if replacement {
-                _ = try app.server(["-f", "/dev/null", "new-session", "-d", "-s", "edge", "/bin/sh"])
-                let pid = try app.server(["display-message", "-p", "#{pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                _ = try await app.server(["-f", "/dev/null", "new-session", "-d", "-s", "edge", "/bin/sh"])
+                let pid = try await app.server(["display-message", "-p", "#{pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)
                 XCTAssertNotEqual(pid, String(original))
-                processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+                processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
             }
             app.workspace.restoreDetached([entry.id])
             try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Restore of a missing server must fail visibly") { !errors().isEmpty }
@@ -408,16 +446,18 @@ final class SSHReconnectIntegrationTests: XCTestCase {
             XCTAssertTrue(!app.workspace.spaces.contains(where: \.structured))
             XCTAssertTrue(app.workspace.spaces.allSatisfy { !$0.shows("tmux") })
             if let processes {
-                XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+                let got12 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+                XCTAssertEqual(try got12, processes)
             } else {
-                XCTAssertFalse(System.exists(URL(fileURLWithPath: socket)), "Restore must never start a replacement server")
+                let got13 = await System.exists(URL(fileURLWithPath: socket))
+                XCTAssertFalse(got13, "Restore must never start a replacement server")
             }
         }
     }
 
     func testFilteredRestoreAllLeavesUnmatchedDetachedSpaceAndProcessesUntouched() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
         app.controller.settings.values.hideSingleSpace = false
@@ -434,7 +474,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         try await app.wait { app.workspace.detached.count == 2 }
         let unrelated = try XCTUnwrap(app.workspace.detached.first { $0.name == "Unrelated archive" })
         let matching = try XCTUnwrap(app.workspace.detached.first { $0.name == "Research match" })
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         let root = try XCTUnwrap(app.window.contentView)
         let input = try await PresentationTestSupport.openSpaceSearch(app.controller, in: root)
         for mode in [SpaceOrder.flat, .tree] {
@@ -467,7 +507,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
             }
             let restored = try XCTUnwrap(app.workspace.spaces.first { $0.structured && $0.name == matching.name })
             XCTAssertEqual(Set(restored.tabs.compactMap(app.target)), panes[matching.name])
-            XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+            let got14 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+            XCTAssertEqual(try got14, processes)
             if mode == .flat {
                 app.workspace.detachSpace(restored.id)
                 try await app.wait { app.workspace.detached.count == 2 }
@@ -477,8 +518,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
 
     func testDetachedRemoteSpaceCanBeFilteredBySSHDestination() async throws {
         // Reads the sidebar through offscreen captures, which cannot draw Liquid Glass.
-        let app = try TmuxWalkthrough(liquidGlass: false); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
         app.controller.settings.values.hideSingleSpace = false
@@ -487,7 +528,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         // detaching earlier would remember the old name.
         try await app.wait { app.workspace.current?.name == "Research" }
         let space = try XCTUnwrap(app.workspace.current)
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         app.workspace.detachSpace(space.id)
         try await app.wait { app.workspace.detached.count == 1 }
         let entry = try XCTUnwrap(app.workspace.detached.first)
@@ -536,7 +577,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
             }
         }
         XCTAssertEqual(app.workspace.detached.map(\.id), [entry.id])
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got15 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got15, processes)
     }
 
     func testNewLocalTmuxTabFollowsFocusedPaneDirectory() async throws {
@@ -553,8 +595,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// start in the directory of the pane focused when it was created, and no
     /// existing pane process may be replaced along the way.
     private func newTmuxTabDirectories(remote: Bool, reconnect: Bool = false) async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         if remote {
             _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         }
@@ -572,8 +614,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
             return url.path
         }
 
-        func currentPath(of pane: Int) throws -> String {
-            try app.server(["display-message", "-p", "-t", "%\(pane)", "#{pane_current_path}"])
+        func currentPath(of pane: Int) async throws -> String {
+            try await app.server(["display-message", "-p", "-t", "%\(pane)", "#{pane_current_path}"], observing: true)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
@@ -582,29 +624,31 @@ final class SSHReconnectIntegrationTests: XCTestCase {
             // The fixture's /bin/sh can start in the C locale and discard Unicode
             // typed through readline. Construct the exact UTF-8 path after parsing.
             let octalPath = path.utf8.map { String(format: "\\%03o", $0) }.joined()
-            _ = try app.server(["send-keys", "-t", "%\(pane)", "cd -- \"$(printf '" + octalPath + "')\"", "Enter"])
-            try await TestSupport.eventually(diagnostic: "Expected cwd \(path); pane: \((try? app.server(["capture-pane", "-p", "-t", "%\(pane)"])) ?? "unavailable"); cwd: \((try? currentPath(of: pane)) ?? "unavailable")") {
-                try currentPath(of: pane) == path
+            _ = try await app.server(["send-keys", "-t", "%\(pane)", "cd -- \"$(printf '" + octalPath + "')\"", "Enter"])
+            try await TestSupport.eventually(diagnostic: "Expected cwd \(path); pane: \(app.peek(["capture-pane", "-p", "-t", "%\(pane)"]))") {
+                try await currentPath(of: pane) == path
             }
             return path
         }
 
         func createTab(from pane: Int, expecting path: String) async throws {
             XCTAssertEqual(app.workspace.activeTab.flatMap(app.target), "%\(pane)")
-            let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+            let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
             app.workspace.newTab()
             try await app.wait { app.workspace.activeTab?.isConnecting == false }
             let created = try XCTUnwrap(app.workspace.activeTab.flatMap(app.target).flatMap { Int($0.dropFirst()) })
             XCTAssertNotEqual(created, pane)
-            XCTAssertEqual(try currentPath(of: created), path)
-            XCTAssertTrue(Set(processes.split(separator: "\n")).isSubset(of:
-                Set(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]).split(separator: "\n"))))
+            let got27 = try await currentPath(of: created)
+            XCTAssertEqual(try got27, path)
+            let got16 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+            XCTAssertTrue(Set(processes.split(separator: "\n")).isSubset(of: Set(got16.split(separator: "\n"))))
             expectedPanes += 1
-            XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]).split(separator: "\n").count, expectedPanes)
+            let got17 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+            XCTAssertEqual(try got17.split(separator: "\n").count, expectedPanes)
         }
 
         // Literal format/shell characters, then Unicode and a backslash, from the first pane.
-        var firstPath = try currentPath(of: first)
+        var firstPath = try await currentPath(of: first)
         for name in ["project #{pane_id} ## $ ' quoted", "café 日本語 \\notes #{pane_id}"] {
             app.workspace.selectSurface(firstTab.id)
             firstPath = try await changeDirectory(of: first, to: name)
@@ -612,7 +656,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         }
 
         // A focused split pane supplies the directory; the first pane keeps its own.
-        let pane = try app.server(["split-window", "-d", "-h", "-t", "%\(first)", "-P", "-F", "#{pane_id}", "/bin/sh"])
+        let pane = try await app.server(["split-window", "-d", "-h", "-t", "%\(first)", "-P", "-F", "#{pane_id}", "/bin/sh"])
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let split = try XCTUnwrap(Int(pane.dropFirst()))
         expectedPanes += 1
@@ -621,7 +665,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         app.workspace.selectSurface(splitTab.id)
         let splitPath = try await changeDirectory(of: split, to: "split pane")
         try await createTab(from: split, expecting: splitPath)
-        XCTAssertEqual(try currentPath(of: first), firstPath)
+        let got28 = try await currentPath(of: first)
+        XCTAssertEqual(try got28, firstPath)
 
         if reconnect {
             app.workspace.selectSurface(splitTab.id)
@@ -641,14 +686,14 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// no server pane is retired (helper route of the parked SSHConnectionLifetimeTests
     /// .testNativeSurfaceTransferPreservesRelayAndRetiresOnlyOwnedChannels).
     func testRecoveryKeepsRemoteTmuxTabsAndServerPanes() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
-        _ = try app.server(["new-window", "-d", "/bin/sh"])
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
         let space = try XCTUnwrap(app.workspace.current)
         let tabs = Set(space.tabs.map(\.id)), tab = try XCTUnwrap(space.tabs.first?.id)
-        let panes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let panes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         let host = try XCTUnwrap(app.workspace.hosts.terminals[tab]?.host)
         app.runtime.hosts.disconnect(host)
         try await app.wait { app.runtime.hosts.reconnect.state(for: tab) != nil }
@@ -656,7 +701,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         try await TestSupport.eventually(timeout: .seconds(30), diagnostic: "spaces: \(app.workspace.spaces.map { ($0.structured, $0.tabs.map(\.id)) })") {
             app.runtime.hosts.reconnect.state(for: tab) == nil && app.workspace.spaces.contains { $0.id == space.id && Set($0.tabs.map(\.id)) == tabs }
         }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), panes, "Recovery retires no server pane")
+        let got18 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got18, panes, "Recovery retires no server pane")
     }
 
     func testDisconnectDuringReplacementShellStartupCanRetry() async throws {
@@ -670,8 +716,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     private enum StartupInterruption { case disconnect, permissions }
 
     private func replacementShellStartup(interruption: StartupInterruption) async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
         let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
         let initial = try await connect(app, server: server, surface: surface)
         let launcher = try XCTUnwrap(initial.launch.origin)
@@ -679,8 +725,9 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         app.runtime.hosts.disconnect(host)
         try await app.wait { app.runtime.hosts.reconnect.state(for: surface) != nil }
         let disconnectedAt = app.runtime.hosts.reconnect.state(for: surface)?.disconnectedAt
-        XCTAssertEqual(System.signal(launcher.pid, SIGSTOP), 0)
-        defer { if launcher.alive { System.signal(launcher.pid, SIGCONT) } }
+        let got19 = await System.signal(launcher.pid, SIGSTOP)
+        XCTAssertEqual(got19, 0)
+        defer { await AppReplay.retire { if launcher.alive { await System.signal(launcher.pid, SIGCONT) } } }
         app.runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: surface)
         try await TestSupport.eventually(timeout: .seconds(30)) {
             app.workspace.hosts.terminals[surface]?.generation != initial.launch.connectionID.rawValue
@@ -718,13 +765,13 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         TerminalTestSupport.send("printf ready > " + HerdrLaunch.quote(receipt.path), to: recovered)
         try await TestSupport.eventually(diagnostic:
             "Input after startup retry: parked=\(recovered.inputParked) foreground=\(recovered.foregroundPID) currentView=\(app.runtime.views[surface] === recovered) reconnect=\(String(describing: app.runtime.hosts.reconnect.state(for: surface))) shells=\(app.runtime.ssh.links.values.map { "\($0.launch.tabID):\(String(describing: $0.shellPID))" })\n\(TerminalTestSupport.screen(terminal: recovered))") {
-            (try? String(decoding: System.read(receipt), as: UTF8.self)) == "ready"
+            (try? String(decoding: await System.read(receipt), as: UTF8.self)) == "ready"
         }
     }
 
     func testInputImmediatelyAfterShellRecoveryReachesRemoteShell() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
         let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: surface)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[surface]).host
@@ -741,14 +788,94 @@ final class SSHReconnectIntegrationTests: XCTestCase {
             let receipt = server.root.appendingPathComponent("immediate-recovery-\(attempt)")
             TerminalTestSupport.send("printf ready > " + HerdrLaunch.quote(receipt.path), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(5), diagnostic: "Input after reconnect was lost on attempt \(attempt)") {
-                (try? String(decoding: System.read(receipt), as: UTF8.self)) == "ready"
+                (try? String(decoding: await System.read(receipt), as: UTF8.self)) == "ready"
             }
         }
     }
 
+    /// A network loss over SSH (the server's side of the connection gone, no shell exit, no Disconnect) keeps the host: its
+    /// tab stays, offline, for a reconnect, and Reconnect brings the shell back in the same view (mosh.md:366-367, 521-525;
+    /// replaces 0.1.9's launcher receipt `exit-status`, SSHCoordinator.swift:370 there).
+    func testANetworkLossOverSSHKeepsTheHostOfflineAndReconnectBringsTheShellBack() async throws {
+        try await networkLoss(automatic: false)
+    }
+
+    /// With automatic reconnect on, a network loss over SSH logs back in by itself (0.1.9 SSHCoordinator.swift:390
+    /// `reconnect.lost`).
+    func testANetworkLossOverSSHReconnectsByItselfWhenAutomaticReconnectIsOn() async throws {
+        try await networkLoss(automatic: true)
+    }
+
+    /// Over UDP a network loss (the host's UDP helper silent for a while) ends nothing: the same session goes on and input
+    /// reaches its shell once packets flow again (mosh.md:366-367, net loss keeps all).
+    func testANetworkLossOverUDPKeepsTheSessionAndItsInputGoesOn() async throws {
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
+        let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
+        let link = try await connect(app, server: server, surface: surface)
+        let view = try XCTUnwrap(app.runtime.views[surface])
+        try await server.silenceUDP(for: .seconds(5))
+        let receipt = server.root.appendingPathComponent("after-udp-loss")
+        TerminalTestSupport.send("printf ready > " + HerdrLaunch.quote(receipt.path), to: view)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: view)) {
+            (try? String(decoding: await System.read(receipt), as: UTF8.self)) == "ready"
+        }
+        XCTAssertEqual(app.runtime.link(of: surface)?.launch.connectionID, link.launch.connectionID, "The same session")
+        XCTAssertNil(app.runtime.hosts.reconnect.state(for: surface))
+        XCTAssertNil(TerminalTestSupport.screen(terminal: view).range(of: "LOCAL_EXIT_[0-9]", options: .regularExpression), "The login never ended")
+    }
+
+    private func networkLoss(automatic: Bool) async throws {
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        // Without UDP the login's own SSH connection carries the session.
+        let server = try await SSHTestServer(grant: .init(helperEnabled: true, features: [.statistics]))
+        defer { await AppReplay.retire { await server.stop() } }
+        let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
+        let link = try await connect(app, server: server, surface: surface)
+        let host = try XCTUnwrap(app.workspace.hosts.terminals[surface]).host
+        let view = try XCTUnwrap(app.runtime.views[surface])
+        TerminalTestSupport.send("printf 'BEFORE_%s\\n' LOSS", to: view)
+        try await app.wait { TerminalTestSupport.screen(terminal: view).contains("BEFORE_LOSS") }
+        app.runtime.hosts.reconnect.automatic = automatic
+        try await server.cut()
+        if !automatic {
+            try await TestSupport.eventually(timeout: .seconds(30), diagnostic: TerminalTestSupport.screen(terminal: view)) {
+                app.runtime.hosts.reconnect.state(for: surface) != nil
+            }
+            XCTAssertTrue(app.workspace.allSurfaceIDs.contains(surface), "The tab stays")
+            XCTAssertTrue(app.runtime.views[surface] === view)
+            app.runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: surface)
+        }
+        try await TestSupport.eventually(timeout: .seconds(30), diagnostic: app.runtime.hosts.reconnect.state(for: surface)?.error ?? "Reconnect pending") {
+            app.runtime.link(of: surface)?.launch.connectionID != link.launch.connectionID
+                && app.runtime.hosts.reconnect.state(for: surface) == nil && TerminalTestSupport.loggedIn(app.runtime, surface)
+        }
+        XCTAssertNil(TerminalTestSupport.screen(terminal: view).range(of: "LOCAL_EXIT_[0-9]", options: .regularExpression), "A network loss is not a shell exit")
+        XCTAssertTrue(app.runtime.views[surface] === view)
+        XCTAssertTrue(TerminalTestSupport.screen(terminal: view).contains("BEFORE_LOSS"))
+        TerminalTestSupport.send("printf 'AFTER_%s\\n' LOSS", to: view)
+        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: view)) {
+            TerminalTestSupport.screen(terminal: view).contains("AFTER_LOSS")
+        }
+        guard automatic else { return }
+        // The login it reconnected through is lost too, once that attempt ended (a loss during one is its own, 0.1.9
+        // SSHReconnect.lost): again by itself.
+        try await app.wait { app.runtime.hosts.reconnect.logs[host] == nil }
+        let reconnected = try XCTUnwrap(app.runtime.link(of: surface)?.launch.connectionID)
+        try await server.cut()
+        try await TestSupport.eventually(timeout: .seconds(30), diagnostic: app.runtime.hosts.reconnect.state(for: surface)?.error ?? "Reconnect pending") {
+            app.runtime.link(of: surface).map { $0.launch.connectionID != reconnected } == true
+                && app.runtime.hosts.reconnect.state(for: surface) == nil && TerminalTestSupport.loggedIn(app.runtime, surface)
+        }
+        TerminalTestSupport.send("printf 'AGAIN_%s\\n' LOSS", to: view)
+        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: view)) {
+            TerminalTestSupport.screen(terminal: view).contains("AGAIN_LOSS")
+        }
+    }
+
     func testShellRecoveryPreservesSurfacesAndHealthyConnectionsAcrossSpaces() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
         let first = try XCTUnwrap(app.workspace.activeSurfaceID)
         let a = try await connect(app, server: server, surface: first)
         app.workspace.newLocalSpace()
@@ -776,7 +903,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         app.runtime.hosts.reconnect.retain(recipe)
         for _ in 0..<5 { app.runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: first) }
         try await TestSupport.eventually(timeout: .seconds(30), diagnostic: "Shell retry: \(app.runtime.hosts.reconnect.state(for: first)?.error ?? "pending")") {
-            app.runtime.link(of: first)?.launch.connectionID != a.launch.connectionID && app.runtime.ssh.links.values.contains { $0.launch.tabID == first && $0.shellPID != nil }
+            app.runtime.link(of: first)?.launch.connectionID != a.launch.connectionID && TerminalTestSupport.loggedIn(app.runtime, first)
         }
         XCTAssertEqual(app.workspace.allSurfaceIDs, surfaces)
         XCTAssertEqual(app.workspace.spaces.map(\.id), spaces)
@@ -795,7 +922,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         XCTAssertEqual(app.workspace.selectedSpace, selected)
         for (index, surface) in [first, second].enumerated() {
             try await TestSupport.eventually(timeout: .seconds(15)) {
-                app.runtime.ssh.links.values.contains { $0.launch.tabID == surface && $0.shellPID != nil }
+                TerminalTestSupport.loggedIn(app.runtime, surface)
             }
             let terminal = try XCTUnwrap(app.runtime.views[surface])
             TerminalTestSupport.send("printf 'RECONNECTED_\(index)_%s\\n' READY", to: terminal)
@@ -806,8 +933,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         }
     }
     func testDisconnectedShellClosesWithoutConfirmationButOtherCommandsRemainProtected() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: source)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[source]).host
@@ -828,8 +955,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     }
 
     func testExitAndControlDReturnToAnEditableLocalShell() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
         let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
         for controlD in [false, true] {
             _ = try await connect(app, server: server, surface: surface)
@@ -848,8 +975,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     }
 
     func testAuthenticatedExit255ReturnsToLocalShellWithoutReconnect() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
         let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: surface)
         let terminal = try XCTUnwrap(app.runtime.views[surface])
@@ -860,9 +987,9 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         XCTAssertNil(app.runtime.hosts.reconnect.state(for: surface))
     }
     func testRepeatedDetachFreshSSHAttachAndReconnectKeepDetachedAndVisibleDisjoint() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         for cycle in 0..<3 {
             if cycle > 0 { app.workspace.newLocalSpace() }
             let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
@@ -885,7 +1012,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
             try await app.wait { !app.workspace.spaces.contains(where: \.structured) }
             XCTAssertEqual(app.workspace.detached.count, 1)
             XCTAssertTrue(app.workspace.spaces.allSatisfy { !$0.shows("tmux") })
-            XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+            let got20 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+            XCTAssertEqual(try got20, processes)
         }
     }
 
@@ -901,8 +1029,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// after the detached one is restored. Seen: every keystroke there failed with "Invalid or missing input
     /// subscription" (two input windows of one terminal on the helper connection) until reconnect.
     private func typingAfterDetachingRemoteSpace(shown: Bool) async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: origin)
         let login = try XCTUnwrap(app.runtime.views[origin])
@@ -944,13 +1072,14 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     }
 
     func testClosingSpaceWithAGoneTabDetachesItWithoutHiddenView() async throws {
-        let (app, server, missing, retained) = try await relaunchWithMissingPane(); defer { app.close(); server.stop() }
-        let panes = try app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        let (app, server, missing, retained) = try await relaunchWithMissingPane(); defer { await AppReplay.retire { await app.close(); await server.stop() } }
+        let panes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
         let space = try XCTUnwrap(app.workspace.spaces.first { $0.tabs.contains { $0.id == retained.id } })
         app.controller.closeSpace(space.id)
         try await app.wait { !app.workspace.spaces.contains { $0.id == space.id } && app.workspace.detached.count == 1 }
-        try await app.wait { (try? app.controlClients()) == 0 }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]), panes, "Closing a saved view must not reach the server")
+        try await app.wait { await (try? app.controlClients()) == 0 }
+        let got21 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        XCTAssertEqual(try got21, panes, "Closing a saved view must not reach the server")
         XCTAssertFalse(app.workspace.allSurfaceIDs.contains(missing.id))
         try await newWindowAddsNoSpace(app)
     }
@@ -958,12 +1087,13 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// Closing a gone tab (its pane was closed on the server while the app was away) closes it here only: its old id
     /// must not reach the server, where it could name a live pane now.
     func testClosingAGoneTabKillsNothing() async throws {
-        let (app, server, missing, retained) = try await relaunchWithMissingPane(); defer { app.close(); server.stop() }
-        let panes = try app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        let (app, server, missing, retained) = try await relaunchWithMissingPane(); defer { await AppReplay.retire { await app.close(); await server.stop() } }
+        let panes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
         app.controller.closeTab(missing.id)
         try await app.wait { !app.workspace.allSurfaceIDs.contains(missing.id) }
         try await app.wait { app.runtime.helpers.values.allSatisfy { $0.operations == 0 } }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]), panes, "The gone pane's old id must not kill a live pane")
+        let got201 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        XCTAssertEqual(got201, panes, "The gone pane's old id must not kill a live pane")
         XCTAssertTrue(app.workspace.spaces.contains { $0.structured && $0.tabs.contains { $0.id == retained.id } })
         XCTAssertEqual(app.visiblePanes.count, Set(app.visiblePanes).count)
         try await newWindowAddsNoSpace(app)
@@ -972,11 +1102,12 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// The user's sequence: a relaunch restore finds a pane gone, its tab is closed, the session is attached
     /// again by typing in a new SSH tab, and a new tab there (Cmd+T) is a tab only: never also a space, not for a frame.
     func testTypedAttachAfterAGoneTabNewTabAddsNoSpace() async throws {
-        let (app, server, missing, _) = try await relaunchWithMissingPane(); defer { app.close(); server.stop() }
-        let panes = try app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        let (app, server, missing, _) = try await relaunchWithMissingPane(); defer { await AppReplay.retire { await app.close(); await server.stop() } }
+        let panes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
         app.controller.closeTab(missing.id)
         try await app.wait { app.runtime.helpers.values.allSatisfy { $0.operations == 0 && $0.error == nil } }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]), panes)
+        let got24 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        XCTAssertEqual(try got24, panes)
         app.workspace.newLocalSpace()
         let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: origin)
@@ -1007,8 +1138,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// missing pane's tab stays where it was, gone: a window of its own with no server node, no terminal, read-only,
     /// its strip saying so with Close tab and no Reconnect. Nothing on the server changes.
     func testRelaunchReconnectKeepsAGoneTabReadOnly() async throws {
-        let (app, server, missing, retained) = try await relaunchWithMissingPane(); defer { app.close(); server.stop() }
-        let panes = try app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        let (app, server, missing, retained) = try await relaunchWithMissingPane(); defer { await AppReplay.retire { await app.close(); await server.stop() } }
+        let panes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
         let controller = app.runtime.hosts.reconnect
         let space = try XCTUnwrap(app.workspace.spaces.first { $0.tabs.contains { $0.id == missing.id } })
         XCTAssertTrue(space.tabs.contains { $0.id == retained.id }, "The gone tab stays in its space")
@@ -1024,7 +1155,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         XCTAssertEqual(presentation.detailTitle, "Close tab")
         let view = try XCTUnwrap(app.runtime.views[missing.id])
         XCTAssertTrue(view.inputParked, "A gone tab takes no input")
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]), panes)
+        let got202 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        XCTAssertEqual(got202, panes)
         let shown = Set(app.workspace.spaces.filter(\.structured).flatMap(\.tabs).filter { !$0.isGone }.compactMap(app.target))
         XCTAssertEqual(shown, Set(panes.split(separator: "\n").map(String.init)), "Every pane the server has is shown")
         XCTAssertEqual(app.visiblePanes.count, Set(app.visiblePanes).count)
@@ -1036,10 +1168,10 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// reconnect restores what the server has and keeps the rest, gone: the pane's tab in its space, the other space
     /// whole, both showing what they showed, read-only. Closing them changes nothing on the server.
     func testLiveDropReconnectKeepsGoneTabsAndSpaces() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         app.controller.settings.values.hideSingleSpace = false
-        _ = try app.server(["split-window", "-h", "-t", "edge"])
+        _ = try await app.server(["split-window", "-h", "-t", "edge"])
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
         try await app.wait { app.workspace.current?.tabs.count == 2 && app.workspace.current?.tabs.allSatisfy { !$0.isConnecting } == true }
@@ -1057,9 +1189,9 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         let host = try XCTUnwrap(app.workspace.hosts.terminals[retained.id]).host
         app.runtime.hosts.disconnect(host)
         try await app.wait { app.runtime.hosts.reconnect.state(for: retained.id) != nil }
-        _ = try app.server(["kill-pane", "-t", missingPane])
-        for window in windows { _ = try app.server(["kill-window", "-t", window]) }
-        let panes = try app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        _ = try await app.server(["kill-pane", "-t", missingPane])
+        for window in windows { _ = try await app.server(["kill-window", "-t", window]) }
+        let panes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
         let controller = app.runtime.hosts.reconnect
         controller.reconnect(hostID: host, sourceSurfaceID: retained.id)
         try await TestSupport.eventually(timeout: .seconds(30), diagnostic: controller.state(for: retained.id)?.error ?? "Reconnect pending") {
@@ -1075,7 +1207,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         XCTAssertNil(goneSpace.node)
         XCTAssertTrue(TerminalTestSupport.screen(terminal: missingView).contains("BEFORE_GONE"), "The gone tab still shows its output")
         XCTAssertTrue(missingView.inputParked)
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]), panes, "The reconnect must not close a live pane")
+        let got203 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        XCTAssertEqual(got203, panes, "The reconnect must not close a live pane")
         let terminal = try XCTUnwrap(app.runtime.views[retained.id])
         TerminalTestSupport.send("printf 'KEPT_%s\\n' RUNNING", to: terminal)
         try await app.wait { TerminalTestSupport.screen(terminal: terminal).contains("KEPT_RUNNING") }
@@ -1085,17 +1218,18 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         try await app.wait { !app.workspace.spaces.contains { $0.id == gone.id } && !app.workspace.allSurfaceIDs.contains(missing.id) }
         try await app.wait { app.runtime.helpers.values.allSatisfy { $0.operations == 0 } }
         XCTAssertFalse(app.workspace.detached.contains { $0.id == gone.id }, "A space gone from the server is not listed as detached")
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]), panes)
+        let got204 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        XCTAssertEqual(got204, panes)
     }
 
     /// A dropped connection to a server that kept everything: the first Reconnect restores every space, window and pane,
     /// including tabs made just before the drop, and marks none gone.
     func testReconnectAfterLiveDropRestoresEverySpaceAtOnce() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         app.controller.settings.values.hideSingleSpace = false
-        _ = try app.server(["split-window", "-h", "-t", "edge"])
-        _ = try app.server(["new-window", "-d", "-t", "edge", "/bin/sh"])
+        _ = try await app.server(["split-window", "-h", "-t", "edge"])
+        _ = try await app.server(["new-window", "-d", "-t", "edge", "/bin/sh"])
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
         try await app.wait { app.workspace.current?.tabs.count == 3 && app.workspace.current?.tabs.allSatisfy { !$0.isConnecting } == true }
@@ -1109,7 +1243,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         let spaces = app.workspace.spaces.map(\.id)
         let retained = try XCTUnwrap(first.tabs.first)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[retained.id]).host
-        let panes = try app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        let panes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
         app.runtime.hosts.disconnect(host)
         try await app.wait { app.runtime.hosts.reconnect.state(for: retained.id) != nil }
         let controller = app.runtime.hosts.reconnect
@@ -1124,21 +1258,22 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         }
         XCTAssertEqual(app.workspace.spaces.map(\.id), spaces)
         XCTAssertEqual(Set(app.workspace.spaces.flatMap(\.tabs).map(\.id)), tabs)
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]), panes)
+        let after = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        XCTAssertEqual(after, panes)
     }
 
     /// A tmux space restored by a relaunch whose reconnect finds one of its panes gone: the session is attached
     /// again (its control client is live) and the space stays offline. Returns the missing pane's tab and a kept one.
     private func relaunchWithMissingPane() async throws -> (TmuxWalkthrough, SSHTestServer, TerminalTab, TerminalTab) {
-        let app = try TmuxWalkthrough()
+        let app = try await TmuxWalkthrough()
         let server: SSHTestServer
-        do { server = try await SSHTestServer() } catch { app.close(); throw error }
-        do { return try await relaunchWithMissingPane(app, server) } catch { app.close(); server.stop(); throw error }
+        do { server = try await SSHTestServer() } catch { await app.close(); throw error }
+        do { return try await relaunchWithMissingPane(app, server) } catch { await app.close(); await server.stop(); throw error }
     }
 
     private func relaunchWithMissingPane(_ app: TmuxWalkthrough, _ server: SSHTestServer) async throws -> (TmuxWalkthrough, SSHTestServer, TerminalTab, TerminalTab) {
-        _ = try app.server(["split-window", "-h", "-t", "edge"])
-        _ = try app.server(["new-window", "-d", "-t", "edge", "/bin/sh"])
+        _ = try await app.server(["split-window", "-h", "-t", "edge"])
+        _ = try await app.server(["new-window", "-d", "-t", "edge", "/bin/sh"])
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
         try await app.attach(); try await app.ready()
         try await app.wait { app.workspace.current?.tabs.count == 3 && app.workspace.current?.tabs.allSatisfy { !$0.isConnecting } == true }
@@ -1151,7 +1286,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         app.window.contentView = nil
         await app.runtime.stop().value
         app.workspace.spaces = []
-        _ = try app.server(["kill-pane", "-t", missingPane])
+        _ = try await app.server(["kill-pane", "-t", missingPane])
         app.runtime.start(preferences: app.controller.settings.values)
         XCTAssertTrue(store.restore(runtime: app.runtime))
         app.window.contentView = NSHostingView(rootView: MainView(workspace: app.workspace, settings: app.controller.settings, controller: app.controller))
@@ -1164,7 +1299,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         try await app.wait {
             app.workspace.spaces.flatMap(\.tabs).allSatisfy { !$0.isConnecting } && app.runtime.helpers.values.allSatisfy { $0.error == nil }
         }
-        XCTAssertEqual(try app.controlClients(), 1, "The reconnect attaches the session again")
+        let got25 = try await app.controlClients()
+        XCTAssertEqual(try got25, 1, "The reconnect attaches the session again")
         XCTAssertTrue(app.workspace.isGone(missing.id))
         return (app, server, missing, retained)
     }
@@ -1173,15 +1309,15 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     private func newWindowAddsNoSpace(_ app: TmuxWalkthrough) async throws {
         try await app.wait { app.runtime.helpers.values.allSatisfy { $0.operations == 0 } }
         let spaces = app.workspace.spaces.map(\.id)
-        _ = try app.server(["new-window", "-d", "/bin/sh"])
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
         try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(app.workspace.spaces.map(\.id), spaces, "A window made on the server must not become a space")
     }
 
     func testOfflineTmuxPaneClosureNeverRecreatesCommandsAndAClosedPaneStaysGone() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
-        _ = try app.server(["split-window", "-h", "-t", "edge"])
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        _ = try await app.server(["split-window", "-h", "-t", "edge"])
         let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: origin)
         let terminal = try XCTUnwrap(app.runtime.views[origin])
@@ -1192,7 +1328,7 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         let removed = tabs[0], retained = tabs[1]
         let retainedPane = try XCTUnwrap(app.target(retained))
         let host = try XCTUnwrap(app.workspace.hosts.terminals[retained.id]).host
-        let serverPanes = try app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        let serverPanes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
         app.runtime.hosts.disconnect(host)
         try await app.wait { app.runtime.hosts.reconnect.state(for: retained.id) != nil }
         app.workspace.closeTab(removed.id, policy: .terminate)
@@ -1205,10 +1341,11 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         }
         XCTAssertFalse(app.workspace.allSurfaceIDs.contains(removed.id))
         XCTAssertTrue(app.runtime.views[retained.id] === view)
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]), serverPanes, "Offline closure must not replay a kill-pane command")
+        let offlinePanes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        XCTAssertEqual(offlinePanes, serverPanes, "Offline closure must not replay a kill-pane command")
         app.runtime.hosts.disconnect(host)
         try await app.wait { app.runtime.hosts.reconnect.state(for: retained.id) != nil }
-        _ = try app.server(["kill-pane", "-t", retainedPane])
+        _ = try await app.server(["kill-pane", "-t", retainedPane])
         app.runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: retained.id)
         try await TestSupport.eventually(timeout: .seconds(30), diagnostic: app.runtime.hosts.reconnect.state(for: retained.id)?.error ?? "Reconnect pending") {
             app.runtime.hosts.reconnect.state(for: retained.id) == nil
@@ -1218,18 +1355,20 @@ final class SSHReconnectIntegrationTests: XCTestCase {
         XCTAssertTrue(app.runtime.views[retained.id] === view)
         XCTAssertFalse(app.workspace.allSurfaceIDs.contains(removed.id))
         let left = serverPanes.split(separator: "\n").map(String.init).filter { $0 != retainedPane }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}"]).split(separator: "\n").map(String.init), left)
+        let got205 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}"])
+        XCTAssertEqual(got205.split(separator: "\n").map(String.init), left)
     }
 
     func testBrokerOnlyFailureRetiresOldMasterBeforeResumingLauncher() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(helperEnabled: true, features: [.statistics])); defer { await AppReplay.retire { await server.stop() } }
         let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
         let old = try await connect(app, server: server, surface: surface)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[surface]).host
         try await SSHChatTestSupport.dropHelper(app.runtime.ssh, old.launch.connectionID, reason: "Broker test: helper channel closed")
         try await app.wait { app.runtime.hosts.reconnect.state(for: surface) != nil }
-        let master = try await SSHCommand.run(executable: old.launch.master.executable, arguments: old.launch.master.controlArguments("check"))
+        let owner = try XCTUnwrap(old.launch.master, "The broker-only failure contract requires a surviving OpenSSH master")
+        let master = try await SSHCommand.run(executable: owner.executable, arguments: owner.controlArguments("check"))
         XCTAssertEqual(master.status, 0, "Only the broker has disconnected")
         app.runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: surface)
         try await TestSupport.eventually(timeout: .seconds(30)) {
@@ -1273,8 +1412,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// Files views come back after a quit and relaunch: a local tab's (Files on Commits, a commit open) at once, a
     /// remote tmux tab's (Files on Review, a change open) once its host reconnected; offline it shows its terminal.
     func testFilesViewsComeBackAfterRelaunch() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await server.stop() }
         let repo = server.root.appendingPathComponent("api")
         _ = try Self.makeRepository(repo, home: server.root)
         _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
@@ -1329,8 +1468,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// a dropped connection and its reconnect: the strip goes above them, they stay shown, and they load again from the
     /// new helper with the same commit and change selected. No space or tab is added.
     func testFilesCommitsAndReviewViewsSurviveReconnect() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await server.stop() }
         let repo = server.root.appendingPathComponent("api")
         let write = try Self.makeRepository(repo, home: server.root)
 
@@ -1403,8 +1542,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     /// reconnect asks through askpass, in the strip, with no sheet, tab or space. A wrong passphrase brings OpenSSH's
     /// retry prompt, the right one reconnects and the shell resumes.
     func testPassphraseKeyAsksInTheStripOnReconnect() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await server.stop() }
         let passphrase = "fixture-passphrase"
         // The server's own key (sshd authorizes its public half), locked with a passphrase.
         let locked = server.root.appendingPathComponent("locked")
@@ -1486,8 +1625,8 @@ final class SSHReconnectIntegrationTests: XCTestCase {
     func testPasswordAsksInTheStripOnReconnect() async throws {
         let password = AppReplay.replaying ? "replayed" : System.environment("DISPATCH_TEST_SSH_PASSWORD") ?? ""
         if password.isEmpty { throw XCTSkip("No account password (DISPATCH_TEST_SSH_PASSWORD): run it in the test VM.") }
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(passwords: true); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(passwords: true); defer { await server.stop() }
         // A key of the client's own, authorized for the first login only.
         let client = server.root.appendingPathComponent("client")
         let keygen = Process()

@@ -205,7 +205,7 @@ final class SpacesNavigator {
     }
 
     /// New tab: a terminal tab in `space`, opened once the host shows it; in a plain host's Shell space a new shell,
-    /// opened at once.
+    /// opened once it opened.
     func newTab(in space: MobileSpace) {
         guard let workspace = model.workspace(space.ref.host) else { return }
         if space.kind == .plainShell {
@@ -221,8 +221,11 @@ final class SpacesNavigator {
 
     /// A new shell on a plain host (its Shell space's New tab, an ended shell's New shell), opened in Terminal.
     func newShell(host: UUID) {
-        do { open(try model.newShell(on: host), terminal: true) } catch {
-            actions.failure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        guard model.opensShells(host) else { actions.failure = TabsFailure.disconnected.message; return }
+        Task {
+            do { open(try await model.newShell(on: host), terminal: true) } catch {
+                actions.failure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
         }
     }
 
@@ -869,7 +872,7 @@ private struct SpacesTree: View {
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
                 case .space(let row, let host, let first, let last):
-                    let live = model.workspace(host)?.client != nil && model.workspace(host)?.host.live == true
+                    let live = model.workspace(host)?.route != nil && model.workspace(host)?.host.live == true
                     spaceLine(row, live: live)
                         .listRowBackground(SpacesEditCard(first: first, last: last))
                         .listRowSeparator(.hidden, edges: first && last ? .all : first ? .top : last ? .bottom : [])

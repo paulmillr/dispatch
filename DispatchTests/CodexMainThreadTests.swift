@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class CodexMainThreadTests: XCTestCase {
+final class CodexMainThreadTests: RecordedCase {
     // Native questions.rs::read normalizes the old async item titles/options to this app form.
     private func interaction(_ id: String, _ values: [(String, [String])]) -> HelperChat.Interaction {
         .init(id: id, key: nil, approval: false, blocking: false, questions: values.enumerated().map { index, value in
@@ -16,7 +16,7 @@ final class CodexMainThreadTests: XCTestCase {
     func testAsyncQuestionsUseUserMessagesAndSurviveTurnCompletion() throws {
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         session.sessionID = "main"; session.active = true
         session.helper = HelperChat(terminal: 0)
         session.draft = "unfinished draft"
@@ -43,7 +43,7 @@ final class CodexMainThreadTests: XCTestCase {
     func testTranscriptRecoversMissedAsyncQuestionAndRecognizesTerminalAnswer() throws {
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         session.sessionID = "main"; session.active = true
         session.helper = HelperChat(terminal: 0)
         session.draft = "unfinished draft"
@@ -78,10 +78,10 @@ final class CodexMainThreadTests: XCTestCase {
         XCTAssertTrue(session.questions.isEmpty, "Scrolling into history must not reopen old questions")
     }
 
-    func testNativeLaunchUsesVersionCompatibleIsolation() throws {
+    func testNativeLaunchUsesVersionCompatibleIsolation() async throws {
         let root = System.temporary.appendingPathComponent("dispatch-codex-cli-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { CodexTestSupport.removeFixture(root) }
+        defer { AppReplay.retire { CodexTestSupport.removeFixture(root) } }
         let binary = root.appendingPathComponent("codex")
         let probes: [(String, Bool)] = [
             ("printf '%s\\n' '--no-daemon'", true),
@@ -116,11 +116,11 @@ final class CodexMainThreadTests: XCTestCase {
                 if probe == "/bin/sleep 3" && !arguments.isEmpty { continue }
                 let process = Process()
                 // What typing `codex` in a Dispatch terminal runs: the helper's typed launch.
-                process.executableURL = try XCTUnwrap(HelperApp.executable)
+                process.executableURL = try XCTUnwrap(AppHelper.executable)
                 process.arguments = ["launch", "codex"] + arguments
                 process.environment = ["PATH": root.path, "HOME": root.path]
                 process.standardInput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
-                let exit = try System.run(process)
+                let exit = try await System.run(process)
                 let flag = supportsIsolation && isolates ? ["--no-daemon"] : []
                 XCTAssertEqual(exit.status, 17, "probe: \(probe), arguments: \(arguments)")
                 XCTAssertEqual(String(decoding: exit.output, as: UTF8.self),
@@ -129,7 +129,7 @@ final class CodexMainThreadTests: XCTestCase {
         }
     }
 
-    private func launch(_ arguments: [String]) throws -> (arguments: [String], server: [String]?, directory: String) {
+    private func launch(_ arguments: [String]) async throws -> (arguments: [String], server: [String]?, directory: String) {
         let root = System.temporary.appendingPathComponent("codex-arguments-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { CodexTestSupport.removeFixture(root) }
@@ -157,7 +157,7 @@ final class CodexMainThreadTests: XCTestCase {
         try script.write(to: binary, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
         let process = Process()
-        process.executableURL = try XCTUnwrap(HelperApp.executable)
+        process.executableURL = try XCTUnwrap(AppHelper.executable)
         process.arguments = ["launch", "codex"] + arguments
         var environment = System.inherited
         environment["PATH"] = root.path + ":/usr/bin:/bin"
@@ -170,37 +170,37 @@ final class CodexMainThreadTests: XCTestCase {
         let directory = String(cString: path)
         process.environment = environment; process.currentDirectoryURL = URL(fileURLWithPath: directory)
         process.standardInput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
-        let exit = try System.run(process)
+        let exit = try await System.run(process)
         XCTAssertEqual(exit.status, 0)
         struct Result: Decodable { let arguments: [String]; let server: [String]? }
         let result = try JSONDecoder().decode(Result.self, from: exit.output)
         return (result.arguments, result.server, directory)
     }
 
-    func testLaunchPreservesCommandsAndConfiguration() throws {
+    func testLaunchPreservesCommandsAndConfiguration() async throws {
         for arguments in [[], ["resume", "--last"], ["fork", "a-session"], ["--model", "exec", "question"]] {
-            let result = try launch(arguments)
+            let result = try await launch(arguments)
             XCTAssertNotNil(result.server, "arguments: \(arguments)")
             XCTAssertEqual(Array(result.arguments.suffix(arguments.count)), arguments)
         }
         let arguments = ["-c", "model=\"a model\"", "--enable", "a_feature", "--sandbox", "read-only", "question with spaces"]
-        let result = try launch(arguments), server = try XCTUnwrap(result.server, "arguments: \(arguments)")
+        let result = try await launch(arguments), server = try XCTUnwrap(result.server, "arguments: \(arguments)")
         XCTAssertEqual(Array(server.dropFirst(3)), ["-c", "model=\"a model\"", "--enable", "a_feature"])
         XCTAssertEqual(Array(result.arguments.dropFirst(2)), arguments)
         for arguments in [["exec", "hello"], ["app-server"], ["--help"], ["--version"], ["--remote", "unix://"], ["--profile", "work"], ["--unknown-option"], ["-c"]] {
-            let result = try launch(arguments)
+            let result = try await launch(arguments)
             XCTAssertNil(result.server)
             XCTAssertEqual(result.arguments, arguments)
         }
     }
 
-    func testRemoteLaunchPreservesDirectoryFilteringAndExplicitOverrides() throws {
+    func testRemoteLaunchPreservesDirectoryFilteringAndExplicitOverrides() async throws {
         for arguments in [["resume"], ["resume", "--last"], ["fork"], ["fork", "--last"], [],
                           ["resume", "--all"], ["resume", "--all", "--last"], ["resume", "session-id"],
                           ["fork", "session-id"], ["resume", "--", "session-id"], ["--", "--cd=prompt"],
                           ["-C", "/tmp/other", "resume"], ["resume", "--cd", "../other"], ["resume", "--cd=../other"],
                           ["--model", "--cd=not-a-directory", "resume"]] {
-            let result = try launch(arguments), server = try XCTUnwrap(result.server, "arguments: \(arguments)")
+            let result = try await launch(arguments), server = try XCTUnwrap(result.server, "arguments: \(arguments)")
             let endpoint = try XCTUnwrap(server.dropFirst(2).first)
             let directory = arguments == ["resume"] || arguments == ["resume", "--last"] || arguments == ["fork"] || arguments == ["fork", "--last"] || arguments == ["--model", "--cd=not-a-directory", "resume"]
             let prefix = directory ? ["--remote", endpoint, "--cd", result.directory] : ["--remote", endpoint]
@@ -209,14 +209,14 @@ final class CodexMainThreadTests: XCTestCase {
     }
 
     func testStopThinkingInterruptsOnlyTheCurrentCodexTurnAndKeepsTheCLIUsable() async throws {
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-stop-thinking-", delay: 0.04, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-stop-thinking-", delay: 0.04, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { runtime.views[id].map { $0.surface != nil && !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[id])
@@ -245,14 +245,14 @@ final class CodexMainThreadTests: XCTestCase {
     }
 
     func testStopWithoutTurnIdentityUsesTerminalAndKeepsCLIUsable() async throws {
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-stop-unidentified-", delay: 0.04, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-stop-unidentified-", delay: 0.04, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { runtime.views[id].map { $0.surface != nil && !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
@@ -290,7 +290,10 @@ final class CodexMainThreadTests: XCTestCase {
         try await walkthrough(asynchronous: false)
     }
     func testAsyncMainQuestionRemainsAfterTurnAndRepliesWithoutConsumingDraft() async throws {
-        for _ in 0..<3 { try await walkthrough(asynchronous: true) }
+        let iterations = 0..<3
+        for index in iterations {
+            try await AppReplay.lifetime(index == iterations.last) { try await walkthrough(asynchronous: true) }
+        }
     }
     func testMainQuestionsInNativeTmux() async throws {
         try await walkthrough(asynchronous: false, tmux: true)
@@ -301,19 +304,19 @@ final class CodexMainThreadTests: XCTestCase {
     /// A conversation from an earlier run is not loaded in this run's private server. Chat switches to Terminal
     /// for Codex's picker, then follows the conversation picked there and sends to it.
     func testResumePicksAConversationFromAnEarlierRunInTerminal() async throws {
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-resume-", delay: 0.025, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-resume-", delay: 0.025, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
-        defer { if !passed { print("Resume Codex: \(session.sessionID ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") } }
+        defer { AppReplay.retire { if !passed { print("Resume Codex: \(session.sessionID ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") } } }
         func reply(_ text: String) -> Bool {
             session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text == "Local fixture reply: " + text }
         }
@@ -377,37 +380,37 @@ final class CodexMainThreadTests: XCTestCase {
         return (rows.count, rows.firstIndex { $0.hasPrefix("›") })
     }
     private func walkthrough(asynchronous: Bool, tmux: Bool = false, packageLauncher: Bool = false) async throws {
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-main-", delay: 0.025, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-main-", delay: 0.025, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let config = fixture.state.appendingPathComponent("codex-home/config.toml")
-        let contents = String(decoding: try System.read(config), as: UTF8.self)
-        try System.write(Data(contents.replacingOccurrences(of: "[features]\n", with: "[features]\ndefault_mode_request_user_input = true\n").utf8), to: config)
+        let contents = String(decoding: try await System.read(config), as: UTF8.self)
+        try await System.write(Data(contents.replacingOccurrences(of: "[features]\n", with: "[features]\ndefault_mode_request_user_input = true\n").utf8), to: config)
         if asynchronous {
             let catalog = fixture.state.appendingPathComponent("models.json")
             let model: [String: Any] = ["slug": "dispatch-fixture", "tool_mode": "code_mode_only", "base_instructions": "You are an offline test fixture.",
                 "display_name": "Dispatch fixture", "supported_reasoning_levels": [["effort": "medium", "description": "Fixture"]],
                 "shell_type": "unified_exec", "visibility": "list", "supported_in_api": true, "priority": 1,
                 "support_verbosity": false, "truncation_policy": ["mode": "bytes", "limit": 10000], "experimental_supported_tools": ["send_user_message_async"]]
-            try System.write(JSONSerialization.data(withJSONObject: ["models": [model]]), to: catalog)
+            try await System.write(JSONSerialization.data(withJSONObject: ["models": [model]]), to: catalog)
             let encoder = JSONEncoder(); encoder.outputFormatting = .withoutEscapingSlashes
             let setting = String(decoding: try encoder.encode(catalog.path), as: UTF8.self)
-            try System.write(Data(("model_catalog_json = " + setting + "\n" + String(decoding: try System.read(config), as: UTF8.self)).utf8), to: config)
+            try await System.write(Data(("model_catalog_json = " + setting + "\n" + String(decoding: try await System.read(config), as: UTF8.self)).utf8), to: config)
         }
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         if tmux { try await app.attach(); try await app.ready() }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
-        defer { if !passed { print("Main Codex: \(session.sessionID ?? "none") / \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") } }
+        defer { AppReplay.retire { if !passed { print("Main Codex: \(session.sessionID ?? "none") / \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") } } }
         // This fixture's tmux server starts outside Dispatch. Supply the same
         // local launch context that newly managed native panes receive.
-        let launchContext = tmux ? "env DISPATCH_HELPER_EXECUTABLE=" + HerdrLaunch.quote(try XCTUnwrap(HelperApp.executable).path) + " " : ""
+        let launchContext = tmux ? "env DISPATCH_HELPER_EXECUTABLE=" + HerdrLaunch.quote(try XCTUnwrap(AppHelper.executable).path) + " " : ""
         var binary = fixture.binary
         if packageLauncher {
             // Like npm's codex.js, keep a package launcher alive between
@@ -415,7 +418,7 @@ final class CodexMainThreadTests: XCTestCase {
             let wrapper = fixture.state.appendingPathComponent("codex")
             let encoder = JSONEncoder(); encoder.outputFormatting = .withoutEscapingSlashes
             let native = String(decoding: try encoder.encode(fixture.binary), as: UTF8.self)
-            try System.write(Data("""
+            try await System.write(Data("""
             #!/usr/bin/python3
             import signal, subprocess, sys
             child = subprocess.Popen([\(native)] + sys.argv[1:])
@@ -435,7 +438,7 @@ final class CodexMainThreadTests: XCTestCase {
         if packageLauncher {
             let parentID = try XCTUnwrap(AgentProcess.info(process.pid)?.parent)
             let parent = try XCTUnwrap(AgentProcess.capture(parentID))
-            XCTAssertNotEqual(parent.executable, HelperApp.executable.map { System.resolve($0).path })
+            XCTAssertNotEqual(parent.executable, System.resolve(AppHelper.executable).path)
         }
         try await TestSupport.eventually(timeout: .seconds(15)) { session.sessionID != nil }
         // A new conversation has no rollout to resume yet; it still shows its configured model before a turn.
@@ -468,8 +471,11 @@ final class CodexMainThreadTests: XCTestCase {
             try await TestSupport.eventually(timeout: .seconds(15)) {
                 session.questions.isEmpty && session.turns.flatMap(\.items).contains { $0.kind == .user && $0.text.contains("Skipped") }
             }
-            app.close()
-            try await TestSupport.eventually(timeout: .seconds(10)) { !process.alive && !System.exists(URL(fileURLWithPath: socket)) }
+            await app.close()
+            try await TestSupport.eventually(timeout: .seconds(10)) {
+                let gone = !(await System.exists(URL(fileURLWithPath: socket)))
+                return !process.alive && gone
+            }
             passed = testRun?.failureCount == 0
             return
         }
@@ -535,7 +541,10 @@ final class CodexMainThreadTests: XCTestCase {
         runtime.chat.chooseChat(true, session: session)
         try await TestSupport.eventually { app.window.firstResponder is ChatComposer.ComposerTextView }
         session.draft = "/quit"; runtime.chat.sendFromComposer(session)
-        try await TestSupport.eventually(timeout: .seconds(10)) { !process.alive && !System.exists(URL(fileURLWithPath: socket)) }
+        try await TestSupport.eventually(timeout: .seconds(10)) {
+            let gone = !(await System.exists(URL(fileURLWithPath: socket)))
+            return !process.alive && gone
+        }
         passed = true
     }
 }

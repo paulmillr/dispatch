@@ -8,7 +8,7 @@ import XCTest
 /// A hidden terminal gives back its GPU memory (HiddenResources) and draws the same frame when shown again; every
 /// terminal on a device shares the shader library and pipelines.
 @MainActor
-final class TerminalGPUResourcesTests: XCTestCase {
+final class TerminalGPUResourcesTests: RecordedCase {
     private let (width, height) = (480, 320)
 
     /// A session whose layer has a size (the layer's display() draws into its swap chain, as when hosted).

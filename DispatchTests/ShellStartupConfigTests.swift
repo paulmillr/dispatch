@@ -2,10 +2,10 @@ import TermApple
 import XCTest
 @testable import DispatchApp
 
-/// Custom shell configurations the 2026-10-31 audit found broken (test/shell-config-audit.py runs the same cases
+/// Custom shell configurations the shell configuration audit found broken (test/shell-config-audit.py runs the same cases
 /// against real Bash, Zsh and Fish binaries).
 @MainActor
-final class ShellStartupConfigTests: XCTestCase {
+final class ShellStartupConfigTests: RecordedCase {
     private func launch(_ command: String, resources: String? = System.resources.appendingPathComponent("ghostty").path) throws -> Launch {
         try Launch(command: command, directory: nil, overrides: [], config: SwiftEngine.parse("", dark: true),
                    environment: ["HOME": "/tmp/shell-config-home", "PATH": "/usr/bin:/bin"], machine: System.machine.launch,
@@ -33,22 +33,11 @@ final class ShellStartupConfigTests: XCTestCase {
         XCTAssertEqual(Launch.words(#""/opt/some directory/bash" -il"#).first, "/opt/some directory/bash")
     }
 
-    /// S5: SHELL for a Settings shell command is its shell, past `env` and assignments; a program is not a shell.
-    func testSettingsShellCommandNamesItsShell() {
-        XCTAssertEqual(HelperWorkspace.shellExecutable(#""/opt/some directory/bash" -il"#), "/opt/some directory/bash")
-        XCTAssertEqual(HelperWorkspace.shellExecutable("env FOO=1 -u BAR /opt/example/bin/zsh -l"), "/opt/example/bin/zsh")
-        XCTAssertEqual(HelperWorkspace.shellExecutable("LANG=C fish"), "fish")
-        XCTAssertNil(HelperWorkspace.shellExecutable("htop"))
-        XCTAssertNil(HelperWorkspace.shellExecutable("env"))
-        XCTAssertNil(HelperWorkspace.shellExecutable(""))
-        XCTAssertNil(HelperWorkspace.shellExecutable("   "))
-    }
-
     /// S2, S6: fish wrappers are autoload files, read only when nothing the user set up defines the name; nothing is
     /// defined from vendor_conf.d, which runs before config.fish.
     func testFishWrappersAreAutoloadFiles() throws {
         let root = URL(fileURLWithPath: "/tmp/fish-wrappers-\(System.uuid())")
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         try NativeSSHEnvironment.install(in: root, functions: [.ssh, .helper(program: "codex", key: "codex")])
         let functions = root.appendingPathComponent("native/share/fish/vendor_functions.d")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: functions.path).sorted(), ["codex.fish", "ssh.fish", "tmux.fish"])
@@ -64,7 +53,7 @@ final class ShellStartupConfigTests: XCTestCase {
         for name in [".zshenv", ".zshrc", ".zlogin"] {
             let root = URL(fileURLWithPath: "/tmp/native-nounset-\(System.uuid())"), home = root.appendingPathComponent("home")
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: root) }
+            defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
             for file in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
                 let setup = file == name ? "unset ZDOTDIR\nsetopt nounset\n" : ""
                 try (setup + "print -r -- USER\(file)\n").write(to: home.appendingPathComponent(file), atomically: true, encoding: .utf8)

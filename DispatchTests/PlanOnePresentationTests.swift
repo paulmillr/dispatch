@@ -5,10 +5,10 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class PlanOnePresentationTests: XCTestCase {
+final class PlanOnePresentationTests: RecordedCase {
     func testNativeLayoutsDropZonesAndStatsPopover() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         let runtime = TerminalRuntime.shared
         let controller = AppDelegate(); let workspace = controller.workspace
         controller.settings.values = Preferences.flat
@@ -32,7 +32,7 @@ final class PlanOnePresentationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() } }
         func capture(_ name: String) async throws {
             try await Task.sleep(for: .milliseconds(250))
             _ = try await PresentationTestSupport.capture(window, named: name, in: "plan-1-validation")
@@ -131,11 +131,11 @@ final class PlanOnePresentationTests: XCTestCase {
         for _ in 0..<3 { workspace.newTab() }
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         try "let key = event.id\nawait remember(key)\n".write(to: directory.appendingPathComponent("billing.swift"), atomically: true, encoding: .utf8)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         @discardableResult
         func capture(_ name: String, view: AnyView) async throws -> PresentationTestSupport.Snapshot {
             window.contentView = NSHostingView(rootView: view.foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
@@ -155,7 +155,7 @@ final class PlanOnePresentationTests: XCTestCase {
         AppFont.register()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         try "Original source contents".write(to: directory.appendingPathComponent("first.txt"), atomically: true, encoding: .utf8)
         try "Replacement source contents".write(to: directory.appendingPathComponent("second.txt"), atomically: true, encoding: .utf8)
         func document(_ path: String) -> some View {
@@ -165,21 +165,23 @@ final class PlanOnePresentationTests: XCTestCase {
         let host = NSHostingView(rootView: document("first.txt"))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host; window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
-        // Lowercased: Vision can misread a letter's case ("RepLacement").
-        func renderedText() async throws -> String {
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
+        func capture() async throws -> PresentationTestSupport.Snapshot {
             try await Task.sleep(for: .milliseconds(300))
-            return try await PresentationTestSupport.capture(host).text().lowercased()
+            return try await PresentationTestSupport.capture(host)
         }
-        let first = try await renderedText()
+        // Lowercased: Vision can misread a letter's case ("RepLacement").
+        let first = try await capture().text().lowercased()
         XCTAssertTrue(first.contains("original source contents"), first)
         host.rootView = document("second.txt")
-        let second = try await renderedText()
+        let second = try await capture().text().lowercased()
         XCTAssertTrue(second.contains("replacement source contents"), second)
         XCTAssertFalse(second.contains("original source contents"), second)
         host.rootView = document("missing.txt")
-        let missing = try await renderedText()
-        XCTAssertTrue(missing.filter { $0 != " " && $0 != "." }.contains("missingtxt"), missing) // Vision may drop the dot
+        let snapshot = try await capture()
+        // Vision can read the filename's period as a space; rendered text must still contain the exact filename.
+        try PresentationTestSupport.assertText("missing.txt", ["missing txt"], in: snapshot, rendered: host)
+        let missing = try snapshot.text().lowercased()
         XCTAssertFalse(missing.contains("replacement source contents"), missing)
     }
 
@@ -191,7 +193,7 @@ final class PlanOnePresentationTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         func renderedText() async throws -> String {
             try await PresentationTestSupport.capture(window).text()
         }

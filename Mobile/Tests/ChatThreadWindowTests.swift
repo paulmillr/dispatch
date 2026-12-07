@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 import SwiftUI
 import UIKit
@@ -7,43 +8,74 @@ import XCTest
 /// Opening a long thread draws its end only (`ChatThreadView.firstShown`): older rows draw as the top of what is drawn
 /// comes near on the user's scroll, without moving the rows being read, and the helper's earlier page is asked for only at the very top.
 @MainActor
-final class ChatThreadWindowTests: XCTestCase {
-    /// `turns` turns of a question and its answer, each text unique ("Question 07.", "Answer 07.").
-    private static func records(turns: Range<Int>, prefix: String = "w", word: String = "", sentences: Int = 5) -> [[String: Any]] {
-        turns.flatMap { index -> [[String: Any]] in
-            let turn = "\(prefix)\(index)", time = Int64(946_719_000_000 + (index + (word.isEmpty ? 10 : 0)) * 60_000)
-            let number = String(format: "%02d", index)
-            return [
-                ChatFixture.record("\(turn):started", "turn_started", turn: turn, time: time, completed: false),
-                ChatFixture.record("user-\(turn)", "user", turn: turn, text: "\(word)Question \(number).", time: time),
-                ChatFixture.record("claude-\(turn)", "assistant", turn: turn,
-                                   text: "\(word)Answer \(number). " + String(repeating: "The handler writes the invoice before it checks the event id. ", count: sentences),
-                                   time: time + 1000),
-                ChatFixture.record("\(turn):ended", "turn_ended", turn: turn, time: time + 2000),
-            ]
+final class ChatThreadWindowTests: RecordedCase {
+    /// Each turn goes through Claude Code and the local Messages endpoint. Page reads during this setup are not
+    /// opens caused by drawing the thread; the tests below record those separately once the real history is loaded.
+    private struct PageReads {
+        let route: UInt64
+        let chat: UInt32
+        let start: Int
+        var reads: [Api.ChatOpenParams] {
+            AppHelper.asked.withLock { $0.dropFirst(start).compactMap { ask in
+                guard ask.route == route, case .chat(.open(let params)) = ask.command,
+                      case .block(let key) = params.key, key.chat == chat else { return nil }
+                return params
+            } }
         }
     }
 
-    private func thread(sentences: Int = 5, queue: [[String: Any]] = [], busy: Bool = false) async throws
-        -> (MobileChatSession, ScriptedHelper, UIWindow) {
-        let earlier = Self.records(turns: 0..<3, prefix: "e", word: "Earlier ")
-        let helper = ScriptedHelper()
-        helper.script { request in
-            switch request.method {
-            case "chat.open": return .open
-            case "queue.list": return .result(queue)
-            case "chat.page": return .result(["records": earlier, "earlier": NSNull()])
-            default: return .result(NSNull())
-            }
-        }
-        let chat = MobileChatSession.scripted(helper)
-        try await TestSupport.eventually { helper.subscription("chat.open") != nil }
-        let id = try XCTUnwrap(helper.subscription("chat.open"))
-        helper.notify(id, "chat.history", ChatFixture.history(state: ChatFixture.state(busy: busy), pending: true))
-        helper.notify(id, "chat.history", ChatFixture.history(records: Self.records(turns: 0..<40, sentences: sentences), earlier: "cursor-1"))
-        try await TestSupport.eventually { chat.phase == .verified && !chat.loadingHistory }
-        XCTAssertEqual(chat.transcript.rows.count, 80)
+    private static func answer(_ index: Int, sentences: Int) -> String {
+        "Answer " + String(format: "%02d", index) + ". "
+            + String(repeating: "The handler writes the invoice before it checks the event id. ", count: sentences)
+    }
 
+    private static func reply(_ index: Int, sentences: Int) async throws {
+        struct Reply: Encodable { let prompt: String, text: String }
+        let rule = Reply(prompt: "Prompt " + String(format: "%02d", index) + ".", text: answer(index, sentences: sentences))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try await TestSupport.ask("claude-reply", text: String(decoding: encoder.encode(rule), as: UTF8.self))
+    }
+
+    private static func complete(_ chat: MobileChatSession, index: Int, sentences: Int) async throws {
+        let answer = Self.answer(index, sentences: sentences)
+        try await TestSupport.eventually { chat.transcript.rows.last?.item.text == answer && !chat.working }
+        while chat.hasEarlier {
+            chat.loadEarlier()
+            try await TestSupport.eventually { !chat.loadingEarlier }
+        }
+    }
+
+    private func thread(sentences: Int = 5, queued: Bool = false, busy: Bool = false) async throws
+        -> (MobileChatSession, PageReads, UIWindow) {
+        addTeardownBlock { try await AppReplay.retire { try await TestSupport.ask("claude-reply") } }
+        try await Self.reply(0, sentences: sentences)
+        let route = try await TestSupport.open().route
+        let row = try await TestSupport.claude("Prompt 00.", route: route)
+        let outbox = ChatOutbox(store: ChatOutboxMemoryStore())
+        let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:\(row.terminal ?? 0)"), hostName: "fixture",
+                                     drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: outbox)
+        _ = try await TestSupport.open(chat, row, route: route)
+        try await Self.complete(chat, index: 0, sentences: sentences)
+        for index in 1..<40 {
+            try await Self.reply(index, sentences: sentences)
+            _ = try await chat.sendConfirmed(text: "Prompt " + String(format: "%02d", index) + ".").get()
+            try await Self.complete(chat, index: index, sentences: sentences)
+        }
+        XCTAssertEqual(chat.transcript.rows.count, 80)
+        if busy {
+            // The agent working: a 41st prompt the fixture's Messages API holds until the case ends.
+            let barrier = TestSupport.barrier()
+            addTeardownBlock { try await TestSupport.release(barrier) }
+            _ = try await chat.sendConfirmed(text: "\(barrier) Prompt 40.").get()
+            try await TestSupport.held(barrier)
+            try await TestSupport.eventually { chat.working }
+        }
+        if queued {
+            _ = outbox.add(ChatOutboxItem(key: chat.key, conversation: chat.conversation, text: "Also cover invoice.paid",
+                                         state: .paused("Paused after Stop.")))
+        }
+        let pages = PageReads(route: route, chat: row.chat, start: AppHelper.asked.withLock { $0.count })
         AccessibilityLabelTests.enableAccessibility()
         let found = await TestSupport.windowScene()
         let window = UIWindow(windowScene: try XCTUnwrap(found))
@@ -52,7 +84,7 @@ final class ChatThreadWindowTests: XCTestCase {
             ChatThreadView(session: chat, space: "app", directory: "/work/app")
         })
         window.isHidden = false
-        return (chat, helper, window)
+        return (chat, pages, window)
     }
 
     /// The rows drawn, by their text's label.
@@ -60,7 +92,7 @@ final class ChatThreadWindowTests: XCTestCase {
         var drawn: [String: CGRect] = [:]
         for element in AccessibilityLabelTests.elements(in: window) {
             guard let label = element.accessibilityLabel,
-                  let range = label.range(of: #"(Earlier )?(Question|Answer) \d\d\."#, options: .regularExpression) else { continue }
+                  let range = label.range(of: #"(Earlier )?(Prompt|Answer) \d\d\."#, options: .regularExpression) else { continue }
             drawn[String(label[range])] = element.accessibilityFrame
         }
         return drawn
@@ -95,8 +127,11 @@ final class ChatThreadWindowTests: XCTestCase {
         return views.max { $0.contentSize.height < $1.contentSize.height }
     }
 
+    /// Upstream (ChatThreadWindowTests.swift:97-139) on a real Claude thread. The setup read every earlier
+    /// page while the conversation was built, so the phone holds the whole thread: its first prompt draws at the top
+    /// with no page asked for (upstream's scripted helper still had one earlier page to give there).
     func testAThreadOpensOnItsEndAndDrawsOlderRowsInPlaceNearItsTop() async throws {
-        let (chat, helper, window) = try await thread()
+        let (chat, pages, window) = try await thread()
         defer { window.isHidden = true }
         var shown: [String: CGRect] = [:]
         try await TestSupport.eventually(diagnostic: "\(shown.keys.sorted())") {
@@ -105,8 +140,8 @@ final class ChatThreadWindowTests: XCTestCase {
         }
         XCTAssertLessThan(shown.count, 40, "only the end is drawn: \(shown.keys.sorted())")
         let opened = shown.count
-        XCTAssertNil(shown["Question 00."])
-        XCTAssertTrue(helper.requests("chat.page").isEmpty, "opening asks for no earlier page")
+        XCTAssertNil(shown["Prompt 00."])
+        XCTAssertTrue(pages.reads.isEmpty, "opening asks for no earlier page")
 
         // A screen from the top, nothing more draws; dragged on to the top, older rows draw above, and the rows in view
         // move by the drag alone. The drag here sets the offset with no touch, which the thread takes for its own layout
@@ -126,18 +161,14 @@ final class ChatThreadWindowTests: XCTestCase {
         let after = try await settled(window)
         XCTAssertEqual(after[row.key]?.minY ?? -1, row.value.minY + scroll.bounds.height, accuracy: 1,
                        "\(row.key) moves by the drag only while older rows draw above it")
-        XCTAssertTrue(helper.requests("chat.page").isEmpty, "older rows the phone has draw without a page")
+        XCTAssertTrue(pages.reads.isEmpty, "older rows the phone has draw without a page")
 
-        // At the very top, the earlier page is asked for once and its rows draw on.
+        // At the very top the thread's first prompt draws, still without a page: the phone has every row.
         try await TestSupport.eventually(timeout: .seconds(10)) {
             drag(scroll)
-            return drawn(window)["Question 00."] != nil && !helper.requests("chat.page").isEmpty
+            return drawn(window)["Prompt 00."] != nil
         }
-        try await TestSupport.eventually(timeout: .seconds(10)) {
-            drag(scroll)
-            return drawn(window)["Earlier Question 00."] != nil
-        }
-        XCTAssertEqual(helper.requests("chat.page").count, 1)
+        XCTAssertTrue(pages.reads.isEmpty)
         XCTAssertFalse(chat.hasEarlier)
     }
 
@@ -151,7 +182,7 @@ final class ChatThreadWindowTests: XCTestCase {
         }
         XCTAssertGreaterThan(shown.count, 20, "rows a third the height: three times as many")
         XCTAssertLessThan(shown.count, 80, "the thread draws what fills the screen, not the page")
-        XCTAssertTrue(helper.requests("chat.page").isEmpty)
+        XCTAssertTrue(helper.reads.isEmpty)
     }
 
     func testOpeningAgainAsksForNoEarlierPage() async throws {
@@ -165,7 +196,7 @@ final class ChatThreadWindowTests: XCTestCase {
             window.rootViewController = root
         }
         try await TestSupport.eventually { drawn(window)["Answer 39."] != nil }
-        XCTAssertTrue(helper.requests("chat.page").isEmpty, "each open drew from the page it had")
+        XCTAssertTrue(helper.reads.isEmpty, "each open drew from the page it had")
     }
 
     /// The thread's end is in view: its last point sits at the bottom of what the bars leave.
@@ -177,7 +208,7 @@ final class ChatThreadWindowTests: XCTestCase {
         try await openingAgainShowsTheEnd(busy: false)
     }
 
-    /// The same while the agent works: the working row under the last message is the end, every time.
+    /// The same while the agent works: the working row under the last message is the end, every time (upstream 00bcfa5).
     func testOpeningAgainWhileTheAgentWorksShowsTheWorkingRow() async throws {
         try await openingAgainShowsTheEnd(busy: true)
     }
@@ -247,11 +278,11 @@ extension ChatThreadWindowTests {
 
         pushed.open = false
         try await TestSupport.eventually { drawn(window).isEmpty }
-        // A turn comes while the tab is away.
-        let id = try XCTUnwrap(helper.subscription("chat.open"))
-        helper.notify(id, "chat.records", ["terminal": 7, "session": ChatFixture.binding["session"] as Any,
-                                           "records": Self.records(turns: 40..<41)])
-        try await TestSupport.eventually { chat.transcript.rows.count == 82 }
+        // A real turn comes while the tab is away.
+        try await Self.reply(40, sentences: 5)
+        _ = try await chat.sendConfirmed(text: "Prompt 40.").get()
+        try await Self.complete(chat, index: 40, sentences: 5)
+        XCTAssertEqual(chat.transcript.rows.count, 82)
 
         pushed.open = true
         try await TestSupport.eventually { drawn(window)[read.key] != nil }
@@ -266,9 +297,10 @@ extension ChatThreadWindowTests {
     }
 
     /// Left at its end with a message queued under it: it opens at its end again, the queue in view, and the place
-    /// read before is forgotten.
+    /// read before is forgotten (upstream ; its scripted queue item is a paused outbox row here, on a real
+    /// Claude thread, so the queue shows as the verified conversation's folded card).
     func testOpeningAgainAtTheEndShowsTheEndAndTheQueue() async throws {
-        let (chat, _, window) = try await thread(queue: [ChatFixture.queued("q1", "Also cover invoice.paid")])
+        let (chat, _, window) = try await thread(queued: true)
         defer { window.isHidden = true }
         try await TestSupport.eventually { !chat.queueRows.isEmpty }
         let pushed = PushedThread()

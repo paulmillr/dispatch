@@ -59,7 +59,7 @@ enum LocalAgentsConsent {
 
     /// Launch keys whose CLI runs in the login shell (`--version` succeeds); nil when the shell cannot be asked.
     static func installedAgents() async -> Set<String>? {
-        let launches = (try? await HelperClient(HelperApp.shared.connection()).launches()) ?? []
+        let launches = (try? await ChatLink.launches(route: 0)) ?? []
         var programs: [String: String] = [:]
         for launch in launches {
             let program = launch.program ?? launch.key

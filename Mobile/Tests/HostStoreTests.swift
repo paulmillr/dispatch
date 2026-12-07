@@ -2,16 +2,16 @@ import XCTest
 @testable import DispatchMobile
 
 @MainActor
-final class HostStoreTests: XCTestCase {
+final class HostStoreTests: RecordedCase {
     private var directory: URL!
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("HostStoreTests-" + UUID().uuidString)
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         try? FileManager.default.removeItem(at: directory)
-    }
+    } }
 
     private func host(_ name: String, auth: HostRecord.Auth = .password) -> HostRecord {
         HostRecord(name: name, address: name + ".tail3f.ts.net", user: "alex", auth: auth)
@@ -52,8 +52,8 @@ final class HostStoreTests: XCTestCase {
         let store = HostStore(url: blocked.appendingPathComponent("hosts.json"))
         let keys = KeyStore(url: blocked.appendingPathComponent("keys.json"), vault: MemoryVault(), keyProtection: .none,
                             secureEnclaveAvailable: false)
-        let sessions = HostSessions(store: store, keys: keys, knownHosts: KnownHostStore(url: nil),
-                                    driver: ScriptedHostSessionDriver())
+        let sessions = TestSupport.owned(HostSessions(store: store, keys: keys, knownHosts: KnownHostStore(url: nil),
+                                    driver: ScriptedHostSessionDriver()))
         let actions: SpacesHostActions = sessions
         XCTAssertNil(actions.saveFailure)
 
@@ -62,7 +62,7 @@ final class HostStoreTests: XCTestCase {
         XCTAssertEqual(store.hosts.map(\.name), ["studio"], "kept in memory")
         XCTAssertEqual(store.unsaved, [studio.id])
         XCTAssertNotNil(store.saveError)
-        let key = try keys.generateED25519(label: "phone")
+        let key = try await keys.generateED25519(label: "phone")
         XCTAssertEqual(keys.unsaved, [key.id])
         let notice = try XCTUnwrap(actions.saveFailure)
         XCTAssertTrue(notice.hasPrefix("studio isn't saved on this \(MobileDevice.name): "), notice)
@@ -178,12 +178,12 @@ final class HostStoreTests: XCTestCase {
         XCTAssertEqual(store.verify(host: "Studio.local", port: 22, algorithm: "ssh-ed25519", key: key), .unknown)
 
         let seen = Date(timeIntervalSince1970: 1_800_000_000)
-        store.trust(host: "Studio.local", port: 22, algorithm: "ssh-ed25519", key: key, at: seen)
+        store.trust(host: "Studio.local", port: 22, algorithm: "ssh-ed25519", key: key, fingerprint: SSHKeyEncoding.fingerprint(key), at: seen)
         XCTAssertEqual(store.verify(host: "studio.local", port: 22, algorithm: "ssh-ed25519", key: key), .match,
                        "Host names compare without case")
         XCTAssertEqual(store.verify(host: "studio.local", port: 2222, algorithm: "ssh-ed25519", key: key), .unknown,
                        "Another port is another host")
-        let trusted = KnownHostStore.Entry(algorithm: "ssh-ed25519", key: key, firstSeen: seen)
+        let trusted = KnownHostStore.Entry(algorithm: "ssh-ed25519", key: key, firstSeen: seen, fingerprint: SSHKeyEncoding.fingerprint(key))
         XCTAssertEqual(store.verify(host: "studio.local", port: 22, algorithm: "ssh-ed25519", key: other), .mismatch(trusted))
         XCTAssertEqual(store.verify(host: "studio.local", port: 22, algorithm: "ecdsa-sha2-nistp256", key: key),
                        .mismatch(trusted), "Another algorithm is a mismatch, not a new key")
@@ -208,7 +208,7 @@ final class HostStoreTests: XCTestCase {
         XCTAssertTrue(store.unreadable)
         XCTAssertEqual(store.verify(host: "studio", port: 22, algorithm: "ssh-ed25519", key: key), .unavailable,
                        "not unknown: an empty list would ask about every host as on first use")
-        store.trust(host: "studio", port: 22, algorithm: "ssh-ed25519", key: key)
+        store.trust(host: "studio", port: 22, algorithm: "ssh-ed25519", key: key, fingerprint: SSHKeyEncoding.fingerprint(key))
         store.forget(host: "studio", port: 22)
         XCTAssertEqual(try Data(contentsOf: url), other, "never written over")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["known_hosts.json"],
@@ -217,7 +217,7 @@ final class HostStoreTests: XCTestCase {
         XCTAssertFalse(store.retryRead(), "still unreadable")
         try FileManager.default.removeItem(at: url)
         let readable = KnownHostStore(url: url)
-        readable.trust(host: "studio", port: 22, algorithm: "ssh-ed25519", key: key)
+        readable.trust(host: "studio", port: 22, algorithm: "ssh-ed25519", key: key, fingerprint: SSHKeyEncoding.fingerprint(key))
         XCTAssertTrue(store.retryRead(), "Retry reads it once it is readable")
         XCTAssertEqual(store.verify(host: "studio", port: 22, algorithm: "ssh-ed25519", key: key), .match)
 

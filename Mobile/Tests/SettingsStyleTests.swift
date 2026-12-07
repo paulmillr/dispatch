@@ -7,10 +7,10 @@ import XCTest
 /// Settings' look (G1 to G3): the terminal's font, scheme, contrast, cursor and bold colours reaching the terminals,
 /// chat's font and size, and the screens that set them.
 @MainActor
-final class SettingsStyleTests: XCTestCase {
+final class SettingsStyleTests: RecordedCase {
     private func defaults() -> UserDefaults {
         let name = "settings-style-\(UUID().uuidString)"
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        addTeardownBlock { try await AppReplay.retire { UserDefaults.standard.removePersistentDomain(forName: name) } }
         return UserDefaults(suiteName: name)!
     }
 
@@ -183,7 +183,8 @@ final class SettingsStyleTests: XCTestCase {
         let store = defaults()
         var start = TerminalConfiguration()
         start.fontSize = 17
-        let presence = TerminalPresence(feed: ScriptedTerminalFeed(output: Data("$ ".utf8)), configuration: start)
+        let terminal = try await TestSupport.fixtureTerminal(Data("$ ".utf8))
+        let presence = TerminalPresence(feed: terminal.feed, configuration: start)
         XCTAssertFalse(presence.session.drawsBoldBright)
         let settings = MobileSettings(defaults: store)
         settings.boldIsBright = true
@@ -201,9 +202,10 @@ final class SettingsStyleTests: XCTestCase {
     }
 
     /// A colour scheme from Settings reaches the open terminal's view: the background around the grid follows at once.
-    func testASchemeChangeRepaintsTheViewsBackground() throws {
+    func testASchemeChangeRepaintsTheViewsBackground() async throws {
         let store = defaults()
-        let presence = TerminalPresence(feed: ScriptedTerminalFeed(output: Data("$ ".utf8)), configuration: TerminalConfiguration())
+        let terminal = try await TestSupport.fixtureTerminal(Data("$ ".utf8))
+        let presence = TerminalPresence(feed: terminal.feed, configuration: TerminalConfiguration())
         let view = TerminalHostView(presence: presence)
         func rgb(_ color: UIColor?) -> [Int] {
             var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
@@ -238,7 +240,9 @@ final class SettingsStyleTests: XCTestCase {
         let schemes = TerminalSchemes.all()
         XCTAssertEqual(schemes.prefix(3).map(\.title), ["Dispatch", "Dispatch Night", "Dispatch Darkroom"])
         XCTAssertFalse(schemes.contains { $0.file == "dispatch" }, "Dispatch Gray is the Mac's only")
-        XCTAssertGreaterThan(schemes.count, 80, "Ghostty's bundled themes")
+        let themes = System.checkout.appendingPathComponent("Vendor/Term/Resources/ghostty/themes")
+        let files = try FileManager.default.contentsOfDirectory(atPath: themes.path)
+        XCTAssertEqual(schemes.map(\.file).sorted(), (["dispatch-black", "dispatch-night", "dispatch-darkroom"] + files).sorted(), "Every bundled theme")
         let nord = try XCTUnwrap(schemes.first { $0.file == "Nord" })
         XCTAssertTrue(nord.isDark)
         XCTAssertEqual(nord.accents.count, 6)
@@ -302,7 +306,7 @@ final class SettingsStyleTests: XCTestCase {
         window.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
         window.rootViewController = UIHostingController(rootView: Color.canvas.mobileAppearance(defaults: store))
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         try await TestSupport.eventually { window.overrideUserInterfaceStyle == .unspecified }
         // The window takes the tint once the root's probe is in it.
         let accent = UIColor.dispatch("AccentColor").resolvedColor(with: window.traitCollection)
@@ -392,7 +396,7 @@ final class SettingsStyleTests: XCTestCase {
         window.frame = CGRect(x: 0, y: 0, width: 402, height: height)
         window.rootViewController = UIHostingController(rootView: view)
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         var labels: [String] = []
         try await TestSupport.eventually(diagnostic: "Elements: \(labels)") {
             labels = AccessibilityLabelTests.elements(in: window).compactMap { $0.accessibilityLabel }
@@ -403,7 +407,7 @@ final class SettingsStyleTests: XCTestCase {
 
     /// G1: the rows the mockup draws, with the values they show.
     func testSettingsShowsTheNewRows() async throws {
-        let composition = ResilienceFixture.composition(ResilienceFixture.sessions([ResilienceFixture.host("studio")]))
+        let composition = ResilienceFixture.composition(try await TestSupport.fixtureSessions([ResilienceFixture.host("studio")], active: true))
         composition.settings.terminalFont = "Fira Code"
         composition.settings.chatFont = .comicSans
         let expected = ["Line spacing, Normal", "Font, Fira Code", "Color scheme, Dispatch", "Improve text contrast, Light themes",

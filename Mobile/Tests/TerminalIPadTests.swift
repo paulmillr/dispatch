@@ -9,19 +9,19 @@ import XCTest
 /// actions and font sizes through the responder chain, extra hardware chords, the pointer (click and drag selection,
 /// secondary click, wheel and trackpad scrolling), and wide grids.
 @MainActor
-final class TerminalIPadTests: XCTestCase {
+final class TerminalIPadTests: RecordedCase {
     private var windows: [UIWindow] = []
     private var controllers: [TerminalController] = []
     private var savedDefaults: [String: Any?] = [:]
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         for key in [TerminalController.fontSizeKey, TerminalController.keysShownKey] {
             savedDefaults[key] = UserDefaults.standard.object(forKey: key)
             UserDefaults.standard.removeObject(forKey: key)
         }
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         for window in windows { window.isHidden = true }
         windows.removeAll()
         for controller in controllers { controller.disappear() }
@@ -29,11 +29,28 @@ final class TerminalIPadTests: XCTestCase {
         for (key, value) in savedDefaults {
             if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
         }
+    } }
+
+    private func real(_ feed: TestSupport.Terminal, size: CGSize = CGSize(width: 820, height: 1000), configuration: TerminalConfiguration = TerminalConfiguration()) async throws -> TerminalController {
+        let controller = TerminalController(feed: feed.feed, configuration: configuration)
+        controller.hardwareKeyboard = HardwareKeyboard(attached: false)
+        controllers.append(controller)
+        windows.append(TerminalTestWindow.show(controller.hostView, size: size))
+        controller.appear()
+        try await TestSupport.eventually { feed.sizes.last == controller.hostView.session.currentSize }
+        try await feed.output(Data("\u{1B}[?1l\u{1B}[?2004l\u{1B}[2J\u{1B}[H".utf8) + feed.initial)
+        return controller
     }
 
-    private func makeController(_ feed: ScriptedTerminalFeed, size: CGSize = CGSize(width: 820, height: 1000),
-                                configuration: TerminalConfiguration = TerminalConfiguration()) async throws -> TerminalController {
+    private func received(_ feed: TestSupport.Terminal, _ expected: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await TestSupport.eventually(file: file, line: line) {
+            String(decoding: try await feed.input(), as: UTF8.self) == expected
+        }
+    }
+
+    private func makeController(_ feed: ScriptedTerminalFeed, size: CGSize = CGSize(width: 820, height: 1000), configuration: TerminalConfiguration = TerminalConfiguration()) async throws -> TerminalController {
         let controller = TerminalController(feed: feed, configuration: configuration)
+        controller.hardwareKeyboard = HardwareKeyboard(attached: false)
         controllers.append(controller)
         windows.append(TerminalTestWindow.show(controller.hostView, size: size))
         controller.appear()
@@ -89,7 +106,8 @@ final class TerminalIPadTests: XCTestCase {
 
         var start = TerminalConfiguration()
         start.fontSize = 13
-        let presence = TerminalPresence(feed: ScriptedTerminalFeed(output: Data("$ ".utf8)), configuration: start)
+        let terminal = try await TestSupport.fixtureTerminal(Data("$ ".utf8))
+        let presence = TerminalPresence(feed: terminal.feed, configuration: start)
         let current = TerminalAdaptation.textScale(TerminalAdaptation.category)
         presence.textSizeChanged(.extraExtraExtraLarge)
         XCTAssertEqual(presence.configuration.fontSize, 13 * largest / current, accuracy: 0.02, "an open terminal moves by the change")
@@ -127,8 +145,8 @@ final class TerminalIPadTests: XCTestCase {
     // MARK: the controller
 
     func testHardwareKeyboardCollapsesTheCapsuleOnAnIPad() async throws {
-        let feed = ScriptedTerminalFeed(output: Data())
-        let controller = try await makeController(feed)
+        let feed = try await TestSupport.fixtureTerminal(Data())
+        let controller = try await real(feed)
         controller.idiom = .pad
         controller.hardwareKeyboard = HardwareKeyboard(attached: true)
         XCTAssertEqual(controller.capsuleForm, .collapsed)
@@ -138,7 +156,7 @@ final class TerminalIPadTests: XCTestCase {
         controller.tap(.ctrl)
         controller.hardwareKeyboard = HardwareKeyboard(attached: true)
         controller.hostView.insertText("c")
-        try await sent(feed, "c")
+        try await received(feed, "c")
         controller.showKeys()
         XCTAssertEqual(controller.capsuleForm, .full)
         XCTAssertTrue(UserDefaults.standard.bool(forKey: TerminalController.keysShownKey), "remembered")
@@ -158,7 +176,7 @@ final class TerminalIPadTests: XCTestCase {
     /// the terminal takes the keys: in its initializer, inside SwiftUI's layout, the first `inputAssistantItem` of a
     /// scene re-entered the graph (an attribute cycle on the iPad's first frame).
     func testShortcutBarIsEmpty() async throws {
-        let controller = try await makeController(ScriptedTerminalFeed(output: Data()))
+        let controller = try await real(try await TestSupport.fixtureTerminal(Data()))
         _ = controller.hostView.becomeFirstResponder()
         XCTAssertTrue(controller.hostView.inputAssistantItem.leadingBarButtonGroups.isEmpty)
         XCTAssertTrue(controller.hostView.inputAssistantItem.trailingBarButtonGroups.isEmpty)
@@ -168,8 +186,8 @@ final class TerminalIPadTests: XCTestCase {
 
     /// ⌘A then ⌘C copies the whole screen, as the Mac's Select All; Clear Screen empties it.
     func testSelectAllCopyAndClearScreen() async throws {
-        let feed = ScriptedTerminalFeed(output: TerminalFixtures.viteDev)
-        let view = try await makeController(feed).hostView
+        let feed = try await TestSupport.fixtureTerminal(TerminalFixtures.viteDev)
+        let view = try await real(feed).hostView
         try await TestSupport.eventually { view.visibleText().contains("invoices.ts") }
         XCTAssertTrue(view.canPerformAction(#selector(UIResponder.selectAll(_:)), withSender: nil))
         XCTAssertFalse(view.canPerformAction(#selector(UIResponder.copy(_:)), withSender: nil))
@@ -181,20 +199,21 @@ final class TerminalIPadTests: XCTestCase {
         XCTAssertTrue(view.canPerformAction(#selector(TerminalHostView.clearScreen(_:)), withSender: nil))
         view.clearScreen(nil)
         try await TestSupport.eventually { !view.visibleText().contains("invoices.ts") }
-        XCTAssertTrue(feed.record.sent.isEmpty, "Select All and Clear Screen send the program nothing")
+        let input = try await feed.input()
+        XCTAssertTrue(input.isEmpty, "Select All and Clear Screen send the program nothing")
     }
 
     /// ⌘+ and ⌘- step a point, within the zoom range, resize the grid and are remembered like a pinch; ⌘0 returns
     /// to the device's default.
     func testFontSizeActions() async throws {
-        let feed = ScriptedTerminalFeed(output: Data())
-        let controller = try await makeController(feed)
+        let feed = try await TestSupport.fixtureTerminal(Data())
+        let controller = try await real(feed)
         let view = controller.hostView
         let before = view.session.currentSize
         view.increaseSize(nil)
         XCTAssertEqual(view.configuration.fontSize, 13)
         XCTAssertEqual(UserDefaults.standard.double(forKey: TerminalController.fontSizeKey), 13)
-        try await TestSupport.eventually { (feed.record.resizes.last?.columns ?? .max) < before.columns }
+        try await TestSupport.eventually { (feed.sizes.last?.columns ?? .max) < before.columns }
         view.decreaseSize(nil)
         view.decreaseSize(nil)
         XCTAssertEqual(view.configuration.fontSize, 11)
@@ -212,8 +231,9 @@ final class TerminalIPadTests: XCTestCase {
     /// as `ESC [27;2;13~`, as the Mac's), CSI u for
     /// one that asked for the kitty keyboard protocol (an agent's TUI reading Shift-Return as a newline).
     func testShiftReturnAndThreeModifierArrows() async throws {
-        let feed = ScriptedTerminalFeed(output: Data())
-        let view = try await makeController(feed).hostView
+        let feed = try await TestSupport.fixtureTerminal(Data())
+        let view = try await real(feed).hostView
+        try await feed.output(Data("\u{1B}[?1l\u{1B}[?2004l\u{1B}[>0u".utf8), size: view.session.currentSize) { !$0.cursorKeys && !$0.bracketedPaste && $0.kitty == 0 }
         let command = { (input: String, flags: UIKeyModifierFlags) in
             view.keyCommand(UIKeyCommand(input: input, modifierFlags: flags, action: #selector(TerminalHostView.keyCommand(_:))))
         }
@@ -225,11 +245,10 @@ final class TerminalIPadTests: XCTestCase {
         XCTAssertFalse(commands.contains { $0.modifierFlags.contains(.command) }, "⌘ chords are the app's")
         command(UIKeyCommand.inputUpArrow, [.shift, .control, .alternate])
         command("\r", .shift)
-        try await sent(feed, "\u{1B}[1;8A\u{1B}[27;2;13~")
-        view.session.feed("\u{1B}[>1u")
-        try await TestSupport.eventually { view.session.frameStats().bytesFed >= 5 }
+        try await received(feed, "\u{1B}[1;8A\u{1B}[27;2;13~")
+        try await feed.output(Data("\u{1B}[>1u".utf8), size: view.session.currentSize) { $0.kitty == 1 }
         command("\r", .shift)
-        try await sent(feed, "\u{1B}[1;8A\u{1B}[27;2;13~\u{1B}[13;2u")
+        try await received(feed, "\u{1B}[1;8A\u{1B}[27;2;13~\u{1B}[13;2u")
     }
 
     /// Every hardware key has its command and the view lets UIKit fire it (`canPerformAction` refusing
@@ -268,7 +287,7 @@ final class TerminalIPadTests: XCTestCase {
     // MARK: pointer
 
     func testPointerRecognizers() async throws {
-        let view = try await makeController(ScriptedTerminalFeed(output: Data())).hostView
+        let view = try await real(try await TestSupport.fixtureTerminal(Data())).hostView
         let recognizers = try XCTUnwrap(view.pointerRecognizers)
         XCTAssertEqual(recognizers.pan.allowedScrollTypesMask, .continuous, "a trackpad's two fingers scroll as a finger, with momentum")
         XCTAssertFalse(recognizers.pan.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)),
@@ -285,8 +304,8 @@ final class TerminalIPadTests: XCTestCase {
     /// A pointer drag selects through the surface's mouse handling (no handles, nothing for the program); with
     /// mouse reporting on, the program gets the clicks instead.
     func testPointerDragSelectsAndReportsWhenAsked() async throws {
-        let feed = ScriptedTerminalFeed(output: TerminalFixtures.viteDev)
-        let view = try await makeController(feed).hostView
+        let feed = try await TestSupport.fixtureTerminal(TerminalFixtures.viteDev)
+        let view = try await real(feed).hostView
         try await TestSupport.eventually { view.visibleText().contains("localhost") }
         let from = view.rect(of: (x: 2, y: 2)), to = view.rect(of: (x: 30, y: 3))
         view.pointerPress(.began, at: CGPoint(x: from.midX, y: from.midY), mods: [])
@@ -295,7 +314,8 @@ final class TerminalIPadTests: XCTestCase {
         let selected = view.session.locked { view.session.surface.readSelection().map { String(decoding: $0, as: UTF8.self) } }
         XCTAssertEqual(selected?.hasPrefix("vite v6.1.0"), true, selected ?? "no selection")
         XCTAssertTrue(view.startHandle.isHidden && view.endHandle.isHidden, "a pointer's selection has no handles")
-        XCTAssertTrue(feed.record.sent.isEmpty)
+        let input = try await feed.input()
+        XCTAssertTrue(input.isEmpty)
         XCTAssertTrue(view.isFirstResponder)
 
         view.session.feed("\u{1B}[?1000h")
@@ -303,14 +323,14 @@ final class TerminalIPadTests: XCTestCase {
         view.pointerPress(.began, at: CGPoint(x: from.midX, y: from.midY), mods: [])
         view.pointerPress(.ended, at: CGPoint(x: from.midX, y: from.midY), mods: [])
         // X10 mouse reports: ESC [ M, the button + 32, column + 33, row + 33 (cell 2, 2).
-        try await sent(feed, "\u{1B}[M ##\u{1B}[M###")
+        try await received(feed, "\u{1B}[M ##\u{1B}[M###")
     }
 
     /// A secondary click selects the word under it (Ghostty's context-menu click) and offers Copy, Paste and
     /// Select All.
     func testSecondaryClickSelectsTheWordAndOffersTheEditMenu() async throws {
-        let feed = ScriptedTerminalFeed(output: TerminalFixtures.viteDev)
-        let view = try await makeController(feed).hostView
+        let feed = try await TestSupport.fixtureTerminal(TerminalFixtures.viteDev)
+        let view = try await real(feed).hostView
         try await TestSupport.eventually { view.visibleText().contains("localhost") }
         let cell = view.rect(of: (x: 4, y: 2))
         view.secondaryClick(at: CGPoint(x: cell.midX, y: cell.midY), mods: [])
@@ -319,7 +339,8 @@ final class TerminalIPadTests: XCTestCase {
         let titles = view.pointerMenu().children.map(\.title)
         XCTAssertEqual(titles.first, "Copy")
         XCTAssertEqual(titles.last, "Select All")
-        XCTAssertTrue(feed.record.sent.isEmpty)
+        let input = try await feed.input()
+        XCTAssertTrue(input.isEmpty)
     }
 
     // MARK: sizes
@@ -328,9 +349,9 @@ final class TerminalIPadTests: XCTestCase {
     func testWideGrid() async throws {
         var configuration = TerminalConfiguration()
         configuration.fontSize = 7
-        let feed = ScriptedTerminalFeed(output: Data((String(repeating: "x", count: 260) + "\r\nend").utf8))
-        let controller = try await makeController(feed, size: CGSize(width: 1376, height: 1032), configuration: configuration)
-        let size = try XCTUnwrap(feed.record.attachments.first)
+        let feed = try await TestSupport.fixtureTerminal(Data((String(repeating: "x", count: 260) + "\r\nend").utf8))
+        let controller = try await real(feed, size: CGSize(width: 1376, height: 1032), configuration: configuration)
+        let size = try XCTUnwrap(feed.sizes.first)
         XCTAssertGreaterThanOrEqual(size.columns, 250)
         XCTAssertEqual(size, controller.hostView.session.currentSize)
         XCTAssertGreaterThan(size.rows, 80)

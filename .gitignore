@@ -1,7 +1,6 @@
 /tmp/
 /docs/tmp/
 /build/
-/replays/
 /com.apple.DeveloperTools/
 **/xcuserdata/
 .DS_Store
@@ -10,7 +9,6 @@ __pycache__/
 *.py[cod]
 DispatchTests/LocalToolAudit/
 /offline-chat-state/
-/Mobile/Transport/Core/target/
 /Mobile/Transport/.build/
 /Mobile/Transport/.swiftpm/
 /Packages/Dictation/.build/
@@ -26,5 +24,6 @@ review/
 /AGENTS.md
 /.claude/
 
-# Dispatch's patch to russh (scripts/vendor-russh.py), despite a global *.patch ignore.
-!/Mobile/Transport/Core/russh.patch
+
+# Recordings live in their own repository (replays/.git)
+/replays/

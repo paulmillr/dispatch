@@ -2,32 +2,32 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class HostPlacementTests: XCTestCase {
-    func testSynchronizationInheritsBackendHostsBeforeRegrouping() {
+final class HostPlacementTests: RecordedCase {
+    func testSynchronizationInheritsBackendHostsBeforeRegrouping() async {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
         let workspace = Workspace()
         runtime.workspace = workspace
         let coordinator = HostCoordinator(runtime: runtime)
-        defer {
+        defer { AppReplay.retire {
             workspace.helpers.values.forEach { $0.stop() }
             coordinator.stop(); runtime.workspace = previous
-        }
+        } }
         var expected: [UUID: TerminalHostContext] = [:]
         for name in ["first", "second"] {
             let host = HostID.authenticated(name), connection = SSHConnectionID()
             var space = Space(name: name, directory: "/remote")
-            space.structure([TerminalTab(directory: "/remote")], selected: 0, backend: 2)
+            await space.structure([TerminalTab(directory: "/remote")], selected: 0, backend: 2)
             space.remote = connection
             workspace.spaces.append(space)
             workspace.helpers[.remote(connection)] = HelperWorkspace(
-                workspace: workspace, renderer: nil, endpoint: .remote(connection), host: host)
+                workspace: workspace, endpoint: .remote(connection), host: host)
             expected[space.tabs[0].id] = .init(host: host, generation: connection.rawValue,
                                              state: .connected, authenticated: true)
         }
         var local = Space(name: "Local", directory: "/local")
-        local.structure([TerminalTab(directory: "/local")], selected: 0, backend: 2)
+        await local.structure([TerminalTab(directory: "/local")], selected: 0, backend: 2)
         workspace.spaces.append(local)
-        workspace.helpers[.local] = HelperWorkspace(workspace: workspace, renderer: nil)
+        workspace.helpers[.local] = HelperWorkspace(workspace: workspace)
         let nested = TerminalHostContext(host: .authenticated("nested"), generation: System.uuid(),
                                          state: .connected, authenticated: true)
         let terminal = workspace.spaces[1].tabs[0].id
@@ -43,7 +43,7 @@ final class HostPlacementTests: XCTestCase {
         let workspace = Workspace()
         runtime.workspace = workspace
         let coordinator = HostCoordinator(runtime: runtime, identityGracePeriod: .milliseconds(80))
-        defer { coordinator.stop(); runtime.workspace = previousWorkspace }
+        defer { AppReplay.retire { coordinator.stop(); runtime.workspace = previousWorkspace } }
         workspace.newLocalSpace()
         let terminal = try XCTUnwrap(workspace.activeTab).id
         func request() -> SSHLaunchRequest {

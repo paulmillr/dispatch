@@ -5,7 +5,7 @@ import XCTest
 
 /// The preview's decisions without a window: what each file is, how it is read, what is typed into the terminal.
 @MainActor
-final class FilePreviewTests: XCTestCase {
+final class FilePreviewTests: RecordedCase {
     private let home = "/Users/ivan"
     private var base: String { home + "/src/api" }
     private let now = Date(timeIntervalSince1970: 1_760_700_000)
@@ -697,6 +697,9 @@ final class ScriptedFilesSource: FilesSource, @unchecked Sendable {
     func closeUnpack(transfer: String, commit: Bool) async throws -> UnpackResult {
         try await base.closeUnpack(transfer: transfer, commit: commit)
     }
+    func createDirectory(_ path: String) async throws { try await base.createDirectory(path) }
+    func moveItem(_ path: String, to target: String) async throws { try await base.moveItem(path, to: target) }
+    func removeItem(_ path: String) async throws { try await base.removeItem(path) }
 }
 
 extension FilePreviewTests {

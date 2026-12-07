@@ -6,7 +6,7 @@ import XCTest
 /// The Mac's dictation settings. The engine's own tests (text placement, Whisper's cleanup, the model store) are the
 /// Dictation package's (Packages/Dictation, `swift test`).
 @MainActor
-final class DictationTests: XCTestCase {
+final class DictationTests: RecordedCase {
     func testPreferencesDefaultToAppleAndKeepTheWhisperChoice() throws {
         let fresh = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
         XCTAssertTrue(fresh.dictationEnabled, "Dictation is on by default")

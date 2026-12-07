@@ -1,6 +1,6 @@
 # Dispatch: summary for humans, and humans with agents
 
-Dispatch: a macOS terminal (Swift/SwiftUI), a dependency-free Rust helper (`helper/`) that runs locally and on SSH
+Dispatch: a macOS terminal (Swift/SwiftUI), a Rust helper (`helper/`) that runs locally and on SSH
 hosts, an iPhone client (`Mobile/`) and a Watch companion (`Watch/`). The docs are the specs: read the one for an area
 before changing it, and change it along with the behaviour.
 
@@ -10,7 +10,7 @@ before changing it, and change it along with the behaviour.
 | Ownership and invariants (app) | `docs/architecture.md` |
 | tmux, herdr, SSH, agent chat lifecycles | `docs/integrations.md` |
 | What runs, is read or written on each machine | `docs/security.md` |
-| Helper wire protocol | `helper/PROTOCOL.md` |
+| Helper wire protocol | `helper/protocol/messages/README.md` |
 | Tests: runners, suites, worktrees, troubleshooting | `test/README.md` |
 | Recordings, replay, migrations, scrubbing | `docs/replay.md` |
 | Test VMs (macOS, Linux) | `docs/vm_testing.md` |
@@ -31,13 +31,14 @@ cd helper && cargo test --offline --features dispatch-helper/capture
 
 ## Rules that are expensive to break
 
-- **Debug builds validate the helper recordings in `replays/`** and fail on any mismatch. They apply pending replay
-  migrations first and reuse a passing result only while its helper and corpus are unchanged. A missing corpus emits
-  a warning and leaves the helper unchecked. Replay intentional changes before migrating or re-recording the affected
-  cases ([replay](replay.md)); `replays/` is its own git repository.
+- **Debug builds validate the helper recordings in `replays/`** and fail on any mismatch. They reuse a passing
+  result only while its helper and corpus are unchanged. A missing corpus emits a warning and leaves the helper
+  unchecked. Replay intentional changes before re-recording the affected cases ([replay](replay.md)); `replays/`
+  is its own git repository. Migrations are N/A for the moved helper.
 - **Replay first, record last.** After a change, replay the affected classes; the failures are exactly what changed.
   Record again only tests you changed on purpose and understand. Never re-record everything to make failures go away.
-- **`helper/core/src/wire/registry.txt` is append-only**: never reorder or delete lines.
+- **Protocol definitions are append-only** (`helper/protocol/messages/api/`): keep published versions unchanged;
+  new fields, commands and notifications go in an inheriting version and generate both Rust and Swift types.
 - **All I/O and machine facts go through `System`** (`Dispatch/Helper/System.swift`), waits through
   `TestSupport.eventually`, ids from `System.uuid()`; `test/xcode.py` refuses direct environment, home and bundle reads.
 - **tmux always gets `-S <private socket>`** under `env -u TMUX`: agent shells inherit the user's `$TMUX`. Never run a

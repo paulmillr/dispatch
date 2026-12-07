@@ -1,0 +1,5 @@
+# ast-grep rules for helper/: `sg scan` checks the code, `sg test` the rules.
+ruleDirs:
+  - rules
+testConfigs:
+  - testDir: rule-tests

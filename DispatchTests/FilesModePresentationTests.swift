@@ -6,7 +6,7 @@ import XCTest
 /// The strip's mode button in each of its states, hosted as a strip hosts it: what
 /// VoiceOver reads, where a click goes, and a capture of each for review.
 @MainActor
-final class FilesModePresentationTests: XCTestCase {
+final class FilesModePresentationTests: RecordedCase {
     func testModeButtonNamesTheNextStepInEveryMode() async throws {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
@@ -15,10 +15,10 @@ final class FilesModePresentationTests: XCTestCase {
         chat.pairedFiles = files
         let agent = chat.session(for: System.uuid()), shell = chat.session(for: System.uuid())
         agent.sessionID = "files-presentation"; agent.active = true
-        defer { chat.close(agent.id); chat.close(shell.id) }
+        defer { AppReplay.retire { chat.close(agent.id); chat.close(shell.id) } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: HStack(spacing: 12) {
             ChatModeSwitch(session: agent, coordinator: chat).fixedSize()
             ChatModeSwitch(session: shell, coordinator: chat).fixedSize()
@@ -125,10 +125,10 @@ final class FilesModePresentationTests: XCTestCase {
         chat.pairedFiles = files
         let agent = chat.session(for: System.uuid())
         agent.sessionID = "files-presentation"; agent.active = true
-        defer { chat.close(agent.id) }
+        defer { AppReplay.retire { chat.close(agent.id) } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatModeSwitch(session: agent, coordinator: chat).fixedSize()
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(Chrome.window).preferredColorScheme(.dark))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)

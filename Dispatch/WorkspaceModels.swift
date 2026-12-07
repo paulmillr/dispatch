@@ -549,16 +549,22 @@ struct Space: Identifiable, Equatable, Codable {
             // `dispatch-helper launch claude`, kept as the space's stored name) says nothing: its first pane's folder,
             // as the helper names a space whose stored name is all it has.
             if TerminalTab.isLauncher(storedName), let folder = tabs.first?.folder { return folder }
-            guard usesDirectoryName, let directory = tabs.first?.directory,
-                  directory.hasPrefix("/") else { return storedName }
-            if directory == "/" { return "/" }
-            // A remote directory is display data. File URLs without a directory
-            // hint probe the Mac filesystem and can block on /home automounts.
-            let basename = (directory as NSString).lastPathComponent
-            return basename.isEmpty ? storedName : basename
+            guard usesDirectoryName, let directory = tabs.first?.directory else { return storedName }
+            return Self.directoryName(directory) ?? storedName
         }
         set { storedName = newValue; usesDirectoryName = false }
     }
+    /// A remote directory is display data: do not resolve a file URL against the Mac filesystem.
+    static func directoryName(_ path: String) -> String? {
+        guard path.hasPrefix("/") else { return nil }
+        if path == "/" { return "/" }
+        let basename = (path as NSString).lastPathComponent
+        return basename.isEmpty ? nil : basename
+    }
+
+    /// Keeps the name its first tab's folder gives it when that folder is retired (ssh typed in the tab), as 0.1.9's
+    /// space kept it; a folder the tab reports later names it again.
+    mutating func keepFolderName() { if usesDirectoryName { storedName = name } }
     var hostID: HostID = .local
     var splitRatios: [UUID: Double] = [:]
     var backend: UInt64?

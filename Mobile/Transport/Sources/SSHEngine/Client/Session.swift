@@ -30,7 +30,7 @@ struct ClientConnector: SSHConnector {
     let driver = try ConnectionDriver(options: options, random: random, tuning: tuning)
     created?(driver)
     let hostKey = try await driver.connect(using: streams, trust: trust)
-    return ClientSession(driver: driver, hostKey: hostKey)
+    return ClientSession(driver: driver, hostKey: hostKey, peerAddress: await driver.peerAddress)
   }
 }
 
@@ -38,10 +38,12 @@ struct ClientConnector: SSHConnector {
 final class ClientSession: SSHSession {
   let driver: ConnectionDriver
   let hostKey: HostKey
+  let peerAddress: String?
 
-  init(driver: ConnectionDriver, hostKey: HostKey) {
+  init(driver: ConnectionDriver, hostKey: HostKey, peerAddress: String? = nil) {
     self.driver = driver
     self.hostKey = hostKey
+    self.peerAddress = peerAddress
   }
 
   deinit {

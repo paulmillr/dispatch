@@ -1,0 +1,1 @@
+{"name":"example_branch","kind":"union","variants":[{"id":0,"name":"none"},{"id":1,"name":"leaf","type":"example_leaf"},{"id":2,"name":"list","type":"[object?]"}]}

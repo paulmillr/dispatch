@@ -5,7 +5,7 @@ import XCTest
 /// area it was written on, one place only. Repeated lines, a file staged and changed again, a block moved and an area
 /// that is gone, on the phone; and the phone's own old review keys, migrated.
 @MainActor
-final class ReviewMatchingTests: XCTestCase {
+final class ReviewMatchingTests: RecordedCase {
     private let path = "Sources/A.swift"
     private let created = Date(timeIntervalSince1970: 1_760_700_000)
     private let host = UUID(uuidString: "00000000-0000-0000-0000-00000000AB01")!
@@ -130,19 +130,27 @@ final class ReviewMatchingTests: XCTestCase {
     }
 
     /// Send with the status unreadable: removed lines keep their numbers instead of all going outdated.
-    func testAnUnreadableStatusLeavesRemovedLinesAlone() async {
-        let place = ReviewPlace(host: host, root: "/home/sam/app")
+    func testAnUnreadableStatusLeavesRemovedLinesAlone() async throws {
+        let root = try await TestSupport.work() + "/review-unreadable-" + System.uuid().uuidString
+        let place = ReviewPlace(host: host, root: root)
         let removed = ReviewComment(id: UUID(), path: path, start: ReviewLine(side: .old, number: 4),
                                     end: ReviewLine(side: .old, number: 4),
                                     quote: [ReviewQuote(kind: .removed, text: "    stop()", line: ReviewLine(side: .old, number: 4))],
                                     text: "Keep this.", created: created, area: .unstaged)
         let review = MobileReview(repository: ReviewRepository(store: ReviewMemoryStore([place.scope: Review(comments: [removed], modified: Date())])))
         let file = self.file.joined(separator: "\n") + "\n"
-        review.reader = { _ in
-            ReviewGitReader(status: { _ in throw HelperFailure(code: "offline", message: "") },
-                            diff: { _, _ in throw HelperFailure(code: "offline", message: "") },
-                            text: { _ in file })
+        _ = try await AppReplay.call("test.review.unreadable", root) {
+            let folder = URL(fileURLWithPath: root).appendingPathComponent("Sources")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try file.write(to: folder.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
+            try ("gitdir: " + root + "/absent\n").write(to: URL(fileURLWithPath: root).appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+            return AppReplay.Nothing()
         }
+        TestSupport.temporary(root)
+        // Git reports this invalid repository through its real state; the actual file is still readable.
+        let route = try await TestSupport.open().route
+        let reader = TestSupport.reviewReader(route)
+        review.reader = { _ in reader }
         let (refreshed, status) = await review.refreshed(review.repository.review(place.scope), place: place)
         XCTAssertNil(status)
         XCTAssertEqual(refreshed.comments, [removed], "unknown, so unchanged")

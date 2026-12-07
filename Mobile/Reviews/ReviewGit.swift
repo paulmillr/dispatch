@@ -35,7 +35,7 @@ enum ReviewGitError: Error, Equatable, Sendable, LocalizedError {
 }
 
 /// How Review reads a repository on a host: the status with its counts, a change's diff, a file's text. The helper's
-/// (`files.git`, `files.read`, `files.text`, read-only: `git.read`, `file.read` and `file.text` in the grant) or a
+/// (its git and files parts, read-only: `git.read`, `file.read` and `file.text` in the grant) or a
 /// script's.
 struct ReviewGitReader: Sendable {
     /// `git status` with both sides' `--numstat` counts and the untracked files' line counts folded in, at `root`.
@@ -49,25 +49,20 @@ struct ReviewGitReader: Sendable {
     /// foregrounding).
     var forget: @Sendable (_ root: String) -> Void = { _ in }
 
-    /// Through a host's helper: the Mac's exact read-only commands (`GitQueries`, `GitLoader.readStatus`).
-    static func helper(_ client: HelperClient) -> ReviewGitReader {
-        let git = ReviewHelperGit(client: client, memory: .shared)
+    /// Through the host's route: the Mac's git reads (`GitQueries`) and its files part for a whole file.
+    static func helper(_ route: UInt64) -> ReviewGitReader {
+        let git = ReviewHelperGit(source: HelperMobileFilesSource(route: route, host: "the host"), memory: .shared)
         return ReviewGitReader(status: { try await git.status($0) }, diff: { try await git.diff($0, $1) },
                                text: { try await git.text($0) }, forget: { git.memory.forget(git.key($0)) })
     }
 }
 
-/// The helper side of `ReviewGitReader`: `files.git` with the arguments `GitQueries` sends (git runs in the
-/// repository's top folder, every path is repository-relative), `files.read` for bounded reads of untracked files,
-/// `files.text` for a whole file.
+/// The helper side of `ReviewGitReader`: the git part's reads (`GitQueries`: git runs in the repository's top folder,
+/// every path is repository-relative), the files part's bounded reads of untracked files and of a whole file.
 struct ReviewHelperGit: Sendable {
-    let client: HelperClient
+    let source: HelperMobileFilesSource
     let memory: ReviewGitMemory
 
-    /// The status and its counts' output bound (`GitQueries.statusLimit`): the helper's cap.
-    static let statusLimit: UInt64 = 8 << 20
-    /// What an untracked file is read up to for its diff (`GitQueries.readBound`).
-    static let readBound: UInt64 = 2 << 20
     /// Untracked files counted per status, the bytes a count may read, and what one status may read for counts
     /// (`GitLoader.countedUntracked`, `countedBytes`, `countBudget`).
     static let countedUntracked = 50
@@ -76,24 +71,40 @@ struct ReviewHelperGit: Sendable {
     /// Binaries whose sizes one status asks for (`GitLoader.sizedBinaries`).
     static let sizedBinaries = 16
 
-    /// What the memory keeps for this connection and repository: a new connection (another client) counts again.
-    /// The connection (`ReviewGitMemory.token`, never reused by a later client) and the repository.
-    func key(_ root: String) -> String { "\(memory.token(client).uuidString)|\(root)" }
+    /// What the memory keeps for this connection and repository: a new connection (another route) counts again.
+    func key(_ root: String) -> String { "\(source.route ?? 0)|\(root)" }
+
+    private func queries(_ root: String) -> GitQueries { GitQueries(source: source, root: root) }
+
+    /// Review's words for a grant without git (upstream's mobile reader), where the git tabs name their own setting.
+    static let denied = "Git isn’t allowed on this host: turn on Files & git for it"
+
+    /// A git read, its failure in Review's words.
+    private func run<T>(_ read: () async throws(GitError) -> T) async throws(ReviewGitError) -> T {
+        do throws(GitError) { return try await read() } catch {
+            switch error {
+            case .notRepository: throw .notRepository
+            case .failed(let message): throw .failed(message)
+            case .unavailable(let message): throw .unavailable(message == deniedByQueries ? Self.denied : message)
+            case .source(let source): throw .source(source.message)
+            }
+        }
+    }
+
+    /// What `GitQueries` says of this source's grant without git: the only refusal Review words its own way.
+    private var deniedByQueries: String? {
+        guard case .unavailable(let words) = GitQueries.failure(HelperFailure(code: "permission_denied", message: ""), source: source, path: "")
+        else { return nil }
+        return words
+    }
 
     // MARK: Status
 
-    /// The status, both sides' counts, the untracked files' line counts and the binaries' sizes, folded into one
-    /// `GitStatus` as the Mac's `GitLoader.readStatus` does. `loadedAt` is left at the epoch for the caller.
+    /// The status with both sides' counts, the untracked files' line counts and the binaries' sizes, as the Mac's
+    /// `GitLoader.readStatus` folds them. `loadedAt` is left at the epoch for the caller.
     func status(_ root: String) async throws(ReviewGitError) -> GitStatus {
-        async let porcelainRead = result(root, ["status", "--porcelain=v2", "--branch", "-z", "--ignored", "--untracked-files=normal"],
-                                         limit: Self.statusLimit)
-        async let unstagedRead = result(root, ["diff", "--numstat", "-z"], limit: Self.statusLimit)
-        async let stagedRead = result(root, ["diff", "--cached", "--numstat", "-z"], limit: Self.statusLimit)
-        let output = try await porcelainRead.get(), unstagedOutput = try await unstagedRead.get()
-        let stagedOutput = try await stagedRead.get()
-        var porcelain = GitParsers.porcelain(output.output)
-        porcelain.truncated = output.truncated
-
+        let queries = queries(root)
+        let porcelain = try await run { () throws(GitError) in try await queries.status() }
         let key = key(root)
         let known = memory.counted(key)
         var next: [String: ReviewGitMemory.Counted] = [:]
@@ -107,18 +118,20 @@ struct ReviewHelperGit: Sendable {
                 continue
             }
             // What this read has left must cover the most a count reads: else a later read counts it.
-            guard budget >= Self.countedBytes, let read = try? await read(root, change.path, length: Self.countedBytes) else { continue }
-            budget -= min(UInt64(read.data.count), budget)
-            let binary = Self.isBinary(read.data)
-            let whole = UInt64(read.data.count) >= read.size
-            next[change.path] = ReviewGitMemory.Counted(lines: !binary && whole ? Self.lineCount(read.data) : nil, binary: binary,
-                                                        size: read.size)
+            guard budget >= Self.countedBytes, let count = try? await queries.untrackedLines(change.path, limit: Self.countedBytes) else { continue }
+            budget -= min(UInt64(count.read), budget)
+            next[change.path] = ReviewGitMemory.Counted(lines: count.lines, binary: count.binary, size: count.size)
         }
         memory.setCounted(key, next)
 
-        var changes = GitStatusEnrichment.counts(porcelain.changes, unstaged: GitParsers.numstat(unstagedOutput.output),
-                                                  staged: GitParsers.numstat(stagedOutput.output)) { path in
-            next[path].map { .init(lines: $0.lines, binary: $0.binary, size: $0.size) }
+        var changes = porcelain.changes.map { change -> GitChange in
+            var change = change
+            guard change.area == .untracked, let counted = next[change.path] else { return change }
+            change.additions = counted.lines
+            change.deletions = counted.lines.map { _ in 0 }
+            change.binary = counted.binary
+            if counted.binary { change.newSize = counted.size }
+            return change
         }
 
         // A binary's sizes, so the list says "binary · 48 KB → 51 KB": at most `sizedBinaries` asked per status.
@@ -129,7 +142,7 @@ struct ReviewHelperGit: Sendable {
             var found = sizedBefore[change.id]
             if found == nil, asked < Self.sizedBinaries {
                 asked += 1
-                if let sizes = try? await self.sizes(root, change) { found = ReviewGitMemory.Sized(old: sizes.old, new: sizes.new) }
+                if let sizes = try? await queries.sizes(change) { found = ReviewGitMemory.Sized(old: sizes.old, new: sizes.new) }
             }
             guard let found else { continue }
             sized[change.id] = found
@@ -143,146 +156,30 @@ struct ReviewHelperGit: Sendable {
                          loadedAt: Date(timeIntervalSince1970: 0), truncated: porcelain.truncated)
     }
 
-    /// A staged or unstaged binary's sizes on each side (`diff [--cached] --stat -- path`); nil when git printed none.
-    func sizes(_ root: String, _ change: GitChange) async throws(ReviewGitError) -> (old: UInt64, new: UInt64)? {
-        let cached = change.area == .staged ? ["--cached"] : []
-        let output = try await run(root, ["diff"] + cached + ["--stat", "--"] + Self.paths(change.path, old: change.oldPath))
-        return GitParsers.binarySizes(output.output)
-    }
-
     // MARK: Diff
 
-    /// The change's diff: git's (`diff [--cached] -U3 -- path`, both paths for a rename) for a staged or unstaged one,
-    /// the file's text as additions for an untracked one.
+    /// The change's diff: git's for a staged or unstaged one, the file's text as additions for an untracked one.
     func diff(_ root: String, _ change: GitChange) async throws(ReviewGitError) -> GitDiff {
-        guard change.representable else { throw .failed(GitChange.unrepresentable) }
-        if change.area == .untracked { return try await untracked(root, change.path) }
-        let cached = change.area == .staged ? ["--cached"] : []
-        let output = try await run(root, ["diff"] + cached + ["-U3", "--"] + Self.paths(change.path, old: change.oldPath))
-        var diff = GitParsers.diffs(output.output, truncated: output.truncated).last
-            ?? GitDiff(path: change.path, oldPath: change.oldPath, text: "", truncated: output.truncated)
-        if diff.binary, let sizes = try? await sizes(root, change) {
-            diff.oldSize = sizes.old
-            diff.newSize = sizes.new
-        }
-        return diff
-    }
-
-    /// An untracked file as a diff from nothing (`GitQueries.untracked`): a hunk adding every line, or a binary with
-    /// its size.
-    func untracked(_ root: String, _ path: String) async throws(ReviewGitError) -> GitDiff {
-        if path.hasSuffix("/") {
-            throw .failed("\(path.dropLast()) is a folder git does not track yet: its files show in the Files tab")
-        }
-        let read = try await read(root, path, length: Self.readBound)
-        return GitContent.untracked(path: path, data: read.data, size: read.size)
+        let queries = queries(root)
+        return try await run { () throws(GitError) in try await queries.diff(change) }
     }
 
     // MARK: Text
 
-    /// The whole file (`files.text`, as the chat's patch viewer asks it); nil for a binary, non-UTF-8 or too large file
-    /// (the helper's `unsupported`).
+    /// The whole file; nil for a binary, non-UTF-8 or too large file (`MobileParts.text`'s unsupported).
     func text(_ path: String) async throws(ReviewGitError) -> String? {
-        do {
-            let text: String = try await client.connection.request("files.text", params: ["plugin": "files", "path": path])
-            return text
-        } catch let failure as HelperFailure {
+        guard let route = source.route else { throw .source("The host is offline") }
+        do { return try await MobileParts.text(path, route: route) }
+        catch let failure as HelperFailure {
             switch FilesSourceFailure(code: failure.code, message: failure.message).kind {
             case .unsupported: return nil
             case .notFound: throw .notFound(failure.message.isEmpty ? "The file does not exist" : failure.message)
             case .notDirectory: throw .notDirectory(failure.message.isEmpty ? "The folder does not exist" : failure.message)
-            default: throw Self.failure(failure)
+            default: throw .source(FilesSourceError(failure, path: path, host: source.host).message)
             }
-        } catch {
-            throw Self.failure(error)
         }
+        catch { throw .source(FilesSourceError(error, path: path, host: source.host).message) }
     }
-
-    // MARK: Running
-
-    private struct GitRun: Encodable, Sendable {
-        let path: String
-        let args: [String]
-        let limit: UInt64
-    }
-
-    private struct GitAnswer: Decodable, Sendable {
-        let status: Int64
-        let output: String
-        let truncated: Bool
-    }
-
-    private struct Read: Encodable, Sendable {
-        let path: String
-        let offset: UInt64
-        let length: UInt64
-    }
-
-    private struct Metadata: Decodable, Sendable {
-        let size: UInt64
-    }
-
-    /// stdout of a git command that succeeded; its failure in `GitQueries.output`'s words.
-    func run(_ root: String, _ args: [String], limit: UInt64 = 0) async throws(ReviewGitError) -> GitOutput {
-        let answer: GitAnswer
-        do {
-            answer = try await client.connection.request("files.git", params: GitRun(path: root, args: args, limit: limit))
-        } catch {
-            throw Self.failure(error)
-        }
-        let output = GitOutput(status: answer.status, output: answer.output, truncated: answer.truncated)
-        guard output.succeeded else {
-            let words = output.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            // -1: the helper stopped git at its deadline (or a signal did): not git's answer about the repository.
-            if output.status < 0 { throw .source(words.isEmpty ? "git did not finish" : words) }
-            if words.contains("not a git repository") || words.contains("must be run in a work tree") { throw .notRepository }
-            throw .failed(words.isEmpty ? "git \(args.first ?? "") failed (\(output.status))" : words)
-        }
-        return output
-    }
-
-    /// `run` with its failure as a value, for an `async let`.
-    private func result(_ root: String, _ args: [String], limit: UInt64) async -> Result<GitOutput, ReviewGitError> {
-        do throws(ReviewGitError) { return .success(try await run(root, args, limit: limit)) } catch { return .failure(error) }
-    }
-
-    /// The first `length` bytes of a repository file (`files.read`) and the file's size.
-    func read(_ root: String, _ path: String, length: UInt64) async throws(ReviewGitError) -> (data: Data, size: UInt64) {
-        let absolute = root == "/" ? "/" + path : root + "/" + path
-        do {
-            let reply: (result: Metadata, bytes: Data) = try await client.connection.requestBinary(
-                "files.read", params: Read(path: absolute, offset: 0, length: length))
-            return (reply.bytes, reply.result.size)
-        } catch {
-            throw Self.failure(error)
-        }
-    }
-
-    /// The helper's refusals as the git tabs word them (`GitQueries.failure`): a host without git, or a grant without
-    /// it, is unavailable; anything else is the source failing.
-    static func failure(_ error: any Error) -> ReviewGitError {
-        if let error = error as? ReviewGitError { return error }
-        if error is CancellationError { return .source("Cancelled") }
-        guard let failure = error as? HelperFailure else {
-            if error is HelperWire.Failure || error is HelperBinary.Failure { return .source("The helper stopped answering") }
-            return .source(error.localizedDescription)
-        }
-        switch failure.code {
-        case "unsupported": return .unavailable(failure.message.isEmpty ? "The helper can’t run git on this host" : failure.message)
-        case "permission_denied": return .unavailable("Git isn’t allowed on this host: turn on Files & git for it")
-        case "not_found": return .source(failure.message.isEmpty ? "The file does not exist" : failure.message)
-        case "unavailable", "connection_closed", "invalid_response": return .source("The host is offline")
-        default: return .source(failure.message.isEmpty ? "The helper failed (\(failure.code))" : failure.message)
-        }
-    }
-
-    // MARK: Helpers
-
-    /// Paths after `--`; one holding pathspec magic is passed literally (`GitQueries.paths`).
-    static func paths(_ path: String, old: String?) -> [String] { GitCommands.paths(path, old: old) }
-    static func isBinary(_ data: Data) -> Bool { GitContent.isBinary(data) }
-    static func lineCount(_ data: Data) -> Int { GitContent.lineCount(data) }
-
 }
 
 /// What the helper reader keeps between status reads, per connection and repository: the untracked files' line counts
@@ -306,26 +203,8 @@ final class ReviewGitMemory: @unchecked Sendable {
     static let capacity = 64
 
     private let lock = NSLock()
-    /// One token per helper client while it lives: an `ObjectIdentifier` alone can name a later client at the same
-    /// address after a reconnect.
-    private struct Token {
-        weak var client: HelperClient?
-        let id: UUID
-    }
-    private var tokens: [ObjectIdentifier: Token] = [:]
     private var counts: [String: [String: Counted]] = [:]
 
-    /// The connection's token: the same for one client, a new one for any other.
-    func token(_ client: HelperClient) -> UUID {
-        lock.withLock {
-            let key = ObjectIdentifier(client)
-            if let token = tokens[key], token.client === client { return token.id }
-            tokens = tokens.filter { $0.value.client != nil }
-            let id = System.uuid()
-            tokens[key] = Token(client: client, id: id)
-            return id
-        }
-    }
     private var sizes: [String: [String: Sized]] = [:]
 
     func counted(_ key: String) -> [String: Counted] { lock.withLock { counts[key] ?? [:] } }
@@ -446,7 +325,7 @@ final class ReviewChanges {
                 }
                 if failure != nil { failure = nil }
             } catch {
-                let failure = ReviewHelperGit.failure(error)
+                let failure = error as? ReviewGitError ?? .source(error.localizedDescription)
                 if self.failure != failure { self.failure = failure }
             }
         } while again

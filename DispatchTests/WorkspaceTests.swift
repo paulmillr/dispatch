@@ -3,16 +3,83 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class WorkspaceTests: XCTestCase {
+final class WorkspaceTests: RecordedCase {
+    func testRemoteTabWithoutCwdUsesRemoteHomeForFiles() throws {
+        let workspace = Workspace()
+        workspace.defaultDirectory = "/Users/dev"
+        var origin = TerminalTab(directory: "/home/user.guest/project")
+        origin.machine = .ssh(SSHShell(destination: "user@fixture"))
+        let space = Space(name: "remote", tab: origin)
+        workspace.addSpace(space)
+        workspace.newTab()
+        let id = try XCTUnwrap(workspace.activeTab?.id)
+        let files = FilesSession(id: id)
+        // The helper greeting is known, but this new shell has not reported its cwd yet.
+        files.home = "/home/user.guest"
+        XCTAssertEqual(files.root(tabDirectory: workspace.directory(forSurface: id)), files.home,
+                       "An SSH tab must not send the Mac's default directory to the remote Files source")
+        let runtime = TerminalRuntime.shared, previous = runtime.workspace
+        runtime.workspace = workspace
+        let hosts = HostCoordinator(runtime: runtime)
+        defer { AppReplay.retire { hosts.stop(); runtime.workspace = previous } }
+        workspace.newLocalSpace()
+        let typed = try XCTUnwrap(workspace.activeTab?.id)
+        let request = SSHLaunchRequest(tabID: typed, token: "test", connectionID: SSHConnectionID(), credential: "test",
+            master: SSHMaster(executable: "/usr/bin/ssh", controlPath: "/tmp/unused", destination: "fixture"),
+            shell: SSHShell(destination: "fixture"))
+        hosts.began(request)
+        let greeting = SSHGreeting(version: 1, host: "fixture", boot: "test", uid: 501,
+                                   home: "/home/user.guest", capabilities: [])
+        hosts.authenticated(request, greeting: greeting)
+        let typedFiles = FilesSession(id: typed)
+        typedFiles.home = greeting.home
+        XCTAssertEqual(typedFiles.root(tabDirectory: workspace.directory(forSurface: typed)), greeting.home,
+                       "Typed SSH must retire the preceding local shell's cwd")
+        workspace.updateTab(typed, directory: "/srv/typed-project")
+        XCTAssertEqual(typedFiles.root(tabDirectory: workspace.directory(forSurface: typed)), "/srv/typed-project")
+        workspace.updateTab(id, directory: "/srv/remote-project")
+        XCTAssertEqual(files.root(tabDirectory: workspace.directory(forSurface: id)), "/srv/remote-project",
+                       "A real remote cwd still wins over the greeting home")
+    }
+
+    /// A space named by its first tab's folder keeps that name when ssh is typed in the tab, as 0.1.9's did (it kept the
+    /// tab's folder; ours retires it, for Files, and the space fell back to its stored "Space A"). What the remote shell
+    /// reports then names it again.
+    func testASpaceKeepsItsFolderNameWhenSSHIsTypedInIt() throws {
+        let workspace = Workspace()
+        let runtime = TerminalRuntime.shared, previous = runtime.workspace
+        runtime.workspace = workspace
+        let hosts = HostCoordinator(runtime: runtime)
+        defer { AppReplay.retire { hosts.stop(); runtime.workspace = previous } }
+        workspace.newLocalSpace()
+        let typed = try XCTUnwrap(workspace.activeTab?.id)
+        workspace.updateTab(typed, directory: "/tmp/project")
+        XCTAssertEqual(workspace.current?.name, "project")
+        hosts.began(SSHLaunchRequest(tabID: typed, token: "test", connectionID: SSHConnectionID(), credential: "test",
+            master: SSHMaster(executable: "/usr/bin/ssh", controlPath: "/tmp/unused", destination: "fixture"),
+            shell: SSHShell(destination: "fixture")))
+        XCTAssertEqual(workspace.current?.name, "project")
+        workspace.updateTab(typed, directory: "/srv/remote")
+        XCTAssertEqual(workspace.current?.name, "remote")
+    }
+
+    /// Settings > Features > Tmux & herdr offers both on a Mac that has neither installed, as 0.1.9's did: the switch
+    /// also decides whether a host's tmux and herdr sessions open as spaces.
+    func testSettingsOfferTmuxAndHerdrWhenThisMacHasNeither() {
+        XCTAssertEqual(SettingsView.multiplexers(local: []), ["tmux", "herdr"])
+        XCTAssertEqual(SettingsView.multiplexers(local: nil), ["tmux", "herdr"])
+        XCTAssertEqual(SettingsView.multiplexers(local: ["herdr", "zellij"]), ["tmux", "herdr", "zellij"])
+    }
+
     func testTabAndSpaceShortcutsDispatchThroughTheApplicationMenu() async throws {
         let controller = AppDelegate(), workspace = controller.workspace
-        let answerer = CloseConfirmationAnswerer(); defer { answerer.stop() }
+        let answerer = CloseConfirmationAnswerer(); defer { AppReplay.retire { answerer.stop() } }
         let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         controller.window = window
         let oldMenu = NSApp.mainMenu
-        defer { NSApp.mainMenu = oldMenu; window.close() }
+        defer { AppReplay.retire { NSApp.mainMenu = oldMenu; window.close() } }
         controller.buildMenus()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -837,6 +904,87 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    /// The LOCAL header's '+' makes a space on this Mac even when the local space it starts from runs a typed ssh: that
+    /// terminal's route is the other host's (live: the new space opened on the remote host and moved
+    /// into its group). As 0.1.9 (ba4c94696 Workspace.swift:218), a local new space is a local shell.
+    func testLocalNewSpaceFromATypedSSHTerminalStaysLocal() throws {
+        let workspace = Workspace()
+        let host = HostID.authenticated("typed-ssh"), connection = SSHConnectionID()
+        workspace.newLocalSpace()
+        let typed = try XCTUnwrap(workspace.activeTab)
+        workspace.helpers[.remote(connection)] = HelperWorkspace(workspace: workspace, endpoint: .remote(connection), host: host)
+        defer { AppReplay.retire { workspace.helpers.values.forEach { $0.stop() } } }
+        workspace.hosts.associate(typed.focusedSurfaceID, context: .init(host: host, generation: connection.rawValue,
+                                                                          state: .connected, authenticated: true))
+        XCTAssertEqual(workspace.current?.hostID, .local)
+        workspace.newSpace(on: .local)
+        XCTAssertEqual(workspace.spaces.count, 2, "one click, one new space")
+        XCTAssertNotEqual(workspace.activeTab?.id, typed.id)
+        XCTAssertEqual(workspace.current?.hostID, .local)
+        XCTAssertNil(workspace.current?.remote, "a local space rides no host's route")
+        XCTAssertEqual(workspace.activeTab?.machine, .local)
+    }
+
+    /// The host menu must reconnect a saved remote backend, not open a local shell under its host label.
+    func testHostPlainSpaceFromRestoredBackendStartsSSH() throws {
+        let runtime = TerminalRuntime.shared, previous = runtime.workspace
+        let workspace = Workspace()
+        runtime.workspace = workspace
+        defer { AppReplay.retire { runtime.hosts.stop(); runtime.workspace = previous } }
+        let host = HostID.authenticated("server-fixture"), connection = SSHConnectionID()
+        let shell = SSHShell(destination: "dev@fixture", options: ["-p", "2222"])
+        workspace.hosts.restore([HostRecord(id: host, name: "server", destinations: [shell.destination], order: 0)])
+        let origin = TerminalTab(directory: "/home/dev")
+        var login = Space(name: "Saved login", tab: origin)
+        login.hostID = host
+        workspace.addSpace(login)
+        let pane = TerminalTab(directory: "/home/dev/project")
+        var restored = Space(name: "Saved tmux", directory: "/home/dev/project")
+        restored.structure([pane], selected: 0)
+        restored.remote = connection
+        restored.hostID = host
+        workspace.addSpace(restored)
+        runtime.hosts.restore(.init(connection: connection, host: host, shell: shell, scope: nil,
+            origin: origin.id, surfaces: [origin.id, pane.id], restored: true))
+        workspace.hosts.associate(pane.id, context: .init(host: host, generation: connection.rawValue,
+            state: .disconnected, authenticated: false))
+        // Match File > New Space, followed by the remote host header's New plain space option.
+        workspace.newLocalSpace()
+        let groups = NewSpaceMenu.immediateGroups(workspace: workspace, host: host)
+        let plain = try XCTUnwrap(groups.flatMap(\.options).first { $0.choice.backend == .native })
+        try XCTUnwrap(plain.action)()
+        let created = try XCTUnwrap(workspace.activeTab)
+        XCTAssertEqual(workspace.current?.hostID, host)
+        XCTAssertEqual(created.machine, .ssh(shell),
+            "Host New plain space must start that host's SSH, never a local shell")
+        XCTAssertEqual(created.launchCommand, shell.command())
+    }
+
+    func testHostPlainSpaceWhileConnectingWithoutRecipeStartsSSH() throws {
+        let runtime = TerminalRuntime.shared, previous = runtime.workspace
+        let workspace = Workspace()
+        runtime.workspace = workspace
+        defer { AppReplay.retire { runtime.hosts.stop(); runtime.workspace = previous } }
+        let host = HostID.authenticated("connecting-fixture")
+        let shell = SSHShell(destination: "dev@fixture")
+        workspace.hosts.restore([HostRecord(id: host, name: "server", destinations: [shell.destination], order: 0)])
+        let origin = TerminalTab(directory: "/home/dev")
+        var connecting = Space(name: "Connecting host", tab: origin)
+        connecting.hostID = host
+        workspace.addSpace(connecting)
+        workspace.hosts.associate(origin.id, context: .init(host: host, generation: System.uuid(),
+            state: .connecting, authenticated: false))
+        workspace.newLocalSpace()
+        let groups = NewSpaceMenu.immediateGroups(workspace: workspace, host: host)
+        let plain = try XCTUnwrap(groups.flatMap(\.options).first { $0.choice.backend == .native })
+        try XCTUnwrap(plain.action)()
+        let created = try XCTUnwrap(workspace.activeTab)
+        XCTAssertEqual(workspace.current?.hostID, host)
+        XCTAssertEqual(created.machine, .ssh(shell),
+            "A connecting host without a saved recipe must not launch a local shell")
+        XCTAssertEqual(created.launchCommand, shell.command(), "The requested host must start its SSH connection")
+    }
+
     func testExplicitNewSpaceChoiceStartsRequestedBackendOnTargetHost() {
         for remote in [false, true] {
             for backend in SpaceBackend.allCases {
@@ -1012,7 +1160,7 @@ final class WorkspaceTests: XCTestCase {
 
     func testSettingsRoundTripAndInvalidInputDoesNotReplaceSavedValues() throws {
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let settings = SettingsStore(file: file)
         var values = Preferences()
@@ -1057,7 +1205,7 @@ final class WorkspaceTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         window.contentView = content
         window.makeKeyAndOrderFront(nil)
@@ -1121,7 +1269,7 @@ final class WorkspaceTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         window.contentView = content
         window.makeKeyAndOrderFront(nil)
@@ -1160,7 +1308,7 @@ final class WorkspaceTests: XCTestCase {
 }
 
 @MainActor
-final class WorkspaceTransactionTests: XCTestCase {
+final class WorkspaceTransactionTests: RecordedCase {
 
     func testAddingSpaceCommitsLayoutAndSelectionTogether() {
         let workspace = Workspace()
@@ -1276,15 +1424,16 @@ final class WorkspaceTransactionTests: XCTestCase {
     }
 
     func testCreatingHerdrSplitPublishesOneCompleteOptimisticLayout() async throws {
-        let herdr = try await HerdrSession(); defer { herdr.close() }
+        let herdr = try await HerdrSession(); defer { await AppReplay.retire { await herdr.close() } }
         let workspace = herdr.app.workspace
-        let key = try XCTUnwrap(herdr.snapshot().workspaces.first).workspace_id
-        _ = try herdr.api("tab.create", ["workspace_id": key, "focus": false])
+        let got = try await herdr.snapshot()
+        let key = try XCTUnwrap(got.workspaces.first).workspace_id
+        _ = try await herdr.api("tab.create", ["workspace_id": key, "focus": false])
         try await TestSupport.eventually { workspace.current?.tabs.count == 2 }
         let count = try XCTUnwrap(workspace.current).tabs.count
         let original = try XCTUnwrap(workspace.current?.activePane)
         let identities = Set(original.tabs.flatMap(\.surfaceIDs))
-        try herdr.pause()
+        try await herdr.pause()
         let revision = workspace.layoutRevision
 
         workspace.splitPane(.columns)
@@ -1298,14 +1447,14 @@ final class WorkspaceTransactionTests: XCTestCase {
         XCTAssertTrue(identities.isSubset(of: Set(split.tabs.flatMap(\.surfaceIDs))))
         XCTAssertEqual(split.tabs.count, count + 1)
         let pane = split.focusedPane
-        herdr.resume()
+        await herdr.resume()
         try await TestSupport.eventually { workspace.activeTab?.id == created.id && workspace.activeTab?.isConnecting == false }
         XCTAssertEqual(workspace.current?.focusedPane, pane)
         XCTAssertEqual(workspace.current?.panes.first { $0.id == original.id }, original)
     }
 
     func testCreatingTmuxSplitCommitsOnceAndRetainsPlacementAfterConfirmation() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let workspace = app.workspace
         let original = try XCTUnwrap(workspace.current?.activePane)
@@ -1326,5 +1475,34 @@ final class WorkspaceTransactionTests: XCTestCase {
         XCTAssertEqual(workspace.current?.focusedPane, createdPane)
         XCTAssertEqual(workspace.current?.panes.first { $0.id == original.id }, original)
         XCTAssertFalse(try XCTUnwrap(workspace.activeTab).isConnecting)
+    }
+}
+
+/// A key typed after its tab stopped showing as connecting but before that tab's terminal has its pane is kept for it,
+/// as one typed while it connects is: a terminal without a pane cannot send a key and drops it (TerminalView keyDown),
+/// and input is never dropped (mosh.md). Live: of a line typed 2 s after Cmd-N in a remote space, four characters in
+/// its middle were lost, the ones before and after arrived.
+extension WorkspaceTests {
+    func testAKeyTypedBeforeItsTerminalHasAPaneIsKeptForIt() throws {
+        let previous = TerminalRuntime.shared.workspace
+        defer { AppReplay.retire { TerminalRuntime.shared.workspace = previous } }
+        let workspace = Workspace()
+        TerminalRuntime.shared.workspace = workspace
+        workspace.newLocalSpace()
+        XCTAssertEqual(workspace.activeTab?.isConnecting, false, "the selected tab no longer shows as connecting")
+        let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        // A terminal no helper has given a pane yet, with the keyboard.
+        let terminal = TerminalView(id: System.uuid(), directory: System.home.path, presentation: .standalone)
+        window.contentView = terminal
+        defer { window.close(); window.contentView = nil; terminal.destroy() }
+        XCTAssertTrue(window.makeFirstResponder(terminal))
+        XCTAssertNil(terminal.surface, "no pane yet")
+        window.sendEvent(TerminalTestSupport.keyEvent(47, ".", in: window))
+        XCTAssertEqual(window.waiting.map(\.tab), [terminal.id], "the key is kept for the terminal until it has a pane")
+        // Its pane arrives (TerminalView types what waited): nothing is left behind.
+        window.typeWaiting(into: terminal)
+        XCTAssertTrue(window.waiting.isEmpty)
     }
 }

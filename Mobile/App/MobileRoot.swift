@@ -103,7 +103,7 @@ struct MobileRoot: View {
     /// New: in Spaces New space (or New host while there is no host), in Agents New chat.
     private func new() {
         switch section {
-        case .spaces where noHosts: sheet = .newHost
+        case .spaces where noHosts: composition.hosts.keys.prepare { sheet = .newHost }
         case .spaces: navigator.newSpaceFromBar()
         case .agents: sheet = .newChat
         }
@@ -225,7 +225,7 @@ struct MobileRoot: View {
                         PadSidebar(navigator: navigator, section: $section, agents: AnyView(agents),
                                    newChat: { sheet = .newChat }, needsYou: conversations.needsYouCount,
                                    hostActions: composition.hosts, hostViews: composition.hostViews,
-                                   content: composition.content, addHost: { sheet = .newHost }, settings: { sheet = .settings },
+                                   content: composition.content, addHost: { composition.hosts.keys.prepare { sheet = .newHost } }, settings: { sheet = .settings },
                                    width: columns.sidebar)
                     } else {
                         stack(path: Binding(get: { navigator.splitPath.sidebar }, set: { navigator.setSidebar($0) }),
@@ -339,7 +339,7 @@ struct MobileRoot: View {
                     Group {
                         switch item {
                         case .spaces:
-                            SpacesRoot(navigator: navigator, hostActions: composition.hosts, addHost: { sheet = .newHost },
+                            SpacesRoot(navigator: navigator, hostActions: composition.hosts, addHost: { composition.hosts.keys.prepare { sheet = .newHost } },
                                        settings: { sheet = .settings })
                         case .agents:
                             agents
@@ -428,6 +428,7 @@ private struct ShellSheets: ViewModifier {
     func body(content: Content) -> some View {
         if apply {
             content
+                .keyMetadata(composition.hosts.keys)
                 .coversLoops(sheet != nil)
                 .sheet(item: $sheet, onDismiss: {
                     let action = afterSheet

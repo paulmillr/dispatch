@@ -27,8 +27,8 @@ extension MobileComposition {
         }
     }
 
-    /// Where the Commits mode reads: the tab's repository (`SpaceGitFacts`) through the host's helper when its grant has
-    /// `git.read`; in Debug's Spaces sample the mockup's repository (`CommitsFixture.sample`).
+    /// Where the Commits mode reads: the tab's repository (`SpaceGitFacts`) through the host's git part when its grant
+    /// has `git.read`; in Debug's Spaces sample the mockup's repository (`CommitsFixture.sample`).
     func wireCommits(sample: Bool) {
         let gitFacts = gitFacts, tabs = tabs
         #if DEBUG
@@ -36,16 +36,16 @@ extension MobileComposition {
             let fixture = CommitsFixture.sample()
             commits.queries = { ref in
                 let root = gitFacts.facts(SpaceGitFacts.Key(host: ref.host, key: ref.key))?.root
-                return root.map { CommitsQueries(git: fixture, root: $0, host: tabs.workspace(ref.host)?.host.name ?? "") }
+                return root.map { CommitsQueries(source: fixture, root: $0, host: tabs.workspace(ref.host)?.host.name ?? "", reading: fixture.reading) }
             }
             return
         }
         #endif
         commits.queries = { ref in
             guard let root = gitFacts.facts(SpaceGitFacts.Key(host: ref.host, key: ref.key))?.root,
-                  let client = gitFacts.client(ref.host) else { return nil }
-            return CommitsQueries(git: HelperCommitsGit(client: client), root: root,
-                                  host: tabs.workspace(ref.host)?.host.name ?? "the host")
+                  let route = gitFacts.route(ref.host) else { return nil }
+            let host = tabs.workspace(ref.host)?.host.name ?? "the host"
+            return CommitsQueries(source: HelperMobileFilesSource(route: route, host: host), root: root, host: host)
         }
     }
 }

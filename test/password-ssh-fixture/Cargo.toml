@@ -1,0 +1,25 @@
+# The simulator's password login for the 3 live password cases (scripts/mobile-live-fixture.py password_login): a real SSH
+# server on russh, as upstream 0.1.10 proves password logins (Mobile/Transport/Core/tests/engine.rs: a user-owned sshd
+# has no PAM and cannot check passwords). TEST ONLY (user 18 Nov): its own workspace, never a dependency of the app or
+# of anything under helper/.
+[workspace]
+members = ["."]
+resolver = "3"
+
+[package]
+name = "dispatch-password-ssh-fixture"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[[bin]]
+name = "password-ssh-fixture"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+# As upstream 0.1.10's Mobile/Transport/Core/Cargo.toml pins it (the published crate; upstream's russh.patch changes only
+# the client).
+russh = { version = "=0.65.0", default-features = false, features = ["ring", "rsa"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "process"] }

@@ -7,7 +7,7 @@ import XCTest
 /// waits for them. Each case has a pixel format of its own, so no other renderer in the process (the phone's own
 /// launch prewarm) counts in its checks, and forgets that format's pipelines first, so it can run again in one process.
 @MainActor
-final class TerminalRendererPrewarmTests: XCTestCase {
+final class TerminalRendererPrewarmTests: RecordedCase {
     func testPrewarmMakesThePipelinesOnceAndLaterRenderersCompileNothing() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let format = MTLPixelFormat.rgba8Unorm

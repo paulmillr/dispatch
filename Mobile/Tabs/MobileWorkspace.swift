@@ -1,17 +1,18 @@
+import DispatchWire
 import Foundation
 import Observation
 import SwiftUI
 
 /// What the Spaces tab needs to know about a host (the host list and its session map their records to this): its id,
 /// name, tint and the system its glyph draws, its connection state, its place in the host order (HostStore's), and
-/// the homes for "~" in paths (`HomePath`: `hello.account.home` and the login environment's HOME).
+/// the homes for "~" in paths (`HomePath`: the account's home and the login environment's HOME).
 struct TabsHost: Identifiable, Equatable {
     let id: UUID
     var name: String
     var tint: Color
     var system: HostSystem?
     var home: String?
-    /// The login environment's HOME, when the helper reports it (`hello.account.login_home`).
+    /// The login environment's HOME, when known.
     var loginHome: String? = nil
     var state: SpacesHostState = .connected
     var order = 0
@@ -70,12 +71,15 @@ struct SpaceRef: Hashable, Sendable, Codable {
 
 /// One terminal of a tab: a tmux pane or a herdr pane. A tab without splits has one.
 struct MobilePane: Identifiable, Equatable {
-    /// The terminal node of this helper connection (what `terminals.attach` and Chat take).
+    /// The pane's node id on this host (what pty.open and Chat take).
     let id: UInt64
     let key: String
     var name: String
     var cwd: String?
-    var agent: HelperTopology.Binding?
+    /// The chat bound in it (the host's chat list id); nil: no agent session.
+    var chat: UInt32?
+    /// The agent the host sees working in it.
+    var agent: Api.MuxAgent?
 }
 
 /// A tab: a tmux window or herdr tab with its panes. The phone shows one pane at a time: the one the phone picked in the
@@ -124,10 +128,10 @@ final class MobileTab: Identifiable {
         return panes.first
     }
 
-    /// The pane running an agent: the active one when it has a binding, else the first that has one.
+    /// The pane running an agent: the active one when it has a chat, else the first that has one.
     var agentPane: MobilePane? {
-        if let active = activePane, active.agent != nil { return active }
-        return panes.first { $0.agent != nil }
+        if let active = activePane, active.chat != nil { return active }
+        return panes.first { $0.chat != nil }
     }
 
     /// A chat tab (an agent's mark in P2, the Agents filter, Chat as the default segment).
@@ -185,7 +189,7 @@ final class MobileTab: Identifiable {
     /// A shell tab: one pane keyed by the tab's key (its presence's node), named after the tab; no folder (the terminal's
     /// own OSC 7 is the Terminal segment's subtitle).
     fileprivate func update(shell tab: ShellSessions.ShellTab, space: SpaceRef) {
-        let pane = MobilePane(id: 0, key: tab.key, name: tab.label, cwd: nil, agent: nil)
+        let pane = MobilePane(id: 0, key: tab.key, name: tab.label, cwd: nil)
         update(node: 0, space: space, name: tab.label, renamed: true, numbered: false, panes: [pane], focused: nil,
                activity: tab.activity)
         if shell != tab.state { shell = tab.state }
@@ -254,13 +258,13 @@ struct MobileDetached: Identifiable, Equatable, Sendable {
     let name: String
     /// The space a detached tab was in, when the topology still names it.
     let space: String?
-    /// Where restoring puts it back (`memberships.move`): its parent while the server keeps one (herdr's workspaces and
-    /// tabs, under the backend or their workspace); nil for tmux's retained views, which `memberships.place` restores.
+    /// Its parent while the server keeps one (a hidden session, or a window in its session); nil for a window detached
+    /// on its own (tmux's retained views), which Remove from list ends.
     let parent: UInt64?
     var id: String { key }
 }
 
-/// One host's spaces and tabs (Phase 2), built from the helper's `HelperTopology` snapshots: herdr workspaces or tmux
+/// One host's spaces and tabs (Phase 2), built from the helper's trees (`Mux.Tree`): herdr workspaces or tmux
 /// sessions are spaces, their tabs or windows are tabs, their panes are a tab's terminals. Snapshots merge into the
 /// objects already shown: an unchanged node keeps its object and no property of it is written, so rows are never
 /// recreated. Detached nodes (dismissed on this connection, still running) are left out.
@@ -268,8 +272,8 @@ struct MobileDetached: Identifiable, Equatable, Sendable {
 final class MobileWorkspace: Identifiable {
     private(set) var host: TabsHost
     nonisolated let id: UUID
-    /// Commands need it; nil while the host is not connected (the last-known tabs stay listed).
-    private(set) var client: HelperClient?
+    /// The host's route: commands need it; nil while the host is not connected (the last-known tabs stay listed).
+    private(set) var route: UInt64?
     private(set) var spaces: [MobileSpace] = []
     /// The multiplexer this host's new spaces go to (`MultiplexerChoice.choose`): the one the host follows, whose spaces
     /// it shows. Nil before detection.
@@ -277,16 +281,14 @@ final class MobileWorkspace: Identifiable {
     /// Every installed multiplexer a new space can go to (`MultiplexerChoice.available`), herdr first; empty before
     /// detection.
     var multiplexers: [MultiplexerChoice] = []
-    /// The opt-in helper features this connection's hello accepted (`HelperSession.Info.features`).
-    var features: Set<String> = []
-    /// The host's recent project folders (`recentProjects`), newest first.
+    /// The host's recent project folders, newest first.
     var recents: [TabsRecentProject] = []
     /// How the host is reached (`TabsHostInput.mode`): plain SSH shows the Shell space and no topology.
     private(set) var mode: HostSession.Mode?
 
     @ObservationIgnored private let activity: TabActivityStore
     @ObservationIgnored private let now: () -> Date
-    @ObservationIgnored private var snapshots: [UInt64: HelperTopology] = [:]
+    @ObservationIgnored private var snapshots: [UInt64: Mux.Tree] = [:]
     @ObservationIgnored private var order: [UInt64] = []
     @ObservationIgnored private var tabObjects: [String: MobileTab] = [:]
     @ObservationIgnored private var spaceObjects: [String: MobileSpace] = [:]
@@ -328,14 +330,14 @@ final class MobileWorkspace: Identifiable {
     private struct PaneSignature: Equatable {
         let name: String
         let cwd: String?
-        let agent: HelperTopology.Binding?
+        let chat: UInt32?
         let window: String
     }
 
-    init(host: TabsHost, client: HelperClient? = nil, activity: TabActivityStore = .shared, now: @escaping () -> Date = Date.init) {
+    init(host: TabsHost, route: UInt64? = nil, activity: TabActivityStore = .shared, now: @escaping () -> Date = Date.init) {
         self.host = host
         id = host.id
-        self.client = client
+        self.route = route
         self.activity = activity
         self.now = now
     }
@@ -347,12 +349,12 @@ final class MobileWorkspace: Identifiable {
     /// New tab opens a shell here now: plain SSH and connected.
     var opensShells: Bool { isPlain && host.state == .connected }
     /// Tabs can be made on the host now: through its helper, or as shells.
-    var connected: Bool { client != nil || opensShells }
+    var connected: Bool { route != nil || opensShells }
     /// The Shell space, while listed: on a plain host always, elsewhere while ended shell cards are left.
     var shellSpace: MobileSpace? { spaces.first { $0.kind == .plainShell } }
 
     /// Whether New tab can make a tab in `space` now: a shell in the Shell space, else a terminal through the helper.
-    func canAddTab(to space: MobileSpace) -> Bool { space.kind == .plainShell ? opensShells : client != nil }
+    func canAddTab(to space: MobileSpace) -> Bool { space.kind == .plainShell ? opensShells : route != nil }
 
     /// The host's mode and shell tabs (`MobileTabs.sync`). Plain SSH drops the helper's spaces (the connection has
     /// none); the Shell space lists the shells while the host is plain, or while any are left.
@@ -379,25 +381,25 @@ final class MobileWorkspace: Identifiable {
         if !host.live { watched = [] }
     }
 
-    func connect(_ client: HelperClient?) {
-        if self.client !== client {
-            self.client = client
+    func connect(_ route: UInt64?) {
+        if self.route != route {
+            self.route = route
             watched = []
         }
-        if client == nil, !closing.isEmpty || !renames.isEmpty {
+        if route == nil, !closing.isEmpty || !renames.isEmpty {
             closing = []
             renames = [:]
             rebuild()
         }
     }
 
-    /// A backend's latest topology (the `topology` update of `backends.open`).
-    func apply(_ topology: HelperTopology) {
+    /// A backend's latest tree.
+    func apply(_ topology: Mux.Tree) {
         // After a reconnect the same server comes back under a new backend id (ids are per helper connection): the
         // snapshot that names the same nodes is the old view of it and gives way, so no row shows twice and every
         // row keeps its object (rows are keyed by host and node key).
-        let keys = Set(topology.nodes.map(\.key))
-        for (backend, previous) in snapshots where backend != topology.backend && previous.nodes.contains(where: { keys.contains($0.key) }) {
+        let keys = Set(topology.order.map(\.key))
+        for (backend, previous) in snapshots where backend != topology.backend && previous.order.contains(where: { keys.contains($0.key) }) {
             snapshots.removeValue(forKey: backend)
             if let index = order.firstIndex(of: backend) {
                 if order.contains(topology.backend) { order.remove(at: index) } else { order[index] = topology.backend }
@@ -408,7 +410,7 @@ final class MobileWorkspace: Identifiable {
         // A snapshot that names a tab being reordered is the server's order from now on (whatever else changed).
         reorders = reorders.filter { !keys.contains($0.value.moved) }
         // A rename gives way to the server's name once a snapshot shows it, or any snapshot after its answer does.
-        for node in topology.nodes {
+        for node in topology.order {
             if let rename = renames[node.key], rename.answered || rename.name == node.name { renames[node.key] = nil }
         }
         stamping = host.live && watched.contains(topology.backend) ? topology.backend : nil
@@ -460,37 +462,27 @@ final class MobileWorkspace: Identifiable {
         let stamp = now()
         for backend in order {
             guard let topology = snapshots[backend] else { continue }
-            let nodes = Dictionary(topology.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            var children: [UInt64: [HelperTopology.Node]] = [:]
-            var roots: [HelperTopology.Node] = []
-            for node in topology.nodes where !node.detached {
-                if let parent = node.parent, nodes[parent] != nil { children[parent, default: []].append(node) } else { roots.append(node) }
-            }
-            let layouts = Dictionary(topology.layouts.map { ($0.container, $0) }, uniquingKeysWith: { first, _ in first })
-
-            func terminals(under node: HelperTopology.Node) -> [HelperTopology.Node] {
-                (children[node.id] ?? []).flatMap { $0.kind == .terminal ? [$0] : terminals(under: $0) }
-            }
-            func leaves(_ split: HelperTopology.Split) -> [UInt64] {
-                switch split {
-                case .leaf(let id): [id]
-                case .branch(_, _, let children): children.flatMap { leaves($0.split) }
+            func leaves(_ layout: Api.MuxLayout) -> [UInt64] {
+                switch layout.cell {
+                case .pane(let pane): [UInt64(pane.id)]
+                case .split(let split): split.children.flatMap(leaves)
+                case .unknown: []
                 }
             }
-            /// The terminal a container's focus leads to.
-            func focus(of container: UInt64, depth: Int = 0) -> UInt64? {
-                guard depth < 16, let id = layouts[container]?.focus else { return nil }
-                return nodes[id]?.kind == .terminal ? id : focus(of: id, depth: depth + 1)
-            }
 
-            func makeTab(window: HelperTopology.Node, panes found: [HelperTopology.Node], space: SpaceRef) -> MobileTab {
+            func makeTab(_ window: Api.MuxWindow, space: SpaceRef) -> MobileTab {
+                let key = topology.nodes[UInt64(window.id)]?.key ?? "#\(window.id)"
                 // Panes in the window's layout order (left to right, top to bottom), then any the layout does not name.
-                let laid = layouts[window.id].map { leaves($0.full) } ?? []
-                let ordered = laid.compactMap { id in found.first { $0.id == id } } + found.filter { !laid.contains($0.id) }
-                let panes = ordered.map { MobilePane(id: $0.id, key: $0.key, name: $0.name, cwd: $0.cwd, agent: $0.agent) }
+                let shown = window.panes.filter { !$0.detached && !$0.hidden }
+                let laid = window.layout.map(leaves) ?? []
+                let ordered = laid.compactMap { id in shown.first { UInt64($0.id) == id } } + shown.filter { !laid.contains(UInt64($0.id)) }
+                let panes = ordered.map { pane in
+                    MobilePane(id: UInt64(pane.id), key: topology.nodes[UInt64(pane.id)]?.key ?? "#\(pane.id)", name: pane.title,
+                               cwd: pane.cwd, chat: pane.chat, agent: pane.agent)
+                }
                 var latest: Date?
                 for pane in panes {
-                    let signature = PaneSignature(name: pane.name, cwd: pane.cwd, agent: pane.agent, window: window.name)
+                    let signature = PaneSignature(name: pane.name, cwd: pane.cwd, chat: pane.chat, window: window.name)
                     signatures[pane.key] = signature
                     // A change between two live snapshots, or a pane that appeared between them, is activity now.
                     if backend == stamping, let before = seen[pane.key], before != signature {
@@ -500,58 +492,52 @@ final class MobileWorkspace: Identifiable {
                     }
                     if let date = activity.date(host: host.id, key: pane.key), latest.map({ $0 < date }) ?? true { latest = date }
                 }
-                let focused = focus(of: window.id) ?? topology.focus.flatMap { id in panes.contains { $0.id == id } ? id : nil }
-                let ref = TabRef(host: host.id, key: window.key)
-                liveTabs.insert(window.key)
-                let pending = renames[window.key]?.name
+                if let date = activity.date(host: host.id, key: key), latest.map({ $0 < date }) ?? true { latest = date }
+                let focused = window.active.map(UInt64.init) ?? topology.focus.flatMap { id in panes.contains { $0.id == id } ? id : nil }
+                let ref = TabRef(host: host.id, key: key)
+                liveTabs.insert(key)
+                let node = UInt64(window.id)
+                let pending = renames[key]?.name
                 let name = pending ?? window.name
-                let renamed = window.kind == .terminal || pending != nil ? true : window.renamed == true
+                let renamed = window.renamed || pending != nil
                 let numbered = host.multiplexer == "herdr" && !renamed
-                if let tab = tabObjects[window.key] {
-                    tab.update(node: window.id, space: space, name: name, renamed: renamed, numbered: numbered, panes: panes,
+                if let tab = tabObjects[key] {
+                    tab.update(node: node, space: space, name: name, renamed: renamed, numbered: numbered, panes: panes,
                                focused: focused, activity: latest)
                     return tab
                 }
-                let tab = MobileTab(ref: ref, node: window.id, space: space, name: name, renamed: renamed, panes: panes,
+                let tab = MobileTab(ref: ref, node: node, space: space, name: name, renamed: renamed, panes: panes,
                                     focused: focused, activity: latest)
-                tab.update(node: window.id, space: space, name: name, renamed: renamed, numbered: numbered, panes: panes,
+                tab.update(node: node, space: space, name: name, renamed: renamed, numbered: numbered, panes: panes,
                            focused: focused, activity: latest)
-                tabObjects[window.key] = tab
+                tabObjects[key] = tab
                 return tab
             }
 
-            func makeSpace(_ workspace: HelperTopology.Node) {
-                let ref = SpaceRef(host: host.id, key: workspace.key)
-                var tabs: [MobileTab] = []
-                for child in children[workspace.id] ?? [] {
-                    switch child.kind {
-                    case .tab: tabs.append(makeTab(window: child, panes: terminals(under: child), space: ref))
-                    // A terminal straight under a workspace is a tab of its own.
-                    case .terminal: tabs.append(makeTab(window: child, panes: [child], space: ref))
-                    case .workspace: makeSpace(child)
-                    }
-                }
+            for session in topology.tree.sessions where !session.detached {
+                let id = UInt64(session.id)
+                let key = topology.nodes[id]?.key ?? "#\(session.id)"
+                let ref = SpaceRef(host: host.id, key: key)
+                var tabs = session.windows.filter { !$0.detached }.map { makeTab($0, space: ref) }
                 tabs.removeAll { closing.contains($0.node) }
-                if let reorder = reorders[workspace.key] {
+                if let reorder = reorders[key] {
                     let byKey = Dictionary(tabs.map { ($0.ref.key, $0) }, uniquingKeysWith: { first, _ in first })
                     tabs = Self.reordered(tabs.map(\.ref.key), by: reorder.keys).compactMap { byKey[$0] }
                 }
-                guard !closing.contains(workspace.id) else { return }
-                liveSpaces.insert(workspace.key)
-                let cwd = workspace.cwd ?? tabs.first?.cwd
-                let name = renames[workspace.key]?.name ?? workspace.name
-                if let space = spaceObjects[workspace.key] {
-                    space.update(node: workspace.id, backend: topology.backend, name: name, tabs: tabs, cwd: cwd)
+                guard !closing.contains(id) else { continue }
+                liveSpaces.insert(key)
+                let cwd = tabs.first?.cwd
+                let name = renames[key]?.name ?? session.name
+                if let space = spaceObjects[key] {
+                    space.update(node: id, backend: topology.backend, name: name, tabs: tabs, cwd: cwd)
                     spaces.append(space)
                 } else {
-                    let space = MobileSpace(ref: ref, node: workspace.id, backend: topology.backend, name: name, tabs: tabs, cwd: cwd)
-                    spaceObjects[workspace.key] = space
+                    let space = MobileSpace(ref: ref, node: id, backend: topology.backend, name: name, tabs: tabs, cwd: cwd)
+                    spaceObjects[key] = space
                     spaces.append(space)
                 }
             }
-
-            for root in roots where root.kind == .workspace { makeSpace(root) }
-            detached += Self.detached(in: topology, nodes: nodes, host: host.id)
+            detached += Self.detached(in: topology, host: host.id)
         }
         if let shell = rebuildShellSpace() { spaces.append(shell) }
         tabObjects = tabObjects.filter { liveTabs.contains($0.key) }
@@ -568,21 +554,19 @@ final class MobileWorkspace: Identifiable {
         resumeWaiters()
     }
 
-    /// The topmost detached workspaces and tabs of one snapshot (a detached space's tabs go with it), in server order.
-    static func detached(in topology: HelperTopology, nodes: [UInt64: HelperTopology.Node], host: UUID) -> [MobileDetached] {
-        topology.nodes.compactMap { node in
-            guard node.detached, node.kind == .workspace || node.kind == .tab else { return nil }
-            let parent = node.parent.flatMap { nodes[$0] }
+    /// The topmost detached sessions and windows of one tree (a detached space's tabs go with it), in its order.
+    static func detached(in topology: Mux.Tree, host: UUID) -> [MobileDetached] {
+        topology.order.compactMap { node in
+            guard node.detached, node.kind != .pane else { return nil }
+            let parent = node.parent.flatMap { topology.nodes[$0] }
             if parent?.detached == true { return nil }
             var name = node.name
-            if node.kind == .tab, node.renamed != true, Int(name) != nil,
-               let pane = topology.nodes.first(where: { $0.parent == node.id && $0.kind == .terminal }) {
+            if let window = topology.windows[node.id], !window.renamed, Int(name) != nil, let pane = window.panes.first {
                 // herdr's unrenamed tabs are numbered by position, which no longer means anything once detached.
-                name = pane.name
+                name = pane.title
             }
-            let restoreParent = node.parent.flatMap { id in nodes[id] != nil || id == topology.backend ? id : nil }
-            return MobileDetached(host: host, key: node.key, node: node.id, kind: node.kind == .workspace ? .space : .tab,
-                                  name: name, space: node.kind == .tab ? parent?.name : nil, parent: restoreParent)
+            return MobileDetached(host: host, key: node.key, node: node.id, kind: node.kind == .session ? .space : .tab,
+                                  name: name, space: node.kind == .window ? parent?.name : nil, parent: node.parent)
         }
     }
 
@@ -593,11 +577,7 @@ final class MobileWorkspace: Identifiable {
         restoring.insert(item.key)
         rebuild()
         do {
-            if let parent = item.parent {
-                try await commands.move(item.node, parent: parent, before: nil)
-            } else {
-                try await commands.place(item.node, label: "")
-            }
+            try await commands.restore(item.node)
         } catch {
             restoring.remove(item.key)
             rebuild()
@@ -605,9 +585,8 @@ final class MobileWorkspace: Identifiable {
         }
     }
 
-    /// Remove from list: the row goes; the work keeps running on the host. A tmux retained view is forgotten by the
-    /// helper (its `close.request` terminate drops only the descriptor, as the Mac's Remove does); a herdr node stays
-    /// detached on the server and leaves this connection's list.
+    /// Remove from list: the row goes. A window detached on its own (a tmux retained view) ends, as the Mac's Remove
+    /// does; a hidden node stays detached on the server and leaves this connection's list.
     func forget(_ item: MobileDetached) async throws {
         // The row leaves once the helper forgot the descriptor: a refused request leaves it listed.
         if item.parent == nil {
@@ -618,8 +597,7 @@ final class MobileWorkspace: Identifiable {
     }
 
     /// Moves a tab before `before` (or last) in its space, on the server: tmux's window order in the session (the
-    /// helper's `memberships.move`), herdr's tab order in its workspace (last means after the last tab only for the
-    /// `memberships.append` hello feature, `SSHHostSessionDriver.features`). The topology brings the new order.
+    /// helper's mux.move), herdr's tab order in its workspace. The tree brings the new order.
     func move(tab: MobileTab, before: MobileTab?) async throws {
         guard let space = space(of: tab), space.kind == .multiplexer else { return }
         try await commands().move(tab.node, parent: space.node, before: before?.node)
@@ -697,7 +675,7 @@ final class MobileWorkspace: Identifiable {
     }
 
     /// Whether a space's tabs can be reordered here (P2d's handles): a multiplexer's, through this connection.
-    func canReorder(_ space: MobileSpace) -> Bool { space.kind == .multiplexer && client != nil && host.live }
+    func canReorder(_ space: MobileSpace) -> Bool { space.kind == .multiplexer && route != nil && host.live }
 
     /// The Shell space from `shellTabs`, keeping its objects; nil while it is not listed.
     private func rebuildShellSpace() -> MobileSpace? {

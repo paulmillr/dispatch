@@ -5,37 +5,39 @@ import Term
 @testable import DispatchApp
 
 @MainActor
-final class ChatEndToEndTests: XCTestCase {
+final class ChatEndToEndTests: RecordedCase {
     private var observedTerminal: TerminalView?
     func testOfflineDemoResumePublishesHistoryThroughInstalledCodexLauncher() async throws {
         try DesktopTestSupport.requireUnlocked()
         let installed = TestSupport.tool("codex")
         guard FileManager.default.isExecutableFile(atPath: installed) else { throw XCTSkip("Requires the installed Codex launcher") }
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-offline-resume-", delay: 0.001, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-offline-resume-", delay: 0.001, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         let seed = Process()
         seed.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         seed.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/seed-codex-history.py").path,
                           "--state", fixture.state.path, "--turns", "3", "--paragraphs", "2", "--codex", fixture.binary]
         seed.standardError = FileHandle.nullDevice
-        XCTAssertEqual(try System.run(seed).status, 0)
-        let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(fixture.state.appendingPathComponent("history.json"))) as? [String: Any])
+        let got = try await System.run(seed)
+        XCTAssertEqual(got.status, 0)
+        let got2 = try await System.read(fixture.state.appendingPathComponent("history.json"))
+        let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: got2) as? [String: Any])
         let conversation = try XCTUnwrap(metadata["session_id"] as? String)
         try await fixture.start(timeout: .seconds(10))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
-        defer {
+        defer { AppReplay.retire {
             if !passed {
                 print("Offline resume: \(session.sessionID ?? "none") / \(session.status ?? "none") / binding=\(session.binding.map { String(describing: $0) } ?? "none")\n\(terminal.agentMenuScreen)")
             }
-        }
+        } }
         let command = ["/usr/bin/python3", CodexTestSupport.root.appendingPathComponent("scripts/offline-codex-demo.py").path,
                        "resume", "--state", fixture.state.path, "--codex", installed].map(HerdrLaunch.quote).joined(separator: " ")
         TerminalTestSupport.send("env PATH=\(TestSupport.path):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin " + command, to: terminal)
@@ -63,10 +65,10 @@ final class ChatEndToEndTests: XCTestCase {
     /// so instead of showing nothing. Approving in Terminal finishes the turn and Chat works again.
     func testCodexApprovalWithoutHooksPointsToTerminal() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-e2e-", delay: 0.005, hooks: false)
+        defer { AppReplay.retire { restoreRuntime() } }
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-e2e-", delay: 0.005, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(10))
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
         let previousChat = runtime.chat
@@ -81,7 +83,7 @@ final class ChatEndToEndTests: XCTestCase {
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat; observedTerminal = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat; observedTerminal = nil } }
         let id = workspace.activeTab!.id
         try await eventually { runtime.views[id]?.surface != nil }
         let terminal = runtime.views[id]!
@@ -116,11 +118,11 @@ final class ChatEndToEndTests: XCTestCase {
 
     private func shippingBridgeWalkthrough(codeModeApprovals: Bool = false) async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-e2e-", delay: 0.005)
+        defer { AppReplay.retire { restoreRuntime() } }
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-e2e-", delay: 0.005)
         let state = fixture.state
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(10))
         if codeModeApprovals {
             let catalog = state.appendingPathComponent("models.json")
@@ -128,11 +130,11 @@ final class ChatEndToEndTests: XCTestCase {
                 "display_name": "Dispatch fixture", "supported_reasoning_levels": [["effort": "medium", "description": "Fixture"]],
                 "shell_type": "unified_exec", "visibility": "list", "supported_in_api": true, "priority": 1,
                 "support_verbosity": false, "truncation_policy": ["mode": "bytes", "limit": 10000], "experimental_supported_tools": []]
-            try System.write(JSONSerialization.data(withJSONObject: ["models": [model]]), to: catalog)
+            try await System.write(JSONSerialization.data(withJSONObject: ["models": [model]]), to: catalog)
             let config = state.appendingPathComponent("codex-home/config.toml")
             let encoder = JSONEncoder(); encoder.outputFormatting = .withoutEscapingSlashes
             let setting = String(decoding: try encoder.encode(catalog.path), as: UTF8.self)
-            try System.write(Data(("model_catalog_json = " + setting + "\n" + String(decoding: try System.read(config), as: UTF8.self)).utf8), to: config)
+            try await System.write(Data(("model_catalog_json = " + setting + "\n" + String(decoding: try await System.read(config), as: UTF8.self)).utf8), to: config)
         }
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
         let previousChat = runtime.chat
@@ -147,7 +149,7 @@ final class ChatEndToEndTests: XCTestCase {
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat; observedTerminal = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat; observedTerminal = nil } }
         let id = workspace.activeTab!.id
         try await eventually { runtime.views[id]?.surface != nil }
         let terminal = runtime.views[id]!
@@ -163,7 +165,7 @@ final class ChatEndToEndTests: XCTestCase {
         key(17, "t", terminal)
         try await eventually { ["Press enter to view hooks", "enter details"].contains { self.screen(terminal).contains($0) } }
         try await eventually {
-            let config = try? String(decoding: try System.read(state.appendingPathComponent("codex-home/config.toml")), as: UTF8.self)
+            let config = try? String(decoding: try await System.read(state.appendingPathComponent("codex-home/config.toml")), as: UTF8.self)
             return (config?.components(separatedBy: "trusted_hash").count ?? 0) == 4  // codex_fixture.py EVENTS: three hooks
         }
         key(53, "\u{1b}", terminal)
@@ -232,7 +234,7 @@ final class ChatEndToEndTests: XCTestCase {
             }
             try await eventually { !session.busy }
             XCTAssertTrue(session.approvals.allSatisfy { $0.decision == .allow })
-            let hooks = try String(decoding: try System.read(state.appendingPathComponent("hooks.jsonl")), as: UTF8.self)
+            let hooks = try String(decoding: try await System.read(state.appendingPathComponent("hooks.jsonl")), as: UTF8.self)
                 .split(separator: "\n").compactMap { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
             XCTAssertEqual(hooks.filter { $0["hook_event_name"] as? String == "PermissionRequest" }.count, 2)
             passed = true
@@ -309,7 +311,7 @@ final class ChatEndToEndTests: XCTestCase {
     private func screen(_ terminal: TerminalView) -> String {
         TerminalTestSupport.screen(terminal: terminal)
     }
-    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async throws {
+    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         try await TestSupport.eventually(timeout: .seconds(10), file: file, line: line,
                                          diagnostic: "Local Codex condition timed out: " + (observedTerminal.map(screen) ?? ""), condition)
     }

@@ -4,25 +4,25 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHHostIsolationIntegrationTests: XCTestCase {
+final class SSHHostIsolationIntegrationTests: RecordedCase {
     func testDistinctAuthenticatedHostsIsolateCollidingHerdrAndCodexIdentities() async throws {
-        let profile = try SSHLinuxTestProfile.load()
+        let profile = try await SSHLinuxTestProfile.load()
         let root = URL(fileURLWithPath: "/private/tmp/hhi-" + System.uuid().uuidString.prefix(8)), state = root.appendingPathComponent("state")
-        let fixture = try CodexEndpointFixture(prefix: "unused", delay: 0.01, hooks: false, state: state)
+        let fixture = try await CodexEndpointFixture(prefix: "unused", delay: 0.01, hooks: false, state: state)
         var passed = false
-        defer {
-            fixture.stop(removeState: passed)
+        defer { await AppReplay.retire {
+            await fixture.stop(removeState: passed)
             if passed { try? FileManager.default.removeItem(at: root) }
-        }
+        } }
         try await fixture.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
+        defer { AppReplay.retire { runtime.chat = previous } }
         try await TestSupport.integrations(["codex"], enabled: true, chat: runtime.chat)
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let sshd = try await SSHTestServer(); defer { sshd.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let sshd = try await SSHTestServer(); defer { await AppReplay.retire { await sshd.stop() } }
         let socket = root.appendingPathComponent("herdr.sock").path
-        defer { if let api = try? HerdrSocket(path: socket) { try? api.request("server.stop") } }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
 
         func connect(_ destination: String, options: [String]) async throws -> SSHCoordinator.Link {
             app.workspace.newLocalSpace()
@@ -32,7 +32,7 @@ final class SSHHostIsolationIntegrationTests: XCTestCase {
             try await SSHTestServer.authorize(arguments: options + [destination])
             TerminalTestSupport.send("ssh " + (options + [destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(25), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
-                runtime.ssh.links.values.contains { $0.launch.tabID == id && $0.shellPID != nil }
+                TerminalTestSupport.loggedIn(runtime, id)
             }
             return try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == id })
         }
@@ -70,7 +70,7 @@ final class SSHHostIsolationIntegrationTests: XCTestCase {
         XCTAssertNotEqual(mac.greeting.boot, linux.greeting.boot)
         @discardableResult func remote(_ argv: [String], input: Data = Data()) async throws -> Data {
             do {
-                let result = try await SSHTestCommand.run(master: linux.launch.master, argv: argv, input: input)
+                let result = try await SSHTestCommand.run(destination: linux.launch.shell.destination, argv: argv, input: input)
                 guard result.status == 0 else {
                     throw HerdrFailure("Remote fixture command \(argv) exited \(result.status): " + String(decoding: result.output, as: UTF8.self))
                 }
@@ -83,7 +83,7 @@ final class SSHHostIsolationIntegrationTests: XCTestCase {
         var remoteFixture: SSHTestDaemon?, linuxAttached = false
         func cleanup() async {
             if linuxAttached {
-                do { try await SSHTestCommand.stopHerdr(master: linux.launch.master, socket: socket) }
+                do { try await SSHTestCommand.stopHerdr(destination: linux.launch.shell.destination, socket: socket) }
                 catch { XCTFail("Cannot stop the Linux herdr fixture: " + error.localizedDescription) }
             }
             await remoteFixture?.stop()
@@ -103,14 +103,14 @@ final class SSHHostIsolationIntegrationTests: XCTestCase {
             let packed = try await SSHCommand.run(executable: "/usr/bin/tar", arguments: ["-cf", archive.path, "-C", state.path, "."])
             XCTAssertEqual(packed.status, 0)
             stage = "copy seed conversation to Linux"
-            try await remote(["/bin/tar", "-xf", "-", "-C", state.path], input: System.read(archive))
+            try await remote(["/bin/tar", "-xf", "-", "-C", state.path], input: await System.read(archive))
             stage = "copy and start Linux model fixture"
             let script = root.appendingPathComponent("codex_fixture.py").path
             for name in CodexTestSupport.scripts {
                 try await remote(["/usr/bin/tee", root.appendingPathComponent(name).path],
                     input: Data(contentsOf: CodexTestSupport.root.appendingPathComponent("scripts/" + name)))
             }
-            let daemon = try SSHTestDaemon(master: linux.launch.master,
+            let daemon = try await SSHTestDaemon(destination: linux.launch.shell.destination,
                 argv: ["/usr/bin/python3", script, "serve", "--state", state.path, "--delay", "0.01", "--no-hooks"], pidFile: root.appendingPathComponent("model.pid").path)
             remoteFixture = daemon
             try await daemon.waitUntilReady()
@@ -151,7 +151,7 @@ final class SSHHostIsolationIntegrationTests: XCTestCase {
             XCTAssertFalse(linuxSession.turns.flatMap(\.items).contains { $0.text.contains(macMarker) })
             let macHelper = try XCTUnwrap(macSession.helper), linuxHelper = try XCTUnwrap(linuxSession.helper)
             let source = state.appendingPathComponent("work/collision.txt")
-            try System.write(Data(macMarker.utf8), to: source)
+            try await System.write(Data(macMarker.utf8), to: source)
             try await remote(["/usr/bin/tee", source.path], input: Data(linuxMarker.utf8))
             let preview = ToolDocument(path: "collision.txt", diff: ""), directory = source.deletingLastPathComponent().path
             let localPreview = try await preview.source(in: directory, endpoint: macHelper.endpoint)

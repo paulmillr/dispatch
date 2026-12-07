@@ -10,13 +10,13 @@ final class HerdrSocket {
     private let path: String
     private var buffer = HerdrLineBuffer()
     /// The server is another process: whether it accepts, and its answers, are observed through the app journal.
-    init(path: String) throws {
+    init(path: String) async throws {
         self.path = path
         var live: Int32 = -1
-        _ = try System.observe("herdr.connect", path) { live = try Self.open(path); return true }
+        _ = try await System.observe("herdr.connect", path) { live = try Self.open(path); return true }
         fd = live
     }
-    private static func open(_ path: String) throws -> Int32 {
+    static func open(_ path: String) throws -> Int32 {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw HerdrFailure("Could not open herdr socket.") }
         var connected = false
@@ -73,14 +73,17 @@ final class HerdrSocket {
             try buffer.append(bytes.prefix(count))
         }
     }
-    /// A test's requests to the server are its actions, in order (reads while it polls: see System.polling).
+    /// Snapshots observe server state; mutations keep their recorded occurrence.
     @discardableResult
-    func request(_ method: String, params: Data = Data("{}".utf8)) throws -> Data {
-        try System.act("herdr.request", [path, method, String(decoding: params, as: UTF8.self)]) {
+    func request(_ method: String, params: Data = Data("{}".utf8)) async throws -> Data {
+        let input = [path, method, String(decoding: params, as: UTF8.self)]
+        let body = {
             let rpc = HerdrRPC()
-            try write(rpc.encode(method, params: params))
-            return try rpc.decode(line())
+            try self.write(rpc.encode(method, params: params))
+            return try rpc.decode(self.line())
         }
+        if method == "session.snapshot" { return try await System.observe("herdr.request", input, body) }
+        return try await System.act("herdr.request", input, body)
     }
 }
 

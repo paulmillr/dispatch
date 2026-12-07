@@ -1,0 +1,195 @@
+size 120 40 10 20
+out 87
+[?1049h[22;0;0t[1;40r[4l[40;1H(B[m[37m[40m(B[m[39;49m[K[?1049l[23;0;0t
+out 32
+[?1001s[?1002h[?1006h[?2004h
+out 78
+[?1049h[22;0;0t[1;40r[4l[?1h=[?1h=(B[m[39m[49m[1;40r[H[2J[1;1H
+out 34
+[2;119H[1K [37m[44m┐[2;120H
+out 59
+]0;mc [user@hostname]:~\>]7;file://hostname/home/user\
+out 59
+]0;mc [user@hostname]:~\>]7;file://hostname/home/user\
+out 3052
+┌<─[30m[47m ~ [37m[44m────────────────────────────────────────────────.[^]>┐[59C
+│[93m.n               Name                [37m│[93m Size  [37m│[93mModify time [37m│
+│[30m[46m/..                                  │UP--DIR│Oct 20 13:25[37m[44m│
+│[97m/.cache                              [37m│[97m     60[37m│[97mOct 20 13:25[37m│
+│[97m/.config                             [37m│[97m     60[37m│[97mOct 20 13:25[37m│
+│[97m/.local                              [37m│[97m     60[37m│[97mOct 20 13:25[37m│
+│[97m/helper                              [37m│[97m    240[37m│[97mOct 19 18:52[37m│
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+│                                     │       │            │
+├──────────────────────────────────────────────────────────┤
+│UP--DIR                                                   │
+└──────────────────────────────────────── 60M / 64M (93%) ─┘
+[39m[49mHint: Tab changes your current panel.[38;120H
+out 59
+]0;mc [user@hostname]:~\>]7;file://hostname/home/user\
+out 3623
+[1;1H[30m[46m  Left     File     Command     Options     Right[K[2;61H[37m[44m┌<─ ~ ────────────────────────────────────────────────.[^]>[3;61H│[93m.n               Name                [37m│[93m Size  [37m│[93mModify time [37m│[4;61H│[97m/..                                  [37m│[97mUP--DIR[37m│[97mOct 20 13:25[37m│[5;61H│[97m/.cache                              [37m│[97m     60[37m│[97mOct 20 13:25[37m│[6;61H│[97m/.config                             [37m│[97m     60[37m│[97mOct 20 13:25[37m│[7;61H│[97m/.local                              [37m│[97m     60[37m│[97mOct 20 13:25[37m│[8;61H│[97m/helper                              [37m│[97m    240[37m│[97mOct 19 18:52[37m│[9;61H│                                     │       │            │[10;61H│                                     │       │            │[11;61H│                                     │       │            │[12;61H│                                     │       │            │[13;61H│                                     │       │            │[14;61H│                                     │       │            │[15;61H│                                     │       │            │[16;61H│                                     │       │            │[17;61H│                                     │       │            │[18;61H│                                     │       │            │[19;61H│                                     │       │            │[20;61H│                                     │       │            │[21;61H│                                     │       │            │[22;61H│                                     │       │            │[23;61H│                                     │       │            │[24;61H│                                     │       │            │[25;61H│                                     │       │            │[26;61H│                                     │       │            │[27;61H│                                     │       │            │[28;61H│                                     │       │            │[29;61H│                                     │       │            │[30;61H│                                     │       │            │[31;61H│                                     │       │            │[32;61H│                                     │       │            │[33;61H│                                     │       │            │[34;61H│                                     │       │            │[35;61H├──────────────────────────────────────────────────────────┤[36;61H│UP--DIR                                                   │[37;61H└──────────────────────────────────────── 60M / 64M (93%) ─┘[39;1H[39m[49muser@hostname:~$
+[97m[40m 1[30m[46mHelp      [97m[40m 2[30m[46mMenu      [97m[40m 3[30m[46mView      [97m[40m 4[30m[46mEdit      [97m[40m 5[30m[46mCopy      [97m[40m 6[30m[46mRenMov    [97m[40m 7[30m[46mMkdir     [97m[40m 8[30m[46mDelete    [97m[40m 9[30m[46mPullDn    [97m[40m10[30m[46mQuit[K[39;18H
+in 3
+OF
+in 1
+
+out 208
+[4;2H[97m[44m/..                                  [37m│[97mUP--DIR[37m│[97mOct 20 13:25[8;2H[30m[46m/helper                              │    240│Oct 19 18:52[36;2H[37m[44m/helper[2;120H
+out 167
+[38;8H[39m[49mired of these messages?  Turn them off from the Options/Layout menu.[38;120H]0;mc [user@hostname]:~/helper\>]7;file://hostname/home/user/helper\
+out 703
+[2;6H[30m[47m/helper [4;2H[46m/..                                  │UP--DIR│Oct 20 13:25[5;6H[97m[44mrgo[43C19 18:52[6;3Hbin    [34C10[6C19 18:52[7;3Hcore  [35C12[6C19 18:52[8;2H/harnesses                           [37m│[97m    120[37m│[97mOct 19 18:52[9;2H/multiplexers                        [37m│[97m    100[37m│[97mOct 19 18:52[10;2H/plugins                             [37m│[97m     80[37m│[97mOct 19 18:52[11;3H[37m.gitignore[33C8│Oct 19 18:52[12;3HCargo.lock[30C1456│Oct 19 18:52[13;3HCargo.toml[30C1036│Oct 19 18:52[14;2H[33m PROTOCOL.md                         [37m│[33m  70303[37m│[33mOct 19 18:52[36;2H[37mUP--DIR[39;18H
+in 3
+OB
+in 3
+OB
+in 3
+OB
+in 1
+
+out 34
+[39;16H[39m[49m/helper$[39;25H
+out 208
+[4;2H[97m[44m/..                                  [37m│[97mUP--DIR[37m│[97mOct 20 13:25[7;2H[30m[46m/core                                │    120│Oct 19 18:52[36;2H[37m[44m/core  [39;25H
+out 8
+[2;120H
+out 83
+]0;mc [user@hostname]:~/helper/core\>]7;file://hostname/home/user/helper/core\
+out 655
+[2;13H[30m[47m/core [4;2H[46m/..                                  │UP--DIR│Oct 19 18:52[5;3H[97m[44mbuild [6;3Hsrc[38C58[7;2H[37m Cargo.toml                          │    389│Oct 19 18:52[8;2H build.rs                            │   4579│Oct 19 18:52[9;2H                                     │       │            [10;2H                                     │       │            [11;3H          [33C │            [12;3H          [30C    │            [13;3H          [30C    │            [14;2H                                     │       │            [36;2HUP--DIR[39;25H[39;23H[39m[49m/core$[39;30H
+in 3
+OB
+in 3
+OB
+in 1
+
+out 222
+[2;120H[37m[44m|[4;2H[97m/..                                  [37m│[97mUP--DIR[37m│[97mOct 19 18:52[6;2H[30m[46m/src                                 │    580│Oct 19 18:52[36;2H[37m[44m/src   [2;120H
+out 102
+┐[2;120H]0;mc [user@hostname]:~/helper/core/src\>]7;file://hostname/home/user/helper/core/src\
+out 1604
+[2;18H[30m[47m/src [4;2H[46m/..                                  │UP--DIR│Oct 19 18:52[5;3H[97m[44mapi  [36C14[6;2H/dispatch                            [37m│[97m    260[37m│[97mOct 19 18:52[7;2H/grapheme                            [37m│[97m     60[37m│[97mOct 19 18:52[8;2H/helper                              [37m│[97m    160[37m│[97mOct 19 18:52[9;2H/json                                [37m│[97m    140[37m│[97mOct 19 18:52[10;2H/rpc                                 [37m│[97m    120[37m│[97mOct 19 18:52[11;2H/system                              [37m│[97m   1020[37m│[97mOct 19 18:52[12;2H/tool                                [37m│[97m     60[37m│[97mOct 19 18:52[13;2H/wire                                [37m│[97m    140[37m│[97mOct 19 18:52[14;3H[37mapi.rs[33C78347│Oct 19 18:52[15;3Hcontrol.rs[29C11597│Oct 19 18:52[16;3Hdate.rs[33C2809│Oct 19 18:52[17;3Hdispatch.rs[28C59736│Oct 19 18:52[18;3Hencode.rs[30C14042│Oct 19 18:52[19;3Hgrapheme.rs[29C4345│Oct 19 18:52[20;3Hhash.rs[33C4387│Oct 19 18:52[21;3Hhelper.rs[30C96154│Oct 19 18:52[22;3Hlib.rs[35C278│Oct 19 18:52[23;3Hmenu.rs[32C10666│Oct 19 18:52[24;3Hprobe.rs[32C6816│Oct 19 18:52[25;3Hprompt.rs[31C4777│Oct 19 18:52[26;3Hregistered.rs[26C10903│Oct 19 18:52[27;3Hrpc.rs[34C9951│Oct 19 18:52[28;3Hsystem.rs[30C63258│Oct 19 18:52[29;3Htext.rs[33C1195│Oct 19 18:52[30;3Htool.rs[32C14211│Oct 19 18:52[31;3Hwire.rs[33C8265│Oct 19 18:52[36;2HUP--DIR[39;30H[39;28H[39m[49m/src$[39;34H
+in 1
+	
+in 3
+OB
+in 3
+OB
+in 1
+	
+in 3
+OF
+in 3
+OA
+in 3
+OR
+in 4
+[6~
+in 1
+q
+in 5
+[20~
+in 1
+
+out 59
+]0;mc [user@hostname]:~\>]7;file://hostname/home/user\
+out 264
+[2;4H[37m[44m ~/helper/core/src [41C[30m[47m ~ [4;2H[97m[44m/..                                  [37m│[97mUP--DIR[37m│[97mOct 19 18:52[37m││[30m[46m/..                                  │UP--DIR│Oct 20 13:25[39;16H[39m[49m$[K[39;18H
+out 212
+[4;62H[97m[44m/..                                  [37m│[97mUP--DIR[37m│[97mOct 20 13:25[6;62H[30m[46m/.config                             │     60│Oct 20 13:25[36;62H[37m[44m/.config[39;18H
+out 91
+]0;mc [user@hostname]:~/helper/core/src\>]7;file://hostname/home/user/helper/core/src\
+out 273
+[2;4H[30m[47m ~/helper/core/src [41C[37m[44m ~ [4;2H[30m[46m/..                                  │UP--DIR│Oct 19 18:52[6;62H[97m[44m/.config                             [37m│[97m     60[37m│[97mOct 20 13:25[39;16H[39m[49m/helper/core/src$[39;34H
+out 210
+[4;2H[97m[44m/..                                  [37m│[97mUP--DIR[37m│[97mOct 19 18:52[30;2H[30m[46m tool.rs                             │  14211│Oct 19 18:52[36;2H[37m[44m tool.rs[39;34H
+out 91
+]0;mc [user@hostname]:~/helper/core/src\>]7;file://hostname/home/user/helper/core/src\
+out 748
+[1;1H[30m[46m/home/user/helper/core/src/tool.rs     [5C     [44C3160/14211[14C22%[2;61H[37m[44m[K[3;61H).filter(|s| !s.is_empty()).collect();[K[4;61H[K[5;61H[K[6;61H[K[7;61H[K[8;61H[K[9;61H[K[10;61H[K[11;61H[K[12;61H[K[13;61H[K[14;61H[K[15;61H[K[16;61He));[K[17;61H[K[18;61H[K[19;61H[K[20;61H[K[21;61H[K[22;61H[K[23;61H.map(|name| (name, *kind)))[K[24;61H[K[25;61H[K[26;61H[K[27;61H[K[28;61H[K[29;61H[K[30;61H[K[31;61Hve to: ") {[K[32;61H[K[33;61H[K[34;61H[K[35;61H {[K[36;61H[K[37;61H[K
+                old.filter(|path| *path != "/dev/null")[K
+            } else {[K[40;15H[30m[46mUnWrap[6CQuit[8CHex [8CGoto[8C      [6CSearch[6CRaw   [6CFormat[36;60H
+out 2385
+[1;1H  Left     File     Command     Options[5CRight[K[2;61H[37m[44m┌<─ ~ ────────────────────────────────────────────────.[^]>┐[3;61H│[93m.n               Name                [37m│[93m Size  [37m│[93mModify time [37m│[4;61H│[97m/..                                  [37m│[97mUP--DIR[37m│[97mOct 20 13:25[37m│[5;61H│[97m/.cache                              [37m│[97m     60[37m│[97mOct 20 13:25[37m│[6;61H│[97m/.config                             [37m│[97m     60[37m│[97mOct 20 13:25[37m│[7;61H│[97m/.local                              [37m│[97m     60[37m│[97mOct 20 13:25[37m│[8;61H│[97m/helper                              [37m│[97m    240[37m│[97mOct 19 18:52[37m│[9;61H│[37C│[7C│[12C│[10;61H│[37C│[7C│[12C│[11;61H│[37C│[7C│[12C│[12;61H│[37C│[7C│[12C│[13;61H│[37C│[7C│[12C│[14;61H│[37C│[7C│[12C│[15;61H│[37C│[7C│[12C│[16;61H│   [34C│[7C│[12C│[17;61H│[37C│[7C│[12C│[18;61H│[37C│[7C│[12C│[19;61H│[37C│[7C│[12C│[20;61H│[37C│[7C│[12C│[21;61H│[37C│[7C│[12C│[22;61H│[37C│[7C│[12C│[23;61H│                          [11C│[7C│[12C│[24;61H│[37C│[7C│[12C│[25;61H│[37C│[7C│[12C│[26;61H│[37C│[7C│[12C│[27;61H│[37C│[7C│[12C│[28;61H│[37C│[7C│[12C│[29;61H│[37C│[7C│[12C│[30;61H│[37C│[7C│[12C│[31;61H│          [27C│[7C│[12C│[32;61H│[37C│[7C│[12C│[33;61H│[37C│[7C│[12C│[34;61H│[37C│[7C│[12C│[35;61H├──────────────────────────────────────────────────────────┤[36;61H│/.config[50C│[37;61H└──────────────────────────────────────── 60M / 64M (93%) ─┘[38;1H[39m[49mHint: Tired of these messages?  Turn them off from the Options/Layout menu.[K
+user@hostname:~/helper/core/src$[K[40;15H[30m[46mMenu  [6CView[8CEdit[8CCopy[8CRenMov[6CMkdir [6CDelete[6CPullDn[39;34H
+out 91
+]0;mc [user@hostname]:~/helper/core/src\>]7;file://hostname/home/user/helper/core/src\
+out 8
+[36;60H
+out 8
+[39;34H
+in 5
+[21~
+out 215
+[1;1H[39m[49m[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[1;120H[?2004l[?1006l[?1002l[?1001r
+out 50
+[?1l>[40;1H(B[m[39;49m[K[?1049l[23;0;0t
+out 8
+[39;49m
+out 2
+
+

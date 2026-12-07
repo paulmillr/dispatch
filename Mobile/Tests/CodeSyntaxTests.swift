@@ -2,7 +2,7 @@ import XCTest
 @testable import DispatchMobile
 
 /// The desktop palette on the phone (M5d, M5e): which role each word of a sample gets.
-final class CodeSyntaxTests: XCTestCase {
+final class CodeSyntaxTests: RecordedCase {
     /// The role of each listed word (its first occurrence at or after the previous word).
     private func roles(_ code: String, _ language: String, _ words: [String]) -> [String: CodeSyntax.Role] {
         let tokens = CodeSyntax.tokens(code, language: language)

@@ -10,7 +10,7 @@ import XCTest
 /// arguments GitQueries sends) in two scratch repositories: one with staged, unstaged, renamed, deleted, binary,
 /// untracked and ignored files, tags, a remote branch and an upstream; one with a merge, a conflict, quoted names and a
 /// detached HEAD; and a third with a type change, an addition, a deletion and a first-parent merge.
-final class GitParsersTests: XCTestCase {
+final class GitParsersTests: RecordedCase {
     enum Recorded {
         static let status = "# branch.oid 8c55745e219a449f587bbd4ad476d0f376670a0d\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +1 -0\01 .D N... 100644 100644 000000 825c32f0d03d98995ebe3e6d797f14daf2df51d9 825c32f0d03d98995ebe3e6d797f14daf2df51d9 CHANGELOG.md\01 .M N... 100644 100644 100644 677273046bce3115f56c248238f3b83f77cfc239 677273046bce3115f56c248238f3b83f77cfc239 logo.png\02 R. N... 100644 100644 100644 3367afdbbf91e638efe983616377c60477cc6612 3367afdbbf91e638efe983616377c60477cc6612 R100 new.txt\0old.txt\01 .M N... 100644 100644 100644 587be6b4c3f93f93c489c0111bba5596147a26cb 587be6b4c3f93f93c489c0111bba5596147a26cb src/lib/db.ts\01 MM N... 100644 100644 100644 d68dd4031d2ad5b7a3829ad7df6635e27a7daa22 6fe8acc87876b59a7c33d8f122933869f19f39c4 src/routes/billing.ts\0? notes.md\0? tests/\0! debug.log\0! node_modules/\0"
         static let unstagedNumstat = "0\t1\tCHANGELOG.md\0-\t-\tlogo.png\01\t0\tsrc/lib/db.ts\01\t0\tsrc/routes/billing.ts\0"

@@ -6,10 +6,10 @@ import os
 @testable import DispatchApp
 
 @MainActor
-final class ChatScrollStabilityTests: XCTestCase {
+final class ChatScrollStabilityTests: RecordedCase {
     func testAnEmptyTranscriptCanPreloadHistoryAfterOpeningAtTheBottom() async throws {
         let fixture = try NativeScrollFixture(rows: 0)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.position.registerViewport(fixture.document)
         fixture.position.hasContent = { false }
         fixture.position.jumpToLatest()
@@ -43,7 +43,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testDiagnosticsOptInDiscardsQueuedSamplesOnDisableAndCanReenable() async throws {
         let fixture = try NativeScrollFixture(rows: 8)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.ids[0] = "private-user@private-host:/Users/private-user/private-transcript"
         fixture.update()
         var sample: ChatViewportTrace.Sample?
@@ -55,7 +55,7 @@ final class ChatScrollStabilityTests: XCTestCase {
             XCTAssertFalse(text.contains(privateValue), privateValue)
         }
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let recorder = ChatViewportTrace(writer: ChatViewportTraceWriter(directory: root))
         XCTAssertFalse(recorder.isEnabled)
         recorder.record(value)
@@ -90,10 +90,10 @@ final class ChatScrollStabilityTests: XCTestCase {
     func testDiagnosticsWriteFailureStaysVisibleWithoutExposingSystemError() async throws {
         let file = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try Data().write(to: file)
-        defer { try? FileManager.default.removeItem(at: file) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: file) } }
         let recorder = ChatViewportTrace(writer: ChatViewportTraceWriter(directory: file))
         recorder.setEnabled(true)
-        defer { recorder.setEnabled(false) }
+        defer { AppReplay.retire { recorder.setEnabled(false) } }
         try await TestSupport.eventually { recorder.error != nil }
         try await Task.sleep(for: .milliseconds(1100))
         XCTAssertEqual(recorder.error, "Could not write diagnostics. Check access to the log folder.")
@@ -101,7 +101,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testViewportTraceReportsVisibleAndMissingRowsWithoutText() async throws {
         let fixture = try NativeScrollFixture(rows: 8)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: 750)
         try await Task.sleep(for: .milliseconds(60))
         var samples: [ChatViewportTrace.Sample] = []
@@ -142,7 +142,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testViewportTraceCoalescesLayoutEventsAndStopsSamplingHiddenChats() throws {
         let fixture = try NativeScrollFixture(rows: 8)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         var samples: [ChatViewportTrace.Sample] = []
         fixture.position.diagnosticSink = { samples.append($0) }
         let now = ProcessInfo.processInfo.systemUptime
@@ -163,13 +163,13 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testViewportTraceRotatesBoundedFilesAndReportsDroppedSamples() async throws {
         let fixture = try NativeScrollFixture(rows: 8)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         var sample: ChatViewportTrace.Sample?
         fixture.position.diagnosticSink = { sample = $0 }
         fixture.position.recordDiagnostic(.watchdog, force: true)
         let value = try XCTUnwrap(sample)
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let writer = ChatViewportTraceWriter(directory: root, maximumBytes: 8192)
         try await writer.append(Array(repeating: value, count: 30))
         // A new writer must honor sizes left by an earlier app launch too.
@@ -203,7 +203,7 @@ final class ChatScrollStabilityTests: XCTestCase {
     func testViewportTraceReportsNativeGeometryAndRowCategoriesWithoutText() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "viewport-trace-rows"; session.showChat = true
         session.turns = (0..<12).map { index in
@@ -216,7 +216,7 @@ final class ChatScrollStabilityTests: XCTestCase {
         session.scrollPosition.diagnosticSink = { samples.append($0) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { session.scrollPosition.disconnect(); window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { session.scrollPosition.disconnect(); window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await TestSupport.eventually(timeout: .seconds(3)) { session.scrollPosition.showsRows() }
@@ -237,7 +237,7 @@ final class ChatScrollStabilityTests: XCTestCase {
     func testNativeRelayoutAndWakePreserveReadingPositionDraftAndIdleThinking() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "viewport-recovery"; session.showChat = true; session.active = true; session.busy = true
         session.draft = "Keep my unfinished reply"
@@ -247,7 +247,7 @@ final class ChatScrollStabilityTests: XCTestCase {
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { session.scrollPosition.disconnect(); window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { session.scrollPosition.disconnect(); window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(400))
@@ -336,7 +336,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testDefaultSystemFontKeepsBottomFollowingAndExpandedToolScrollingStable() async throws {
         let previous = ChatThemeStore.shared.current
-        defer { ChatThemeStore.shared.current = previous }
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previous } }
         var preferences = Preferences()
         XCTAssertEqual(preferences.chatFont, .system)
         ChatThemeStore.shared.current.typography = ChatTypography(preferences: preferences)
@@ -365,7 +365,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testOpeningHistoryPreloadFillsShortContentAndStopsAtItsViewportTarget() async throws {
         let fixture = try NativeScrollFixture(rows: 2, rowHeight: 150)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.position.followsBottom = { true }
         let reads = HistoryReads()
         fixture.position.loadEarlier = { userInitiated in
@@ -386,7 +386,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testOpeningHistoryPreloadCountsAcceptedLoadsAndCapsInvisibleProgress() async throws {
         let fixture = try NativeScrollFixture(rows: 2, rowHeight: 150)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         var ready = false, accepted = 0, attempts = 0
         fixture.position.loadEarlier = { _ in
             attempts += 1
@@ -418,7 +418,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testOpeningHistoryPreloadContinuesAfterRestorationAndStopsWithoutProgress() async throws {
         let fixture = try NativeScrollFixture(rows: 6)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: 750)
         let anchor = try XCTUnwrap(fixture.position.visibleAnchor())
         fixture.position.preserveForPrepend()
@@ -446,7 +446,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testKeyboardNavigationRearmsExhaustedHistoryPreloadAndIgnoresComposer() async throws {
         let fixture = try NativeScrollFixture(rows: 2, rowHeight: 150)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let content = NSView(frame: fixture.scroll.frame)
         fixture.window.contentView = content
         content.addSubview(fixture.scroll)
@@ -488,7 +488,7 @@ final class ChatScrollStabilityTests: XCTestCase {
     func testOpeningHistoryPreloadStopsAtEOFOrErrorAndRejectsConcurrentReads() async throws {
         for fails in [false, true] {
             let fixture = try NativeScrollFixture(rows: 2, rowHeight: 150)
-            defer { fixture.close() }
+            defer { AppReplay.retire { fixture.close() } }
             var hasEarlier = true, loading = false, error = false, requests = 0
             fixture.position.loadEarlier = { _ in
                 guard hasEarlier, !loading, !error else { return false }
@@ -510,7 +510,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testDisconnectCancelsQueuedOpeningPreloadAndRequiresNewAppearance() async throws {
         let fixture = try NativeScrollFixture(rows: 2, rowHeight: 150)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         var requests = 0
         fixture.position.loadEarlier = { _ in requests += 1; return true }
         fixture.position.beginOpeningHistoryPreload()
@@ -534,7 +534,7 @@ final class ChatScrollStabilityTests: XCTestCase {
     func testPassiveHistoryKeepsBottomUnlessUserMovesWhileReadIsPending() async throws {
         let sessionID = System.uuid().uuidString
         let path = System.temporary.appendingPathComponent("dispatch-opening-history-\(sessionID).jsonl")
-        defer { try? FileManager.default.removeItem(at: path) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: path) } }
         func line(_ type: String, _ payload: [String: Any]) throws -> Data {
             try JSONSerialization.data(withJSONObject: ["type": type, "payload": payload]) + Data([10])
         }
@@ -544,15 +544,15 @@ final class ChatScrollStabilityTests: XCTestCase {
         }
         let root = path.deletingLastPathComponent().appendingPathComponent("dispatch-opening-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
         for userMoves in [false, true] {
             let coordinator = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-            defer { coordinator.stop() }
+            defer { AppReplay.retire { coordinator.stop() } }
             let session = try await coordinator.archived(lines, agent: "codex", session: sessionID, in: root)
             XCTAssertNil(session.status); XCTAssertTrue(session.hasEarlier)
             let fixture = try NativeScrollFixture(rows: 6, position: session.scrollPosition)
-            defer { fixture.close() }
+            defer { AppReplay.retire { fixture.close() } }
             let rows = session.visibleTranscriptRows
             XCTAssertGreaterThanOrEqual(rows.count, fixture.ids.count)
             fixture.ids = Array(rows.prefix(fixture.ids.count).map(\.id))
@@ -599,16 +599,17 @@ final class ChatScrollStabilityTests: XCTestCase {
     func testStreamedReplyNeverStepsBackWhileFollowing() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "streamed-follow"; session.showChat = true
+        // Earlier turns at the positions history gives them: before anything that arrives live.
         session.turns = (0..<20).map { index in
-            ChatTurn(id: "turn-\(index)", items: [.init(id: "answer-\(index)", kind: .assistant,
+            ChatTurn(id: "turn-\(index)", fileOffset: UInt64(index), items: [.init(id: "answer-\(index)", kind: .assistant,
                 text: String(repeating: "An earlier answer with several lines of text.\n\n", count: 3))])
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(500))
@@ -675,7 +676,7 @@ final class ChatScrollStabilityTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "Reduce Motion keeps the item scroll")
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "burst-follow"; session.showChat = true
         session.turns = (0..<20).map { index in
@@ -684,7 +685,7 @@ final class ChatScrollStabilityTests: XCTestCase {
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(400))
@@ -715,7 +716,7 @@ final class ChatScrollStabilityTests: XCTestCase {
     func testBottomFollowingSurvivesLargeRepliesAndStopsWhenReadingHistory() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "bottom-follow"; session.showChat = true
         session.turns = (0..<20).map { index in
@@ -724,7 +725,7 @@ final class ChatScrollStabilityTests: XCTestCase {
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(400))
@@ -821,7 +822,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testScrollbarVisibilityFollowsInteractionNotDocumentUpdates() async throws {
         let fixture = try NativeScrollFixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let bar = try XCTUnwrap(fixture.position.scrollbar)
         XCTAssertFalse(bar.revealed)
         let width = fixture.scroll.contentView.bounds.width
@@ -878,7 +879,7 @@ final class ChatScrollStabilityTests: XCTestCase {
     func testExpandedToolsKeepMessagesStableWhileScrollingBothDirections() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "scroll-stability"; session.showChat = true; session.atBottom = false
         session.turns = (0..<80).map { index in
@@ -898,7 +899,7 @@ final class ChatScrollStabilityTests: XCTestCase {
         session.expanded = Set(tools.map(\.id))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false)
             .foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
@@ -966,7 +967,7 @@ final class ChatScrollStabilityTests: XCTestCase {
     func testPrependingHistoryDuringWheelScrollingKeepsVisibleMessagesContinuous() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "prepend-continuity"; session.showChat = true
         func turns(_ range: Range<Int>) -> [ChatTurn] {
@@ -982,7 +983,7 @@ final class ChatScrollStabilityTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(500))
@@ -1025,7 +1026,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testScrollbarTrackingDefersPrependAndPreservesItsFinalReadingPosition() async throws {
         let fixture = try NativeScrollFixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: 750)
         let before = try XCTUnwrap(fixture.position.visibleAnchor())
         let bar = try XCTUnwrap(fixture.position.scrollbar)
@@ -1053,7 +1054,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testLiveScrollingCancelsStalePreservationAndFollowIntent() async throws {
         let fixture = try NativeScrollFixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: 750)
         fixture.position.preserveForPrepend()
         var follow = true
@@ -1077,7 +1078,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testDisconnectReleasesDeferredHistoryWork() throws {
         let fixture = try NativeScrollFixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let bar = try XCTUnwrap(fixture.position.scrollbar)
         let point = fixture.scroll.convert(NSPoint(x: bar.frame.midX, y: bar.frame.midY), to: nil)
         fixture.position.handleScrollEvent(try PresentationTestSupport.mouseEvent(.leftMouseDown, in: fixture.window, at: point))
@@ -1091,7 +1092,7 @@ final class ChatScrollStabilityTests: XCTestCase {
 
     func testPrependRetainsTheNextVisibleMessageWhenTheFirstRowBecomesAGroup() async throws {
         let fixture = try NativeScrollFixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: 750)
         // Pagination can replace a single tool row (row-2, the first visible) with a collapsed tool group.
         fixture.position.preserveForPrepend(retaining: Set(fixture.ids).subtracting(["row-2"]))
@@ -1172,7 +1173,7 @@ extension ChatScrollStabilityTests {
 
     func testOutgoingViewsDisconnectKeepsTheIncomingViewsCallbacks() async throws {
         let fixture = try NativeScrollFixture(rows: 8)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let position = fixture.position
         let outgoing = position.connect()
         position.hasContent = { false }
@@ -1191,7 +1192,7 @@ extension ChatScrollStabilityTests {
 
     func testTheViewStillShowingGetsTheCallbacksBackWhenTheLaterOneLeaves() async throws {
         let fixture = try NativeScrollFixture(rows: 8)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let position = fixture.position
         var reconnected: [UUID] = []
         // The view showing the chat; then a second view of it appears and leaves again first.
@@ -1214,7 +1215,7 @@ extension ChatScrollStabilityTests {
 
     func testRestorationOfAVanishedRowIsDroppedSoItBlocksNothing() async throws {
         let fixture = try NativeScrollFixture(rows: 8)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let position = fixture.position
         position.hasContent = { true }
         position.rowExists = { $0 != "collapsed-step" }
@@ -1229,7 +1230,7 @@ extension ChatScrollStabilityTests {
 
     func testUnresolvedRestorationReportsNoPositionFromTheSettleHop() async throws {
         let fixture = try NativeScrollFixture(rows: 8)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let position = fixture.position
         position.hasContent = { true }
         position.rowExists = { _ in true }
@@ -1248,7 +1249,7 @@ extension ChatScrollStabilityTests {
 
     func testViewportHealthRequiresVisibleContent() async throws {
         let fixture = try NativeScrollFixture(rows: 8)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let position = fixture.position
         position.hasContent = { true }
         fixture.move(to: 597)

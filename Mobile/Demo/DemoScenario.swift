@@ -1,11 +1,11 @@
 #if DEBUG
+import DispatchWire
 import Foundation
 
 /// The simulator demo (`./build.sh --ios --demo`, `DISPATCH_MOBILE_DEMO=1`): three hosts a day of work left behind, over
-/// the scripted driver and an in-process helper (`DemoHelper`) that speaks the real protocol, so Spaces, Agents, chat
-/// threads, approvals and terminals all run the app's own code. Conversations are the real helper's records of
-/// authored transcripts and terminals recorded sessions (`Mobile/Demo/Fixtures`, `test/mobile-demo-fixtures.py`);
-/// nothing reaches a host, and the names are fictional.
+/// the scripted driver: their spaces and tabs, and on each host's route (`route`) its chat threads, approvals and
+/// terminals (`Mobile/Demo/Fixtures`, `test/mobile-demo-fixtures.py`) as `DemoHelper` answers them. Nothing reaches a
+/// helper or a host, and the names are fictional.
 enum DemoScenario {
     enum Agent: Sendable {
         case claude, codex
@@ -38,7 +38,7 @@ enum DemoScenario {
 
     struct Host: Sendable {
         let record: HostRecord
-        let hello: HelperSession.Info
+        let machine: Api.SshHost
         let multiplexer: String
         let version: String
         let latency: Duration
@@ -52,40 +52,45 @@ enum DemoScenario {
         }
     }
 
+    /// The route of the `index`th of `hosts()`: past any the linked helper numbers (from 1), so only `DemoHelper` answers it.
+    static func route(_ index: Int) -> UInt64 { AppHelper.demoRoutes.lowerBound + UInt64(index) }
+
     static var enabled: Bool {
         ProcessInfo.processInfo.environment["DISPATCH_MOBILE_DEMO"].map { $0 != "0" } ?? false
             || UserDefaults.standard.bool(forKey: "DispatchDemo")
     }
 
-    /// The demo's sessions: in memory, nothing saved, every host connected through its `DemoHelper`.
+    /// The demo's sessions: in memory, nothing saved, every host connected on a scripted route (its spaces and tabs; its
+    /// terminals and chats come with the helper's replays).
     @MainActor static func sessions() -> HostSessions {
         // `-DispatchHostStatsState plain`: the stats screenshots' host without its helper (W6).
         let hosts = Self.hosts().map { host in
             guard host.record.name == HostStatsDemo.plainHost else { return host }
             var record = host.record
             record.helper = false
-            return Host(record: record, hello: host.hello, multiplexer: host.multiplexer, version: host.version,
+            return Host(record: record, machine: host.machine, multiplexer: host.multiplexer, version: host.version,
                         latency: host.latency, sketch: host.sketch, content: host.content)
         }
         let driver = ScriptedHostSessionDriver { record in
-            guard let host = hosts.first(where: { $0.record.id == record.id }) else { return [.event(.link(.failed("Not in the demo")))] }
+            guard let index = hosts.firstIndex(where: { $0.record.id == record.id }) else { return [.event(.link(.failed("Not in the demo")))] }
+            let host = hosts[index]
             if !record.helper {
                 return [.event(.link(.connecting)), .sleep(.milliseconds(60)), .event(.link(.authenticating)),
                         .sleep(.milliseconds(40)), .plain(reason: nil), .hold]
             }
             return [.event(.link(.connecting)), .sleep(.milliseconds(60)), .event(.link(.authenticating)), .sleep(.milliseconds(40)),
                     .event(.link(.bootstrapping)), .sleep(.milliseconds(50)), .event(.following(host.multiplexer)),
-                    .readyWith(client: { DemoHelper.connect(host) }, hello: host.hello,
-                               multiplexers: HostFixture.multiplexers([host.multiplexer]), versions: [host.multiplexer: host.version],
-                               topology: host.sketch.topology),
+                    .ready(machine: host.machine, backends: HostFixture.backends([host.multiplexer], versions: [host.multiplexer: host.version]),
+                           topology: host.sketch.topology, route: route(index)),
                     .event(.latency(host.latency)), .hold]
         }
         let keys = KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none, secureEnclaveAvailable: false)
         let sessions = HostSessions(store: HostStore(url: nil, hosts: hosts.map(\.record)), keys: keys,
                                     knownHosts: KnownHostStore(url: nil), driver: driver, active: true)
-        // The 15 minutes before launch, so the stats' chart is full at once.
+        // The 15 minutes before launch, so the stats' chart is full at once; live from there (HostStatsDemo.install).
+        HostStatsDemo.install()
         for session in sessions.ordered {
-            let home = hosts.first { $0.record.id == session.id }?.hello.account?.home ?? "/Users/alex"
+            let home = hosts.first { $0.record.id == session.id }?.machine.account?.home ?? "/Users/alex"
             HostStatsDemo.seed(session.stats, host: session.host.name, home: home)
         }
         return sessions
@@ -93,12 +98,12 @@ enum DemoScenario {
 
     static func hosts(now: Date = Date()) -> [Host] {
         let mac = { (name: String, home: String) in
-            HostFixture.hello(identity: "demo-\(name)", hostname: name, home: home)
+            HostFixture.machine(identity: "demo-\(name)", hostname: name, home: home)
         }
         let mba2 = Host(
             record: HostRecord(name: "mba2", address: "mba2.tail3f.ts.net", user: "alex", auth: .password, order: 0,
                                lastConnected: now, tintSeed: "demo-mba2", system: .mac, osLabel: "macOS 26.1"),
-            hello: mac("mba2", "/Users/alex"), multiplexer: "herdr", version: "0.9.5", latency: .milliseconds(18),
+            machine: mac("mba2", "/Users/alex"), multiplexer: "herdr", version: "0.9.5", latency: .milliseconds(18),
             sketch: TopologySketch(backend: 1, first: 10, spaces: [
                 .init(key: "herdr:web", name: "web", cwd: "/Users/alex/src/web", tabs: [
                     .init(key: "herdr:web:1", name: "claude", panes: [
@@ -123,7 +128,7 @@ enum DemoScenario {
         let studio = Host(
             record: HostRecord(name: "studio", address: "studio.tail3f.ts.net", user: "alex", auth: .password, order: 1,
                                lastConnected: now.addingTimeInterval(-1800), tintSeed: "demo-studio", system: .mac, osLabel: "macOS 26.1"),
-            hello: mac("studio", "/Users/alex"), multiplexer: "tmux", version: "3.7", latency: .milliseconds(31),
+            machine: mac("studio", "/Users/alex"), multiplexer: "tmux", version: "3.7", latency: .milliseconds(31),
             sketch: TopologySketch(backend: 1, first: 100, spaces: [
                 .init(key: "tmux:api", name: "api", cwd: "/Users/alex/src/api", tabs: [
                     .init(key: "tmux:api:@1", name: "codex", panes: [
@@ -157,7 +162,7 @@ enum DemoScenario {
             record: HostRecord(name: "ai", address: "ai.tail3f.ts.net", user: "alex", auth: .password, order: 2,
                                lastConnected: now.addingTimeInterval(-7200), tintSeed: "demo-ai",
                                system: HostSystem(os: "Linux", distribution: "debian", name: "Debian GNU/Linux 13 (trixie)"), osLabel: "Debian 13"),
-            hello: HostFixture.hello(identity: "demo-ai", hostname: "ai", os: "Linux", distribution: "debian",
+            machine: HostFixture.machine(identity: "demo-ai", hostname: "ai", os: "Linux", distribution: "debian",
                                      osName: "Debian GNU/Linux 13 (trixie)", label: "Debian 13", version: "13", home: "/home/alex"),
             multiplexer: "tmux", version: "3.7", latency: .milliseconds(46),
             sketch: TopologySketch(backend: 1, first: 200, spaces: [

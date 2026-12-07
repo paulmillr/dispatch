@@ -5,26 +5,13 @@ import UIKit
 import XCTest
 @testable import DispatchMobile
 
-/// What a chat record or state costs the thread (docs/ios.md, Thread updates): rows built once per revision and each
-/// ended turn's summary once per change, streamed records presented together, a state that changes nothing changing
-/// nothing, the step line read only for tool changes, and a stream's parses kept out of the finished bubbles' cache.
+/// What a chat record costs the thread (docs/ios.md, Thread updates; upstream aa2ec15): rows built once per revision and
+/// each ended turn's summary once per change, a stream's parses kept out of the finished bubbles' cache, a corner equal
+/// from pass to pass, and (on real Codex: the fixture's Responses stream, 12-character deltas, scripts/codex_fixture.py)
+/// streamed records presented together and the step line read only for tool changes; a state with nothing changed
+/// invalidates nothing.
 @MainActor
-final class ChatThreadUpdatesTests: XCTestCase {
-    private let conversation = "00000000-0000-4000-8000-000000000201"
-
-    /// Set once anything `read` read is assigned (`withObservationTracking`).
-    private final class Changed: @unchecked Sendable { var changed = false }
-    private func watch(_ read: () -> Void) -> Changed {
-        let flag = Changed()
-        withObservationTracking(read) { flag.changed = true }
-        return flag
-    }
-
-    /// The presentations a session asked for, run by hand.
-    private final class Timers {
-        var pending: [(delay: TimeInterval, run: @MainActor @Sendable () -> Void)] = []
-    }
-
+final class ChatThreadUpdatesTests: RecordedCase {
     private static func turns(_ range: Range<Int>) -> [[String: Any]] {
         range.flatMap { index -> [[String: Any]] in
             let turn = "w\(index)", time = Int64(946_719_000_000 + index * 60_000)
@@ -37,28 +24,6 @@ final class ChatThreadUpdatesTests: XCTestCase {
                 ChatFixture.record("\(turn):ended", "turn_ended", turn: turn, time: time + 2000),
             ]
         }
-    }
-
-    private func opened(turns: Range<Int> = 0..<3, key: String = "codex") async throws -> (MobileChatSession, ScriptedHelper, UInt64) {
-        let helper = ScriptedHelper()
-        helper.script { request in
-            switch request.method {
-            case "chat.open": return .open
-            case "queue.list": return .result([Any]())
-            default: return .result(NSNull())
-            }
-        }
-        let chat = MobileChatSession.scripted(helper)
-        try await TestSupport.eventually { helper.subscription("chat.open") != nil }
-        let id = try XCTUnwrap(helper.subscription("chat.open"))
-        helper.notify(id, "chat.history", ChatFixture.history(key: key, state: ChatFixture.state(busy: false), pending: true))
-        helper.notify(id, "chat.history", ChatFixture.history(key: key, records: Self.turns(turns)))
-        try await TestSupport.eventually { chat.phase == .verified && !chat.loadingHistory }
-        return (chat, helper, id)
-    }
-
-    private func send(_ helper: ScriptedHelper, _ id: UInt64, _ records: [[String: Any]]) {
-        helper.notify(id, "chat.records", ["terminal": 7, "session": conversation, "records": records])
     }
 
     private func delta(_ text: String, turn: String = "live", completed: Bool = false) -> [String: Any] {
@@ -104,156 +69,6 @@ final class ChatThreadUpdatesTests: XCTestCase {
         XCTAssertEqual(MobileTranscript.summaryBuilds, 6, "Only the turn that ended is summarized")
     }
 
-    // MARK: Presenting records
-
-    /// With the hold on, a burst of streamed records reaches `transcript` (what views observe) in one presentation, when
-    /// its timer fires; a turn's start, the user's message, an approval and a turn's end present at once.
-    func testAStreamedBurstReachesTheThreadInOnePresentation() async throws {
-        let (chat, helper, id) = try await opened()
-        let timers = Timers()
-        chat.holdsRecords = true
-        chat.presentationTimer = { delay, run in timers.pending.append((delay, run)) }
-
-        let turns = chat.transcript.turns.count
-        send(helper, id, start())
-        try await TestSupport.eventually { chat.transcript.turns.count == turns + 1 }
-        XCTAssertTrue(timers.pending.isEmpty, "A turn's start and the user's message show at once")
-        XCTAssertEqual(chat.transcript.revision, chat.latest.revision)
-
-        let presented = chat.transcript.revision
-        let shown = watch { _ = chat.transcript }
-        let words = (1...20).map { "word\($0)" }
-        for count in 1...words.count { send(helper, id, [delta(words.prefix(count).joined(separator: " "))]) }
-        let final = words.joined(separator: " ")
-        try await TestSupport.eventually { chat.latest.turns.last?.items.last?.text == final }
-        XCTAssertFalse(shown.changed, "Nothing reached the thread's views yet")
-        XCTAssertEqual(chat.transcript.revision, presented)
-        XCTAssertTrue(chat.presentationPending)
-        XCTAssertEqual(timers.pending.map(\.delay), [MobileChatSession.readingHold], "One presentation, at the hold of a thread not shown")
-
-        timers.pending[0].run()
-        XCTAssertTrue(shown.changed)
-        XCTAssertFalse(chat.presentationPending)
-        XCTAssertEqual(chat.transcript.revision, chat.latest.revision, "The whole burst in one presentation")
-        XCTAssertEqual(chat.transcript.rows.last?.item.text, final)
-
-        // Records held when an approval arrives show with its card.
-        let carded = watch { _ = chat.transcript }
-        send(helper, id, [delta(final + " more")])
-        try await TestSupport.eventually { chat.latest.turns.last?.items.last?.text == final + " more" }
-        XCTAssertFalse(carded.changed)
-        XCTAssertEqual(timers.pending.count, 2)
-        helper.notify(id, "interaction.opened", ["terminal": 7, "session": conversation, "interaction": ChatFixture.approval()])
-        try await TestSupport.eventually { !chat.approvals.isEmpty }
-        XCTAssertTrue(carded.changed)
-        XCTAssertEqual(chat.transcript.rows.last?.item.text, final + " more")
-
-        // The held presentation that the card took over does nothing when it fires.
-        let revision = chat.transcript.revision
-        let stale = watch { _ = chat.transcript }
-        timers.pending[1].run()
-        XCTAssertFalse(stale.changed)
-        XCTAssertEqual(chat.transcript.revision, revision)
-
-        // A turn's end shows at once.
-        send(helper, id, [ChatFixture.record("live:ended", "turn_ended", turn: "live", time: 946_800_005_000)])
-        try await TestSupport.eventually { chat.transcript.turns.last?.ended != nil }
-        XCTAssertEqual(timers.pending.count, 2)
-    }
-
-    /// While a thread shows and follows its end, held records wait `followingHold`; scrolled up, `readingHold`, and
-    /// following again shows them at once.
-    func testTheHoldIsShorterWhileTheThreadFollowsItsEnd() async throws {
-        let (chat, helper, id) = try await opened()
-        let timers = Timers()
-        chat.holdsRecords = true
-        chat.presentationTimer = { delay, run in timers.pending.append((delay, run)) }
-        send(helper, id, start())
-        try await TestSupport.eventually { chat.transcript.turns.last?.id == "live" }
-
-        chat.threadShown(true)
-        send(helper, id, [delta("One")])
-        try await TestSupport.eventually { timers.pending.count == 1 }
-        XCTAssertEqual(timers.pending[0].delay, MobileChatSession.followingHold)
-        timers.pending[0].run()
-
-        chat.threadFollowing(false)
-        send(helper, id, [delta("One two")])
-        try await TestSupport.eventually { timers.pending.count == 2 }
-        XCTAssertEqual(timers.pending[1].delay, MobileChatSession.readingHold)
-        XCTAssertNotEqual(chat.transcript.rows.last?.item.text, "One two")
-        chat.threadFollowing(true)
-        XCTAssertEqual(chat.transcript.rows.last?.item.text, "One two", "Following again shows what was held")
-        chat.threadShown(false)
-        XCTAssertEqual(chat.threadsShown, 0)
-    }
-
-    /// Under test the hold is off (`recordsHoldEnabled`): every record reaches the thread as it lands, as recorded tests
-    /// expect.
-    func testRecordsPresentAsTheyLandWhileTesting() async throws {
-        XCTAssertFalse(MobileChatSession.recordsHoldEnabled)
-        let (chat, helper, id) = try await opened()
-        XCTAssertFalse(chat.holdsRecords)
-        send(helper, id, start() + [delta("Streaming")])
-        try await TestSupport.eventually { chat.transcript.rows.last?.item.text == "Streaming" }
-        XCTAssertFalse(chat.presentationPending)
-    }
-
-    // MARK: State
-
-    /// A `chat.state` that repeats what the session holds assigns nothing observed, and a subagent's token update
-    /// (about once a second) changes only `subagents`, which the views showing tokens read, never what the thread reads.
-    func testAStateWithNothingChangedInvalidatesNothing() async throws {
-        let (chat, helper, id) = try await opened()
-        var state = ChatFixture.state(busy: true, activity: "working")
-        state["agents"] = [["id": "agent-1", "kind": "explore", "tokens": 1_200]]
-        helper.notify(id, "chat.state", ["terminal": 7, "session": conversation, "state": state])
-        try await TestSupport.eventually { chat.busy && chat.runningSubagents == 1 }
-
-        let observed = watch {
-            _ = (chat.busy, chat.starting, chat.awaitingAck, chat.activity, chat.attention, chat.dialog, chat.compacting)
-            _ = (chat.runningSubagents, chat.working, chat.goalStatus, chat.shells, chat.showingShells, chat.model, chat.effort)
-            _ = (chat.version, chat.usage, chat.goal)
-            _ = (chat.managingGoal, chat.submittedAt, chat.workingSince, chat.stoppedWorking, chat.transcript.revision)
-        }
-        // The same state again, then the subagent's tokens growing: nothing the thread reads changed.
-        for _ in 0..<2 { helper.notify(id, "chat.state", ["terminal": 7, "session": conversation, "state": state]) }
-        for tokens in [1_300, 1_400, 1_500] {
-            state["agents"] = [["id": "agent-1", "kind": "explore", "tokens": tokens]]
-            helper.notify(id, "chat.state", ["terminal": 7, "session": conversation, "state": state])
-        }
-        // The same state with a title, which nothing above reads: once it shows, the repeats before it were applied.
-        state["title"] = "Billing retries"
-        helper.notify(id, "chat.state", ["terminal": 7, "session": conversation, "state": state])
-        try await TestSupport.eventually { chat.title == "Billing retries" }
-        XCTAssertFalse(observed.changed, "Repeated state assigns no observed property")
-        XCTAssertEqual(chat.subagents.first?.tokens, 1_500, "The tokens reach the subagents' own list")
-
-        state["busy"] = false
-        helper.notify(id, "chat.state", ["terminal": 7, "session": conversation, "state": state])
-        try await TestSupport.eventually { !chat.busy }
-        XCTAssertTrue(observed.changed)
-    }
-
-    // MARK: The step line
-
-    /// `currentStep` is read again only when the open turn, its tool items or its last message change, never for
-    /// streamed words; the note the rows show follows the words.
-    func testTheStepLineIsReadOnlyForToolChanges() async throws {
-        let (chat, helper, id) = try await opened()
-        // The reply's first words end the steps counted so far: read once.
-        send(helper, id, start() + [delta("word ")])
-        try await TestSupport.eventually { chat.latest.openTurn?.items.last?.text == "word " }
-        let before = chat.stepRefreshes
-        for count in 2...5 { send(helper, id, [delta(String(repeating: "word ", count: count))]) }
-        try await TestSupport.eventually { chat.latest.turns.last?.items.last?.text == String(repeating: "word ", count: 5) }
-        XCTAssertEqual(chat.stepRefreshes, before, "Streamed words read no steps")
-        XCTAssertEqual(chat.currentNote, "word word word word word")
-        send(helper, id, [ChatFixture.record("tool-live", "tool", turn: "live", text: "ls", time: 946_800_001_000, completed: false)])
-        try await TestSupport.eventually { chat.latest.turns.last?.items.contains { $0.kind == .tool } == true }
-        XCTAssertEqual(chat.stepRefreshes, before + 1)
-    }
-
     // MARK: Bubbles
 
     /// A stream's parses (text that may still grow) never enter the finished bubbles' cache, so they never start it
@@ -288,15 +103,192 @@ final class ChatThreadUpdatesTests: XCTestCase {
         let calendar = Calendar(identifier: .gregorian)
         for _ in 0..<2 { XCTAssertEqual(ChatTurnSummary.yesterday(locale: Locale(identifier: "en_US"), calendar: calendar), "Yesterday") }
     }
+}
 
-    // MARK: A thread on screen
+// MARK: Live streams (upstream's scripted-helper cases, on the Codex fixture)
 
-    /// A thread of 40 ended turns on screen while a reply streams in 60 records, the thread laid out after each one as
-    /// frames would: how many times its rows and its turns' summaries are built, records presented as they land (as
-    /// before the hold) and held. Rows are built at most once per presented revision, the 40 unchanged summaries never
-    /// again, and with the hold the stream is one presentation.
+extension ChatThreadUpdatesTests {
+    /// Set once anything `read` read is assigned (`withObservationTracking`).
+    private final class Changed: @unchecked Sendable { var changed = false }
+    private func watch(_ read: () -> Void) -> Changed {
+        let flag = Changed()
+        withObservationTracking(read) { flag.changed = true }
+        return flag
+    }
+
+    /// The presentations a session asked for, run by hand.
+    private final class Timers {
+        var pending: [(delay: TimeInterval, run: @MainActor @Sendable () -> Void)] = []
+    }
+
+    /// A Codex conversation on the fixture with its first turn ended, open in a session.
+    private func openedCodex() async throws -> MobileChatSession {
+        try await TestSupport.ask("codex-fixture", text: "start")
+        addTeardownBlock { @MainActor in
+            await TestSupport.end()
+            try await AppReplay.retire { try await TestSupport.ask("codex-fixture", text: "stop") }
+        }
+        let route = try await TestSupport.open().route
+        let row = try await TestSupport.codex("Say hello for the case", route: route)
+        let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:\(row.terminal ?? 0)"), hostName: "fixture",
+                                     drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
+        _ = try await TestSupport.open(chat, row, route: route)
+        try await TestSupport.eventually { chat.transcript.rows.count >= 2 && !chat.working }
+        return chat
+    }
+
+    /// A prompt whose reply ("Local fixture reply: " and the prompt) streams in some 70 deltas, 40 ms apart.
+    private static func long(_ name: String) -> String {
+        "Stream \(name): " + (1...150).map { "w\($0)" }.joined(separator: " ") + " end of \(name)."
+    }
+
+    /// The open turn's reply as `latest` has it while the turn is open: nil before its first words and after its end.
+    private func streaming(_ chat: MobileChatSession) -> String? {
+        guard let turn = chat.latest.openTurn, let said = turn.items.last(where: { $0.kind == .assistant }), !said.text.isEmpty
+        else { return nil }
+        return said.text
+    }
+
+    /// With the hold on, a burst of streamed records reaches `transcript` (what views observe) in one presentation; a
+    /// turn's start, the user's message, an approval and a turn's end present at once, and a held presentation one of
+    /// them took over does nothing when it fires.
+    func testAStreamedBurstReachesTheThreadInOnePresentation() async throws {
+        let chat = try await openedCodex()
+        let timers = Timers()
+        chat.holdsRecords = true
+        chat.presentationTimer = { delay, run in timers.pending.append((delay, run)) }
+
+        let turns = chat.transcript.turns.count
+        XCTAssertNotNil(chat.send(text: Self.long("burst"), steer: false))
+        try await TestSupport.eventually(timeout: .seconds(30)) {
+            chat.transcript.turns.count == turns + 1 && chat.transcript.turns.last?.items.contains { $0.kind == .user } == true
+        }
+        // Live, the reply's first delta may come right after them and already wait for its one presentation.
+        XCTAssertLessThanOrEqual(timers.pending.count, 1, "A turn's start and the user's message show at once")
+
+        let presented = chat.transcript.revision
+        let shown = watch { _ = chat.transcript }
+        var words = ""
+        try await TestSupport.eventually(timeout: .seconds(30)) {
+            words = self.streaming(chat) ?? ""
+            return words.count > 100
+        }
+        XCTAssertFalse(shown.changed, "Nothing of the stream reached the thread's views yet")
+        XCTAssertEqual(chat.transcript.revision, presented)
+        XCTAssertFalse(chat.transcript.rows.contains { $0.item.text == words })
+        XCTAssertTrue(chat.presentationPending)
+        XCTAssertEqual(timers.pending.map(\.delay), [MobileChatSession.readingHold], "One presentation, at the hold of a thread not shown")
+
+        // The turn's end shows at once, with the whole stream; the presentation it took over does nothing when it fires.
+        try await TestSupport.eventually(timeout: .seconds(30)) { chat.transcript.turns.last?.ended != nil }
+        XCTAssertEqual(chat.transcript.revision, chat.latest.revision, "The whole burst with the end")
+        XCTAssertTrue(chat.transcript.rows.contains { $0.item.text.hasSuffix("end of burst.") })
+        XCTAssertEqual(timers.pending.count, 1, "The burst asked for one presentation")
+        let revision = chat.transcript.revision
+        let stale = watch { _ = chat.transcript }
+        timers.pending[0].run()
+        XCTAssertFalse(stale.changed)
+        XCTAssertEqual(chat.transcript.revision, revision)
+
+        // Records held when an approval arrives show with its card.
+        XCTAssertNotNil(chat.send(text: "Run the approval tool for the burst case", steer: false))
+        try await TestSupport.eventually(timeout: .seconds(60)) { !chat.approvals.isEmpty }
+        XCTAssertEqual(chat.transcript.revision, chat.latest.revision, "What was held shows with the card")
+    }
+
+    /// While a thread shows and follows its end, held records wait `followingHold`; scrolled up, `readingHold`, and
+    /// following again shows them at once.
+    func testTheHoldIsShorterWhileTheThreadFollowsItsEnd() async throws {
+        let chat = try await openedCodex()
+        let timers = Timers()
+        chat.holdsRecords = true
+        chat.presentationTimer = { delay, run in timers.pending.append((delay, run)) }
+        chat.threadShown(true)
+        XCTAssertNotNil(chat.send(text: Self.long("follow"), steer: false))
+        try await TestSupport.eventually(timeout: .seconds(30)) { timers.pending.count == 1 }
+        XCTAssertEqual(timers.pending[0].delay, MobileChatSession.followingHold)
+        timers.pending[0].run()
+
+        chat.threadFollowing(false)
+        try await TestSupport.eventually(timeout: .seconds(30)) { timers.pending.count == 2 }
+        XCTAssertEqual(timers.pending[1].delay, MobileChatSession.readingHold)
+        XCTAssertNotEqual(chat.transcript.revision, chat.latest.revision, "Held while scrolled up")
+        chat.threadFollowing(true)
+        XCTAssertEqual(chat.transcript.revision, chat.latest.revision, "Following again shows what was held")
+        chat.threadShown(false)
+        XCTAssertEqual(chat.threadsShown, 0)
+    }
+
+    /// Under test the hold is off (`recordsHoldEnabled`): every record reaches the thread as it lands, as recorded tests
+    /// expect.
+    func testRecordsPresentAsTheyLandWhileTesting() async throws {
+        XCTAssertFalse(MobileChatSession.recordsHoldEnabled)
+        let chat = try await openedCodex()
+        XCTAssertFalse(chat.holdsRecords)
+        XCTAssertNotNil(chat.send(text: Self.long("landing"), steer: false))
+        var words: String?
+        try await TestSupport.eventually(timeout: .seconds(30)) { words = self.streaming(chat); return words != nil }
+        XCTAssertEqual(chat.transcript.revision, chat.latest.revision)
+        XCTAssertTrue(chat.transcript.rows.contains { $0.item.text == words })
+        XCTAssertFalse(chat.presentationPending)
+    }
+
+    /// The same state again, then a subagent's tokens growing (`chat.state` about once a second while one runs): nothing
+    /// the thread reads is assigned; the tokens reach the subagents' own list, and a real change still invalidates
+    /// (upstream 0.1.10 aa2ec15 testAStateWithNothingChangedInvalidatesNothing). The states go to the session as its link
+    /// delivers them (`receive(state:)`), no helper.
+    func testAStateWithNothingChangedInvalidatesNothing() throws {
+        let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:7"), hostName: "fixture",
+                                     drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
+        func state(tokens: UInt64, busy: Bool = true, title: String? = nil) -> HelperChat.State {
+            HelperChat.State(busy: busy, activity: "working", title: title, compacting: false,
+                             agents: [HelperChat.Agent(id: "agent-1", kind: "explore", tokens: tokens)])
+        }
+        chat.receive(state: state(tokens: 1_200))
+        XCTAssertTrue(chat.busy && chat.runningSubagents == 1)
+
+        let observed = watch {
+            _ = (chat.busy, chat.starting, chat.awaitingAck, chat.activity, chat.attention, chat.dialog, chat.compacting)
+            _ = (chat.runningSubagents, chat.working, chat.goalStatus, chat.shells, chat.showingShells, chat.model, chat.effort)
+            _ = (chat.version, chat.usage, chat.goal)
+            _ = (chat.managingGoal, chat.submittedAt, chat.workingSince, chat.stoppedWorking, chat.transcript.revision)
+        }
+        for _ in 0..<2 { chat.receive(state: state(tokens: 1_200)) }
+        for tokens: UInt64 in [1_300, 1_400, 1_500] { chat.receive(state: state(tokens: tokens)) }
+        // The same state with a title, which nothing above reads.
+        chat.receive(state: state(tokens: 1_500, title: "Billing retries"))
+        XCTAssertEqual(chat.title, "Billing retries")
+        XCTAssertFalse(observed.changed, "Repeated state assigns no observed property")
+        XCTAssertEqual(chat.subagents.first?.tokens, 1_500, "The tokens reach the subagents' own list")
+
+        chat.receive(state: state(tokens: 1_500, busy: false, title: "Billing retries"))
+        XCTAssertFalse(chat.busy)
+        XCTAssertTrue(observed.changed)
+    }
+
+    /// `currentStep` is read again only when the open turn, its tool items or its last message change, never for
+    /// streamed words; the note the rows show follows the words. (The Codex fixture runs the tool before its reply.)
+    func testTheStepLineIsReadOnlyForToolChanges() async throws {
+        let chat = try await openedCodex()
+        XCTAssertNotNil(chat.send(text: "Run the tool, then: " + Self.long("steps"), steer: false))
+        // The tool read the steps: the step line names it (no steps before it).
+        try await TestSupport.eventually(timeout: .seconds(30)) { chat.latest.openTurn?.items.contains { $0.kind == .tool } == true }
+        XCTAssertNotNil(chat.currentStep, "The tool's item read the steps")
+        // The reply's first words read once; the words after them, never.
+        var first = ""
+        try await TestSupport.eventually(timeout: .seconds(30)) { first = self.streaming(chat) ?? ""; return !first.isEmpty }
+        let before = chat.stepRefreshes
+        var later = ""
+        try await TestSupport.eventually(timeout: .seconds(30)) { later = self.streaming(chat) ?? ""; return later.count > first.count + 24 }
+        XCTAssertEqual(chat.stepRefreshes, before, "Streamed words read no steps")
+        XCTAssertEqual(chat.currentNote, later.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// A stream on screen, as frames would lay it out: how many times its rows and its turns' summaries are built, records
+    /// presented as they land (as before the hold) and held. Rows are built at most once per presented revision, the
+    /// ended turns' summaries never again, and held, the stream reaches the thread with its turn's end.
     func testAStreamOnScreenBuildsRowsOncePerPresentation() async throws {
-        let (chat, helper, id) = try await opened(turns: 0..<40)
+        let chat = try await openedCodex()
         AccessibilityLabelTests.enableAccessibility()
         let found = await TestSupport.windowScene()
         let window = UIWindow(windowScene: try XCTUnwrap(found))
@@ -309,48 +301,47 @@ final class ChatThreadUpdatesTests: XCTestCase {
         func drawn(_ text: String) -> Bool {
             AccessibilityLabelTests.elements(in: window).contains { $0.accessibilityLabel?.contains(text) == true }
         }
-        try await TestSupport.eventually { drawn("Answer 39.") }
+        try await TestSupport.eventually { drawn("Say hello for the case") }
         XCTAssertEqual(chat.threadsShown, 1)
 
-        func stream(_ turn: String) async throws -> (rows: Int, summaries: Int) {
+        /// A frame each poll while `name`'s reply streams to its turn's end: rows and summaries built, and how many
+        /// revisions `latest` had meanwhile.
+        func stream(_ name: String) async throws -> (rows: Int, summaries: Int, revisions: Int) {
             MobileTranscript.rowBuilds = 0
             MobileTranscript.summaryBuilds = 0
-            send(helper, id, start(turn))
-            try await TestSupport.eventually { chat.latest.turns.last?.id == turn }
-            window.layoutIfNeeded()
-            for count in 1...60 {
-                let text = (1...count).map { "w\($0)" }.joined(separator: " ") + " end of \(turn)."
-                send(helper, id, [delta(text, turn: turn)])
-                try await TestSupport.eventually { chat.latest.turns.last?.items.last?.text == text }
-                // A frame: the hosted thread lays out what it observes now.
+            let start = chat.latest.revision
+            XCTAssertNotNil(chat.send(text: Self.long(name), steer: false))
+            try await TestSupport.eventually(timeout: .seconds(60)) {
                 window.rootViewController?.view.setNeedsLayout()
                 window.layoutIfNeeded()
+                return chat.latest.turns.last?.ended != nil
+                    && chat.latest.turns.last?.items.contains { $0.text.hasSuffix("end of \(name).") } == true
             }
-            return (MobileTranscript.rowBuilds, MobileTranscript.summaryBuilds)
+            return (MobileTranscript.rowBuilds, MobileTranscript.summaryBuilds, chat.latest.revision - start)
         }
 
         // As the thread was before the hold: every record presented as it lands.
         let landing = try await stream("first")
-        try await TestSupport.eventually { drawn("w60 end of first.") }
-        send(helper, id, [ChatFixture.record("first:ended", "turn_ended", turn: "first", time: 946_800_005_000)])
-        try await TestSupport.eventually { chat.transcript.turns.last?.ended != nil }
+        try await TestSupport.eventually { drawn("end of first.") }
 
-        // Held: the stream reaches the thread when its presentation runs.
+        // Held: the stream reaches the thread with its turn's end (at once); the held presentation then builds nothing.
         let timers = Timers()
         chat.holdsRecords = true
         chat.presentationTimer = { delay, run in timers.pending.append((delay, run)) }
-        let held = try await stream("second")
+        _ = try await stream("second")
         XCTAssertEqual(timers.pending.map(\.delay), [MobileChatSession.followingHold], "One presentation, the thread following its end")
-        timers.pending[0].run()
-        try await TestSupport.eventually { drawn("w60 end of second.") }
+        try await TestSupport.eventually { drawn("end of second.") }
         let heldRows = MobileTranscript.rowBuilds
+        timers.pending[0].run()
+        window.rootViewController?.view.setNeedsLayout()
+        window.layoutIfNeeded()
 
-        print("Thread updates: 61 records as they land built rows \(landing.rows) times and \(landing.summaries) summaries;"
-              + " held, \(held.rows) before the presentation and \(heldRows) with it, \(MobileTranscript.summaryBuilds) summaries")
-        XCTAssertLessThanOrEqual(landing.rows, 62, "At most once per presented revision")
-        XCTAssertLessThanOrEqual(landing.summaries, 1, "The 40 ended turns' summaries are never built again")
-        XCTAssertLessThanOrEqual(heldRows, 3, "The turn's start and the one presentation of the stream")
+        print("Thread updates: \(landing.revisions) revisions as they land built rows \(landing.rows) times and \(landing.summaries) summaries;"
+              + " held, \(heldRows) rows, \(MobileTranscript.summaryBuilds) summaries")
+        XCTAssertLessThanOrEqual(landing.rows, landing.revisions + 1, "At most once per presented revision")
+        XCTAssertLessThanOrEqual(landing.summaries, 1, "The ended turn's summary is never built again; the new one once")
+        XCTAssertLessThanOrEqual(heldRows, 3, "The turn's start, the user's message and its end")
+        XCTAssertEqual(MobileTranscript.rowBuilds, heldRows, "The presentation the end took over builds nothing")
         XCTAssertLessThanOrEqual(MobileTranscript.summaryBuilds, 1)
-        XCTAssertLessThanOrEqual(held.rows, 2)
     }
 }

@@ -1,0 +1,304 @@
+use super::*;
+use std::os::unix::net::UnixStream;
+
+/// Recovery greets the new authenticated carrier, not the offline launcher while attaching to its socket.
+#[test]
+fn a_selected_launcher_is_asked_for_identity_only_after_resume() {
+    use std::io::Read;
+    struct Socket(std::path::PathBuf);
+    impl Drop for Socket { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
+    let helper = crate::parts::helper::Helper::fixture(false);
+    let client = crate::parts::mux::Client::new(&helper);
+    let sample = crate::process::snapshot(std::process::id()).unwrap();
+    let owner = sample.process.clone();
+    let panes = crate::ssh::Panes::default();
+    panes.borrow_mut().origins.insert(sample.tty, crate::ssh::Origin { route: None,
+        destination: SshDestination::default(), hidden: false, owner: Some(owner.clone()) });
+    panes.borrow_mut().sampled.push(sample);
+    let path = crate::host::directory(owner.pid).join("ssh.sock");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    assert!(!path.exists());
+    let socket = Socket(path);
+    let (_directory, address) = crate::surface::socket(&socket.0).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(address).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut ssh = Ssh::new(crate::ssh::Provider::default(), panes).unwrap();
+    ssh.local = Some((helper, client));
+    let params = SshOpenParams { launcher: Some(owner), ..Default::default() };
+    let mut out = Out::default();
+    ssh.call(92, commands::SshOpen::ID, &params.encoded(), 0, &mut out);
+    assert_eq!(ssh.hosts.len(), 1, "the verified launcher is attached");
+    let (mut launcher, _) = listener.accept().unwrap();
+    launcher.set_nonblocking(true).unwrap();
+    let read = |launcher: &mut UnixStream| {
+        let mut bytes = Vec::new();
+        match launcher.read_to_end(&mut bytes) {
+            Ok(_) => {}, Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}, Err(error) => panic!("{error}"),
+        }
+        surface::envelopes(&mut bytes).unwrap()
+    };
+    assert!(read(&mut launcher).is_empty(), "attaching must not queue a query for the old carrier");
+    let route = *ssh.hosts.keys().next().unwrap();
+    let retained = ssh.hosts.get_mut(&route).unwrap().retained.as_mut().unwrap();
+    retained.selected = None;
+    retained.detached = true;
+    ssh.resume(route, 92, params, 1, &mut out);
+    let calls = read(&mut launcher);
+    assert_eq!(calls.len(), 2, "one resume and one fresh identity query");
+    assert!(matches!(&calls[0], Envelope::Call(call) if call.call == RETAIN && call.command == commands::SshOpen::ID));
+    assert!(matches!(&calls[1], Envelope::Call(call) if call.call == HOST && call.command == commands::SshHost::ID));
+}
+
+/// Upstream's reconnect refusal: the typed scope stays approved, but a Match on -N changes the generated master's
+/// port. The real bounded ssh-G owner reads both invocations before any authentication command can start.
+#[test]
+fn a_reconnect_checks_the_approved_scope_and_its_exact_master() {
+    let root = std::env::temp_dir().join(format!("dispatch-reconnect-config-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let executable = root.join("ssh");
+    let mode = root.join("mode");
+    let queries = root.join("queries");
+    let authenticated = root.join("authenticated");
+    let quote = |path: &std::path::Path| crate::bootstrap::quote(path.to_str().unwrap());
+    let script = format!(r#"#!/bin/sh
+printf '%s\n' "$*" >> {queries}
+query= master=
+for word; do case "$word" in -G) query=yes;; -N) master=yes;; esac; done
+if [ -z "$query" ]; then : > {authenticated}; exit 99; fi
+mode=$(cat {mode})
+port=22 session=default
+if [ "$mode" = changed ] || {{ [ "$mode" = match ] && [ -n "$master" ]; }}; then port=1; fi
+[ -z "$master" ] || session=none
+printf 'hostname fixture.invalid\nuser sam\nport %s\nsessiontype %s\n' "$port" "$session"
+"#, queries=quote(&queries), authenticated=quote(&authenticated), mode=quote(&mode));
+    crate::io::executable(&executable, script.as_bytes());
+    let scope = api::SshDestination { executable: executable.to_str().unwrap().into(), destination: "fixture".into(), ..Default::default() };
+    let expected = super::super::super::permission::consent(&scope, "hostname fixture.invalid\nuser sam\nport 22\nsessiontype default\n").unwrap();
+    let words = vec![scope.executable.clone()];
+    let typed: Vec<_> = words.iter().cloned().chain(["--".into(), scope.destination.clone()]).collect();
+    let automatic: Vec<_> = words.iter().cloned().chain(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"].map(String::from)).collect();
+    for (mode_value, kind, words) in [("plain", crate::ssh::LoginKind::Reconnect, &words),
+        ("plain", crate::ssh::LoginKind::SilentReconnect, &automatic), ("match", crate::ssh::LoginKind::Reconnect, &words),
+        ("changed", crate::ssh::LoginKind::Reconnect, &words)] {
+        std::fs::write(&mode, mode_value).unwrap();
+        std::fs::write(&queries, "").unwrap();
+        let actual = arguments(words, root.join("master").to_str().unwrap(), &scope.destination);
+        let mut check = Configuration::new(Default::default(), "configuration-test".into(), expected.clone(), typed.clone(), actual, kind, 0, None).unwrap();
+        let start = std::time::Instant::now();
+        let result = loop {
+            assert!(start.elapsed() < std::time::Duration::from_secs(5), "bounded ssh-G did not finish");
+            match check.step(crate::io::ms(start)) { Ok(None) => { crate::io::wait(&[], Some(5)); }, done => break done }
+        };
+        let queries = std::fs::read_to_string(&queries).unwrap();
+        assert_eq!(queries.lines().count(), if mode_value == "changed" { 1 } else { 2 }, "{queries}");
+        assert!(!authenticated.exists(), "ssh-G connects nowhere");
+        match mode_value {
+            "match" => { let error = result.unwrap_err().to_string(); assert!(error.contains("cannot reconnect") && error.contains("(port)"), "{error}"); },
+            "changed" => assert!(result.unwrap_err().to_string().contains("configuration changed")),
+            _ => { assert_eq!(result.unwrap(), Some(())); assert!(queries.lines().last().unwrap().contains("-N -f fixture"), "{queries}"); }
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Upstream's relative-config reconnect: both configuration checks use the verified launcher's actual folder.
+#[test]
+fn a_reconnect_resolves_relative_configuration_in_the_original_launchers_directory() {
+    struct Owned(std::process::Child);
+    impl Drop for Owned { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+    let root = std::env::temp_dir().join(format!("dispatch-relative-config-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("config"), "Host fixture\n  HostName fixture.example.invalid\n  User sam\n  IdentityFile ../key\n").unwrap();
+    let child = Owned(std::process::Command::new("/bin/sleep").arg("30").current_dir(&root).spawn().unwrap());
+    let launcher = crate::process::spawned(child.0.id());
+    let words: Vec<String> = vec!["/usr/bin/ssh".into(), "-F".into(), "./config".into()];
+    let typed: Vec<_> = words.iter().cloned().chain(["--".into(), "fixture".into()]).collect();
+    let approved = std::process::Command::new(&words[0]).args(["-G", "-o", "ClearAllForwardings=no"]).args(&typed[1..]).current_dir(&root).output().unwrap();
+    assert!(approved.status.success());
+    let scope = api::SshDestination { executable: words[0].clone(), destination: "fixture".into(), options: words[1..].to_vec(), ..Default::default() };
+    let expected = super::super::super::permission::consent(&scope, std::str::from_utf8(&approved.stdout).unwrap()).unwrap();
+    for kind in [crate::ssh::LoginKind::Reconnect, crate::ssh::LoginKind::SilentReconnect] {
+        let actual_words = if matches!(kind, crate::ssh::LoginKind::SilentReconnect) {
+            std::iter::once(words[0].clone()).chain(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"].map(String::from)).chain(words[1..].iter().cloned()).collect()
+        } else { words.clone() };
+        let actual = arguments(&actual_words, root.join("master").to_str().unwrap(), "fixture");
+        let mut check = Configuration::new(Default::default(), "relative-configuration".into(), expected.clone(), typed.clone(), actual, kind, 0, Some(launcher.clone())).unwrap();
+        assert_eq!(check.directory, Some(root.clone()));
+        let start = std::time::Instant::now();
+        loop {
+            assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            match check.step(crate::io::ms(start)) { Ok(None) => { crate::io::wait(&[], Some(5)); }, Ok(Some(())) => break, Err(error) => panic!("{error}") }
+        }
+    }
+    let params = api::SshOpenParams {
+        destination: "fixture".into(), scope: Some(expected),
+        transport: api::SshTransport::Openssh(api::SshTransportOpenssh { command: words }), ..Default::default()
+    };
+    let (owner, stopped) = UnixStream::pair().unwrap();
+    let stop = crate::ssh::Stop(vec![stopped.into()]);
+    super::super::super::permission::ssh::recheck_in(&params, &stop, &crate::ssh::Provider::default(), &Default::default(), Some(&root)).unwrap();
+    drop(owner);
+    drop(child);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Cancellation during the new preflight ends/reaps the bounded query and never starts authentication.
+#[cfg(feature = "capture")]
+#[test]
+fn cancelling_a_reconnect_configuration_reaps_its_query_without_authentication() {
+    let root = std::env::temp_dir().join(format!("dispatch-reconnect-cancel-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let executable = root.join("ssh");
+    let pid_file = root.join("pid");
+    crate::io::executable(&executable, format!("#!/bin/sh\nprintf '%s' $$ > {}\nexec /bin/sleep 60\n", crate::bootstrap::quote(pid_file.to_str().unwrap())).as_bytes());
+    let expected = api::SshDestination { executable: executable.to_str().unwrap().into(), destination: "fixture".into(), ..Default::default() };
+    let typed = vec![expected.executable.clone(), expected.destination.clone()];
+    let check = Configuration::new(Default::default(), "cancel-test".into(), expected, typed.clone(), typed, crate::ssh::LoginKind::Reconnect, 0, None).unwrap();
+    let start = std::time::Instant::now();
+    while std::fs::read_to_string(&pid_file).unwrap_or_default().is_empty() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(5)); crate::io::wait(&[], Some(5));
+    }
+    let pid: i32 = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
+    let (stream, _peer) = UnixStream::pair().unwrap();
+    let mut ssh = Ssh::replay(crate::ssh::Provider::default(), 1, Box::new(crate::surface::pipe(stream).unwrap())).unwrap();
+    let replacing = Replacing { call: 7, params: Default::default(), master: root.join("master").to_str().unwrap().into(),
+        held: Some((root.clone(), std::sync::Arc::new(std::fs::File::open(&root).unwrap()))), route: None, asked: false, take: None,
+        exited: false, status: None, check: Some(check), environment: Default::default(), forward_agent: false, directory: None, askpass: Default::default() };
+    ssh.hosts.get_mut(&1).unwrap().retained = Some(Retained { owed: 0, detached: true, selected: None, joining: false,
+        carrier: None, auth: None, replacing: Some(replacing), master: None });
+    let mut out = Out::default();
+    assert!(ssh.cancel(7, 0, &mut out));
+    assert!(ssh.hosts[&1].retained.as_ref().unwrap().replacing.is_none());
+    unsafe extern "C" { fn kill(pid: i32, signal: i32) -> i32; }
+    assert_eq!(unsafe { kill(pid, 0) }, -1, "the query is reaped before cancellation answers");
+    assert!(!root.exists(), "the unused master directory is removed");
+    assert!(out.envelopes.iter().any(|e| matches!(e, Envelope::Result(r) if r.call == 7 && matches!(&r.outcome, Outcome::Error(e) if e == "cancelled"))));
+}
+
+/// A Reconnect through a retained login (route 2, replacing route 1 until its launcher takes it over) ends on its own:
+/// its detach or close ends route 2 only, and the login stays retained under route 1, its broker (the launcher) not
+/// retired. The app relies on it: closing route 1 after detaching route 2 retired that launcher (SSHReconnectIntegration
+/// DisconnectDuringReplacementShellStartupCanRetry :724, the launcher dead after fg).
+#[cfg(feature = "capture")]
+#[test]
+fn a_reconnect_ends_alone_and_its_login_stays_retained() {
+    let ended = |close: bool| {
+        let (stream, _peer) = UnixStream::pair().unwrap();
+        let provider = crate::ssh::Provider { open: std::sync::Arc::new(|_: &SshOpenParams, _: crate::ssh::Ask| Err(io::Error::other("no hosts"))), ..Default::default() };
+        let mut ssh = Ssh::replay(provider, 1, Box::new(crate::surface::pipe(stream).unwrap())).unwrap();
+        let login = ssh.hosts.get_mut(&1).unwrap();
+        login.retained = Some(Retained { owed: 0, detached: true, selected: None, joining: false, carrier: None, auth: None, replacing: None, master: None });
+        let (stream, _peer2) = UnixStream::pair().unwrap();
+        let mut reconnect = Ssh::replay(crate::ssh::Provider::default(), 2, Box::new(crate::surface::pipe(stream).unwrap())).unwrap().hosts.remove(&2).unwrap();
+        reconnect.replaced = Some(Replaced { route: 1, take: Take::No });
+        ssh.hosts.insert(2, reconnect);
+        let mut out = Out::default();
+        let params = SshRoute { route: 2, ..Default::default() }.encoded();
+        if close { ssh.call(7, commands::SshClose::ID, &params, 0, &mut out); }
+        else { ssh.call(7, commands::SshDetach::ID, &api::SshDetachParams { route: 2 }.encoded(), 0, &mut out); }
+        (ssh.hosts.keys().copied().collect::<Vec<_>>(), ssh.hosts.get(&1).and_then(|h| h.retained.as_ref()).is_some_and(|r| r.detached), ssh.exits.contains_key(&1))
+    };
+    assert_eq!([ended(false), ended(true)], [(vec![1], true, false), (vec![1], true, false)]);
+}
+
+/// The launcher takes the Reconnect's route over (route 2, its udp.open answered): what was called on route 2 through
+/// the Reconnect's own connection and is still unanswered goes with that connection, so its caller hears it lost; what
+/// waited for the takeover (`Handover::held`) goes on the launcher's connection, still pending. Before, the takeover
+/// dropped that connection and the call's caller waited for ever.
+#[cfg(feature = "capture")]
+#[test]
+fn a_takeover_answers_what_went_with_the_reconnects_connection_lost() {
+    let (stream, _launcher) = UnixStream::pair().unwrap();
+    let mut ssh = Ssh::replay(crate::ssh::Provider::default(), 1, Box::new(crate::surface::pipe(stream).unwrap())).unwrap();
+    let pane = || Pane { pid: std::process::id(), launcher: None, shell: None, tty: 0, scope: SshDestination::default(), consent: None, destination: String::new(),
+        said: true, questions: BTreeMap::new(), terminal: Some(1), master: None, hidden: None, handover: None };
+    let replacing = Replacing { call: 3, params: Default::default(), master: String::new(), held: None, route: Some(2), asked: true, take: None,
+        exited: true, status: None, check: None, environment: Default::default(), forward_agent: false, directory: None, askpass: Default::default() };
+    let login = ssh.hosts.get_mut(&1).unwrap();
+    login.pane = Some(pane());
+    login.retained = Some(Retained { owed: 0, detached: true, selected: None, joining: false, carrier: None, auth: None, replacing: Some(replacing), master: None });
+    let (stream, _reconnect) = UnixStream::pair().unwrap();
+    let mut reconnect = Ssh::replay(crate::ssh::Provider::default(), 2, Box::new(crate::surface::pipe(stream).unwrap())).unwrap().hosts.remove(&2).unwrap();
+    let mut out = Out::default();
+    let call = |call: u64| Envelope::Call(api::EnvelopeCall { route: 2, call, part: commands::MuxOpen::PART, command: commands::MuxOpen::ID, params: Vec::new() });
+    let table = out.numbers.entry(2).or_default();
+    table.call(0, None, call(5)).unwrap();
+    let waiting = table.call(0, None, call(6)).unwrap().unwrap();
+    reconnect.pane = Some(Pane { handover: Some(Handover { since: 0, before: vec![1], held: vec![waiting], due: false }), ..pane() });
+    reconnect.replaced = Some(Replaced { route: 1, take: Take::Took(EnvelopeResult { route: 0, call: TAKE, outcome: Outcome::Ok(Vec::new()) }) });
+    ssh.hosts.insert(2, reconnect);
+    ssh.replacing(0, &mut out);
+    assert_eq!(ssh.hosts.keys().copied().collect::<Vec<_>>(), vec![2], "the launcher's connection carries route 2");
+    assert!(matches!(&out.completed[..], [Envelope::Result(r)] if (r.route, r.call) == (2, 5) && matches!(&r.outcome, Outcome::Error(e) if e == "lost")), "{:?}", out.completed);
+    assert_eq!(out.numbers[&2].pending(), vec![2], "what waited is still called");
+}
+
+/// A reconnect immediately after Disconnect waits for its launcher's old SSH carrier to retire, then answers the app.
+#[test]
+fn a_ssh_reconnect_sent_during_detach_still_answers() {
+    use crate::{surface::Link, view::{Door, Phase}};
+    use messages::api::SshHost;
+    let (local, launcher) = UnixStream::pair().unwrap();
+    let mut door = Door::default();
+    door.parent = Some(surface::pipe(launcher).unwrap());
+    let helper = crate::parts::helper::Helper::fixture(false);
+    let client = crate::parts::mux::Client::new(&helper);
+    let sample = crate::process::snapshot(std::process::id()).unwrap();
+    let pane = Pane { pid: sample.process.pid, launcher: Some(sample.process.clone()), tty: sample.tty,
+        scope: Default::default(), consent: None, destination: "fixture".into(), said: true, questions: BTreeMap::new(),
+        shell: None, terminal: Some(1), master: None, hidden: None, handover: None };
+    let params = SshOpenParams { destination: pane.destination.clone(), launcher: pane.launcher.clone(), ..Default::default() };
+    let mut ssh = Ssh::new(crate::ssh::Provider::default(), Default::default()).unwrap();
+    let _mux = crate::parts::mux::Mux::new(helper.clone(), ssh.panes.clone(), client.clone()).unwrap();
+    ssh.local = Some((helper, client));
+    ssh.panes.borrow_mut().sampled.push(sample);
+    ssh.next = 2;
+    ssh.hosts.insert(1, Opened { retained: None, client: None, remote: Remote::Attached(surface::pipe(local).unwrap()),
+        capabilities: Vec::new(), preflight: None, trying: None, host: Some(SshHost::default()), transport: Some(HostTransport::SSH),
+        reason: None, asked: 0, by: None, open: None, pane: Some(pane), given: true, failed: None, rtt: None, again: None,
+        ordinary: false, replaced: None });
+    let step = |ssh: &mut Ssh, out: &mut Out| {
+        let fds = ssh.descriptors().into_iter().map(|(fd, r, w)| (fd.host().unwrap(), r, w)).collect::<Vec<_>>();
+        ssh.step(0, &crate::io::wait_on(&fds, Some(0)), out).unwrap();
+    };
+    let read = |door: &mut Door| {
+        let fds = door.descriptors().into_iter().map(|(fd, r, w)| (fd.host().unwrap(), r, w)).collect::<Vec<_>>();
+        door.step(0, &crate::io::wait_on(&fds, Some(0)))
+    };
+    let mut out = Out::default();
+    ssh.call(5, commands::SshDetach::ID, &api::SshDetachParams { route: 1 }.encoded(), 0, &mut out);
+    assert!(out.envelopes.iter().any(|e| matches!(e, Envelope::Result(r) if r.call == 5 && matches!(r.outcome, Outcome::Ok(_)))));
+    ssh.call(6, commands::SshOpen::ID, &params.encoded(), 0, &mut out);
+    // Both app requests arrived before the launcher had a chance to process either of them.
+    let mut queries = read(&mut door);
+    let recovery = door.recovery.as_mut().unwrap();
+    assert_eq!(recovery.phase, Phase::Detaching);
+    let [detach] = std::mem::take(&mut recovery.detaches).try_into().ok().unwrap();
+    recovery.phase = Phase::Detached;
+    door.parent.as_mut().unwrap().send(0, vec![Envelope::Result(api::EnvelopeResult {
+        route: 0, call: detach.call.call, outcome: Outcome::Ok(Vec::new()),
+    })]).unwrap();
+    step(&mut ssh, &mut out);
+    queries.extend(read(&mut door));
+    // Once the launcher accepts the open, its new carrier answers the identity query and supplies a shell.
+    if door.recovery.as_ref().unwrap().open.is_some() {
+        let query = queries.into_iter().find_map(|e| match e {
+            Envelope::Call(c) if c.command == commands::SshHost::ID && c.part == commands::SshHost::PART => Some(c),
+            _ => None,
+        }).expect("opening the new carrier requests identity");
+        let mut bytes = Vec::new();
+        commands::SshHost::write_result(&SshHost { identity: Some(api::SshIdentity { host: "fixture".into(), boot: "boot".into(), ..Default::default() }),
+            account: Some(api::SshAccount { home: "/home/fixture".into(), ..Default::default() }) }, &mut bytes);
+        let opened = Notify::Ssh(notify::Ssh::Opened(SshOpened { destination: params.destination, terminal: Some(1),
+            transport: HostTransport::SSH, shell: params.launcher, ..Default::default() }));
+        let (part, notify) = opened.id();
+        door.parent.as_mut().unwrap().send(0, vec![
+            Envelope::Result(api::EnvelopeResult { route: crate::view::HOSTED, call: query.call, outcome: Outcome::Ok(bytes) }),
+            Envelope::Notify(api::EnvelopeNotify { route: 0, part, notify, data: opened.encoded() }),
+        ]).unwrap();
+        step(&mut ssh, &mut out);
+    }
+    let result = out.envelopes.iter().find_map(|e| match e { Envelope::Result(r) if r.call == 6 => Some(&r.outcome), _ => None });
+    assert!(matches!(result, Some(Outcome::Ok(bytes)) if commands::SshOpen::read_result(bytes).is_some_and(|r| r.route == 2)),
+        "app ssh.open (call 6) should give the new route, got {result:?}");
+}

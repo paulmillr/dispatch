@@ -5,7 +5,7 @@ import XCTest
 /// Whose review a tab shows: this Mac's repository, or a remote host's by its stable identity (never its shown name),
 /// under a versioned key no host or root can forge; and the keys of older versions, migrated where their host is known.
 @MainActor
-final class ReviewScopeTests: XCTestCase {
+final class ReviewScopeTests: RecordedCase {
     private let created = Date(timeIntervalSince1970: 1_760_700_000)
 
     private func review(_ text: String) -> Review {

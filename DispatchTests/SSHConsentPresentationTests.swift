@@ -3,8 +3,28 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHConsentPresentationTests: XCTestCase {
+final class SSHConsentPresentationTests: RecordedCase {
     private var lastAgents: [SSHHookAgent: Bool]?
+
+    /// A consent sheet asks on a window the user can see: one put away (ordered out) gets no sheet, stays put away,
+    /// and the request ends without a choice, as a closed sheet does. A sheet on it would bring it back on screen.
+    func testAWindowPutAwayGetsNoConsentSheet() async throws {
+        final class Answer { var given = false }
+        let scope = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "fixture", configuration: "user alice\n"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { AppReplay.retire { window.orderOut(nil); window.close() } }
+        window.makeKeyAndOrderFront(nil); window.orderOut(nil)
+        let answer = Answer()
+        let request = Task { @MainActor in
+            defer { answer.given = true }
+            return await SSHIntegrationConsent.present(scope, window: window)
+        }
+        try await TestSupport.eventually(timeout: .seconds(5)) { answer.given || window.attachedSheet != nil }
+        request.cancel()
+        let grant = await request.value
+        XCTAssertEqual([window.isVisible, window.attachedSheet != nil, grant != nil], [false, false, false])
+    }
 
     func testClosingParentWindowFinishesPresenterAndStopsPolling() async throws {
         try await closeParentWithPresenters(count: 1)

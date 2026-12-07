@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHPiIntegrationTests: XCTestCase {
+final class SSHPiIntegrationTests: RecordedCase {
     func testRemotePlainPiChat() async throws { try await walkthrough("plain") }
     func testRemoteTmuxPiChatAndBranchReconnect() async throws { try await walkthrough("tmux") }
     func testRemoteHerdrPiChatAndBranchReconnect() async throws { try await walkthrough("herdr") }
@@ -28,13 +28,14 @@ final class SSHPiIntegrationTests: XCTestCase {
         chat.setLocalHooks("pi", allowed: false)
         await chat.integrationChanges?.value
         XCTAssertEqual(chat.hookStatus("pi"), .off, "Pi is not set up on this Mac")
-        let ssh = try await SSHTestServer(grant: .init(profile: .full, hooks: true)); defer { ssh.stop() }
+        let ssh = try await SSHTestServer(grant: .init(profile: .full, hooks: true)); defer { await AppReplay.retire { await ssh.stop() } }
         let managed = ssh.agents.appendingPathComponent("pi/extensions/dispatch-chat.js")
-        let source = try Data(contentsOf: CodexTestSupport.root.appendingPathComponent("helper/harnesses/pi/resources/bridge.js"))
+        // The extension our helper installs (helper/bin/src/parts/chat/pi.rs SCRIPT; 0.1.9's harnesses/pi/resources/bridge.js).
+        let source = try Data(contentsOf: CodexTestSupport.root.appendingPathComponent("helper/bin/src/parts/chat/pi.js"))
         let scope = try await ssh.authorize()
         XCTAssertEqual(runtime.ssh.permissions.hooks(scope, agent: .pi), false, "The fixture leaves Pi off")
         runtime.ssh.permissions.saveHooks(true, for: scope, agent: .pi)
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[id])
@@ -43,7 +44,7 @@ final class SSHPiIntegrationTests: XCTestCase {
             runtime.ssh.links.values.contains { $0.launch.tabID == id && $0.shellPID != nil }
         }
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Pi on the host: \(chat.error ?? "none")") {
-            (try? System.read(managed)) == source
+            (try? await System.read(managed)) == source
         }
         await chat.integrationChanges?.value
         XCTAssertEqual(chat.hookStatus("pi"), .off, "Installing on the host leaves this Mac as it was")
@@ -58,14 +59,14 @@ final class SSHPiIntegrationTests: XCTestCase {
         fixture.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py").path,
                              "serve", "--state", state.path, "--delay", "0.015"]
         fixture.standardOutput = FileHandle.nullDevice; fixture.standardError = FileHandle.nullDevice
-        let child = try System.Child(fixture)
-        defer {
-            child.stop()
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
             print("SSH Pi managed extension fixture: " + state.path)
-        }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         // The remote helper installs into its sessions' Pi directory (the server's own); the fixture's Pi uses it.
-        let ssh = try await SSHTestServer(grant: .init(profile: .full, hooks: true)); defer { ssh.stop() }
+        let ssh = try await SSHTestServer(grant: .init(profile: .full, hooks: true)); defer { await AppReplay.retire { await ssh.stop() } }
         let home = ssh.agents.appendingPathComponent("pi"), extensions = home.appendingPathComponent("extensions")
         try fm.createDirectory(at: extensions, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let other = extensions.appendingPathComponent("unrelated.js")
@@ -74,48 +75,53 @@ final class SSHPiIntegrationTests: XCTestCase {
         let settings = home.appendingPathComponent("settings.json")
         try Data("{\"quietStartup\":true,\"editorPaddingX\":2,\"theme\":\"dark\"}\n".utf8).write(to: settings)
         let managed = extensions.appendingPathComponent("dispatch-chat.js")
-        let source = try Data(contentsOf: CodexTestSupport.root.appendingPathComponent("helper/harnesses/pi/resources/bridge.js"))
+        let source = try Data(contentsOf: CodexTestSupport.root.appendingPathComponent("helper/bin/src/parts/chat/pi.js"))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
+        defer { AppReplay.retire { runtime.chat = previous } }
         let chat = runtime.chat
-        defer { chat.setHelperIntegration("pi", enabled: false) }
+        defer { AppReplay.retire { chat.setHelperIntegration("pi", enabled: false) } }
         try await TestSupport.integrations(["pi"], enabled: false, chat: chat)
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let scope = try await ssh.authorize()
         runtime.ssh.permissions.saveHooks(false, for: scope, agent: .pi)
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
-        defer { print("SSH Pi managed: \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") }
+        defer { AppReplay.retire { print("SSH Pi managed: \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") } }
         TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            runtime.ssh.links.values.contains { $0.launch.tabID == id && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(runtime, id)
         }
         session.manualViewChoice = true
-        TerminalTestSupport.send(["python3", CodexTestSupport.root.appendingPathComponent("scripts/pi_fixture.py").path,
-            "--state", state.path, "--pi", pi, "--integration", "--home", home.path].map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send(TerminalTestSupport.command(["python3", CodexTestSupport.root.appendingPathComponent("scripts/pi_fixture.py").path,
+            "--state", state.path, "--pi", pi, "--integration", "--home", home.path]), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Pi setup discovery: \(session.status ?? "none")\n\(terminal.agentMenuScreen)") {
-            let saved = (try? System.read(settings)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let saved = (try? await System.read(settings)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             return session.discoveryBlocked && session.status == "Pi Chat hooks are not enabled for this SSH configuration."
                 && terminal.agentMenuScreen.contains("dispatch-fixture")
                 && (saved?["lastChangelogVersion"] as? String)?.isEmpty == false
         }
-        XCTAssertFalse(System.exists(managed), "Remote discovery must respect this SSH configuration's Pi opt-out")
+        let got = await System.exists(managed)
+        XCTAssertFalse(got, "Remote discovery must respect this SSH configuration's Pi opt-out")
         // Seed the theme to avoid asynchronous terminal-theme detection, then
         // wait for Pi's changelog receipt before saving its startup baseline.
         let models = home.appendingPathComponent("models.json")
-        let savedModels = try System.read(models), savedSettings = try System.read(settings)
+        let savedModels = try await System.read(models), savedSettings = try await System.read(settings)
         // Turning Pi on installs only where a host allows its hooks (each machine keeps its own choice): allow it here.
         runtime.ssh.permissions.saveHooks(true, for: scope, agent: .pi)
         try await TestSupport.integrations(["pi"], enabled: true, chat: runtime.chat)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Pi setup: \(runtime.chat.error ?? "none") / \(session.status ?? "none")") {
-            (try? System.read(managed)) == source && session.status?.contains("/reload") == true
+            (try? await System.read(managed)) == source
+                && session.status?.contains("/reload") == true
         }
         XCTAssertFalse(session.active, "Installing on disk must wait for Pi's native reload")
-        XCTAssertEqual(try System.read(models), savedModels)
-        XCTAssertEqual(try System.read(settings), savedSettings)
-        XCTAssertEqual(try System.read(other), otherBytes)
+        let got2 = try await System.read(models)
+        XCTAssertEqual(got2, savedModels)
+        let got3 = try await System.read(settings)
+        XCTAssertEqual(got3, savedSettings)
+        let got4 = try await System.read(other)
+        XCTAssertEqual(got4, otherBytes)
         TerminalTestSupport.send("/reload", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25), diagnostic: "Pi reload: \(session.status ?? "none")\n\(terminal.agentMenuScreen)") {
             session.active && session.agentID == "pi" && session.remoteAgent != nil && session.sessionID != nil && !session.loadingHistory && !session.busy
@@ -124,11 +130,12 @@ final class SSHPiIntegrationTests: XCTestCase {
         let conversation = try XCTUnwrap(session.sessionID)
         let process = try XCTUnwrap(AgentProcess.capture(identity.pid))
         let registration = home.appendingPathComponent("dispatch/sessions/\(identity.pid).json")
-        XCTAssertTrue(System.exists(registration))
+        let got5 = await System.exists(registration)
+        XCTAssertTrue(got5)
         runtime.chat.chooseChat(true, session: session)
         session.draft = "managed SSH Pi ready"; runtime.chat.submit(session)
         try await TestSupport.eventually(timeout: .seconds(20)) { !session.busy && Self.reply("Local Claude fixture reply: managed SSH Pi ready", in: session) }
-        let requests = try System.read(state.appendingPathComponent("requests.jsonl"))
+        let requests = try await System.read(state.appendingPathComponent("requests.jsonl"))
         session.draft = "preserve disabled remote Pi draft λ"
         runtime.chat.setHelperIntegration("pi", enabled: false)
         XCTAssertFalse(session.active); XCTAssertEqual(runtime.chat.hookStatus("pi"), .off)
@@ -136,18 +143,22 @@ final class SSHPiIntegrationTests: XCTestCase {
         XCTAssertEqual(session.draft, "preserve disabled remote Pi draft λ")
         XCTAssertNotNil(session.submissionFailure)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "Pi disable: \(runtime.chat.error ?? "none")") {
-            !System.exists(managed)
+            !(await System.exists(managed))
         }
         let revoked = await helper.refuses("revoked Pi input must not run", conversation: conversation)
         XCTAssertTrue(revoked, "Remote Pi disable must revoke the loaded bridge before native reload")
         XCTAssertTrue(process.alive, "Disabling Chat must preserve the native Pi process")
         runtime.chat.chooseChat(false, session: session)
         TerminalTestSupport.send("/reload", to: terminal)
-        try await TestSupport.eventually(timeout: .seconds(15)) { !System.exists(registration) }
-        XCTAssertEqual(try System.read(models), savedModels)
-        XCTAssertEqual(try System.read(settings), savedSettings)
-        XCTAssertEqual(try System.read(other), otherBytes)
-        XCTAssertEqual(try System.read(state.appendingPathComponent("requests.jsonl")), requests, "Disable and reload must not send or replay prompts")
+        try await TestSupport.eventually(timeout: .seconds(15)) { !(await System.exists(registration)) }
+        let got6 = try await System.read(models)
+        XCTAssertEqual(got6, savedModels)
+        let got7 = try await System.read(settings)
+        XCTAssertEqual(got7, savedSettings)
+        let got8 = try await System.read(other)
+        XCTAssertEqual(got8, otherBytes)
+        let got9 = try await System.read(state.appendingPathComponent("requests.jsonl"))
+        XCTAssertEqual(got9, requests, "Disable and reload must not send or replay prompts")
         TerminalTestSupport.send("/quit", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) { !process.alive }
     }
@@ -156,7 +167,7 @@ final class SSHPiIntegrationTests: XCTestCase {
         let phaseTimings = WalkthroughTimings(test: name, agent: "pi", transport: "ssh-" + backend)
         phaseTimings.begin("endpoint_startup")
         var passed = false
-        defer { phaseTimings.save(passed: passed && testRun?.failureCount == 0) }
+        defer { AppReplay.retire { phaseTimings.save(passed: passed && testRun?.failureCount == 0) } }
         let fm = FileManager.default
         let pi = try XCTUnwrap([TestSupport.tool("pi")].first { fm.isExecutableFile(atPath: $0) })
         let state = URL(fileURLWithPath: "/tmp/dispatch-ssh-pi-" + System.uuid().uuidString)
@@ -164,27 +175,27 @@ final class SSHPiIntegrationTests: XCTestCase {
         fixture.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py").path,
                              "serve", "--state", state.path, "--delay", transportOnly ? "0" : "0.035"]
         fixture.standardOutput = FileHandle.nullDevice; fixture.standardError = FileHandle.nullDevice
-        let child = try System.Child(fixture)
-        defer {
-            child.stop()
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
             print("SSH Pi \(backend) fixture: " + state.path)
-        }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         phaseTimings.begin("SSH_setup")
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(server: backend != "tmux"); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(server: backend != "tmux"); defer { await AppReplay.retire { await app.close() } }
         do {
-            let ssh = try await SSHTestServer(grant: .init(profile: .full, hooks: true)); defer { ssh.stop() }
+            let ssh = try await SSHTestServer(grant: .init(profile: .full, hooks: true)); defer { await ssh.stop() }
             let socket = state.appendingPathComponent("herdr.sock").path
-            defer { if backend == "herdr" { _ = try? HerdrSocket(path: socket).request("server.stop") } }
+            defer { if backend == "herdr" { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
             let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
             try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
             let original = try XCTUnwrap(runtime.views[origin])
             TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
             try await TestSupport.eventually(timeout: .seconds(20)) {
-                runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil }
+                TerminalTestSupport.loggedIn(runtime, origin)
             }
             let attach = backend == "tmux" ? app.attachCommand() :
                 "export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(state.path) +
@@ -198,7 +209,7 @@ final class SSHPiIntegrationTests: XCTestCase {
                 }
             }
             let launch = ["/usr/bin/env", "TZ=Asia/Kathmandu", "python3", CodexTestSupport.root.appendingPathComponent("scripts/pi_fixture.py").path,
-                "--state", state.path, "--pi", pi, "--extension", CodexTestSupport.root.appendingPathComponent("helper/harnesses/pi/resources/bridge.js").path,
+                "--state", state.path, "--pi", pi, "--extension", CodexTestSupport.root.appendingPathComponent("helper/bin/src/parts/chat/pi.js").path,
                 "--extension", CodexTestSupport.root.appendingPathComponent("scripts/fixtures/pi-navigation.js").path].map(HerdrLaunch.quote).joined(separator: " ")
             phaseTimings.begin("agent_readiness")
             let exercised = try await Self.exercise(backend, app: app, launch: launch, transportOnly: transportOnly, timings: phaseTimings)
@@ -386,11 +397,9 @@ final class SSHPiIntegrationTests: XCTestCase {
         XCTAssertFalse(Self.reply("recovered SSH Pi", in: session), "The selected earlier branch must omit later transcript entries")
         let turns = session.turns.map(\.id)
         let draft = "Keep the branch reconnect draft λ\nsecond line"; session.draft = draft
-        let requests = try System.read(state.appendingPathComponent("requests.jsonl"))
+        let requests = try await System.read(state.appendingPathComponent("requests.jsonl"))
         let connection = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == origin })
-        let closed = try await SSHCommand.run(executable: connection.launch.master.executable,
-                                              arguments: connection.launch.master.controlArguments("exit"))
-        XCTAssertEqual(closed.status, 0)
+        try await AppHelper.shared.close(connection.control)
         try await TestSupport.eventually(timeout: .seconds(20)) { runtime.ssh.links[connection.launch.connectionID] == nil && !session.active }
         XCTAssertTrue(process.alive)
         XCTAssertEqual(session.draft, draft)
@@ -399,7 +408,7 @@ final class SSHPiIntegrationTests: XCTestCase {
         try await app.wait { runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let shell = try XCTUnwrap(runtime.views[source])
         TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: shell)
-        try await TestSupport.eventually(timeout: .seconds(20)) { runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil } }
+        try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(runtime, source) }
         TerminalTestSupport.send(attach, to: shell)
         func restoredSession() -> ChatSession? {
             app.workspace.current?.tabs.flatMap(\.surfaceIDs).compactMap { id in
@@ -415,7 +424,8 @@ final class SSHPiIntegrationTests: XCTestCase {
         XCTAssertEqual(restored.draft, draft); XCTAssertEqual(restored.turns.map(\.id), turns)
         XCTAssertEqual(restored.turns.flatMap(\.items).filter { $0.kind == .user }.count, 1)
         XCTAssertFalse(Self.reply("recovered SSH Pi", in: restored))
-        XCTAssertEqual(try System.read(state.appendingPathComponent("requests.jsonl")), requests, "Reconnect must not send or replay input")
+        let got10 = try await System.read(state.appendingPathComponent("requests.jsonl"))
+        XCTAssertEqual(got10, requests, "Reconnect must not send or replay input")
         return restored
     }
 }

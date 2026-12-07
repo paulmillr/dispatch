@@ -1,15 +1,16 @@
 import AppKit
 import ImageIO
 import SwiftUI
+import DispatchWire
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ThinkingAnimationTests: XCTestCase {
+final class ThinkingAnimationTests: RecordedCase {
     func testActivityStaysDockedWhileReadingHistoryAndHidesAfterCompletion() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "persistent-activity"; session.active = true; session.busy = true
         session.showChat = true; session.atBottom = false; session.activeTurnID = "live"
@@ -18,7 +19,7 @@ final class ThinkingAnimationTests: XCTestCase {
         } + [.init(id: "live", items: [.init(id: "summary", kind: .reasoning, text: "Inspecting every queued operation before committing.")])]
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         func composerTop() throws -> CGFloat {
@@ -229,12 +230,11 @@ final class ThinkingAnimationTests: XCTestCase {
         session.turns = [.init(id: "turn", items: [
             .init(id: "summary", kind: .reasoning, text: "Checking the workspace before committing."),
             .init(id: "tool", kind: .tool, text: "git status", title: "Shell")])]
-        session.usage = ChatUsage(["info": ["total_token_usage": ["input_tokens": 1200, "output_tokens": 340],
-                                          "last_token_usage": ["total_tokens": 250], "model_context_window": 1000]])
+        session.usage = ChatUsage(Api.ChatUsage(input: 1200, output: 340, last: 250, window: 1000))
         var stopCount = 0
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 330), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: AgentWorkingIndicator(session: session, canStop: true, stop: { stopCount += 1 })
             .padding(20).background(Chrome.terminal).preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
@@ -374,9 +374,9 @@ final class ThinkingAnimationTests: XCTestCase {
         ]
         let root = System.temporary.appendingPathComponent("dispatch-thinking-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = try await chat.archived(lines, agent: "codex", session: "thinking", in: root)
         XCTAssertEqual(session.turns.flatMap(\.items).map(\.text), ["Reported summary"])
     }
@@ -388,7 +388,7 @@ final class ThinkingAnimationTests: XCTestCase {
         session.awaitingPromptAck = true
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: AgentWorkingIndicator(session: session)
             .padding(20).background(Chrome.terminal).preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
@@ -450,11 +450,11 @@ final class ThinkingAnimationTests: XCTestCase {
 
     func testRealCodexShowsThinkingBeforeAndDuringReportedSummary() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-thinking-e2e-", delay: 0.04, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-thinking-e2e-", delay: 0.04, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
         let previousChat = runtime.chat
@@ -467,7 +467,7 @@ final class ThinkingAnimationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat } }
         let id = try XCTUnwrap(workspace.activeTab).id
         try await TestSupport.eventually {
             runtime.views[id].map { $0.surface != nil && !TerminalTestSupport.screen(terminal: $0).isEmpty } == true
@@ -503,7 +503,7 @@ final class ThinkingAnimationTests: XCTestCase {
     func testLiveActivityStaysReadableAndExpandsWithoutDuplicateIndicator() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "thinking-animation"; session.showChat = true
         session.active = true; session.busy = true; session.activeTurnID = "turn"
@@ -512,7 +512,7 @@ final class ThinkingAnimationTests: XCTestCase {
                                                 .init(id: "reason", kind: .reasoning, text: summary)])]
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 360), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false)
             .foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
@@ -582,7 +582,7 @@ final class ThinkingAnimationTests: XCTestCase {
         session.turns = [.init(id: "turn", items: [.init(id: "reason", kind: .reasoning, text: "Supplied thought fragment")])]
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: AgentWorkingIndicator(session: session).padding(12).background(Chrome.terminal))
         // Shown at once: AppKit's opening animation moves the window's pixels for a moment (a frame that is not the indicator's).
         window.animationBehavior = .none

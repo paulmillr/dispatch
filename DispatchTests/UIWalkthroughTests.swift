@@ -5,10 +5,10 @@ import Term
 @testable import DispatchApp
 
 @MainActor
-final class UIWalkthroughTests: XCTestCase {
+final class UIWalkthroughTests: RecordedCase {
     func testFindNavigatesChatIncludingCollapsedToolOutput() async throws {
         let app = try AppWindowFixture()
-        defer { app.close() }
+        defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.controller.workspace.activeSurfaceID)
         try await TestSupport.eventually { app.window.isKeyWindow && TerminalRuntime.shared.views[id]?.surface != nil }
         let session = TerminalRuntime.shared.chat.session(for: id)
@@ -41,7 +41,7 @@ final class UIWalkthroughTests: XCTestCase {
 
     func testFindSearchesTerminalHistoryWithoutResizingOrSendingInput() async throws {
         let app = try AppWindowFixture()
-        defer { app.close() }
+        defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.controller.workspace.activeSurfaceID)
         try await TestSupport.eventually { TerminalRuntime.shared.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(TerminalRuntime.shared.views[id])
@@ -75,7 +75,7 @@ final class UIWalkthroughTests: XCTestCase {
 
     func testTabScrollRoutingAndMovedHover() async throws {
         let app = try AppWindowFixture(width: 1000, height: 700)
-        defer { app.close() }
+        defer { await AppReplay.retire { await app.close() } }
         let workspace = app.controller.workspace
         for _ in 0..<11 { workspace.newTab() }
         let tab = try XCTUnwrap(workspace.activeTab).id
@@ -116,7 +116,7 @@ final class UIWalkthroughTests: XCTestCase {
 
     func testCreationAndClosingShortcutsKeepTabsAndSpacesDistinct() async throws {
         let app = try AppWindowFixture()
-        defer { app.close() }
+        defer { await AppReplay.retire { await app.close() } }
         let workspace = app.controller.workspace
         let originalSpace = try XCTUnwrap(workspace.selectedSpace)
         // A shell still starting counts as running work (`runningPrograms`): close only what would not ask.
@@ -167,7 +167,7 @@ final class UIWalkthroughTests: XCTestCase {
 
     private func checkLongTabClose(fontSize: Double) async throws {
         let app = try AppWindowFixture(width: 620, height: 440)
-        defer { app.close() }
+        defer { await AppReplay.retire { await app.close() } }
         app.controller.settings.values.fontSize = fontSize
         let workspace = app.controller.workspace
         workspace.newTab()
@@ -195,7 +195,7 @@ final class UIWalkthroughTests: XCTestCase {
 
     func testTabsShareTheStripEquallyUntilTheyScroll() async throws {
         let app = try AppWindowFixture()
-        defer { app.close() }
+        defer { await AppReplay.retire { await app.close() } }
         let workspace = app.controller.workspace
         let root = try XCTUnwrap(app.window.contentView)
         func widths() throws -> (tabs: [UUID: CGFloat], viewport: CGFloat) {
@@ -231,7 +231,7 @@ final class UIWalkthroughTests: XCTestCase {
 
     func testMinimumWindowWithNestedSplits() async throws {
         let app = try AppWindowFixture(width: 620, height: 440)
-        defer { app.close() }
+        defer { await AppReplay.retire { await app.close() } }
         let workspace = app.controller.workspace
         workspace.newTab()
         workspace.newTab()
@@ -252,7 +252,7 @@ final class UIWalkthroughTests: XCTestCase {
 
     func testCompactSplitKeepsSelectedTabClosableWithChatControls() async throws {
         let app = try AppWindowFixture(width: 620, height: 440)
-        defer { app.close() }
+        defer { await AppReplay.retire { await app.close() } }
         let workspace = app.controller.workspace
         workspace.newTab()
         workspace.newTab()
@@ -340,14 +340,14 @@ private final class AppWindowFixture {
         XCTAssertTrue(NSApp.mainMenu?.performKeyEquivalent(with: event) == true)
     }
 
-    func close() {
+    func close() async {
         answerer.stop()
         window.orderOut(nil)
         window.contentView = nil
         NSApp.mainMenu = previousMenu
-        TerminalRuntime.shared.stop()
-        TerminalRuntime.shared.chat = previousChat
         HostStats.shared.stop()
+        await TerminalRuntime.shared.stop().value
+        TerminalRuntime.shared.chat = previousChat
         restore()
         if let previousPointer { CGWarpMouseCursorPosition(previousPointer) }
     }

@@ -1,10 +1,12 @@
 #if DEBUG
+import DispatchWire
 import Foundation
 
-/// A repository answered in process, as `files.git` would print it (Debug: the Spaces sample's Commits mode, H3 and C2,
-/// and the tests): its commits, refs, HEAD and whether the work tree has changes. It reads the same argument lists the
-/// queries send (`GitCommands`) and prints what git prints for them, so the sample runs the real parsers.
-final class CommitsFixture: CommitsGit, @unchecked Sendable {
+/// A repository answered in process, as the host's git part would answer it (Debug: the Spaces sample's Commits mode, H3
+/// and C2, and the tests): its commits, refs, HEAD and whether the work tree has changes. It answers the same keys the
+/// queries read (`GitLink`, `Api.GitItem`) with what the part sends for them, so the sample runs the real queries
+/// (0.1.9 Mobile/Commits/CommitsFixture.swift, which printed `files.git`'s output; our helper's git part takes keys).
+final class CommitsFixture: GitSource, @unchecked Sendable {
     struct File: Sendable {
         var path: String
         var oldPath: String? = nil
@@ -39,14 +41,16 @@ final class CommitsFixture: CommitsGit, @unchecked Sendable {
     let refs: [Ref]
     let head: String?
     var dirty: Bool
-    /// The verdict `verify-commit` gives (an allowed SSH signer by default).
-    var verdict = "Good \"git\" signature for alex@example.com with ED25519 key SHA256:Q2xhdWRlIGZpeHR1cmUga2V5IGZvciB0ZXN0cw"
-    /// A command whose first words are a key here fails with that message (or throws when it starts with `throw:`).
+    /// The verdict a signature check gives (an allowed SSH signer by default).
+    var verdict = Api.GitSignatureCheck(verdict: Api.GitVerdict(rawValue: 0), kind: Api.GitSignatureKind(rawValue: 1), signer: "alex@example.com",
+                                        key: "SHA256:Q2xhdWRlIGZpeHR1cmUga2V5IGZvciB0ZXN0cw")
+    /// A key (`Self.name`: status, branches, count, page, commit, file, source, signature) fails with that message (or
+    /// throws a helper failure with the code after `throw:`).
     var failures: [String: String] = [:]
 
     private let lock = NSLock()
-    private var asked: [[String]] = []
-    /// Commands (by their first word) that wait for `release`.
+    private var asked: [Api.GitItem] = []
+    /// Keys (by name) that wait for `release`.
     private var holds: Set<String> = []
     private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
 
@@ -57,93 +61,111 @@ final class CommitsFixture: CommitsGit, @unchecked Sendable {
         self.dirty = dirty
     }
 
-    var identity: ObjectIdentifier { ObjectIdentifier(self) }
+    // GitSource: no host behind it; `reading` answers the git part's keys.
+    var route: UInt64? { 0 }
+    var hostLabel: String? { nil }
+    func read(_ path: String, offset: UInt64, length: UInt64?, revision: FileRevision?) async throws
+        -> (data: Data, revision: FileRevision) {
+        throw HelperFailure(code: "unsupported", message: "The sample repository has no files to read.")
+    }
 
-    /// Every command asked so far.
-    var calls: [[String]] { lock.withLock { asked } }
+    /// What `GitQueries` reads through (`GitLink.Read`).
+    var reading: GitLink.Read { { [self] _, _, item in try await answer(item) } }
 
-    /// `command` (`status`, `log`…) waits for `release` from now on.
-    func hold(_ command: String) { lock.withLock { _ = holds.insert(command) } }
+    /// Every key read so far.
+    var calls: [Api.GitItem] { lock.withLock { asked } }
 
-    /// Lets the held `command` answer, now and later.
-    func release(_ command: String) {
+    /// `key` (`status`, `page`…) waits for `release` from now on.
+    func hold(_ key: String) { lock.withLock { _ = holds.insert(key) } }
+
+    /// Lets the held `key` answer, now and later.
+    func release(_ key: String) {
         let resumed = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            holds.remove(command)
-            return waiting.removeValue(forKey: command) ?? []
+            holds.remove(key)
+            return waiting.removeValue(forKey: key) ?? []
         }
         for continuation in resumed { continuation.resume() }
     }
 
-    func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput {
-        lock.withLock { asked.append(args) }
-        if let command = args.first {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                let held = lock.withLock { () -> Bool in
-                    guard holds.contains(command) else { return false }
-                    waiting[command, default: []].append(continuation)
-                    return true
-                }
-                if !held { continuation.resume() }
-            }
+    static func name(_ item: Api.GitItem) -> String {
+        switch item {
+        case .repository: "repository"
+        case .status: "status"
+        case .branches: "branches"
+        case .count: "count"
+        case .page: "page"
+        case .commit: "commit"
+        case .file: "file"
+        case .source: "source"
+        case .change: "change"
+        case .signature: "signature"
+        case .branch: "branch"
+        case .unknown: "unknown"
         }
-        let line = args.joined(separator: " ")
-        for (prefix, message) in failures where line.hasPrefix(prefix) {
-            if message.hasPrefix("throw:") { throw HelperFailure(code: String(message.dropFirst(6)), message: "") }
-            return GitOutput(status: 128, output: message, truncated: false)
-        }
-        let output = answer(args)
-        let cap = limit == 0 ? 2 << 20 : Int(limit)
-        if output.utf8.count > cap {
-            return GitOutput(status: 0, output: String(decoding: Data(output.utf8).prefix(cap), as: UTF8.self), truncated: true)
-        }
-        return GitOutput(status: 0, output: output, truncated: false)
     }
 
-    private func answer(_ args: [String]) -> String {
-        switch args.first {
-        case "rev-parse": return head.map { $0 + "\n" } ?? ""
-        case "for-each-ref":
-            return refs.map { "\($0.name)\t\($0.hash)\t\($0.head ? "*" : " ")\t\n" }.joined()
-        case "status":
-            let branch = refs.first { $0.head }.map { String($0.name.dropFirst("refs/heads/".count)) } ?? "(detached)"
-            return "# branch.oid \(head ?? "(initial)")\0# branch.head \(branch)\0" + (dirty ? "? docs/theming.md\0" : "")
-        case "log": return log(args)
-        case "show": return show(args)
-        case "diff":
-            // A merge's letters against its first parent.
-            guard let hash = args.last, let commit = commit(hash) else { return "" }
-            return commit.files.map { "\($0.letter)\0\($0.path)\0" }.joined()
-        case "verify-commit":
-            return verdict + "\n"
-        default: return ""
+    private func answer(_ item: Api.GitItem) async throws -> Api.GitState? {
+        lock.withLock { asked.append(item) }
+        let key = Self.name(item)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let held = lock.withLock { () -> Bool in
+                guard holds.contains(key) else { return false }
+                waiting[key, default: []].append(continuation)
+                return true
+            }
+            if !held { continuation.resume() }
+        }
+        if let message = failures[key] {
+            if message.hasPrefix("throw:") { throw HelperFailure(code: String(message.dropFirst(6)), message: "") }
+            throw GitError.failed(message)
+        }
+        switch item {
+        case .repository: return .repository(.init(root: Array("/".utf8)))
+        case .status:
+            let branch = refs.first { $0.head }.map { String($0.name.dropFirst("refs/heads/".count)) }
+            let changes = dirty ? [Api.GitChange(path: "docs/theming.md", kind: .init(rawValue: 6), area: .init(rawValue: 2))] : []
+            return .status(.init(branch: branch, head: head, changes: changes))
+        case .branches:
+            return .branches(.init(refs: refs.map { Api.GitRefRecord(refname: $0.name, hash: $0.hash, head: $0.head) }, head: head))
+        case .count(let history):
+            return .count(.init(count: UInt32(listed(history).count)))
+        case .page(let page):
+            // Pages count from the oldest (`GitLink.page` each); each lists its commits newest first.
+            let all = listed(page.history), index = Int(page.index), size = GitLink.page
+            let upper = all.count - index * size, lower = max(0, all.count - (index + 1) * size)
+            guard upper > 0 else { return nil }
+            return .page(.init(commits: all[lower..<upper].map(record)))
+        case .commit(let key):
+            guard let commit = commit(key.hash) else { throw GitError.failed("fatal: bad object \(key.hash)") }
+            return .commit(.init(commit: record(commit), files: commit.files.map(change)))
+        case .file(let key):
+            guard let file = file(key) else { return nil }
+            return .diff(.init(path: file.path, oldPath: file.oldPath, text: patch(file)))
+        case .source(let key):
+            // The file as the commit left it: its context and additions.
+            guard let file = file(key) else { return nil }
+            return .source(.init(text: file.lines.filter { !$0.hasPrefix("-") }.map { String($0.dropFirst()) + "\n" }.joined()))
+        case .signature(let key):
+            guard let commit = commit(key.hash) else { return nil }
+            return .signature(commit.signature == nil ? Api.GitSignatureCheck(verdict: Api.GitVerdict(rawValue: 6)) : verdict)
+        case .change, .branch, .unknown: return nil
         }
     }
 
     private func commit(_ hash: String) -> Commit? { commits.first { $0.hash.hasPrefix(hash) } }
 
-    /// The commits `log` lists for the arguments: reachable from the tip (or HEAD) for a branch, all with `--all`,
-    /// newest first, matched, skipped and counted.
-    private func log(_ args: [String]) -> String {
-        var count = Int.max, skip = 0, all = false, raw = false
-        var grep: String?, author: String?, tip: String?
-        var index = 1
-        while index < args.count {
-            let argument = args[index]
-            if argument == "-n", index + 1 < args.count { count = Int(args[index + 1]) ?? count; index += 2; continue }
-            if argument.hasPrefix("--skip=") { skip = Int(argument.dropFirst(7)) ?? 0 }
-            else if argument == "--all" { all = true }
-            else if argument == "--pretty=raw" { raw = true }
-            else if argument.hasPrefix("--grep=") { grep = String(argument.dropFirst(7)) }
-            else if argument.hasPrefix("--author=") { author = String(argument.dropFirst(9)) }
-            else if !argument.hasPrefix("-") { tip = argument }
-            index += 1
-        }
+    private func file(_ key: Api.GitCommitFile) -> File? {
+        commit(key.commit.hash)?.files.first { $0.path == key.paths.path }
+    }
+
+    /// The commits a history lists: reachable from the tip (or HEAD) for a branch, all with `all`, newest first, matched.
+    private func listed(_ history: Api.GitHistory) -> [Commit] {
         var listed: [Commit]
-        if all {
+        if history.all {
             listed = commits
         } else {
             var reachable: Set<String> = []
-            var queue = [tip.flatMap(commit)?.hash ?? head].compactMap { $0 }
+            var queue = [history.tip.flatMap(commit)?.hash ?? head].compactMap { $0 }
             while let next = queue.popLast() {
                 guard reachable.insert(next).inserted, let commit = commit(next) else { continue }
                 queue += commit.parents
@@ -151,63 +173,40 @@ final class CommitsFixture: CommitsGit, @unchecked Sendable {
             listed = commits.filter { reachable.contains($0.hash) }
         }
         listed.sort { $0.date > $1.date }
-        if let grep { listed = listed.filter { ($0.subject + "\n" + $0.body).localizedCaseInsensitiveContains(grep) } }
-        if let author { listed = listed.filter { ($0.author + " <" + $0.email + ">").localizedCaseInsensitiveContains(author) } }
-        let page = listed.dropFirst(skip).prefix(count)
-        return page.map { raw ? rawRecord($0) : record($0) }.joined(separator: raw ? "" : "\n") + (raw || page.isEmpty ? "" : "\n")
-    }
-
-    private func decorations(_ commit: Commit) -> String {
-        refs.filter { $0.hash == commit.hash }.map { ref -> String in
-            if ref.name.hasPrefix("refs/heads/") {
-                let name = String(ref.name.dropFirst(11))
-                return ref.head ? "HEAD -> \(name)" : name
-            }
-            if ref.name.hasPrefix("refs/tags/") { return "tag: " + ref.name.dropFirst(10) }
-            return String(ref.name.dropFirst("refs/remotes/".count))
-        }.joined(separator: ", ")
-    }
-
-    private func record(_ commit: Commit) -> String {
-        [commit.hash, commit.parents.joined(separator: " "), commit.author, commit.email,
-         String(Int(commit.date.timeIntervalSince1970)), decorations(commit), commit.subject,
-         commit.body.isEmpty ? "" : commit.body + "\n"].joined(separator: "\u{1F}") + "\0"
-    }
-
-    private func rawRecord(_ commit: Commit) -> String {
-        let person = "\(commit.author) <\(commit.email)> \(Int(commit.date.timeIntervalSince1970)) +0000"
-        var text = "commit \(commit.hash)\ntree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n"
-        for parent in commit.parents { text += "parent \(parent)\n" }
-        text += "author \(person)\ncommitter \(person)\n"
-        switch commit.signature {
-        case .ssh?: text += "gpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lHAAAAAQ==\n -----END SSH SIGNATURE-----\n"
-        case .gpg?: text += "gpgsig -----BEGIN PGP SIGNATURE-----\n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----\n"
-        case .x509?: text += "gpgsig -----BEGIN SIGNED MESSAGE-----\n MIAGCSqGSIb3DQ==\n -----END SIGNED MESSAGE-----\n"
-        case nil: break
+        switch history.filter {
+        case .message(let match): listed = listed.filter { ($0.subject + "\n" + $0.body).localizedCaseInsensitiveContains(match.text) }
+        case .author(let match): listed = listed.filter { ($0.author + " <" + $0.email + ">").localizedCaseInsensitiveContains(match.text) }
+        case .everything, .unknown: break
         }
-        text += "\n    \(commit.subject)\n"
-        if !commit.body.isEmpty { text += "\n" + commit.body.split(separator: "\n", omittingEmptySubsequences: false).map { "    " + $0 }.joined(separator: "\n") + "\n" }
-        return text + "\n"
+        if history.tagged {
+            let tagged = Set(refs.filter { $0.name.hasPrefix("refs/tags/") }.map(\.hash))
+            listed = listed.filter { tagged.contains($0.hash) }
+        }
+        return listed
     }
 
-    private func show(_ args: [String]) -> String {
-        let hashes = args.filter { GitCommands.checked($0) != nil && $0.count >= 7 }
-        guard let hash = hashes.last, let commit = commit(hash) else { return "" }
-        if args.contains("--numstat") {
-            return record(commit) + "\0\n" + commit.files.map { file in
-                file.oldPath.map { "\(file.additions)\t\(file.deletions)\t\0\($0)\0\(file.path)\0" }
-                    ?? "\(file.additions)\t\(file.deletions)\t\(file.path)\0"
-            }.joined()
+    /// The commit's refs as the log decorates it: HEAD's branch current, then branches, remotes, tags.
+    private func decorations(_ commit: Commit) -> [Api.GitRef] {
+        refs.filter { $0.hash == commit.hash }.map { ref in
+            if ref.name.hasPrefix("refs/heads/") { return Api.GitRef(name: String(ref.name.dropFirst(11)), kind: .init(rawValue: 1), current: ref.head) }
+            if ref.name.hasPrefix("refs/tags/") { return Api.GitRef(name: String(ref.name.dropFirst(10)), kind: .init(rawValue: 3)) }
+            return Api.GitRef(name: String(ref.name.dropFirst("refs/remotes/".count)), kind: .init(rawValue: 2))
         }
-        if args.contains("--name-status") {
-            return record(commit) + "\0\n" + commit.files.map { file in
-                file.oldPath.map { "R100\0\($0)\0\(file.path)\0" } ?? "\(file.letter)\0\(file.path)\0"
-            }.joined()
-        }
-        // A patch: of the files after `--`, else every file.
-        let paths = args.firstIndex(of: "--").map { Array(args[($0 + 1)...]) }
-        let files = commit.files.filter { file in paths.map { $0.contains(file.path) } ?? true }
-        return files.map(patch).joined()
+    }
+
+    private func record(_ commit: Commit) -> Api.GitLogCommit {
+        Api.GitLogCommit(hash: commit.hash, parents: commit.parents, subject: commit.subject, body: commit.body, author: commit.author,
+                         email: commit.email, date: Int64(commit.date.timeIntervalSince1970), refs: decorations(commit),
+                         signature: commit.signature.flatMap { kind -> Api.GitSignatureKind? in
+                             kind == .gpg ? Api.GitSignatureKind(rawValue: 0) : kind == .ssh ? Api.GitSignatureKind(rawValue: 1) : nil },
+                         zone: "+0000")
+    }
+
+    /// A, D, M, R as the part's change kinds (GitLink.change), with the commit's counts.
+    private func change(_ file: File) -> Api.GitChange {
+        let kind: UInt16 = switch file.letter { case "A": 1; case "D": 2; case "R": 3; default: 0 }
+        return Api.GitChange(path: file.path, oldPath: file.oldPath, kind: .init(rawValue: kind), area: .init(rawValue: 0),
+                             additions: UInt32(file.additions), deletions: UInt32(file.deletions), representable: true)
     }
 
     private func patch(_ file: File) -> String {

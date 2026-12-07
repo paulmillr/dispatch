@@ -1,49 +1,47 @@
 import Foundation
 import Observation
+import DispatchWire
+import Synchronization
 import XCTest
 @testable import DispatchMobile
 
 /// `MobileWorkspace`: topology snapshots become spaces, tabs and panes, merged into the objects already shown.
 @MainActor
-final class TabsWorkspaceTests: XCTestCase {
-    /// The real tmux capture: sessions are spaces, windows tabs, panes a tab's terminals in layout order, and a split
-    /// window shows its focused pane.
-    func testRealTmuxTopologyMapsSessionsWindowsAndPanes() throws {
-        let snapshots = try TabsFixtures.liveTmux()
-        XCTAssertGreaterThan(snapshots.count, 1)
-        let workspace = TabsFixtures.workspace()
-        workspace.apply(snapshots[0])
-        XCTAssertEqual(workspace.spaces.map(\.ref.key), ["tmux:tmux.sock:$0", "tmux:tmux.sock:$1"])
-        XCTAssertEqual(workspace.spaces.map(\.name), ["usr", "usr"])
-        let first = try XCTUnwrap(workspace.spaces.first?.tabs.first)
-        XCTAssertEqual(first.name, "zsh")
-        XCTAssertEqual(first.panes.map(\.id), [5, 6])
-        XCTAssertEqual(first.activePane?.id, 6, "the window's layout focus")
-        XCTAssertEqual(first.cwd, "/usr")
-        XCTAssertFalse(first.isChat)
-        let second = try XCTUnwrap(workspace.spaces.last?.tabs.first)
-        XCTAssertEqual(second.panes.map(\.id), [10, 11])
-        XCTAssertEqual(second.activePane?.id, 11)
-        XCTAssertEqual(workspace.spaces.first?.cwd, "/usr", "a space without its own directory takes its first tab's")
+final class TabsWorkspaceTests: RecordedCase {
+    func testChangesFoundAcrossAGapMoveNoTime() {
+        let clock = TestClock()
+        var cachedHost = TabsFixtures.host
+        cachedHost.live = false
+        let workspace = MobileWorkspace(host: cachedHost, activity: TabActivityStore(url: nil), now: { clock.now })
+        workspace.apply(TabsFixtures.app().topology)
+        clock.advance(60)
+        workspace.update(host: TabsFixtures.host)
+        workspace.apply(TabsFixtures.app(devName: "server", extraTab: true).topology)
+        XCTAssertNil(workspace.tab("herdr:app:2")?.activity, "renamed while the phone was away")
+        XCTAssertNil(workspace.tab("herdr:app:4")?.activity, "made while the phone was away")
+        clock.advance(60)
+        workspace.apply(TabsFixtures.app(devName: "build", extraTab: true).topology)
+        let seen = clock.now
+        XCTAssertEqual(workspace.tab("herdr:app:2")?.activity, seen, "renamed between two live snapshots")
+
+        let first: UInt64 = 1, second: UInt64 = 2
+        workspace.connect(first)
+        workspace.apply(TabsFixtures.app(backend: 2, first: 500, devName: "build", extraTab: true).topology)
+        clock.advance(60)
+        workspace.connect(nil)
+        workspace.connect(second)
+        workspace.apply(TabsFixtures.app(backend: 3, first: 900, devName: "deploy", extraTab: true, focus: 0).topology)
+        XCTAssertEqual(workspace.tab("herdr:app:2")?.activity, seen, "renamed while reconnecting")
+
+        // Another multiplexer followed: its tabs were there all along, none of them is new.
+        workspace.remove(backend: 3)
+        let tmux = TopologySketch(backend: 4, first: 1200, spaces: [
+            .init(key: "tmux:work", name: "work", tabs: [.init(key: "tmux:work:@1", name: "vim", panes: [.init(key: "%1", cwd: "/srv")])]),
+        ])
+        workspace.apply(tmux.topology)
+        XCTAssertNil(workspace.tab("tmux:work:@1")?.activity)
     }
 
-    /// Every later snapshot of the capture keeps the objects of the nodes it still has.
-    func testRealSnapshotsKeepRowIdentity() throws {
-        let snapshots = try TabsFixtures.liveTmux()
-        let workspace = TabsFixtures.workspace()
-        workspace.apply(snapshots[0])
-        let spaces = workspace.spaces.map(ObjectIdentifier.init), tabs = workspace.tabs.map(ObjectIdentifier.init)
-        for snapshot in snapshots.dropFirst() {
-            workspace.apply(snapshot)
-            let keys = Set(snapshot.nodes.map(\.key))
-            for (index, space) in workspace.spaces.enumerated() where index < spaces.count && keys.contains(space.ref.key) {
-                XCTAssertEqual(ObjectIdentifier(space), spaces[index])
-            }
-            for tab in workspace.tabs where keys.contains(tab.ref.key) {
-                XCTAssertTrue(tabs.contains(ObjectIdentifier(tab)), "\(tab.ref.key) was recreated")
-            }
-        }
-    }
 
     /// An unchanged node is not even written: nothing observing it is invalidated.
     func testUnchangedNodesAreNotInvalidated() {
@@ -93,44 +91,6 @@ final class TabsWorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.space("herdr:app")?.activity, clock.now)
     }
 
-    /// Times say when something happened: a change found across a gap happened at an unknown time and moves none. The
-    /// launch cache against the live data, a reconnect (a new client), and a newly followed multiplexer are baselines;
-    /// only a change between two live snapshots of one connection is dated.
-    func testChangesFoundAcrossAGapMoveNoTime() {
-        let clock = TestClock()
-        var cachedHost = TabsFixtures.host
-        cachedHost.live = false
-        let workspace = MobileWorkspace(host: cachedHost, activity: TabActivityStore(url: nil), now: { clock.now })
-        workspace.apply(TabsFixtures.app().topology)
-        clock.advance(60)
-        workspace.update(host: TabsFixtures.host)
-        workspace.apply(TabsFixtures.app(devName: "server", extraTab: true).topology)
-        XCTAssertNil(workspace.tab("herdr:app:2")?.activity, "renamed while the phone was away")
-        XCTAssertNil(workspace.tab("herdr:app:4")?.activity, "made while the phone was away")
-        clock.advance(60)
-        workspace.apply(TabsFixtures.app(devName: "build", extraTab: true).topology)
-        let seen = clock.now
-        XCTAssertEqual(workspace.tab("herdr:app:2")?.activity, seen, "renamed between two live snapshots")
-
-        let first = ScriptedHelper.scripted { _ in nil }, second = ScriptedHelper.scripted { _ in nil }
-        defer { first.close(); second.close() }
-        workspace.connect(first.client)
-        workspace.apply(TabsFixtures.app(backend: 2, first: 500, devName: "build", extraTab: true).topology)
-        clock.advance(60)
-        workspace.connect(nil)
-        workspace.connect(second.client)
-        workspace.apply(TabsFixtures.app(backend: 3, first: 900, devName: "deploy", extraTab: true, focus: 0).topology)
-        XCTAssertEqual(workspace.tab("herdr:app:2")?.activity, seen, "renamed while reconnecting")
-
-        // Another multiplexer followed: its tabs were there all along, none of them is new.
-        workspace.remove(backend: 3)
-        let tmux = TopologySketch(backend: 4, first: 1200, spaces: [
-            .init(key: "tmux:work", name: "work", tabs: [.init(key: "tmux:work:@1", name: "vim", panes: [.init(key: "%1", cwd: "/srv")])]),
-        ])
-        workspace.apply(tmux.topology)
-        XCTAssertNil(workspace.tab("tmux:work:@1")?.activity)
-    }
-
     /// Detached nodes are running but dismissed on this connection: they leave the lists.
     func testDetachedNodesAreHidden() {
         let workspace = TabsFixtures.workspace()
@@ -159,7 +119,7 @@ final class TabsWorkspaceTests: XCTestCase {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app().topology)
         XCTAssertTrue(try XCTUnwrap(workspace.tab("herdr:app:1")).isChat)
-        XCTAssertEqual(workspace.tab("herdr:app:1")?.agentPane?.agent?.session, "s1")
+        XCTAssertNotNil(workspace.tab("herdr:app:1")?.agentPane?.chat)
         XCTAssertFalse(try XCTUnwrap(workspace.tab("herdr:app:3")).isChat)
         XCTAssertEqual(TabSegment.initial(for: workspace.tab("herdr:app:1")!), .chat)
         XCTAssertEqual(TabSegment.initial(for: workspace.tab("herdr:app:3")!), .terminal)
@@ -181,7 +141,7 @@ final class TabsWorkspaceTests: XCTestCase {
     func testTabsAreNamedAsTheMacNamesThem() {
         var host = TabsFixtures.host
         host.multiplexer = "herdr"
-        let workspace = MobileWorkspace(host: host, client: nil, activity: TabActivityStore(url: nil))
+        let workspace = MobileWorkspace(host: host, activity: TabActivityStore(url: nil))
         workspace.apply(TopologySketch(spaces: [.init(key: "herdr:w", name: "w", tabs: [
             .init(key: "herdr:w:1", name: "1", panes: [.init(key: "p:1", name: "vim", cwd: "/Users/alex/src/app")]),
             .init(key: "herdr:w:2", name: "2", panes: [.init(key: "p:2", name: "", cwd: "/Users/alex/src/docs")]),
@@ -222,9 +182,9 @@ final class TabsWorkspaceTests: XCTestCase {
         XCTAssertEqual(tab.label(conversation: "Fix the build", homes: homes, agent: "claude"), "Fix the build")
         XCTAssertEqual(tab.label(conversation: nil, homes: homes), "dispatch-helper")
         XCTAssertEqual(workspace.tab("tmux:s:@2")?.label(conversation: nil, homes: homes, agent: "claude"), "dispatch-helper")
-        let window = try XCTUnwrap(sketch.topology.nodes.first { $0.key == "tmux:s:@1" })
-        XCTAssertEqual(ChatConversations.name(tab: window, title: nil, agent: "claude"), "claude")
-        XCTAssertEqual(ChatConversations.name(tab: window, title: "Fix the build", agent: "claude"), "Fix the build")
+        let window = try XCTUnwrap(sketch.topology.nodes[try XCTUnwrap(sketch.ids["tmux:s:@1"])])
+        XCTAssertEqual(ChatConversations.name(tab: window, in: sketch.topology, title: nil, agent: "claude"), "claude")
+        XCTAssertEqual(ChatConversations.name(tab: window, in: sketch.topology, title: "Fix the build", agent: "claude"), "Fix the build")
     }
 
     /// A window the phone's launch named after its agent (`launch.names`: `new-window -n claude`) reads as renamed
@@ -242,11 +202,11 @@ final class TabsWorkspaceTests: XCTestCase {
         XCTAssertEqual(launched.label(conversation: nil, homes: homes, agent: "claude"), "claude")
         XCTAssertEqual(launched.label(conversation: "Fix the build", homes: homes, agent: "codex"), "claude", "another agent's name")
         XCTAssertEqual(workspace.tab("tmux:s:@2")?.label(conversation: "Fix the build", homes: homes, agent: "claude"), "notes")
-        let window = try XCTUnwrap(sketch.topology.nodes.first { $0.key == "tmux:s:@1" })
-        XCTAssertEqual(ChatConversations.name(tab: window, title: "Fix the build", agent: "claude"), "Fix the build")
-        XCTAssertEqual(ChatConversations.name(tab: window, title: nil, agent: "claude"), "claude")
-        let named = try XCTUnwrap(sketch.topology.nodes.first { $0.key == "tmux:s:@2" })
-        XCTAssertEqual(ChatConversations.name(tab: named, title: "Fix the build", agent: "claude"), "notes")
+        let window = try XCTUnwrap(sketch.topology.nodes[try XCTUnwrap(sketch.ids["tmux:s:@1"])])
+        XCTAssertEqual(ChatConversations.name(tab: window, in: sketch.topology, title: "Fix the build", agent: "claude"), "Fix the build")
+        XCTAssertEqual(ChatConversations.name(tab: window, in: sketch.topology, title: nil, agent: "claude"), "claude")
+        let named = try XCTUnwrap(sketch.topology.nodes[try XCTUnwrap(sketch.ids["tmux:s:@2"])])
+        XCTAssertEqual(ChatConversations.name(tab: named, in: sketch.topology, title: "Fix the build", agent: "claude"), "notes")
     }
 
     /// Two backends on one host (herdr and tmux) list side by side; removing one leaves the other.
@@ -277,7 +237,7 @@ final class TabsWorkspaceTests: XCTestCase {
     /// Times survive the app: the store writes a small file and reads it back.
     func testActivityPersists() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("tabs-activity-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
         let date = Date().addingTimeInterval(-120).rounded
         let store = TabActivityStore(url: url)
         store.note(host: TabsFixtures.host.id, key: "p:dev", at: date)
@@ -326,7 +286,7 @@ private extension Date {
 /// docs/ios.md, Areas and seams: node, tab, space and backend ids change with every helper connection;
 /// the host and the topology key are the identity.
 @MainActor
-final class TabsReconnectTests: XCTestCase {
+final class TabsReconnectTests: RecordedCase {
     func testReconnectUnderANewBackendKeepsRowsOnce() {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app(backend: 1, first: 10).topology)
@@ -358,60 +318,11 @@ final class TabsReconnectTests: XCTestCase {
 /// Plain SSH (docs/ios.md): a host without the helper lists one synthetic space, "Shell", whose tabs are the phone's
 /// shells (`ShellSessions`), live or ended.
 extension TabsWorkspaceTests {
-    /// One Shell space and nothing of a topology (a cached one is not the plain host's spaces); its tabs come from the
-    /// shells, named "Shell n" until the program sets a title, with no chat; an ended shell stays as a card with how it
-    /// ended, and its row keeps its object throughout.
-    func testAPlainHostListsOneShellSpaceFromItsShells() async throws {
-        let opener = ScriptedShellOpener()
-        let created = Date(timeIntervalSince1970: 1_800_000_000)
-        let shells = ShellFixtures.sessions(opener: opener, now: { created })
-        let model = ShellFixtures.model()
-        model.shellSessions = { _ in shells }
-        model.sync([ShellFixtures.input(shells, topology: TabsFixtures.app().topology)])
-        let workspace = try XCTUnwrap(model.workspace(ShellFixtures.host.id))
-        XCTAssertEqual(workspace.spaces.map(\.name), ["Shell"])
-        let space = try XCTUnwrap(workspace.shellSpace)
-        XCTAssertEqual(space.kind, .plainShell)
-        XCTAssertEqual(space.ref.key, MobileSpace.shellKey)
-        XCTAssertTrue(space.tabs.isEmpty, "listed before any shell")
-        XCTAssertTrue(workspace.opensShells)
-        XCTAssertTrue(workspace.connected)
-        XCTAssertTrue(workspace.canAddTab(to: space))
-
-        let first = try model.newShell(on: ShellFixtures.host.id)
-        let second = try model.newShell(on: ShellFixtures.host.id)
-        XCTAssertEqual(space.tabs.map { model.label(of: $0, host: workspace.host) }, ["Shell 1", "Shell 2"])
-        XCTAssertTrue(space.tabs.allSatisfy { !$0.isChat && $0.agentPane == nil && $0.shell == .live })
-        XCTAssertTrue(ShellSessions.isKey(first.ref.key))
-        XCTAssertEqual(first.panes.map(\.key), [first.ref.key], "its pane is its presence's node")
-        XCTAssertEqual(first.activity, created)
-        XCTAssertEqual(first.space, space.ref)
-
-        let shell = try await ShellFixtures.shell(opener, 0)
-        XCTAssertEqual(shell.term, PlainShellFeed.term)
-        shell.emit("\u{1B}]2;vim notes\u{07}")
-        try await TestSupport.eventually { shells.tabs.first?.title == "vim notes" }
-        model.sync([ShellFixtures.input(shells)])
-        XCTAssertEqual(model.label(of: first, host: workspace.host), "vim notes", "the program's title (OSC 2)")
-        shell.end(.status(3))
-        try await TestSupport.eventually { shells.tabs.first?.state == .ended(3) }
-        model.sync([ShellFixtures.input(shells)])
-        XCTAssertTrue(workspace.tabs.first === first, "the same row object")
-        XCTAssertEqual(first.shell, .ended(3))
-        XCTAssertEqual(space.tabs.count, 2, "an ended shell stays")
-        XCTAssertEqual(TabsTabLine.line(first, label: model.label(of: first, host: workspace.host), status: model.status),
-                       "Exited with status 3")
-        XCTAssertNil(TabsTabLine.line(second, label: "Shell 2", status: model.status), "a live shell has no line")
-        XCTAssertNil(model.urgency(of: first))
-        model.closeShell(second.ref)
-        XCTAssertEqual(space.tabs.map(\.ref), [first.ref])
-    }
-
     /// While the host is not connected: a host whose Helper switch is off keeps its Shell space (every card ended, the
     /// launch cache's without a screen) and opens nothing; a host that fell back to plain SSH (switch on, mode unknown
     /// offline) lists the cards beside its other spaces while any are left. Cards close offline. A helper connection's
     /// snapshot after a plain one is applied again, even the same one.
-    func testTheShellSpaceWhileDisconnected() throws {
+    func testTheShellSpaceWhileDisconnected() async throws {
         let shells = ShellFixtures.sessions(opener: nil)
         let created = Date(timeIntervalSince1970: 1_800_000_000)
         shells.restore([ShellTabEntry(id: UUID(), number: 4, title: "htop", created: created),
@@ -428,7 +339,7 @@ extension TabsWorkspaceTests {
         XCTAssertFalse(workspace.connected)
         XCTAssertFalse(workspace.canAddTab(to: space))
         XCTAssertNil(model.recentSpace, "New tab goes nowhere offline")
-        XCTAssertThrowsError(try model.newShell(on: ShellFixtures.host.id))
+        do { _ = try await model.newShell(on: ShellFixtures.host.id); XCTFail("New shell opens nothing offline") } catch {}
 
         model.sync([ShellFixtures.input(shells, mode: nil, state: .offline, topology: TabsFixtures.app().topology)])
         XCTAssertEqual(workspace.spaces.map(\.name), ["app", "docs", "Shell"])
@@ -439,5 +350,132 @@ extension TabsWorkspaceTests {
         XCTAssertEqual(workspace.spaces.map(\.name), ["app", "docs"], "no cards left, no Shell space")
         model.sync([ShellFixtures.input(shells, state: .offline)])
         XCTAssertEqual(workspace.spaces.map(\.name), ["Shell"], "Helper off: listed, empty")
+    }
+}
+
+extension TabsWorkspaceTests {
+    func testRealSnapshotsKeepRowIdentity() async throws {
+        let terminal = try await TestSupport.fixtureTerminal()
+        let route = terminal.feed.route
+        let backends = try await Mux.backends(route: route)
+        let native = try XCTUnwrap(backends.backends.first { $0.kind == .native })
+        let latest = Mutex<Api.MuxTree?>(nil)
+        let object = try await Mux.tree(native.id, route: route) { heard in
+            if case .state(let tree) = heard { latest.withLock { $0 = tree } }
+        }
+        defer { Mux.close(object, route: route) }
+        try await TestSupport.eventually { latest.withLock { $0 } != nil }
+        func topology() throws -> Mux.Tree { Mux.Tree(try XCTUnwrap(latest.withLock { $0 }), backend: native.id) }
+        let first = try topology()
+        let window = try XCTUnwrap(first.order.first { $0.kind == .window })
+        let commands = TabCommands(route: route)
+        var snapshots = [first]
+        do {
+            try await commands.rename(window.id, to: "identity")
+            try await TestSupport.eventually { try topology().nodes[window.id]?.name == "identity" }
+            snapshots.append(try topology())
+            try await commands.rename(window.id, to: window.name)
+            try await TestSupport.eventually { try topology().nodes[window.id]?.name == window.name }
+            snapshots.append(try topology())
+        } catch {
+            try? await AppReplay.retire { try await commands.rename(window.id, to: window.name) }
+            throw error
+        }
+        let workspace = TabsFixtures.workspace()
+        workspace.apply(snapshots[0])
+        let spaces = workspace.spaces.map(ObjectIdentifier.init), tabs = workspace.tabs.map(ObjectIdentifier.init)
+        for snapshot in snapshots.dropFirst() {
+            workspace.apply(snapshot)
+            let keys = Set(snapshot.nodes.values.map(\.key))
+            for (index, space) in workspace.spaces.enumerated() where index < spaces.count && keys.contains(space.ref.key) {
+                XCTAssertEqual(ObjectIdentifier(space), spaces[index])
+            }
+            for tab in workspace.tabs where keys.contains(tab.ref.key) {
+                XCTAssertTrue(tabs.contains(ObjectIdentifier(tab)), "\(tab.ref.key) was recreated")
+            }
+        }
+    }
+}
+
+
+extension TabsWorkspaceTests {
+    func testRealTmuxTopologyMapsSessionsWindowsAndPanes() async throws {
+        let fixture = try await TabsCreateFallbackTests.realSpaces(in: self)
+        let first = try await fixture.create(name: "usr", directory: "/usr")
+        let second = try await fixture.create(name: "usr", directory: "/usr")
+        let initial = try [first, second].map { try XCTUnwrap($0.activePane).id }
+        var split: [UInt64] = []
+        for tab in [first, second] {
+            let pane = try XCTUnwrap(tab.activePane)
+            let created = try await AppHelper.call(Api.Commands.MuxCreate.self,
+                .init(parent: try Mux.node(pane.id), axis: .columns, directory: Array("/usr".utf8)), route: fixture.route)
+            split.append(UInt64(created.pane))
+            try await Mux.send(Api.Commands.MuxRename.self, .init(node: try Mux.node(tab.node), name: "zsh"), route: fixture.route)
+        }
+        try await TestSupport.eventually {
+            fixture.apply()
+            return [first, second].allSatisfy { $0.panes.count == 2 && $0.name == "zsh" && $0.cwd == "/usr" }
+        }
+        XCTAssertGreaterThan(fixture.latest.snapshots.withLock { $0 }, 1)
+        let keys = [first.space.key, second.space.key]
+        let spaces = fixture.workspace.spaces.filter { keys.contains($0.ref.key) }
+        XCTAssertEqual(spaces.map(\.ref.key), keys)
+        XCTAssertEqual(spaces.map(\.name), ["usr", "usr"])
+        let mappedFirst = try XCTUnwrap(spaces.first?.tabs.first)
+        XCTAssertEqual(mappedFirst.name, "zsh")
+        XCTAssertEqual(mappedFirst.panes.map(\.id), [initial[0], split[0]])
+        XCTAssertEqual(mappedFirst.activePane?.id, split[0], "the window's layout focus")
+        XCTAssertEqual(mappedFirst.cwd, "/usr")
+        XCTAssertFalse(mappedFirst.isChat)
+        let mappedSecond = try XCTUnwrap(spaces.last?.tabs.first)
+        XCTAssertEqual(mappedSecond.panes.map(\.id), [initial[1], split[1]])
+        XCTAssertEqual(mappedSecond.activePane?.id, split[1])
+        XCTAssertEqual(spaces.first?.cwd, "/usr", "a space without its own directory takes its first tab's")
+    }
+
+    func testAPlainHostListsOneShellSpaceFromItsShells() async throws {
+        let created = Date(timeIntervalSince1970: 1_800_000_000)
+        let shells = try await TestSupport.shell()
+        shells.now = { created }
+        let model = ShellFixtures.model()
+        model.shellSessions = { _ in shells }
+        model.sync([ShellFixtures.input(shells, topology: TabsFixtures.app().topology)])
+        let workspace = try XCTUnwrap(model.workspace(ShellFixtures.host.id))
+        XCTAssertEqual(workspace.spaces.map(\.name), ["Shell"])
+        let space = try XCTUnwrap(workspace.shellSpace)
+        XCTAssertEqual(space.kind, .plainShell)
+        XCTAssertEqual(space.ref.key, MobileSpace.shellKey)
+        XCTAssertTrue(space.tabs.isEmpty, "listed before any shell")
+        XCTAssertTrue(workspace.opensShells)
+        XCTAssertTrue(workspace.connected)
+        XCTAssertTrue(workspace.canAddTab(to: space))
+        shells.changed = { model.sync([ShellFixtures.input(shells)]) }
+        let first = try await model.newShell(on: ShellFixtures.host.id)
+        let second = try await model.newShell(on: ShellFixtures.host.id)
+        XCTAssertEqual(space.tabs.map { model.label(of: $0, host: workspace.host) }, ["Shell 1", "Shell 2"])
+        XCTAssertTrue(space.tabs.allSatisfy { !$0.isChat && $0.agentPane == nil && $0.shell == .live })
+        XCTAssertTrue(ShellSessions.isKey(first.ref.key))
+        XCTAssertEqual(first.panes.map(\.key), [first.ref.key], "its pane is its presence's node")
+        XCTAssertEqual(first.activity, created)
+        XCTAssertEqual(first.space, space.ref)
+        let tab = try XCTUnwrap(shells.tabs.first)
+        let presence = try XCTUnwrap(shells.presences.presence(shells.presenceKey(tab.id)))
+        let feed = try XCTUnwrap(presence.feed as? MobilePaneFeed)
+        try await TestSupport.eventually { presence.current }
+        feed.send(Data("printf '\\033]2;vim notes\\007'\n".utf8))
+        try await TestSupport.eventually { shells.tabs.first?.title == "vim notes" }
+        model.sync([ShellFixtures.input(shells)])
+        XCTAssertEqual(model.label(of: first, host: workspace.host), "vim notes", "the program's title (OSC 2)")
+        feed.send(Data("exit 3\n".utf8))
+        try await TestSupport.eventually { shells.tabs.first?.state == .ended(3) }
+        model.sync([ShellFixtures.input(shells)])
+        XCTAssertTrue(workspace.tabs.first === first, "the same row object")
+        XCTAssertEqual(first.shell, .ended(3))
+        XCTAssertEqual(space.tabs.count, 2, "an ended shell stays")
+        XCTAssertEqual(TabsTabLine.line(first, label: model.label(of: first, host: workspace.host), status: model.status), "Exited with status 3")
+        XCTAssertNil(TabsTabLine.line(second, label: "Shell 2", status: model.status), "a live shell has no line")
+        XCTAssertNil(model.urgency(of: first))
+        model.closeShell(second.ref)
+        XCTAssertEqual(space.tabs.map(\.ref), [first.ref])
     }
 }

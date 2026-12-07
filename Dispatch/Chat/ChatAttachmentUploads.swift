@@ -197,18 +197,14 @@ struct ChatAttachmentUpload: Identifiable {
         return image
     }
 
-    /// A stored attachment's bytes (`attachments.read`), from a helper that accepted `chat.attachments`.
+    /// A stored attachment's bytes, read as any host file on its helper's route; a remote read has the Files view's
+    /// bound for its size.
     static func bytes(_ path: String, endpoint: HelperWorkspace.Endpoint) async throws -> Data {
-        guard await HelperApp.shared.features(endpoint).contains(ChatAttachment.feature) else {
-            throw HelperFailure(code: "unavailable", message: "This helper does not keep attachments.")
-        }
-        let params = HelperChat.AttachmentRead(path: path)
-        let read: @Sendable () async throws -> HelperChat.AttachmentBytes = {
-            try await HelperApp.shared.connection(endpoint).request("attachments.read", params: params)
-        }
-        guard endpoint.connection != nil else { return try await read().bytes }
+        guard let route = await ChatLink.route(endpoint) else { throw HelperFailure(code: "unavailable", message: "This helper does not keep attachments.") }
+        let read: @Sendable () async throws -> Data = { try await ChatLink.bytes(route: route, path: path) }
+        guard endpoint.connection != nil else { return try await read() }
         let bound = HelperFilesSource.Bound.bytes(UInt64(ChatAttachment.limit))
-        return try await SSHTimeout.run(bound.duration ?? .seconds(600), "chat.attachments.read", operation: read).bytes
+        return try await SSHTimeout.run(bound.duration ?? .seconds(600), "chat.attachments.read", operation: read)
     }
 }
 

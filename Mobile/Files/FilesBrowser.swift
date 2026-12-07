@@ -111,8 +111,6 @@ final class FilesBrowser {
     static let skipped: Set<String> = [".git", "node_modules", ".build", "DerivedData", "target", ".venv", "__pycache__"]
     /// Never walked into from above: the kernel's and devices' pseudo-filesystems and other volumes.
     static let pseudo: Set<String> = ["/proc", "/sys", "/dev", "/Volumes", "/System/Volumes", "/run", "/private/var/vm"]
-    /// `files.git status`'s output bound.
-    static let statusLimit: UInt64 = 1 << 20
 
     init(tab: TabRef, host: String, preferences: FilesPreferences = FilesPreferences(),
          pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -451,15 +449,13 @@ final class FilesBrowser {
         }
         marksPending = false
         marksTask = Task { @MainActor [weak self] in
-            guard let output = try? await source.git(repository, args: Self.statusArguments, limit: Self.statusLimit),
-                  !Task.isCancelled, let self, output.succeeded, self.marksRoot == repository else { return }
-            let next = GitMarks(GitParsers.porcelain(output.output))
+            guard let status = try? await GitQueries(source: source, root: repository).status(),
+                  !Task.isCancelled, let self, self.marksRoot == repository else { return }
+            let next = GitMarks(status)
             if self.marks != next { self.marks = next }
-            if self.marksTruncated != output.truncated { self.marksTruncated = output.truncated }
+            if self.marksTruncated != status.truncated { self.marksTruncated = status.truncated }
         }
     }
-
-    static let statusArguments = ["status", "--porcelain=v2", "-z", "--untracked-files=normal"]
 
     // MARK: Search
 

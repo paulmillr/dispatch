@@ -3,6 +3,7 @@ import SwiftUI
 import Vision
 @preconcurrency import ScreenCaptureKit
 import XCTest
+@_spi(Test) import TermApple
 @testable import DispatchApp
 
 @MainActor
@@ -80,9 +81,9 @@ enum PresentationTestSupport {
         }
 
         /// macOS 27 Vision drops lines or reads text upside down in narrow images taller than about 1475 pixels; the
-        /// same text in a shorter image reads (measured 2026-10-01, macOS 26 reads both). macOS 27.0.1 also reads nothing
+        /// same text in a shorter image reads (macOS 26 reads both). macOS 27.0.1 also reads nothing
         /// at all in some sizes: a 1180x740 window at 2x (2360x1480), 2360x1470 and 4720x2960 read empty, while 2360x1400,
-        /// 2360x1475 and 1180x1480 crops of the same image read (measured 2026-10-11). Overlapping tiles of a taller
+        /// 2360x1475 and 1180x1480 crops of the same image read. Overlapping tiles of a taller
         /// region stay below that height; each tile overlaps the next by half, so every text line lies inside one.
         private func tiles(_ region: CGRect) -> [CGRect] {
             let tile = 1400 / CGFloat(bitmap.pixelsHigh), step = tile / 2
@@ -153,11 +154,18 @@ enum PresentationTestSupport {
                     print("Presentation metadata failed: window=\(window.windowNumber), visible=\(window.isVisible), frame=\(window.frame), error=\(error)")
                     throw error
                 }
-                return metadata?.windows.first { $0.windowID == CGWindowID(root.windowNumber) }?.frame.isEmpty == false
+                guard let desktop = NSScreen.screens.first?.frame else { return false }
+                // Each child can still be opening after its parent has settled. Capturing its target bounds then
+                // crops the parent's background instead of the child, just as a stale root resize distorts pixels.
+                return sequence(first: window, next: { $0.parent ?? $0.sheetParent }).allSatisfy { candidate in
+                    let expected = CGRect(x: candidate.frame.minX, y: desktop.maxY - candidate.frame.maxY,
+                                          width: candidate.frame.width, height: candidate.frame.height)
+                    return metadata?.windows.first { $0.windowID == CGWindowID(candidate.windowNumber) }?.frame == expected
+                }
             }
             // AppKit can expose a visible window before WindowServer publishes its bounds.
             if published { _ = try await shown() }
-            else { try await TestSupport.eventually(file: file, line: line, diagnostic: "Capture window not published: \(root.windowNumber), frame=\(root.frame)", shown) }
+            else { try await TestSupport.eventually(file: file, line: line, diagnostic: "Capture window geometry not published: \(root.windowNumber), frame=\(root.frame)", shown) }
             let content = try XCTUnwrap(metadata, file: file, line: line)
             let source = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(root.windowNumber) }, file: file, line: line)
             let bounds = window.convertToScreen(view.convert(view.bounds, to: nil))
@@ -190,6 +198,7 @@ enum PresentationTestSupport {
                 configuration.includeChildWindows = true
                 extent = rect
             }
+            await presented(window)
             let image: CGImage
             do { image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) }
             catch {
@@ -208,6 +217,34 @@ enum PresentationTestSupport {
         }
         if let name { try save(bitmap, named: name, in: directory, file: file, line: line) }
         return Snapshot(bitmap: bitmap, positioned: positioned)
+    }
+
+    /// What `window`'s terminals hold is on screen: each shown terminal's frame of it is on its layer (Session.present
+    /// draws a change at the display's next refresh, then the GPU's), then WindowServer has had a refresh to composite it.
+    /// A capture taken as soon as the text was there read the frame before (50-100 ms in a new remote pane in the test
+    /// VM), and a miss costs `Snapshot.reads` all its passes, 7-12 s there (SSHSpaceTests.swift:150's 10 s wait, task
+    /// 1300). At most 30 refreshes for a frame that never shows.
+    static func presented(_ window: NSWindow) async {
+        guard let root = window.contentView else { return }
+        let sessions = views(of: TerminalView.self, in: root, includingNestedMatches: true).filter { !$0.isHiddenOrHasHiddenAncestor }
+            .compactMap { ($0.surface as? PaneBackend)?.session ?? ($0.surface as? SwiftBackend)?.session }
+        let holding = sessions.map(\.presentation.holding)
+        for _ in 0..<30 where zip(sessions, holding).contains(where: { $0.presentation.shown < $1 }) { await refresh(root) }
+        await refresh(root)
+    }
+
+    /// The next refresh of the display `view` is on (its display link), or 50 ms where none comes (no display).
+    private static func refresh(_ view: NSView) async {
+        final class Tick: NSObject {
+            var done: (() -> Void)?
+            @objc func fire(_ link: CADisplayLink) { link.invalidate(); done?(); done = nil }
+        }
+        let tick = Tick(), link = view.displayLink(target: tick, selector: #selector(Tick.fire(_:)))
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            tick.done = { continuation.resume() }
+            link.add(to: .main, forMode: .common)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { link.invalidate(); tick.done?(); tick.done = nil }
+        }
     }
 
     /// AppKit's offscreen rendering, also retained beside failed compositor captures for diagnosis.
@@ -519,7 +556,7 @@ enum PresentationTestSupport {
 extension NSHostingView: ViewDebugging {}
 
 /// Vision's text recognition with a deadline. On macOS 27.2 a request once waited forever on a Neural Engine task
-/// (2026-10-29), which stalled the whole suite in one case; now that case fails and the rest run.
+/// which stalled the whole suite in one case; now that case fails and the rest run.
 extension PresentationTestSupport {
     nonisolated static let ocrTimeout: TimeInterval = 30
 

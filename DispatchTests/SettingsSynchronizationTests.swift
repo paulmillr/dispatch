@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 import Vision
 import XCTest
+import DispatchWire
 @testable import DispatchApp
 
 @MainActor
-final class SettingsSynchronizationTests: XCTestCase {
+final class SettingsSynchronizationTests: RecordedCase {
     func testHostColorChoicesPersistApplyAndDropUnknownColors() throws {
         let tint = HostTint(hostID: "host-color-fixture:501")
         XCTAssertEqual(tint.machine, HostTint(hostID: "host-color-fixture:0").machine, "Every login on a machine shares its color")
@@ -13,11 +14,11 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertEqual(decoded.hostColors, ["a": .blue], "An unknown color drops only that choice")
         XCTAssertEqual(decoded.fontSize, 14)
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file), colors = HostColorStore.shared, themes = SidebarThemeStore.shared
         let previous = (colors.choices, colors.persist, themes.current)
-        defer { colors.choices = previous.0; colors.persist = previous.1; themes.current = previous.2 }
+        defer { AppReplay.retire { colors.choices = previous.0; colors.persist = previous.1; themes.current = previous.2 } }
         colors.choices = [:]
         colors.persist = { choices in
             var values = store.values; values.hostColors = choices; try? store.save(values)
@@ -70,7 +71,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertFalse(decoded.showHostColors)
         let colors = HostColorStore.shared, themes = SidebarThemeStore.shared
         let previous = (colors.enabled, themes.current)
-        defer { colors.enabled = previous.0; themes.current = previous.1 }
+        defer { AppReplay.retire { colors.enabled = previous.0; themes.current = previous.1 } }
         themes.current = .dark
         let tint = HostTint(hostID: "host-colors-off-fixture").showing(.red)
         colors.enabled = true
@@ -90,8 +91,8 @@ final class SettingsSynchronizationTests: XCTestCase {
     /// moved aside by the first save instead of being written over.
     func testSettingsThatFailToLoadAreNeverWrittenOver() throws {
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try System.directory(directory)
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appendingPathComponent("settings.json")
         let unmounted = directory.appendingPathComponent("unmounted-drive").path
         var saved = Preferences()
@@ -129,19 +130,19 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertEqual(unreadable.values, Preferences())
         XCTAssertNotNil(unreadable.error)
         XCTAssertFalse(LocalAgentsConsent.shouldAsk(unreadable), "The setup sheet does not ask over unreadable settings")
-        XCTAssertEqual(try System.read(file), broken, "Loading changes nothing")
+        XCTAssertEqual(try Data(contentsOf: file), broken, "Loading changes nothing")
         var fresh = unreadable.values
         fresh.fontSize = 16
         try unreadable.save(fresh)
         XCTAssertFalse(unreadable.unreadable)
-        let kept = try System.list(directory).filter { $0.hasPrefix("settings.unreadable-") && $0.hasSuffix(".json") }
+        let kept = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("settings.unreadable-") && $0.hasSuffix(".json") }
         XCTAssertEqual(kept.count, 1)
-        XCTAssertEqual(try System.read(directory.appendingPathComponent(kept[0])), broken, "The unreadable file is kept as it was")
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent(kept[0])), broken, "The unreadable file is kept as it was")
         XCTAssertEqual(unreadable.error, "Settings that could not be read are kept in \(directory.appendingPathComponent(kept[0]).path).")
         XCTAssertEqual(SettingsStore(file: file).values.fontSize, 16)
         try unreadable.save(fresh)
         XCTAssertNil(unreadable.error)
-        XCTAssertEqual(try System.list(directory).filter { $0.hasPrefix("settings.unreadable-") }.count, 1, "Only that file is moved aside")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("settings.unreadable-") }.count, 1, "Only that file is moved aside")
     }
 
     func testKeyGroupsDefaultsPersistenceAndValidation() throws {
@@ -158,7 +159,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertEqual(clashing.keyGroups, KeyGroups())
         XCTAssertEqual(clashing.fontSize, 14)
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file)
         var preferences = Preferences()
@@ -194,7 +195,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         let tint = HostTint(hostID: "remote-highlight-fixture")
         let preview = NSHostingView(rootView: RemoteTabHighlightPreview(highlight: .fade, tint: tint))
         window.contentView = preview; window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         func pixel(_ bitmap: NSBitmapImageRep, y: CGFloat) throws -> NSColor {
             try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: Int(y * CGFloat(bitmap.pixelsHigh) / 160))?.usingColorSpace(.sRGB))
         }
@@ -244,7 +245,7 @@ final class SettingsSynchronizationTests: XCTestCase {
     func testColorblindHostAndChangeColorsStayApartAndReadable() {
         let store = SidebarThemeStore.shared, colors = HostColorStore.shared, chat = ChatThemeStore.shared
         let previous = (store.current, colors.vision, colors.enabled, chat.current)
-        defer { store.current = previous.0; colors.vision = previous.1; colors.enabled = previous.2; chat.current = previous.3 }
+        defer { AppReplay.retire { store.current = previous.0; colors.vision = previous.1; colors.enabled = previous.2; chat.current = previous.3 } }
         colors.enabled = true
         func srgb(_ color: Color, over ground: Color) -> ThemeColor {
             let fill = NSColor(color).usingColorSpace(.sRGB)!, base = NSColor(ground).usingColorSpace(.sRGB)!
@@ -301,7 +302,7 @@ final class SettingsSynchronizationTests: XCTestCase {
     /// listed hues stay far enough apart to tell apart, and automatic hosts get the listed swatches.
     func testHostColorsAreEvenAndReadableInEveryTheme() {
         let store = SidebarThemeStore.shared, original = store.current
-        defer { store.current = original }
+        defer { AppReplay.retire { store.current = original } }
         func rgb(_ color: Color, over ground: Color) -> [Double] {
             let fill = NSColor(color).usingColorSpace(.sRGB)!, base = NSColor(ground).usingColorSpace(.sRGB)!
             let a = fill.alphaComponent
@@ -374,7 +375,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertEqual(legacy.sidebarStyle, .icons, "The host picker's rows are the default")
         XCTAssertEqual(legacy.sidebarFontSize, 15.5, "Icons names follow the content font, half a point smaller")
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file)
         var preferences = legacy
@@ -479,7 +480,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let controller = AppDelegate(settings: SettingsStore(file: directory.appendingPathComponent("settings.json")))
         let workspace = controller.workspace
         workspace.newLocalSpace()
@@ -502,9 +503,9 @@ final class SettingsSynchronizationTests: XCTestCase {
         let root = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
         window.contentView = root
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let originalGlass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = originalGlass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = originalGlass } }
         func rows() -> [CGRect] {
             PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)
                 .filter { if case .space = $0.configuration.item { return true }; return false }
@@ -541,7 +542,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         }
         // Host icons grow with the font in every style: captured at a large size for review.
         controller.settings.values.fontSize = 20
-        defer { controller.settings.values.fontSize = Preferences().fontSize }
+        defer { AppReplay.retire { controller.settings.values.fontSize = Preferences().fontSize } }
         for style in SidebarStyle.allCases {
             controller.settings.values.sidebarStyle = style
             for order: SpaceOrder in [.flat, .tree] {
@@ -562,7 +563,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let controller = AppDelegate(settings: SettingsStore(file: directory.appendingPathComponent("settings.json")))
         let workspace = controller.workspace
         workspace.newLocalSpace()
@@ -578,7 +579,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         workspace.spaces.append(remote)
         let pending = TerminalRuntime.shared.chat.session(for: terminal)
         pending.approvals = [PendingApproval(key: "sidebar-size", operation: "Run tests?") { _ in }]
-        defer { TerminalRuntime.shared.chat.close(terminal) }
+        defer { AppReplay.retire { TerminalRuntime.shared.chat.close(terminal) } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 740),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -586,9 +587,9 @@ final class SettingsSynchronizationTests: XCTestCase {
         let root = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
         window.contentView = root
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let originalGlass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = originalGlass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = originalGlass } }
         // New Space is "+ space" and "+ local" under the list in either order, as tall as the glass track (28 points at
         // the 12.5 design base).
         let trackHeight = StripTab.glassTrackHeight(AppTypography(contentSize: controller.settings.values.fontSize))
@@ -704,6 +705,98 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertTrue(SettingsStore(file: file).values.modelTracks)
     }
 
+    /// The settings each helper takes (AppHelper.Settings: Low Power Mode as local.power, Slow connection mode as
+    /// local.output; upstream's HelperOutputWindowTests testFeatureIsOffByDefaultAndNamedOnlyWithTheSwitch): off by
+    /// default, so a helper that starts hears nothing of them and recorded sessions are unchanged; then each change
+    /// alone, back to off too.
+    func testHelperSettingsAreSaidOnlyOffTheirDefaultThenOnEveryChange() {
+        let off = AppHelper.Settings()
+        XCTAssertEqual(off, AppHelper.Settings(lowPower: false, outputWindow: false))
+        XCTAssertEqual(AppHelper.telling(off, off), [], "a helper started with the defaults hears nothing")
+        let window = AppHelper.Settings(outputWindow: true)
+        XCTAssertEqual(AppHelper.telling(off, window), [.local(.output(Api.LocalOutputParams(window: true)))])
+        let both = AppHelper.Settings(lowPower: true, outputWindow: true)
+        XCTAssertEqual(AppHelper.telling(window, both), [.local(.power(Api.LocalPowerParams(enabled: true)))])
+        XCTAssertEqual(AppHelper.telling(both, both), [])
+        XCTAssertEqual(AppHelper.telling(both, off), [.local(.power(Api.LocalPowerParams(enabled: false))), .local(.output(Api.LocalOutputParams(window: false)))])
+    }
+
+    /// mosh.md "Server over server": the saved idle-session choice reaches a newly launched helper, including
+    /// removing an inherited value when unset. Exercise the actual Settings menu and reload the saved file; the
+    /// real window and compositor screenshots also expose its restart note without touching account preferences.
+    func testMoshServerNetworkTimeoutSettingGoesToTheHelperLaunchEnvironment() async throws {
+        XCTAssertNil(Preferences().moshServerNetworkTimeout)
+        var preferences = Preferences()
+        preferences.moshServerNetworkTimeout = 3600
+        let saved = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences))
+        XCTAssertEqual(saved.moshServerNetworkTimeout, 3600)
+        var environment = ["MOSH_SERVER_NETWORK_TMOUT": "5", "PATH": "/usr/bin"]
+        AppHelper.launchEnvironment(&environment, AppHelper.Settings(moshServerNetworkTimeout: saved.moshServerNetworkTimeout))
+        XCTAssertEqual(environment, ["MOSH_SERVER_NETWORK_TMOUT": "3600", "PATH": "/usr/bin"])
+        guard environment["MOSH_SERVER_NETWORK_TMOUT"] == "3600" else { return }
+        AppHelper.launchEnvironment(&environment, AppHelper.Settings())
+        XCTAssertEqual(environment, ["PATH": "/usr/bin"])
+
+        try DesktopTestSupport.requireUnlocked()
+        AppFont.register()
+        let restoreRuntime = TestSupport.preserveRuntime()
+        let helperSettings = AppHelper.currentSettings, hostColorPersistence = HostColorStore.shared.persist
+        defer { AppReplay.retire {
+            restoreRuntime()
+            AppHelper.set { $0 = helperSettings }
+            HostColorStore.shared.persist = hostColorPersistence
+        } }
+        let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
+        let file = directory.appendingPathComponent("settings.json"), store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
+        let controller = AppDelegate(settings: store)
+        let existing = Set(NSApp.windows.map(\.windowNumber))
+        controller.showSettings()
+        let window = try XCTUnwrap(NSApp.windows.first { !existing.contains($0.windowNumber) && $0.title == "Settings" })
+        defer { AppReplay.retire { window.close(); window.contentView = nil }; withExtendedLifetime(controller) {} }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        let root = try XCTUnwrap(window.contentView)
+        try await TestSupport.eventually { !PresentationTestSupport.accessibilityFrames(label: "Features", in: window).isEmpty }
+        let features = try XCTUnwrap(PresentationTestSupport.accessibilityFrames(label: "Features", in: window).first)
+        try await PresentationTestSupport.hoverAndClick(window, at: NSPoint(x: features.midX, y: features.midY))
+        _ = try await PresentationTestSupport.capture(window, named: "features-before-options", in: "settings-validation")
+        // SwiftUI inherits the card identifier; identify its Options button by label within that card.
+        try await TestSupport.eventually { !PresentationTestSupport.accessibilityFrames("settings-remote-helper", label: "Options", in: window).isEmpty }
+        let fold = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("settings-remote-helper", label: "Options", in: window).first)
+        try await PresentationTestSupport.hoverAndClick(window, at: NSPoint(x: fold.midX, y: fold.midY))
+        _ = try await PresentationTestSupport.capture(window, named: "remote-helper-options", in: "settings-validation")
+        var popup: NSPopUpButton?
+        try await TestSupport.eventually {
+            root.layoutSubtreeIfNeeded()
+            popup = PresentationTestSupport.views(of: NSPopUpButton.self, in: root).first {
+                $0.accessibilityIdentifier() == "settings-dropdown-Idle UDP session"
+            }
+            if popup == nil { print("Timeout popup lookup:", PresentationTestSupport.views(of: NSPopUpButton.self, in: root).map { ($0.titleOfSelectedItem ?? "nil", $0.accessibilityIdentifier() ?? "nil") }) }
+            return popup != nil
+        }
+        let menu = try XCTUnwrap(popup)
+        menu.scrollToVisible(menu.bounds.insetBy(dx: 0, dy: -70))
+        let initial = try await PresentationTestSupport.capture(window, named: "idle-udp-default", in: "settings-validation")
+        XCTAssertTrue(try initial.reads(["Idle UDP session"]))
+        XCTAssertTrue(try initial.reads(["after restart"]))
+        XCTAssertEqual(menu.titleOfSelectedItem, "24 hours")
+        for (title, seconds) in [("1 hour", 3600 as Int?), ("8 hours", 28800), ("24 hours", nil), ("7 days", 604800)] {
+            menu.selectItem(withTitle: title)
+            menu.sendAction(menu.action, to: menu.target)
+            try await TestSupport.eventually { store.values.moshServerNetworkTimeout == seconds }
+            let reloaded = SettingsStore(file: file)
+            XCTAssertEqual(reloaded.values.moshServerNetworkTimeout, seconds, "The visible choice survives reopening Settings")
+            XCTAssertEqual(AppHelper.currentSettings.moshServerNetworkTimeout, seconds, "The app forwards saved settings to newly started helpers")
+            var launch = ["MOSH_SERVER_NETWORK_TMOUT": "5", "PATH": "/usr/bin"]
+            AppHelper.launchEnvironment(&launch, AppHelper.currentSettings)
+            XCTAssertEqual(launch["MOSH_SERVER_NETWORK_TMOUT"], seconds.map(String.init))
+            XCTAssertEqual(launch["PATH"], "/usr/bin")
+            menu.scrollToVisible(menu.bounds.insetBy(dx: 0, dy: -70))
+            _ = try await PresentationTestSupport.capture(window, named: "idle-udp-" + title.replacingOccurrences(of: " ", with: "-"), in: "settings-validation")
+        }
+    }
+
     /// The icons style grouped by host puts the host's disc in its group's heading: rows keep their height and lead
     /// with a 16-point activity column (at 14), the heading grows to hold the disc, and Liquid Glass's nesting keeps
     /// all of it. The host picker's icons metrics keep the disc on every row.
@@ -729,7 +822,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertFalse(Preferences().enableDiagnostics)
         XCTAssertFalse(try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).enableDiagnostics)
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let file = root.appendingPathComponent("settings.json"), store = SettingsStore(file: root.appendingPathComponent("settings.json"))
         var preferences = Preferences()
         preferences.enableDiagnostics = true
@@ -741,9 +834,9 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testFullscreenSidebarButtonRefreshesWithoutRecreation() async throws {
         // The flat button's theme fills; on Liquid Glass the button is a glass circle instead.
-        let app = try TmuxWalkthrough(liquidGlass: false); defer { app.close() }
+        let app = try await TmuxWalkthrough(liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         let originalTheme = SidebarThemeStore.shared.current
-        defer { SidebarThemeStore.shared.current = originalTheme }
+        defer { AppReplay.retire { SidebarThemeStore.shared.current = originalTheme } }
         app.controller.windowState.isFullScreen = true
         let root = try XCTUnwrap(app.window.contentView)
         try await TestSupport.eventually {
@@ -751,7 +844,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         }
         let reveal = try XCTUnwrap(PresentationTestSupport.views(of: FullScreenSidebarRevealView.self, in: root).first)
         let originalGlass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = originalGlass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = originalGlass } }
         for glass in [false] + (LiquidGlassStore.supported ? [true] : []) {
             LiquidGlassStore.shared.enabled = glass
             for theme: SidebarTheme in [.dark, .light, .nautical, .dark, .light] {
@@ -771,7 +864,7 @@ final class SettingsSynchronizationTests: XCTestCase {
     func testFullscreenRevealHostMarkFollowsTheTextSize() async throws {
         // One tab, a second space and the sidebar hidden: in full screen the edge reveal shows the Mac's mark where a
         // strip would lead with it. It sits over the content, outside its environment, yet takes the text size.
-        let app = try TmuxWalkthrough(server: false, liquidGlass: false); defer { app.close() }
+        let app = try await TmuxWalkthrough(server: false, liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         app.workspace.newLocalSpace()
         app.controller.settings.values.fontSize = 18
         app.controller.windowState.sidebarVisibilityOverride = false
@@ -793,7 +886,7 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testStripTabHoverCardsFollowTheTextSize() async throws {
         // A tab's hover card in the strip takes the tab titles' size, as the sidebar's cards take its rows'.
-        let app = try TmuxWalkthrough(server: false, liquidGlass: false); defer { app.close() }
+        let app = try await TmuxWalkthrough(server: false, liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         app.workspace.newTab()
         let root = try XCTUnwrap(app.window.contentView)
         for size: CGFloat in [14, 18] {
@@ -814,9 +907,11 @@ final class SettingsSynchronizationTests: XCTestCase {
     /// is the strip mark's size, and the floating mode switch rides the mark's row at the strip's trailing inset, at
     /// every text size.
     func testSingleTabHostMarkPickerAndSwitchMatchTheTwoTabStrip() async throws {
-        for size: CGFloat in [12.5, 18] {
-            let app = try TmuxWalkthrough(server: false, liquidGlass: false)
-            defer { app.close() }
+        let iterations: [CGFloat] = [12.5, 18]
+        for size in iterations {
+            try await AppReplay.lifetime(size == iterations.last) {
+            let app = try await TmuxWalkthrough(server: false, liquidGlass: false)
+            defer { await AppReplay.retire { await app.close() } }
             app.controller.settings.values.fontSize = size
             app.controller.windowState.sidebarVisibilityOverride = false
             app.controller.windowState.isFullScreen = true
@@ -850,6 +945,7 @@ final class SettingsSynchronizationTests: XCTestCase {
             XCTAssertEqual(strip.modeSwitch.midY, strip.mark.midY, accuracy: 1, "the strip's switch row at \(size)")
             let width = try XCTUnwrap(app.window.contentView).bounds.width
             XCTAssertEqual(alone.modeSwitch.maxX, width - Chrome.stripInset, accuracy: 1, "switch edge at \(size)")
+        }
         }
     }
 
@@ -887,8 +983,8 @@ final class SettingsSynchronizationTests: XCTestCase {
     }
 
     func testSidebarHeaderAlignsWithTabsAndFullscreenToggle() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
         app.controller.settings.values = Preferences()
         app.controller.settings.values.hideSingleSpace = false
         let root = try XCTUnwrap(app.window.contentView)
@@ -907,7 +1003,7 @@ final class SettingsSynchronizationTests: XCTestCase {
             try await TestSupport.eventually { app.controller.windowState.isFullScreen == enabled }
         }
         let originalGlass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = originalGlass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = originalGlass } }
         // Full screen hides a lone tab's strip, so every backend has a second tab; splitting moves it beside its pane.
         app.workspace.newTab()
         try await TestSupport.eventually { app.workspace.current?.activePane?.tabs.count == 2 }
@@ -1069,9 +1165,9 @@ final class SettingsSynchronizationTests: XCTestCase {
     }
 
     func testAutomaticThemeUpdatesOpenWindowsAndPreservesTerminalSurface() async throws {
-        let app = try TmuxWalkthrough()
+        let app = try await TmuxWalkthrough()
         let originalAppearance = NSApp.appearance
-        defer { NSApp.appearance = originalAppearance; app.close() }
+        defer { await AppReplay.retire { NSApp.appearance = originalAppearance; await app.close() } }
         app.controller.settings.values.appTheme = .automatic
         app.controller.settings.values.theme = "Default"
         app.controller.settings.values.lightTheme = "Default"
@@ -1100,14 +1196,14 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testAppThemePickerUpdatesDefaultTerminalAndChatColors() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let runtime = TerminalRuntime.shared
         let original = runtime.preferences, originalSidebar = SidebarThemeStore.shared.current
         runtime.start(preferences: original)
-        defer { runtime.stop(); SidebarThemeStore.shared.current = originalSidebar }
+        defer { AppReplay.retire { runtime.stop(); SidebarThemeStore.shared.current = originalSidebar } }
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
         var defaults = original
         defaults.theme = "Default"; defaults.lightTheme = "Default"; defaults.appTheme = .automatic
@@ -1116,7 +1212,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         let workspace = Workspace()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 740), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let host = NSHostingView(rootView: SettingsView(store: store, workspace: workspace))
         window.contentView = host; window.makeKeyAndOrderFront(nil)
         try await PresentationTestSupport.selectSettingsTab("Theme", in: window)
@@ -1128,7 +1224,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         }
         // Nautical is an easter egg: its switch shows only once its code unlocks it, which turns it on.
         let originalUnlock = SidebarThemeStore.shared.nauticalUnlocked
-        defer { SidebarThemeStore.shared.nauticalUnlocked = originalUnlock }
+        defer { AppReplay.retire { SidebarThemeStore.shared.nauticalUnlocked = originalUnlock } }
         SidebarThemeStore.shared.nauticalUnlocked = false
         try await TestSupport.eventually { shows("settings-follow-system") }
         XCTAssertFalse(shows("settings-nautical"))
@@ -1166,11 +1262,11 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testExplicitColorSchemesRemainIndependentOfAppTheme() throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         let runtime = TerminalRuntime.shared
         let original = runtime.preferences
         runtime.start(preferences: original)
-        defer { runtime.stop(); SidebarThemeStore.shared.current = original.resolvedSidebarTheme }
+        defer { AppReplay.retire { runtime.stop(); SidebarThemeStore.shared.current = original.resolvedSidebarTheme } }
         var preferences = original
         preferences.theme = "dispatch-black"; preferences.lightTheme = "dispatch-black"
         try runtime.apply(preferences)
@@ -1197,18 +1293,18 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testThemeSelectorsFollowAppearance() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let runtime = TerminalRuntime.shared
         let original = runtime.preferences, originalSidebar = SidebarThemeStore.shared.current
         runtime.start(preferences: original)
-        defer {
+        defer { AppReplay.retire {
             try? runtime.apply(original)
             runtime.stop()
             SidebarThemeStore.shared.current = originalSidebar
-        }
+        } }
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
         // Tall enough to show Style's Theme row.
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 760),
@@ -1217,7 +1313,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         let content = NSHostingView(rootView: SettingsView(store: store, workspace: Workspace()))
         window.contentView = content
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         // The color schemes are on Theme's own page, unfolded.
         try await PresentationTestSupport.selectSettingsTab("Theme", in: window)
         try await Task.sleep(for: .milliseconds(250))
@@ -1352,10 +1448,10 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testFontShortcutsSaveAndApplyConfiguredSize() throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let directory = System.temporary.appendingPathComponent("dispatch-font-shortcuts-\(System.uuid())")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file)
         var expected = Preferences()
@@ -1367,11 +1463,11 @@ final class SettingsSynchronizationTests: XCTestCase {
         let previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: false)
         runtime.start(preferences: expected)
-        defer {
+        defer { AppReplay.retire {
             NSApp.mainMenu = previousMenu
             runtime.stop()
             runtime.chat = previousChat
-        }
+        } }
         XCTAssertNil(runtime.error)
         controller.buildMenus()
 
@@ -1404,10 +1500,10 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testRetainedSettingsReflectExternalChangesAndPreserveThemWhenEditing() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let directory = System.temporary.appendingPathComponent("dispatch-settings-\(System.uuid())")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file)
         var initial = Preferences()
@@ -1418,7 +1514,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         let previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: false)
         runtime.start(preferences: initial)
-        defer { runtime.stop(); runtime.chat = previousChat }
+        defer { AppReplay.retire { runtime.stop(); runtime.chat = previousChat } }
         XCTAssertNil(runtime.error)
         XCTAssertNotNil(runtime.engine)
 
@@ -1427,7 +1523,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         window.isReleasedWhenClosed = false
         let content = NSHostingView(rootView: SettingsView(store: store, workspace: Workspace()))
         window.contentView = content
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         try await PresentationTestSupport.selectSettingsTab("General", in: window)

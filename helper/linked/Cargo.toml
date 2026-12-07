@@ -1,0 +1,65 @@
+# The iPhone app's one Rust library (spec "Protocol": "helper has extern "C" ... required for ios"): the helper linked
+# into the app (helper/bin's C entry, dispatch_helper.h) without local processes, ssh.open over the in-process
+# ssh (helper/ssh's in-process transport over the app's Swift SSH engine, called back through its C ABI). One library: two Rust static libraries in one app
+# would each carry std. Built by
+# scripts/build-mobile-ssh.py into DispatchHelper.xcframework.
+[workspace]
+members = ["."]
+resolver = "3"
+
+[package]
+name = "dispatch-app-linked"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[lib]
+# CDispatchHelper's module map links this name.
+name = "dispatch_helper"
+path = "lib.rs"
+crate-type = ["staticlib"]
+
+[features]
+# A test build (every build but Release, as the helper): the helper records the link of the case the
+# app names (dispatch_helper_open's capture), and a recorded case replays through dispatch_replay_open (the replay
+# crate's peer, as replay-peer serves the Mac's app). Both use the same helper interface.
+capture = ["helper/capture", "dep:replay"]
+
+[dependencies]
+helper = { package = "dispatch-helper", path = "../bin", default-features = false }
+replay = { package = "dispatch-protocol-replay", path = "../replay", default-features = false, optional = true }
+ssh = { package = "dispatch-protocol-ssh", path = "../ssh", default-features = false, features = ["swift"] }
+# Its replay's half-close (sys::eof: one rule for a peer already gone on both systems).
+interop = { package = "dispatch-protocol-interop", path = "../interop" }
+# The capture C interface (spec: captures are the helper's; the app's System calls reach them through it).
+captures = { package = "dispatch-protocol-captures", path = "../captures", default-features = false }
+
+[dev-dependencies]
+# The envelopes the capture test sends.
+messages = { package = "dispatch-protocol-messages", path = "../protocol/messages" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+# The linked helper's profiles: the app is the process, a panic ends it (no unwinding across the C entries).
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = "debuginfo"
+
+[profile.dev]
+panic = "abort"
+
+# The same everyday helper profile as helper/bin.
+[profile.local]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+opt-level = 2
+strip = true
+panic = "abort"

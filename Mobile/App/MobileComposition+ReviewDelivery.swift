@@ -22,7 +22,7 @@ extension MobileComposition {
             #endif
             return Self.reviewTargets(for: tab, tabs: tabs) { key, pane in
                 let session = conversations.sessions[key]
-                return (session?.agentKey ?? Self.agentName(executable: pane.agent?.executable), session?.modelLabel)
+                return (session?.agentKey ?? Self.agentName(executable: pane.agent?.app), session?.modelLabel)
             }
         }
         review.outlet.send = { text, target in

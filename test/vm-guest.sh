@@ -60,4 +60,7 @@ if [[ -n "$codex" && -x "$(dirname "$codex")/codex-code-mode-host" ]]; then
 fi
 DISPATCH_SETUP_OFFLINE=1 timed guest_dependencies bash scripts/setup.sh
 timed project_generation xcodegen generate --spec project.yml --use-cache --cache-path build/test-tools/xcodegen-cache
+# The guest's login reopens the apps that ran when the VM went down, this test app among them (with its helper): none
+# may run beside the tests. Only the guest's: a host run never quits its account's apps.
+pkill -KILL -f "^$PWD/build/Build/Products/Debug/Dispatch.app/Contents/MacOS/Dispatch( |$)" || true
 exec python3 test/xcode.py "$@"

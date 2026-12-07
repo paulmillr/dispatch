@@ -1,0 +1,269 @@
+command fish -N -C function fish_prompt; echo -n "user@hostname> "; end; function fish_greeting; end
+size 120 40 0
+out 18 4635
+]0;~[30m(B[m
+out 46 4767
+]133;A;special_key=1user@hostname> [K[15C
+wait 14 4859
+user@hostname>
+key 1 5159
+e
+out 22 5191
+[?2004h[>4;1m[=5u=
+out 7 5302
+e[16C
+out 8 5395
+e[16C
+out 10 9199
+cho [16C
+key 1 125432
+c
+out 10 125592
+cho [17C
+key 1 245860
+h
+out 9 245999
+ho [18C
+key 1 366261
+o
+out 8 366415
+o [19C
+out 15 366460
+echo [19C
+key 1 486719
+ 
+out 7 486906
+ [20C
+key 1 607169
+s
+out 7 607362
+s[21C
+out 8 607473
+s[21C
+key 1 727678
+u
+out 7 727874
+u[22C
+key 1 848145
+g
+out 7 848385
+g[23C
+key 1 968651
+g
+out 7 968837
+g[24C
+key 1 1089098
+e
+out 7 1089304
+e[25C
+key 1 1209544
+s
+out 7 1209729
+s[26C
+key 1 1329965
+t
+out 7 1330138
+t[27C
+key 1 1450380
+i
+out 7 1450589
+i[28C
+key 1 1570860
+o
+out 7 1571069
+o[29C
+key 1 1691332
+n
+out 7 1691535
+n[30C
+key 1 1811776
+ 
+out 7 1811951
+ [31C
+key 1 1932219
+o
+out 7 1932398
+o[32C
+key 1 2052668
+n
+out 7 2052892
+n[33C
+key 1 2173159
+e
+out 7 2173384
+e[34C
+key 1 2293630
+
+out 2 2293769
+
+
+out 11 2293787
+[30m(B[m
+out 44 2293793
+]133;C;cmdline_url=echo%20suggestion%20one
+out 22 2293905
+[?2004l[>4;0m[=0u>
+out 54 2294688
+]0;echo suggestion one ~[30m(B[msuggestion one
+
+out 16 2294704
+]133;D;0[?25h
+out 141 2294726
+[2m⏎(B[m                                                                                                                       ⏎ [K
+out 85 2295413
+]0;~[30m(B[m]133;A;special_key=1user@hostname> [K[15C[?2004h[>4;1m[=5u=
+wait 14 2414769
+suggestion one
+key 1 2414781
+e
+out 7 2414949
+e[16C
+out 24 2414980
+cho suggestion one[16C
+out 26 2415002
+echo suggestion one[16C
+key 1 2535235
+c
+out 24 2535345
+cho suggestion one[17C
+key 1 2655608
+h
+out 23 2655743
+ho suggestion one[18C
+key 1 2776010
+o
+out 22 2776117
+o suggestion one[19C
+out 29 2776153
+echo suggestion one[19C
+key 1 2896411
+ 
+out 21 2896535
+ suggestion one[20C
+key 1 3016796
+s
+out 20 3016926
+suggestion one[21C
+out 21 3017026
+suggestion one[21C
+key 1 3137283
+u
+out 19 3137392
+uggestion one[22C
+key 1 3257605
+g
+out 18 3257760
+ggestion one[23C
+key 1 3378031
+g
+out 17 3378141
+gestion one[24C
+key 1 3498387
+e
+out 16 3498519
+estion one[25C
+key 1 3618782
+s
+out 15 3618913
+stion one[26C
+key 1 3739128
+t
+out 14 3739251
+tion one[27C
+key 1 3859514
+i
+out 13 3859644
+ion one[28C
+key 1 3979907
+o
+out 12 3980035
+on one[29C
+key 1 4100301
+n
+out 11 4100431
+n one[30C
+key 1 4220696
+ 
+out 10 4220824
+ one[31C
+key 1 4341093
+t
+out 10 4341270
+t[K[32C
+key 1 4461510
+w
+out 7 4461683
+w[33C
+key 1 4581950
+o
+out 7 4582098
+o[34C
+key 1 4702375
+
+out 2 4702484
+
+
+out 11 4702504
+[30m(B[m
+out 44 4702510
+]133;C;cmdline_url=echo%20suggestion%20two
+out 22 4702604
+[?2004l[>4;0m[=0u>
+out 38 4703239
+]0;echo suggestion two ~[30m(B[m
+out 16 4703270
+suggestion two
+
+out 16 4703285
+]133;D;0[?25h
+out 141 4703304
+[2m⏎(B[m                                                                                                                       ⏎ [K
+out 85 4703982
+]0;~[30m(B[m]133;A;special_key=1user@hostname> [K[15C[?2004h[>4;1m[=5u=
+wait 14 4823379
+suggestion two
+key 1 4823390
+e
+out 7 4823538
+e[16C
+out 24 4823566
+cho suggestion two[16C
+out 26 4823587
+echo suggestion two[16C
+key 1 4943854
+x
+out 10 4944006
+x[K[17C
+out 10 4944091
+ex[17C
+out 7 4947911
+ [17C
+key 1 5064146
+i
+out 7 5064338
+i[18C
+out 12 5064427
+exi[18C
+out 8 5070931
+t [18C
+key 1 5185199
+t
+out 8 5185356
+t [19C
+out 15 5185399
+exit [19C
+key 1 5305651
+
+out 11 5305831
+[K[19C
+
+out 11 5305846
+[30m(B[m
+out 25 5305855
+]133;C;cmdline_url=exit
+out 22 5305953
+[?2004l[>4;0m[=0u>
+out 39 5306892
+]0;exit ~[30m(B[m]133;D;0[?25h
+out 11 5306907
+[30m(B[m

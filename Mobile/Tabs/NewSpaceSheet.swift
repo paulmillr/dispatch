@@ -51,12 +51,12 @@ struct NewSpaceSheet: View {
 
     static func initialHost(_ hosts: [MobileWorkspace], asked: UUID?) -> UUID? {
         asked.flatMap { id in hosts.contains { $0.id == id } ? id : nil }
-            ?? (hosts.first { $0.client != nil } ?? hosts.first)?.id
+            ?? (hosts.first { $0.route != nil } ?? hosts.first)?.id
     }
 
     /// The known hosts; a space can only be made on a connected one.
     private var hosts: [MobileWorkspace] { model.workspaces }
-    private var workspace: MobileWorkspace? { hosts.first { $0.id == selected } ?? hosts.first { $0.client != nil } ?? hosts.first }
+    private var workspace: MobileWorkspace? { hosts.first { $0.id == selected } ?? hosts.first { $0.route != nil } ?? hosts.first }
 
     var body: some View {
         ScrollView {
@@ -199,7 +199,7 @@ struct NewSpaceSheet: View {
     }
 
     /// An empty name is the Mac's: the server names the space after its folder (`NewSpaceName`).
-    private var canCreate: Bool { !creating && workspace?.client != nil }
+    private var canCreate: Bool { !creating && workspace?.route != nil }
 
     /// The name the space gets when the field stays empty: the chosen folder's.
     private var automaticName: String? {
@@ -222,7 +222,7 @@ struct NewSpaceSheet: View {
             }
             .pickerStyle(.inline)
             Divider()
-            Button { addingHost = true } label: { Label { Text("New host…") } icon: { Image("NewHost") } }
+            Button { hostViews.prepareNewHost { addingHost = true } } label: { Label { Text("New host…") } icon: { Image("NewHost") } }
         } label: {
             row {
                 if let host = workspace?.host { TabsHostDisc(host: host, size: 28, glyph: 15) }
@@ -233,7 +233,7 @@ struct NewSpaceSheet: View {
                         if workspace?.isPlain == true {
                             // One synthetic space (Shell): New space is not for this host.
                             Text("plain SSH").font(.footnote).foregroundStyle(.tertiary)
-                        } else if workspace?.client == nil {
+                        } else if workspace?.route == nil {
                             Text("offline").font(.footnote).foregroundStyle(.tertiary)
                         }
                         if let multiplexer = host.multiplexer { MultiplexerMark(name: multiplexer) }
@@ -529,7 +529,7 @@ struct NewSpaceDestination: Identifiable, Equatable {
 
     /// Every connected host's in host order, or only `host`'s.
     @MainActor static func all(_ workspaces: [MobileWorkspace], host: UUID? = nil) -> [NewSpaceDestination] {
-        workspaces.filter { $0.client != nil && (host == nil || $0.id == host) }.flatMap { workspace in
+        workspaces.filter { $0.route != nil && (host == nil || $0.id == host) }.flatMap { workspace in
             let options = NewSpaceMultiplexers(workspace)
             let shown = options.shown?.name
             let ordered = options.choices.filter { $0.name == shown } + options.choices.filter { $0.name != shown }

@@ -7,9 +7,8 @@ import XCTest
 enum TestSupport {
     /// Observe a fixture effect once; replay restores its result without touching the recorded path or process.
     static func fixture<Input: Encodable, Output: Codable>(_ operation: String, input: Input,
-                                                          _ body: () throws -> Output) throws -> Output {
-        try AppReplay.decode(Output.self, AppReplay.query(kind: "fixture." + operation,
-            input: AppReplay.value(input)) { try AppReplay.value(body()) })
+                                                          _ body: () async throws -> Output) async throws -> Output {
+        try await AppReplay.call("fixture." + operation, input, body)
     }
 
     /// A process a test runs to its end live on purpose, in replay too (real shells, scripts, lsof): its status and
@@ -20,7 +19,7 @@ enum TestSupport {
         try AppReplay.live {
             let output = process.standardOutput as? Pipe ?? Pipe()
             process.standardOutput = output
-            try process.run()
+            try start(process)
             output.fileHandleForWriting.closeFile()
             let data = output.fileHandleForReading.readDataToEndOfFile()
             process.wait()
@@ -34,7 +33,7 @@ enum TestSupport {
         try AppReplay.live {
             let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
             process.standardInput = stdin; process.standardOutput = stdout; process.standardError = stderr
-            try process.run()
+            try start(process)
             stdout.fileHandleForWriting.closeFile(); stderr.fileHandleForWriting.closeFile()
             try? stdin.fileHandleForWriting.write(contentsOf: input)
             try? stdin.fileHandleForWriting.close()
@@ -55,22 +54,38 @@ enum TestSupport {
         }
     }
 
+    /// The app's own helper started anew with `variables` set (nil: unset) in the environment it inherits from this
+    /// process (a case's HOME-relative settings, git's); the block returned puts them back and ends that helper too.
+    /// The next call starts one as usual (replay: the next recorded link).
+    nonisolated static func helper(environment variables: [String: String?]) async -> @Sendable () async -> Void {
+        @Sendable func apply(_ values: [(String, String?)]) {
+            for (name, value) in values { if let value { setenv(name, value, 1) } else { unsetenv(name) } }
+        }
+        let saved = variables.keys.map { ($0, getenv($0).map { String(cString: $0) }) }
+        apply(variables.map { ($0.key, $0.value) })
+        await AppHelper.shared.stop(rotate: true)
+        return {
+            apply(saved)
+            await AppHelper.shared.stop(rotate: true)
+        }
+    }
+
     /// A process a test starts beside itself (a fixture server, a profiler). One the app's recording depends on starts
     /// inside a recorded body (TestSupport.fixture, AppReplay.query), so replay starts nothing; else only in capture.
     nonisolated static func start(_ process: Process) throws { try process.run() }
 
     /// Claude asks whether to trust a workspace it has not seen; a configuration shared by several
     /// fixtures (the test home's) gets each fixture's work directory trusted, its other choices kept.
-    static func trustClaudeWorkspace(_ work: URL, config: URL) throws {
+    static func trustClaudeWorkspace(_ work: URL, config: URL) async throws {
         let file = config.appendingPathComponent(".claude.json")
         // A missing profile is the fixture's to create (onboarding done, its work directory trusted); creating
         // it here first would leave Claude at its online welcome tour.
-        guard System.exists(file) else { return }
-        var profile = (try? JSONSerialization.jsonObject(with: System.read(file)) as? [String: Any]) ?? [:]
+        guard await System.exists(file) else { return }
+        var profile = (try? JSONSerialization.jsonObject(with: await System.read(file)) as? [String: Any]) ?? [:]
         var projects = profile["projects"] as? [String: Any] ?? [:]
         // Claude names the directory as it resolves it (/private/var for /var on macOS); trust both spellings.
         // Resolving reads the disk: the fixture made that directory, which a replay never does.
-        let resolved = try System.observe("realpath", work.path) { () -> String in
+        let resolved = try await System.observe("realpath", work.path) { () -> String in
             guard let pointer = realpath(work.path, nil) else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ENOENT) }
             defer { free(pointer) }
             return String(cString: pointer)
@@ -81,11 +96,11 @@ enum TestSupport {
             projects[path] = project
         }
         profile["projects"] = projects
-        try System.write(JSONSerialization.data(withJSONObject: profile), to: file)
+        try await System.write(JSONSerialization.data(withJSONObject: profile), to: file)
     }
 
     static let tools = System.checkout.appendingPathComponent("build/test-tools/bin").path
-    static let path = HerdrLaunch.quote(tools + ":/Users/admin/dispatch-tests/test-tools:/opt/homebrew/bin")
+    static let path = HerdrLaunch.quote(tools + ":/opt/homebrew/bin")
 
     /// Every case starts from the same process state, so its recording replays whatever ran before it: hosts discovered
     /// anew, the chat's helper facts (launches, installations) asked anew, and every integration turned off until the
@@ -94,11 +109,20 @@ enum TestSupport {
     /// branches, reports terminal focus and holds attention back only while active. What a case changes beyond that it
     /// restores (TestState reports it otherwise).
     static func isolate() {
+        AppHelper.asked.withLock { $0 = [] }
+        TerminalRuntime.shared.resume()
         reset(.shared)
         let chat = TerminalRuntime.shared.chat
         chat.helperLaunches = nil
         chat.helperInstalls = [:]
         chat.disabledIntegrations = launches
+        // The physical pointer stays where an earlier case left it (a test VM keeps it from run to run): resting where
+        // this case's sidebar shows a row, it shows that row's hover card over the terminal (SpaceHoverPresenter), which
+        // hid SSHSpaceTests.swift:150's marker from every capture. Each case starts with it right of
+        // the walkthrough's 1120-point window at the screen's origin, where SSHSpaceTests.parkPointer parks it.
+        if let desktop = NSScreen.screens.first?.frame {
+            CGWarpMouseCursorPosition(CGPoint(x: min(desktop.maxX - 20, desktop.minX + 1220), y: desktop.height / 2))
+        }
         NSApp.activate(ignoringOtherApps: true)
         let deadline = Date().addingTimeInterval(2)
         while !NSApp.isActive, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
@@ -114,6 +138,21 @@ enum TestSupport {
         cache.resetRemote()
     }
 
+    /// The integration toggles a restore left for the case's end (preserveRuntime).
+    private static var integrations: (() -> Void)?
+    /// The case's end: once a stop the case's fixtures began has ended (its helper gone), the integrations a restore left
+    /// are set back. Not a stop of its own: the helper the case's last fixture calls reached (a replay's answer them at
+    /// once, a recording's start it for their rows) is the one these go to, as recorded.
+    static func restoreIntegrations() async {
+        guard let restore = integrations else { return }
+        integrations = nil
+        await TerminalRuntime.shared.shutdown?.value
+        await AppReplay.$fixture.withValue(true) {
+            restore()
+            await TerminalRuntime.shared.chat.integrationChanges?.value
+        }
+    }
+
     /// A fixture that configures the shared runtime must restore it after closing its own UI.
     static func preserveRuntime() -> () -> Void {
         let runtime = TerminalRuntime.shared, preferences = runtime.preferences, workspace = runtime.workspace
@@ -125,10 +164,14 @@ enum TestSupport {
             // Applying preferences switches Liquid Glass for every view in the process.
             LiquidGlassStore.shared.enabled = glass
             runtime.chat = chat
-            // Restore after queued toggles, even when their last reported state still matches.
-            for key in chat.helperInstalls.keys {
-                print("Fixture integration restore: agent=\(key), installed=\(installed.contains(key))")
-                chat.setHelperIntegration(key, enabled: installed.contains(key))
+            // Restore after queued toggles, even when their last reported state still matches. At the case's end,
+            // once the runtime stopped (restoreIntegrations): here it would race the fixture's stop for its helper (on
+            // the stopping link or a new one, by timing), and a replay has to see what the recording saw.
+            integrations = {
+                for key in chat.helperInstalls.keys {
+                    print("Fixture integration restore: agent=\(key), installed=\(installed.contains(key))")
+                    chat.setHelperIntegration(key, enabled: installed.contains(key))
+                }
             }
             ChatThemeStore.shared.current = theme; SidebarThemeStore.shared.current = sidebar
             NSApp.mainMenu = menu; NSApp.appearance = appearance
@@ -153,11 +196,11 @@ enum TestSupport {
         // the ones it left on, after the runtime stop it began (if any) ended, so the turn-off never races the helper's
         // stop (it reached the stopping helper or started a new one, by timing).
         if enabled {
-            ModalGuard.current?.addTeardownBlock { @MainActor in
+            ModalGuard.current?.addTeardownBlock { @MainActor in try await AppReplay.retire {
                 await TerminalRuntime.shared.shutdown?.value
                 for key in keys where chat.hookStatus(key) != .off { chat.setHelperIntegration(key, enabled: false) }
                 await chat.integrationChanges?.value
-            }
+            } }
         }
     }
 
@@ -165,7 +208,8 @@ enum TestSupport {
         let local = tools + "/" + name
         // Keep separately provisioned test VMs working; explicit --test prepares
         // the pinned checkout-local tools, which always take precedence.
-        var candidates = [local, "/Users/admin/dispatch-tests/test-tools/" + name]
+        let isolated = System.temporary.deletingLastPathComponent().appendingPathComponent("tools").appendingPathComponent(name).path
+        var candidates = [isolated, local]
         if name == "codex" {
             candidates.append("/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex")
         }
@@ -175,12 +219,11 @@ enum TestSupport {
 
     /// Condition checks count toward the deadline instead of extending a fixed
     /// sleep count. Evaluate expensive diagnostics only on failure.
-    /// A test's own pause (the app's timers run meanwhile): capture waits and records where the test went on; replay
-    /// goes on there without waiting.
+    /// A test's own pause (the app's timers run meanwhile): capture waits and records where the test went on (a step);
+    /// replay goes on there once the app did what the recording did by then (AppReplay.step), without waiting.
     static func pause(for duration: Duration, file: StaticString = #filePath, line: UInt = #line) async throws {
         if !AppReplay.replaying { try await Task.sleep(for: duration) }
-        await AppReplay.settle()
-        try await System.step(at: URL(fileURLWithPath: "\(file)").lastPathComponent + ":\(line)")
+        try await AppReplay.step(URL(fileURLWithPath: "\(file)").lastPathComponent + ":\(line)")
     }
 
     /// What a wait's end needs besides its condition. A sidebar slide runs on wall time: what a test reads or does next
@@ -196,6 +239,10 @@ enum TestSupport {
                            file: StaticString = #filePath, line: UInt = #line,
                            diagnostic: @autoclosure () -> String = "Condition timed out",
                            _ condition: () async throws -> Bool) async throws {
+        let name = URL(fileURLWithPath: "\(file)").lastPathComponent + ":\(line)"
+        let owner = System.polling ? nil : AppReplay.check(name)
+        if AppReplay.controlled { try await AppReplay.open(owner, name: name) }
+        defer { AppReplay.checked(owner) }
         let clock = ContinuousClock()
         let started = clock.now
         let deadline = started.advanced(by: timeout)
@@ -220,33 +267,36 @@ enum TestSupport {
             let began = clock.now
             checks += 1
             defer { checking += began.duration(to: clock.now) }
-            guard try await AppReplay.checking({ try await System.$polling.withValue(true) { try await condition() } }) else { return false }
+            do {
+                guard try await System.$polling.withValue(true, operation: { try await AppReplay.evaluate(owner, name: name) { try await condition() } }) else { return false }
+            } catch {
+                // Temporary: identify the inner thrown type without printing its private values.
+                print("Fixture condition \(URL(fileURLWithPath: String(describing: file)).lastPathComponent):\(line) error type=\(String(reflecting: type(of: error)))")
+                throw error
+            }
             return settled
         }
-        // The test continues where the recording saw it continue: replay delivers nothing recorded later first. The
-        // condition holds once the app handled what it already read (capture records input when read, replay delivers
-        // it before the step either way). Capture reads on while the test checks: the step records where the first of
-        // its two checks began and returned, and replay holds what came after it began while the test waits; a check that
-        // keeps failing frees what was read while that check ran (it may have seen it), first one input at a time.
-        var mark = 0, end = 0
-        let held = try await AppReplay.waiting { () async throws -> Bool in
-            while true {
-                mark = AppReplay.mark
+        // The condition holds twice in a row: what the app had already read was handled in between. The test goes on
+        // there: a step, so replay gives nothing the recording got after it before the test got here.
+        while true {
+            AppReplay.checking(owner, name: name)
+            if try await check() {
+                await AppReplay.settle()
                 if try await check() {
-                    end = AppReplay.mark
-                    await AppReplay.settle()
-                    if try await check() { return true }
-                } else { await AppReplay.advance(mark) }
-                if let failure = AppReplay.failed {
-                    // A stalled replay ends the wait before its timeout: the diagnostic still says what the test saw.
-                    print("Fixture wait \(URL(fileURLWithPath: "\(file)").lastPathComponent):\(line) ended by the replay: \(diagnostic())")
-                    throw failure
+                    guard !System.polling else { return }
+                    AppReplay.succeeded(owner)
+                    return try await AppReplay.step(name, check: owner)
                 }
-                guard clock.now < deadline else { return false }
-                try await clock.sleep(until: min(deadline, clock.now.advanced(by: interval)))
             }
+            if let failure = AppReplay.failed {
+                // A failed replay ends the wait before its timeout: the diagnostic still says what the test saw.
+                print("Fixture wait \(URL(fileURLWithPath: "\(file)").lastPathComponent):\(line) ended by the replay: \(diagnostic())")
+                throw failure
+            }
+            if AppReplay.controlled { try await AppReplay.advance(owner,name:name) }
+            guard clock.now < deadline else { break }
+            try await clock.sleep(until: min(deadline, clock.now.advanced(by: interval)))
         }
-        if held { return try await System.step(at: URL(fileURLWithPath: "\(file)").lastPathComponent + ":\(line)", mark: mark..<end) }
         // XCTest's unwrap error stops the test without adding a second,
         // unrelated "unexpected error" to the failure at the caller's line.
         let satisfied: Bool? = nil
@@ -362,6 +412,7 @@ final class DispatchTestObserver: NSObject, XCTestObservation {
     override init() {
         super.init()
         XCTestObservationCenter.shared.addTestObserver(self)
+        RecordedCase.prepare = Self.prepare
         // The default Automatic theme follows NSApp.effectiveAppearance, and the
         // presentation checks expect its dark resolution. Pin it here instead of
         // requiring Dark in System Settings. Tests of Light and Automatic set
@@ -379,29 +430,15 @@ final class DispatchTestObserver: NSObject, XCTestObservation {
     }
 
     /// "-[DispatchTests.Class test]" -> "DispatchTests/Class/test", the runner's case identifier.
-    private static func identifier(_ testCase: XCTestCase) -> String {
-        let parts = testCase.name.trimmingCharacters(in: CharacterSet(charactersIn: "-[]"))
-            .replacingOccurrences(of: ".", with: "/").replacingOccurrences(of: " ", with: "/")
-            .split(separator: "/")
-        // XCTest also supplies "-[Class test]" without the module; callers always use runner ids.
-        return (["DispatchTests"] + parts.suffix(2).map(String.init)).joined(separator: "/")
-    }
+    private static func identifier(_ testCase: XCTestCase) -> String { AppCase.identifier(testCase, bundle: "DispatchTests") }
+    /// This bundle's replay corpus (AppCase's): its classes declared in DispatchTests/.
+    private static let corpus = Corpus(sources: [System.checkout.appendingPathComponent("DispatchTests")], checkout: System.checkout)
 
-    /// A capture's staging root (the runner's DISPATCH_CAPTURE=<root>/helper-%p.rpl.zst, inherited by every helper): each
-    /// case writes <TestFile>/<test>/ in it, as in replays/ (tests.json there names each test class's file), and its
-    /// boundaries in cases.jsonl.
-    private static let staging = System.environment("DISPATCH_CAPTURE").map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
-    private static let cases = staging?.appendingPathComponent("cases.jsonl")
-    private static let files = staging.flatMap {
-        try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: $0.appendingPathComponent("tests.json")))
-    } ?? [:]
+    /// A capture's case boundaries, beside its staging (AppCase.staging): cases.jsonl.
+    private static let cases = AppCase.staging?.appendingPathComponent("cases.jsonl")
 
-    /// Where a capture stages `testCase`: <root>/<TestFile>/<test>/.
-    private static func staged(_ testCase: XCTestCase) throws -> URL {
-        let parts = identifier(testCase).split(separator: "/").map(String.init)
-        guard let staging, let file = files[parts[1]] else { throw HelperFailure(code: "capture", message: "No test file declares \(parts[1]) (tests.json)") }
-        return staging.appendingPathComponent(file).appendingPathComponent(parts[2])
-    }
+    /// Where a capture stages `testCase` (AppCase's): <root>/<TestFile>/<test>/.
+    private static func staged(_ testCase: XCTestCase) throws -> URL { try AppCase.staged(identifier(testCase)) }
 
     nonisolated(unsafe) private static var journals: [String: String] = [:]
 
@@ -422,13 +459,12 @@ final class DispatchTestObserver: NSObject, XCTestObservation {
     }
 
     func testCaseDidFinish(_ testCase: XCTestCase) {
-        Self.collectRemote(testCase)
         Self.log(testCase, "end")
     }
 
     /// The case's remote helper captures (SSHBootstrap.captureDirectory on each host it used) move to
     /// <root>/<TestFile>/<test>/<host>/helper-<pid>-<start ns>.rpl.zst; per case, so remote clocks never matter.
-    private static func collectRemote(_ testCase: XCTestCase) {
+    @MainActor private static func collectRemote(_ testCase: XCTestCase) {
         defer { SSHLinuxTestProfile.used.removeAll() }
         guard cases != nil else { return }
         let target: URL
@@ -436,17 +472,18 @@ final class DispatchTestObserver: NSObject, XCTestObservation {
         // Where the case's remote helpers wrote: the folder of the case's own capture path (DISPATCH_CAPTURE during it).
         let directory = SSHBootstrap.captureDirectory(target.appendingPathComponent("helper-%p.rpl.zst").path)
         let script = System.checkout.appendingPathComponent("test/capture.py").path
-        var sources: [(String, URL, [String])] = []
-        // The loopback sshd runs as this account: the remote HOME is the account's, not this test's HOME.
-        sources.append((System.machine.home.appendingPathComponent(directory).path, target.appendingPathComponent("127.0.0.1"),
-                        ["/bin/sh", "-c"]))
+        var sources: [(String, URL, [String], URL?)] = SSHTestServer.captureSources
+            .filter { $0.value.stopped && $0.value.target.deletingLastPathComponent().path == target.path }
+            .sorted { $0.key.path < $1.key.path }.map { root, capture in
+                (capture.directory.path, capture.target, ["/bin/sh", "-c"], root)
+            }
         for url in SSHLinuxTestProfile.used {
             guard let profile = try? JSONDecoder().decode(SSHLinuxTestProfile.self, from: Data(contentsOf: url)) else { continue }
             let host = target.appendingPathComponent(profile.destination)
             sources.append((directory, host, ["/usr/bin/ssh"] + profile.options
-                            + ["-o", "ConnectTimeout=5", profile.destination]))
+                            + ["-o", "ConnectTimeout=5", profile.destination], nil))
         }
-        for (source, target, command) in sources {
+        for (source, target, command, root) in sources {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = ["python3", script, "collect", "--directory", source, "--target", target.path, "--"] + command
@@ -454,116 +491,68 @@ final class DispatchTestObserver: NSObject, XCTestObservation {
                 let exit = try TestSupport.live(process)
                 print(String(decoding: exit.output, as: UTF8.self), terminator: "")
                 if exit.status != 0 { XCTFail("Capture collection failed; unacknowledged sources retained at \(source)") }
+                else if let root {
+                    // Collected: the fixture's private root goes (upstream's collect copies; nothing else reads it).
+                    try? FileManager.default.removeItem(at: root)
+                    SSHTestServer.captureSources[root] = nil
+                }
             } catch { XCTFail("Capture collection could not start: \(error)") }
         }
     }
 
-    func testCaseWillStart(_ testCase: XCTestCase) {
-        if Thread.isMainThread { MainActor.assumeIsolated { TestSupport.isolate() } }
-        else { DispatchQueue.main.sync { MainActor.assumeIsolated { TestSupport.isolate() } } }
-        ModalGuard.current = testCase
-        Self.log(testCase, "start")
-        Pty.journal = System.pty
-        let journal: URL?
-        do { journal = try Corpus.journal(Self.identifier(testCase)) } catch { XCTFail("\(error)"); journal = nil }
-        if let journal {
-            // The case replays its app journal: no I/O; it fails where the app does something the journal lacks.
-            do { try AppReplay.begin(url: journal, replaying: true) } catch { XCTFail("App replay setup failed: \(error)") }
-        } else if System.environment("DISPATCH_TEST_CAPTURE") == "1" {
-            do {
-                let path = try Self.staged(testCase).appendingPathComponent(System.uuid().uuidString + ".rpl.zst")
-                try AppReplay.begin(url: path, replaying: false)
-                Self.journals[Self.identifier(testCase)] = path.path
-            } catch { XCTFail("App journal setup failed: \(error)") }
-        }
-        // Every case ends the same way, replayed, recorded or live: what the app started stops within the case, never
-        // in the next one's journal (a live case before a replayed one left its launch mailbox running).
+    private static func prepare(_ testCase: XCTestCase) async throws -> (() async -> Void) {
         let identifier = Self.identifier(testCase)
-        testCase.addTeardownBlock {
-            // Teardown starts where the recording's did: what the app did before it (its timers' rounds) comes first.
-            await AppReplay.settle(); try? await System.step(at: "teardown")
-            let cleanup = await MainActor.run { TerminalRuntime.shared.stop() }
-            await cleanup.value
-            for _ in 0..<500 where !AppReplay.settled { try? await Task.sleep(for: .milliseconds(10)) }
+        // The case replays its recorded case, or records into its staging folder, or runs live (AppCase, shared with
+        // the iPhone's tests).
+        // The case journal can start the helper while it records its seed: install its physical fixture first.
+        try GitFixture.begin(home: System.home)
+        let begun: AppCase.Begun
+        do { begun = try await AppCase.begin(identifier, corpus: Self.corpus) }
+        catch {
             do {
-                let longest = AppReplay.longest
-                try AppReplay.finish()
-                if journal != nil { print("App replay verified: \(identifier) (longest wait \(longest.idle), capture \(longest.gap))") }
-            } catch { XCTFail("App journal incomplete: \(error)") }
+                do { try await AppReplay.finish() }
+                catch { await GitFixture.close(); throw error }
+                await GitFixture.close()
+            } catch { XCTFail("Case setup cleanup failed: \(error)") }
+            throw error
         }
-        if journal == nil, System.environment("DISPATCH_TEST_CAPTURE") == "1" {
-            if let previous = System.environment("DISPATCH_CAPTURE") {
-                do {
-                    let directory = try Self.staged(testCase)
-                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                           attributes: [.posixPermissions: 0o700])
-                    let pattern = directory.appendingPathComponent("helper-%p.rpl.zst").path
-                    setenv("DISPATCH_CAPTURE", pattern, 1)
-                    // Registered first: all case cleanup and shared-state checks finish before the helper exits.
-                    testCase.addTeardownBlock {
-                        // The app journal owns whole-runtime shutdown, including renderer generations.
-                        if !AppReplay.enabled { await HelperApp.shared.stop() }
-                        setenv("DISPATCH_CAPTURE", previous, 1)
-                    }
-                } catch { XCTFail("Whole capture setup failed: \(error)") }
-            } else { XCTFail("Whole capture requires DISPATCH_CAPTURE") }
-        }
-        let state = Thread.isMainThread ? MainActor.assumeIsolated { TestState.shared() }
-            : DispatchQueue.main.sync { TestState.shared() }
-        // Teardown blocks run in reverse registration order: test-owned cleanup goes first.
-        testCase.addTeardownBlock { @MainActor in
+        AppHelper.carriers.withLock { $0 = [:] }
+        await MainActor.run { FilesWork.begin(); TestSupport.isolate() }
+        ModalGuard.current = testCase
+        if let folder = begun.folder { Self.journals[identifier] = folder.path }
+        // The base invokes this after the subclass's teardown. Final fixture retirement retained the helper, so its
+        // barrier can release cleanup replies before the owner drains and closes it.
+        nonisolated(unsafe) let finished = testCase
+        // The state before the case, taken on the main actor and read back only there (the end below).
+        struct Taken: @unchecked Sendable { let state: TestState }
+        let state = await MainActor.run { Taken(state: TestState.shared()) }.state
+        return { @MainActor in
+            await Task.yield(); await Task.yield()
+            // Each host route the case opened, on the carrier it got: ssh with a reason is a fallback from UDP (run-report.py
+            // counts them; a case that means UDP runs with suites.json's transport "udp", which fails instead).
+            for (route, carrier) in AppHelper.carriers.withLock({ $0 }).sorted(by: { $0.key < $1.key }) {
+                print("SSH transport: \(identifier) route \(route) \(carrier.transport.name ?? String(carrier.transport.rawValue)) (\(carrier.reason ?? "-"))")
+            }
+            AppReplay.teardown()
+            await TerminalRuntime.shared.shutdown?.value
             // Installation work a test started (its restore included) ends before the next test, not in it.
+            await TestSupport.restoreIntegrations()
             await TerminalRuntime.shared.chat.integrationChanges?.value
             for change in state.changes { XCTFail(change) }
+            await AppReplay.retire { await TerminalRuntime.shared.stop(final: true).value }
+            await FilesWork.close()
+            do { try await AppReplay.teardown().value }
+            catch { AppReplay.fail(error); XCTFail("App teardown barrier failed: \(error)") }
+            await AppCase.finish(identifier, begun)
+            // The recording-only journal may still be starting when the runtime backend ends.
+            await GitFixture.close()
+            if begun.folder != nil { Self.collectRemote(finished) }
         }
     }
-}
 
-/// The replay corpus, `replays/<TestFile>/<test>/<key>.rpl.zst` (DISPATCH_REPLAYS: another root): a test with an app
-/// journal there replays it, one without runs live (recorded when the runner captures). DISPATCH_LIVE=1 runs every test
-/// live; DISPATCH_REPLAY_REQUIRED=1 fails a test without one. A journal of another protocol version is a wrong
-/// capture: the test fails (`capture prune` drops it).
-enum Corpus {
-    static let sources = System.checkout.appendingPathComponent("DispatchTests")
-    static let root = System.environment("DISPATCH_REPLAYS").map { URL(fileURLWithPath: $0) }
-        ?? System.checkout.appendingPathComponent("replays")
-    /// The file declaring each class: `class Name:` in the test sources.
-    static let files: [String: String] = {
-        var files: [String: String] = [:]
-        let urls = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-        for url in urls where url.pathExtension == "swift" {
-            for line in (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n") ?? [] {
-                guard let range = line.range(of: "class "), range.lowerBound == line.startIndex || line[line.index(before: range.lowerBound)] == " " else { continue }
-                let name = line[range.upperBound...].prefix { $0.isLetter || $0.isNumber || $0 == "_" }
-                if line[range.upperBound...].dropFirst(name.count).drop(while: { $0 == " " }).first == ":" {
-                    files[String(name)] = url.deletingPathExtension().lastPathComponent
-                }
-            }
-        }
-        return files
-    }()
-
-    /// The test's journal (`DispatchTests/Class/test`), nil: it runs live. The corpus holds one per test (variants
-    /// come with deduplication).
-    static func journal(_ name: String) throws -> URL? {
-        let parts = name.split(separator: "/").map(String.init)
-        guard System.environment("DISPATCH_LIVE") != "1", parts.count == 3,
-              let file = files[parts[1]] else { return nil }
-        let directory = root.appendingPathComponent(file).appendingPathComponent(parts[2])
-        let urls = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasSuffix(".rpl.zst") }.sorted { $0.path < $1.path }
-        for url in urls {
-            switch try AppReplay.journal(url) {
-            case true?: return url
-            case false?: throw HelperFailure(code: "replay", message: url.path + " was recorded by another protocol version: capture prune")
-            case nil: continue
-            }
-        }
-        // Replaying a run (the runner's --replay): a test without its journal cannot run live.
-        if System.environment("DISPATCH_REPLAY_REQUIRED") == "1" {
-            throw HelperFailure(code: "replay", message: "No journal for \(name) in \(directory.path)")
-        }
-        return nil
+    func testCaseWillStart(_ testCase: XCTestCase) {
+        Self.log(testCase, "start")
+        Pty.journal = System.pty
     }
 }
 
@@ -724,12 +713,28 @@ extension ChatSession {
     }
 }
 
+extension HelperWorkspace {
+    /// A node's own object in its multiplexer (tmux %3, @1, $0; herdr's terminal, tab and workspace ids): its tree's
+    /// `target`, which the protocol keeps for tests and debugging. The app's node key is the helper's numeric id.
+    @MainActor func target(_ node: UInt64) -> String? {
+        guard let id = UInt16(exactly: node) else { return nil }
+        for session in trees.values.flatMap(\.tree.sessions) {
+            if session.id == id { return session.target }
+            for window in session.windows {
+                if window.id == id { return window.target }
+                if let pane = window.panes.first(where: { $0.id == id }) { return pane.target }
+            }
+        }
+        return nil
+    }
+}
+
 extension Space {
     /// Its windows: a structured space's windows, otherwise its tabs.
     var windowCount: Int { structured ? windows.count : tabs.count }
 
-    /// The space's own id in its multiplexer (e.g. a herdr workspace id): the helper node key of the space.
-    @MainActor var key: String? { node.flatMap { TerminalRuntime.shared.workspace?.helper(self)?.node($0)?.key } }
+    /// The space's own id in its multiplexer (e.g. a herdr workspace id): its node's target.
+    @MainActor var key: String? { node.flatMap { TerminalRuntime.shared.workspace?.helper(self)?.target($0) } }
 
     /// The space shows that multiplexer's session: a space of the helper backend that multiplexer serves.
     @MainActor func shows(_ name: String) -> Bool {
@@ -740,7 +745,7 @@ extension Space {
 extension Workspace {
     /// A terminal tab's own id in its multiplexer (e.g. a herdr terminal id): its helper node key.
     @MainActor func key(of tab: TerminalTab) -> String? {
-        tab.terminal.flatMap { helper(containing: tab.id)?.node($0)?.key }
+        tab.terminal.flatMap { helper(containing: tab.id)?.target($0) }
     }
 
     /// The active window's own id in its multiplexer (e.g. a herdr tab id): the helper node key of the
@@ -751,7 +756,7 @@ extension Workspace {
     @MainActor func windowKey(of tab: TerminalTab) -> String? {
         guard let container = spaces.flatMap(\.containers).first(where: { $0.arrangement.panes.contains { $0.tabs.contains { $0.id == tab.id } } })
         else { return nil }
-        return helper(containing: tab.id)?.node(container.node)?.key
+        return helper(containing: tab.id)?.target(container.node)
     }
 }
 
@@ -764,24 +769,50 @@ struct HerdrPane: Equatable {
 enum HerdrTestSupport {
     /// Panes of the active window: the helper window's terminal tabs, whose node keys (herdr terminal
     /// ids) map to pane ids through the server's own snapshot.
-    @MainActor static func panes(_ workspace: Workspace, socket: String) throws -> [HerdrPane] {
-        let snapshot = try snapshot(socket)
+    @MainActor static func panes(_ workspace: Workspace, socket: String) async throws -> [HerdrPane] {
+        let snapshot = try await snapshot(socket)
         return (workspace.current?.activeWindow?.terminals ?? []).compactMap { tab in
-            guard let key = tab.terminal.flatMap({ workspace.helper(workspace.current)?.node($0)?.key }),
+            guard let key = tab.terminal.flatMap({ workspace.helper(workspace.current)?.target($0) }),
                   let pane = snapshot.panes.first(where: { $0.terminal_id == key }) else { return nil }
             return HerdrPane(id: tab.id, pane: pane.pane_id)
         }
     }
 
     /// herdr's pane id of an app terminal tab (any space), through the server's snapshot.
-    @MainActor static func pane(of tab: UUID, in workspace: Workspace, socket: String) throws -> String? {
+    @MainActor static func pane(of tab: UUID, in workspace: Workspace, socket: String) async throws -> String? {
         guard let tab = workspace.spaces.flatMap(\.tabs).first(where: { $0.id == tab }), let key = workspace.key(of: tab) else { return nil }
-        return try snapshot(socket).panes.first { $0.terminal_id == key }?.pane_id
+        return try await snapshot(socket).panes.first { $0.terminal_id == key }?.pane_id
     }
 
-    static func snapshot(_ socket: String) throws -> HerdrSnapshot {
+    /// Stops every herdr server whose socket lies under a fixture's `root` and waits for it to exit: the one it started
+    /// and any a typed `herdr --session NAME` started in its state directory (herdr/sessions/NAME/herdr.sock), which
+    /// nothing else names. herdr answers server.stop, then writes its session state under root, then removes its socket
+    /// and exits (~0.2 s, measured): only after that exit is the caller's removal of root the last write there. A
+    /// socket that refuses has no server (a killed one's). One that has not exited in 5 s is killed. Live, as the
+    /// fixture's other leftovers (SSHTestServer.stop): what a case leaves running is not part of its recording.
+    static func stop(under root: URL) {
+        AppReplay.live {
+            let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+            let servers: [pid_t] = files.filter { $0.lastPathComponent == "herdr.sock" }.compactMap { socket in
+                guard let fd = try? HerdrSocket.open(socket.path) else { return nil }
+                defer { close(fd) }
+                var pid: pid_t = 0, size = socklen_t(MemoryLayout<pid_t>.size)
+                guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0 else { return nil }
+                let request = Array("{\"id\":\"cleanup\",\"method\":\"server.stop\",\"params\":{}}\n".utf8)
+                var reply = [UInt8](repeating: 0, count: 4096)
+                if Darwin.send(fd, request, request.count, 0) == request.count { _ = recv(fd, &reply, reply.count, 0) }
+                return pid
+            }
+            for pid in servers {
+                for _ in 0..<500 { if kill(pid, 0) != 0 { break }; usleep(10_000) }
+                if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+            }
+        }
+    }
+
+    static func snapshot(_ socket: String) async throws -> HerdrSnapshot {
         struct Result: Decodable { let snapshot: HerdrSnapshot }
-        return try JSONDecoder().decode(Result.self, from: HerdrSocket(path: socket).request("session.snapshot")).snapshot
+        return try JSONDecoder().decode(Result.self, from: await HerdrSocket(path: socket).request("session.snapshot")).snapshot
     }
 }
 
@@ -810,19 +841,17 @@ extension HelperChat {
         var leafID: String? { leaf }
     }
 
-    /// chat.state replies {binding, state}; the harness's view is the state.
+    /// The chat's state read now (chat.get); the harness's view is the state.
     func native() async throws -> Native {
-        struct Reply: Decodable { let state: Native }
-        let reply: Reply = try await call("chat.state", input: Input(route))
-        return reply.state
+        let state = try await linked().refresh(session: route.session).state
+        return Native(busy: state.busy, draft: state.draft, leaf: state.leaf, effort: state.effort, dialog: state.dialog)
     }
 
     /// Input addressed to `conversation` through this chat's helper is refused (an old conversation,
     /// an exited or revoked agent, a disconnected generation).
     func refuses(_ text: String, conversation: String) async -> Bool {
-        var input = Input(.init(terminal: route.terminal, session: conversation)); input.text = text
         do {
-            let sent: Sent = try await call("chat.send", input: input)
+            let sent = try await linked().send(text, mode: .prompt, attachments: nil, session: conversation)
             try sent.confirmed()
             return false
         } catch { return true }
@@ -868,6 +897,16 @@ extension ClaudeQuestions {
 /// fixed sleep before an assertion about deferred main-queue or SwiftUI layout work fails on a loaded machine, and an
 /// `eventually` there would add a step the recording lacks. Returns whether `condition` held; the caller asserts.
 extension TestSupport {
+    /// The repo's public SSH test key (test/keys/make.py) at `path` and `path.pub`, owner-only as sshd and ssh want it:
+    /// every SSH fixture's host and login key, the same on every run.
+    static func testKey(to path: String) throws {
+        for suffix in ["", ".pub"] {
+            try FileManager.default.copyItem(at: CodexTestSupport.root.appendingPathComponent("test/keys/dispatch-test-key" + suffix),
+                                             to: URL(fileURLWithPath: path + suffix))
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    }
+
     @discardableResult
     static func poll(timeout: Duration = .seconds(5), _ condition: () throws -> Bool) async throws -> Bool {
         let clock = ContinuousClock(), deadline = clock.now.advanced(by: timeout)

@@ -5,10 +5,10 @@ import Term
 @testable import DispatchApp
 
 @MainActor
-final class TerminalIntegrationTests: XCTestCase {
+final class TerminalIntegrationTests: RecordedCase {
     func testControlCReachesForegroundCommandThroughApplicationEvents() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let runtime = TerminalRuntime.shared
         let controller = AppDelegate(), workspace = controller.workspace
@@ -38,7 +38,7 @@ final class TerminalIntegrationTests: XCTestCase {
         controller.buildMenus()
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-        defer { NSApp.mainMenu = previousMenu; window.orderOut(nil); window.contentView = nil; window.close(); runtime.stop() }
+        defer { AppReplay.retire { NSApp.mainMenu = previousMenu; window.orderOut(nil); window.contentView = nil; window.close(); runtime.stop() } }
         try await TestSupport.eventually { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id])
         try await TestSupport.eventually { TerminalTestSupport.screen(terminal: terminal).contains("CONTROL_C_READY") }
@@ -120,7 +120,7 @@ final class TerminalIntegrationTests: XCTestCase {
     /// prompt ends what was working, and a done record shows until the user types.
     func testProgramStatusReportsReachTheTab() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let runtime = TerminalRuntime.shared
         let controller = AppDelegate(), workspace = controller.workspace
@@ -133,8 +133,13 @@ final class TerminalIntegrationTests: XCTestCase {
         import base64, os, select, time, tty
         tty.setcbreak(0)
         os.write(1, b'\x1b]7501;?\x1b\\')
-        ready, _, _ = select.select([0], [], [], 5)
-        reply = os.read(0, 512) if ready else b''  # the capability reply names every state and kind
+        # The reply runs to its ST, however many reads it takes: it may list the states and kinds (Ghostty's does).
+        reply, deadline = b'', time.time() + 5
+        while not reply.endswith((b'\x1b\\', b'\x07')):
+            ready, _, _ = select.select([0], [], [], max(0, deadline - time.time()))
+            if not ready:
+                break
+            reply += os.read(0, 512)  # the capability reply names every state and kind
         os.write(1, (b'PROBE_REPLY_OK' if b'\x1b]7501;?' in reply else b'PROBE_REPLY_' + repr(reply).encode()) + b'\r\n')
         os.write(1, b'\x1b]7501;state=working:app=probe\x1b\\')
         os.write(1, b'\x1b]7501;state=blocked:kind=question:id=ask:msg=' + base64.b64encode(b'Continue?') + b'\x07')
@@ -153,7 +158,7 @@ final class TerminalIntegrationTests: XCTestCase {
         controller.window = window; window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close(); runtime.stop() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close(); runtime.stop() } }
         try await TestSupport.eventually { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id])
         let screen = { TerminalTestSupport.screen(terminal: terminal) }
@@ -180,7 +185,7 @@ final class TerminalIntegrationTests: XCTestCase {
 
     func testTerminalVisibilityTracksChatWindowAndTabWithoutStoppingSession() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let runtime = TerminalRuntime.shared
         let controller = AppDelegate(), workspace = controller.workspace
@@ -219,10 +224,10 @@ final class TerminalIntegrationTests: XCTestCase {
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close(); runtime.stop() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close(); runtime.stop() } }
         try await eventually { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), surface = try XCTUnwrap(terminal.surface)
-        try await eventually { self.text(surface).contains("VISIBILITY_READY") && window.occlusionState.contains(.visible) }
+        try await eventually { self.text(surface).contains("VISIBILITY_READY") && window.occlusionState.contains(.visible) && surface.foregroundPID != 0 }
         let pid = surface.foregroundPID
         var sequence = 0
         try await eventually { !terminal.isPresented }
@@ -292,10 +297,10 @@ final class TerminalIntegrationTests: XCTestCase {
 
     func testRealShellSurvivesTabsSpacesSplitsAndSettings() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let glass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = glass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = glass } }
         let runtime = TerminalRuntime.shared
         let controller = AppDelegate()
         // This test measures the classic NSSplitView sidebar, not the Glass overlay.
@@ -322,19 +327,19 @@ final class TerminalIntegrationTests: XCTestCase {
         window.makeKeyAndOrderFront(nil)
         let oldMenu = NSApp.mainMenu
         controller.buildMenus()
-        defer {
+        defer { AppReplay.retire {
             NSApp.mainMenu = oldMenu
             window.delegate = nil
             window.orderOut(nil)
             window.contentView = nil
             runtime.stop()
-        }
+        } }
         try await eventually { runtime.views[firstID]?.surface != nil }
         try await eventually { window.isKeyWindow }
         let first = try XCTUnwrap(runtime.views[firstID])
         let surface = try XCTUnwrap(first.surface)
         try await eventually { !surface.needsConfirmQuit && !self.text(surface).isEmpty }
-        try await TerminalTestSupport.assertPhysicalTyping(in: window, terminal: first)
+        try await TerminalTestSupport.assertPhysicalTyping(in: window, terminal: first, scrollback: true)
         TerminalTestSupport.send("for i in {1..200}; do printf 'LOCAL_SCROLL_%03d\\n' $i; done", to: first)
         try await eventually { TerminalTestSupport.screen(terminal: first).contains("LOCAL_SCROLL_200") }
         try await TerminalTestSupport.assertScrollbar(in: first, bottomMarker: "LOCAL_SCROLL_200")
@@ -353,7 +358,7 @@ final class TerminalIntegrationTests: XCTestCase {
         XCTAssertTrue(first.scrollbar.sendAction(first.scrollbar.action, to: first.scrollbar.target))
         try await eventually { TerminalTestSupport.viewport(terminal: first).contains("LOCAL_SCROLL_200") }
         send("printf '\\nDISPATCH_%s\\n' LIVE\n", to: surface)
-        try await eventually { self.text(surface).contains("DISPATCH_LIVE") }
+        try await eventually { self.text(surface).contains("DISPATCH_LIVE") && surface.foregroundPID != 0 }
         let pid = surface.foregroundPID
         XCTAssertGreaterThan(pid, 0)
         let initialSize = surface.grid
@@ -363,7 +368,8 @@ final class TerminalIntegrationTests: XCTestCase {
         // Files works on every local tab and covers the terminal without resizing or replacing it.
         controller.toggleFiles()
         XCTAssertTrue(runtime.files.isShowing(firstID), "Plain shells can show files")
-        try await eventually { !first.isPresented }
+        // Its listing too: closing Files while its open is still unanswered cancels that open instead of closing it.
+        try await eventually { !first.isPresented && runtime.files.session(for: firstID).listings.values.contains { $0.listing != nil } }
         XCTAssertTrue(first.surface === surface)
         XCTAssertEqual(surface.grid.columns, initialSize.columns); XCTAssertEqual(surface.grid.rows, initialSize.rows)
         controller.toggleFiles()
@@ -651,7 +657,7 @@ final class TerminalIntegrationTests: XCTestCase {
         TerminalTestSupport.screen(surface: surface)
     }
 
-    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async throws {
+    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         try await TestSupport.eventually(timeout: .seconds(10), interval: .milliseconds(50), file: file, line: line,
                                          diagnostic: "Timed out waiting for terminal state", condition)
     }
@@ -660,7 +666,7 @@ final class TerminalIntegrationTests: XCTestCase {
     /// afterwards (queued wakeups, frames): stopped and started again repeatedly.
     func testEngineStopsCleanlyWhileTerminalsProduceOutput() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let runtime = TerminalRuntime.shared
         for _ in 0..<5 {
@@ -678,5 +684,38 @@ final class TerminalIntegrationTests: XCTestCase {
             window.close()
             await runtime.stop().value
         }
+    }
+
+    /// Keys typed while a terminal's input is suspended are kept in order and never dropped (mosh.md: input is an
+    /// append-only list in strict order). A herdr launcher's input is suspended for its release round trip
+    /// (HelperWorkspace release); an agent command typed then, over mosh, was lost.
+    func testKeysTypedWhileInputIsSuspendedAreNotLost() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { AppReplay.retire { restoreRuntime() } }
+        try DesktopTestSupport.requireUnlocked()
+        let runtime = TerminalRuntime.shared
+        runtime.start(preferences: Preferences())
+        XCTAssertNil(runtime.error)
+        let script = #"IFS= read -r line; echo "got:$line"; sleep 30"#
+        let terminal = TerminalView(id: System.uuid(), directory: "/tmp", launchCommand: "/bin/sh -c " + HerdrLaunch.quote(script), presentation: .standalone)
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = terminal
+        window.makeKeyAndOrderFront(nil)
+        try await TestSupport.eventually { terminal.surface != nil }
+        terminal.inputSuspensions += 1
+        TerminalTestSupport.send("typed-while-held", to: terminal)
+        terminal.inputSuspensions -= 1
+        var shown = false
+        for _ in 0..<200 where !shown {
+            shown = TerminalTestSupport.screen(terminal: terminal).contains("got:typed-while-held")
+            if !shown { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        terminal.destroy()
+        window.orderOut(nil)
+        window.contentView = nil
+        window.close()
+        await AppReplay.retire { await runtime.stop().value }
+        XCTAssertTrue(shown, "the line typed while input was suspended reached the shell")
     }
 }

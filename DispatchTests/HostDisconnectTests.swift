@@ -3,10 +3,10 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class HostDisconnectTests: XCTestCase {
+final class HostDisconnectTests: RecordedCase {
     func testResetHostDisconnectsAndClearsItsStateWhileKeepingLocalShell() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         let session = try await connect(app, server: server, terminal: source)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[source]).host
@@ -22,7 +22,7 @@ final class HostDisconnectTests: XCTestCase {
             return settings != nil
         }
         let settingsWindow = try XCTUnwrap(settings)
-        defer { settingsWindow.close() }
+        defer { AppReplay.retire { settingsWindow.close() } }
         try await clickText("Hosts", in: settingsWindow)
         // The remote hosts list ends the Hosts tab: scroll it into view, expand the
         // host's row, choose Forget host… and confirm inline.
@@ -74,8 +74,8 @@ final class HostDisconnectTests: XCTestCase {
     }
 
     func testHostHeadingShowsInformationAndDisconnectsAllVerifiedConnectionsOnly() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         app.controller.settings.values.spaceOrder = .tree
         let first = try XCTUnwrap(app.workspace.activeSurfaceID)
         let a = try await connect(app, server: server, terminal: first)
@@ -87,7 +87,7 @@ final class HostDisconnectTests: XCTestCase {
         app.workspace.newLocalSpace()
         let unrelated = try XCTUnwrap(app.workspace.activeSurfaceID)
         let other = try await terminal(unrelated, in: app)
-        let otherServer = try await SSHTestServer(); defer { otherServer.stop() }
+        let otherServer = try await SSHTestServer(); defer { await AppReplay.retire { await otherServer.stop() } }
         TerminalTestSupport.send(command(otherServer, integrated: false), to: other)
         try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.hosts.terminals[unrelated]?.state == .unverified }
         let otherHost = try XCTUnwrap(app.workspace.hosts.terminals[unrelated]).host
@@ -141,17 +141,62 @@ final class HostDisconnectTests: XCTestCase {
         try await TestSupport.eventually { app.workspace.hosts.terminals[unrelated] == nil }
     }
 
+    /// Disconnect is explicit (user 19264): the host's helper ends (ssh.close), its UDP port with it. Only a lost
+    /// connection keeps the helper for Reconnect (ssh.detach).
+    func testDisconnectEndsTheHostsHelper() async throws {
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        // Helper processes on the host (the fixture's): not the app's own, which runs from its bundle. Replay does no
+        // process inspection.
+        func helpers() async throws -> Set<String> {
+            guard !AppReplay.replaying else { return [] }
+            let probe = try await SSHCommand.run(executable: "/bin/sh", arguments: ["-c",
+                "ps -axo pid=,command= | awk '$2 ~ /dispatch-helper$/ && $2 !~ /Dispatch.app/ { print $1 }'"])
+            return Set(String(decoding: probe.output, as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init))
+        }
+        // Disconnects the host of `link` and waits until every helper process the login started has ended.
+        func disconnected(_ link: SSHCoordinator.Link, host: HostID, started: Set<String>, _ label: String) async throws {
+            if !AppReplay.replaying {
+                // The host's own helper serves while connected: one the login started still runs a moment later.
+                try await TestSupport.pause(for: .milliseconds(1000))
+                let serving = try await helpers().intersection(started)
+                XCTAssertFalse(serving.isEmpty, label + ": no helper the login started runs on the host")
+            }
+            app.runtime.hosts.disconnect(host)
+            try await released([link], in: app)
+            var left = Set<String>()
+            try await TestSupport.eventually(timeout: .seconds(15), diagnostic: label + ": helpers left \(left)") {
+                left = try await helpers().intersection(started); return left.isEmpty
+            }
+        }
+        let before = try await helpers()
+        let source = try XCTUnwrap(app.workspace.activeSurfaceID)
+        // A login typed in the pane.
+        let typed = try await connect(app, server: server, terminal: source)
+        let host = try XCTUnwrap(app.workspace.hosts.terminals[source]).host
+        try await disconnected(typed, host: host, started: try await helpers().subtracting(before), "typed login")
+        // Reconnect's fresh login (the app's own master).
+        let between = try await helpers()
+        try await app.wait { app.runtime.hosts.reconnect.state(for: source) != nil }
+        app.runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: source)
+        try await TestSupport.eventually(timeout: .seconds(30)) {
+            app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.launch.connectionID != typed.launch.connectionID }
+        }
+        let fresh = try XCTUnwrap(app.runtime.ssh.links.values.first { $0.launch.tabID == source && $0.launch.connectionID != typed.launch.connectionID })
+        try await disconnected(fresh, host: host, started: try await helpers().subtracting(between), "Reconnect's login")
+    }
+
     func testDisconnectReleasesRetainedHerdrAndReusedOriginWithoutKillingJobs() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         // The origin shell is exited and reused below; only herdr keeps it.
         app.workspace.closeLaunching["herdr"] = false
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         let first = try await connect(app, server: server, terminal: source)
         let host = try XCTUnwrap(app.workspace.hosts.terminals[source]).host
         let origin = try XCTUnwrap(app.runtime.views[source])
         let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { _ = try? HerdrSocket(path: socket).request("server.stop") }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path)
             + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: origin)
         try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
@@ -160,7 +205,8 @@ final class HostDisconnectTests: XCTestCase {
         let processFile = server.root.appendingPathComponent("native-pid")
         TerminalTestSupport.send("printf '%s\\n' $$ > " + HerdrLaunch.quote(processFile.path) + "; printf 'NATIVE_%s\\n' READY", to: native)
         try await app.wait { TerminalTestSupport.screen(terminal: native).contains("NATIVE_READY") }
-        let pid = try XCTUnwrap(Int32(String(decoding: System.read(processFile), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+        let got = try await System.read(processFile)
+        let pid = try XCTUnwrap(Int32(String(decoding: got, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
         let process = try XCTUnwrap(AgentProcess.capture(pid))
         app.workspace.selectSurface(source)
         TerminalTestSupport.send("exit", to: origin)
@@ -177,7 +223,7 @@ final class HostDisconnectTests: XCTestCase {
         XCTAssertEqual(app.workspace.hosts.terminals[nativeID]?.state, .disconnected)
         XCTAssertFalse(app.runtime.hosts.canDisconnect(host))
         struct Snapshot: Decodable { let snapshot: HerdrSnapshot }
-        let snapshot = try JSONDecoder().decode(Snapshot.self, from: HerdrSocket(path: socket).request("session.snapshot"))
+        let snapshot = try await JSONDecoder().decode(Snapshot.self, from: HerdrSocket(path: socket).request("session.snapshot"))
         XCTAssertFalse(snapshot.snapshot.workspaces.isEmpty)
         app.runtime.hosts.reset(host)
         XCTAssertTrue(process.alive, "Reset only clears client state; the remote herdr shell keeps running")
@@ -187,10 +233,10 @@ final class HostDisconnectTests: XCTestCase {
 
     func testHostPopoverDisconnectsEveryDirectSSHTmuxSpaceAndPreservesServer() async throws {
         // Reads the sidebar through offscreen captures, which cannot draw Liquid Glass.
-        let app = try TmuxWalkthrough(liquidGlass: false); defer { app.close() }
+        let app = try await TmuxWalkthrough(liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         // This frozen rename fixture used the compact default before upstream made large rows the default.
         app.controller.settings.values.largeSidebarItems = false
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         app.controller.settings.values.spaceOrder = .tree
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         let command = (["/usr/bin/ssh"] + server.options + ["-tt", server.destination,
@@ -204,7 +250,7 @@ final class HostDisconnectTests: XCTestCase {
             let spaces = app.workspace.spaces.filter { $0.backend == backend }
             return spaces.count == 2 && spaces.allSatisfy { $0.tabs.allSatisfy { !$0.isConnecting } } && app.workspace.current?.hostID == host
         }
-        let pids = try app.server(["list-panes", "-a", "-F", "#{pane_pid}"]).split(separator: "\n")
+        let pids = try await app.server(["list-panes", "-a", "-F", "#{pane_pid}"]).split(separator: "\n")
             .compactMap { Int32($0) }.compactMap(AgentProcess.capture)
         XCTAssertGreaterThanOrEqual(pids.count, 2)
         let space = try XCTUnwrap(app.workspace.current)
@@ -258,12 +304,13 @@ final class HostDisconnectTests: XCTestCase {
     }
 
     func testDisconnectInsideLocalTmuxRestoresTheSameShellAndBackend() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         try await app.attach(); try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab), view = try XCTUnwrap(app.runtime.views[tab.id])
         let pane = try XCTUnwrap(app.target(tab))
-        let pid = try XCTUnwrap(Int32(try app.server(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
+        let got3 = try await app.server(["display-message", "-p", "-t", pane, "#{pane_pid}"])
+        let pid = try XCTUnwrap(Int32(try got3.trimmingCharacters(in: .whitespacesAndNewlines)))
         let process = try XCTUnwrap(AgentProcess.capture(pid))
         TerminalTestSupport.send(command(server, integrated: false), to: view)
         try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.hosts.terminals[tab.id]?.state == .unverified }
@@ -280,12 +327,12 @@ final class HostDisconnectTests: XCTestCase {
     func testNewStatisticsSSHTabsReuseTheSidebarHost() async throws { try await repeatedTabs(.statistics) }
 
     private func repeatedTabs(_ profile: SSHIntegrationProfile) async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let grant = SSHIntegrationGrant(profile: profile)
-        let server = try await SSHTestServer(grant: grant); defer { server.stop() }
+        let server = try await SSHTestServer(grant: grant); defer { await AppReplay.retire { await server.stop() } }
         let previous = app.runtime.ssh.presentIntegrationConsent
         app.runtime.ssh.presentIntegrationConsent = { _, _ in .init(grant: grant) }
-        defer { app.runtime.ssh.presentIntegrationConsent = previous }
+        defer { AppReplay.retire { app.runtime.ssh.presentIntegrationConsent = previous } }
         let first = try XCTUnwrap(app.workspace.activeSurfaceID)
         let firstView = try await terminal(first, in: app)
         TerminalTestSupport.send(command(server), to: firstView)
@@ -321,8 +368,8 @@ final class HostDisconnectTests: XCTestCase {
     }
 
     func testHostPopupResetsPermissionsAndNextLoginShowsChooser() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         app.controller.settings.values.spaceOrder = .tree
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         let session = try await connect(app, server: server, terminal: id)
@@ -353,7 +400,7 @@ final class HostDisconnectTests: XCTestCase {
         _ = try await PresentationTestSupport.capture(menu, named: "reset-permissions", in: "host-disconnect-validation")
         let reset = DisconnectMenuSelection(title: "Reset integration")
         NotificationCenter.default.addObserver(reset, selector: #selector(DisconnectMenuSelection.opened), name: NSMenu.didBeginTrackingNotification, object: nil)
-        defer { NotificationCenter.default.removeObserver(reset) }
+        defer { AppReplay.retire { NotificationCenter.default.removeObserver(reset) } }
         let index = try XCTUnwrap(app.runtime.ssh.integrationEntries(for: host).firstIndex { $0.scope == session.scope })
         let integrations = try await PresentationTestSupport.capture(menu).recognizedText().filter {
             $0.topCandidates(1).first?.string.contains("features") == true
@@ -365,7 +412,7 @@ final class HostDisconnectTests: XCTestCase {
         // SwiftUI context menus need the complete sequence through the app's
         // event loop, including the pointer location used by gesture tracking.
         let previousPointer = CGEvent(source: nil)?.location
-        defer { if let previousPointer { CGWarpMouseCursorPosition(previousPointer) } }
+        defer { AppReplay.retire { if let previousPointer { CGWarpMouseCursorPosition(previousPointer) } } }
         let screen = menu.convertPoint(toScreen: point), desktop = try XCTUnwrap(NSScreen.screens.first)
         let position = CGPoint(x: screen.x, y: desktop.frame.maxY - screen.y)
         XCTAssertEqual(CGWarpMouseCursorPosition(position), .success)
@@ -391,6 +438,15 @@ final class HostDisconnectTests: XCTestCase {
         XCTAssertTrue(app.runtime.ssh.integrationEntries(for: host).allSatisfy { $0.scope != session.scope })
         XCTAssertTrue(app.runtime.ssh.links[session.launch.connectionID]?.grant.capabilities.isEmpty ?? true)
         try PresentationTestSupport.click(app.window, at: NSPoint(x: 500, y: 200))
+        // The reset moves the tab from the remote pane to its local terminal (pty.open, and a resize the remote shell
+        // redraws its prompt for). Typed before that settles, the redraw can land over the command's output (seen live:
+        // RESET_SHELL_ALIVE shown, then overwritten by the prompt). The shell is typed to once the local terminal shows
+        // its prompt.
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: TerminalTestSupport.screen(terminal: view)) {
+            (view.surface as? PaneBackend).map { $0.route != session.control.route } == true
+                && TerminalTestSupport.screen(terminal: view).split(separator: "\n").last { !$0.allSatisfy(\.isWhitespace) }?
+                    .trimmingCharacters(in: .whitespaces) == "fixture%"
+        }
         TerminalTestSupport.send("printf 'RESET_SHELL_%s\\n' ALIVE", to: view)
         try await app.wait { TerminalTestSupport.screen(terminal: view).contains("RESET_SHELL_ALIVE") }
         TerminalTestSupport.send("exit", to: view)
@@ -427,13 +483,20 @@ final class HostDisconnectTests: XCTestCase {
     }
 
     private func released(_ sessions: [SSHCoordinator.Link], in app: TmuxWalkthrough) async throws {
+        // The login's ssh is gone: the app's own master (its control socket), or for a login typed in the pane (no app
+        // master: the helper's `dispatch-helper ssh` holds it) the pane's SSH as the helper tells it (mux_pane.ssh).
+        func control(_ session: SSHCoordinator.Link) async -> Bool {
+            if let master = session.launch.master { return await System.exists(URL(fileURLWithPath: master.controlPath)) }
+            return app.held(session)
+        }
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: sessions.map { session in
-            "session=\(app.runtime.ssh.links[session.launch.connectionID] != nil) control=\(System.exists(URL(fileURLWithPath: session.launch.master.controlPath)))"
+            "session=\(app.runtime.ssh.links[session.launch.connectionID] != nil)"
         }.joined(separator: ", ")) {
-            sessions.allSatisfy { session in
-                app.runtime.ssh.links[session.launch.connectionID] == nil &&
-                !System.exists(URL(fileURLWithPath: session.launch.master.controlPath))
+            for session in sessions {
+                if app.runtime.ssh.links[session.launch.connectionID] != nil { return false }
+                if await control(session) { return false }
             }
+            return true
         }
     }
 

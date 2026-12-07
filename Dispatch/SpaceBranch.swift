@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 import Darwin
 
@@ -94,13 +95,13 @@ actor SpaceBranchReader {
         if waiting.isEmpty { free += 1 } else { waiting.removeFirst().resume() }
     }
 
-    /// The helper reads the branch on the directory's machine (files.branch, files plugin).
+    /// The helper reads the branch on the directory's machine: its git part's branch key (from .git/HEAD).
     static func helper(_ source: SpaceBranchSource) async -> String? {
         try? await SSHTimeout.run(.seconds(3), "branch") {
-            let endpoint = source.key.connection.map(HelperWorkspace.Endpoint.remote) ?? .local
-            let branch: String? = try? await HelperApp.shared.connection(endpoint)
-                .request("files.branch", params: ["path": source.key.directory])
-            return branch
+            let files: FilesEndpoint = source.key.connection.map(FilesEndpoint.remote) ?? .local
+            guard let route = files.route,
+                  case .branch(let read)?? = try? await GitLink.read(route, root: source.key.directory, item: .branch) else { return nil }
+            return read.branch
         }
     }
 }

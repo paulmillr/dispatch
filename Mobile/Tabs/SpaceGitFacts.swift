@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 import Observation
 
@@ -34,15 +35,15 @@ final class SpaceGitFacts {
 
     /// How a folder's root and branch are asked: a thrown error is a read that failed (keep what was known).
     struct Reader: Sendable {
-        var root: @Sendable (HelperClient, String) async throws -> String?
-        var branch: @Sendable (HelperClient, String) async throws -> String?
+        var root: @Sendable (UInt64, String) async throws -> String?
+        var branch: @Sendable (UInt64, String) async throws -> String?
     }
 
     private(set) var facts: [Key: Facts] = [:]
     /// Per host, bumped when its connection or grant changes (`invalidate`): roots are read again.
     private(set) var generations: [UUID: Int] = [:]
-    /// The host's helper when its grant has `git.read`, else nil (`MobileComposition` wires it to `HostSessions`).
-    @ObservationIgnored var client: @MainActor (UUID) -> HelperClient? = { _ in nil }
+    /// The host's route when its grant has `git.read`, else nil (`MobileComposition` wires it to `HostSessions`).
+    @ObservationIgnored var route: @MainActor (UUID) -> UInt64? = { _ in nil }
     @ObservationIgnored private let reader: Reader
     @ObservationIgnored let interval: Duration
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
@@ -133,7 +134,7 @@ final class SpaceGitFacts {
     }
 
     private func readRoot(_ key: Key, _ directory: String) async {
-        guard let client = client(key.host) else { return }
+        guard let route = route(key.host) else { return }
         guard !reading.contains(key) else {
             again[key] = directory
             return
@@ -143,11 +144,11 @@ final class SpaceGitFacts {
         while true {
             let generation = generation(key.host)
             do {
-                let root = try await reader.root(client, directory)
+                let root = try await reader.root(route, directory)
                 let previous = facts[key]
                 var branch: String?
                 if root != nil {
-                    do { branch = try await reader.branch(client, directory) } catch {
+                    do { branch = try await reader.branch(route, directory) } catch {
                         branch = previous?.directory == directory && previous?.root == root ? previous?.branch : nil
                     }
                 }
@@ -163,9 +164,9 @@ final class SpaceGitFacts {
     }
 
     private func readBranch(_ key: Key, _ directory: String) async {
-        guard let client = client(key.host), !reading.contains(key) else { return }
+        guard let route = route(key.host), !reading.contains(key) else { return }
         reading.insert(key)
-        if let branch = try? await reader.branch(client, directory), var current = facts[key], current.directory == directory {
+        if let branch = try? await reader.branch(route, directory), var current = facts[key], current.directory == directory {
             current.branch = branch
             set(key, current)
         }
@@ -173,18 +174,16 @@ final class SpaceGitFacts {
         if let next = again.removeValue(forKey: key) { await readRoot(key, next) }
     }
 
-    /// The helper's answers: the root by `rev-parse --show-toplevel` (git's 128 outside a repository: no root), the
-    /// branch by `files.branch` (nil on a detached head).
-    nonisolated static let helper = Reader(root: { client, directory in
-        struct GitRun: Encodable, Sendable { let path: String; let args: [String]; let limit: UInt64 }
-        struct Git: Decodable, Sendable { let status: Int64; let output: String; let truncated: Bool }
-        let top: Git = try await client.connection.request(
-            "files.git", params: GitRun(path: directory, args: ["rev-parse", "--show-toplevel"], limit: 4096))
-        let root = top.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        return top.status == 0 && root.hasPrefix("/") ? root : nil
-    }, branch: { client, directory in
-        struct Path: Encodable, Sendable { let path: String }
-        let branch: String? = try await client.connection.request("files.branch", params: Path(path: directory))
-        return branch.flatMap { $0.isEmpty ? nil : $0 }
+    /// The helper's git part: the repository holding the folder (none outside one), and HEAD's branch (nil on a
+    /// detached head).
+    nonisolated static let helper = Reader(root: { route, directory in
+        do {
+            guard case .repository(let found)? = try await GitLink.read(route, root: directory, item: .repository),
+                  let root = found.root else { return nil }
+            return String(decoding: root, as: UTF8.self)
+        } catch GitError.notRepository { return nil }
+    }, branch: { route, directory in
+        guard case .branch(let read)? = try await GitLink.read(route, root: directory, item: .branch) else { return nil }
+        return read.branch.flatMap { $0.isEmpty ? nil : $0 }
     })
 }

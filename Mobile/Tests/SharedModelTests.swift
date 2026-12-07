@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchMobile
 
 /// The shared Foundation sources behave on iOS as on the Mac.
-final class SharedModelTests: XCTestCase {
+final class SharedModelTests: RecordedCase {
     /// Needs you, then working, then an unseen result (docs/ios.md, attention).
     func testPaneUrgencyPrecedence() {
         XCTAssertEqual(PaneUrgency(waiting: true, working: true, unread: true), .waiting)

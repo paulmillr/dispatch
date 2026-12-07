@@ -67,9 +67,9 @@ mkdir -p build/chat-viewport-capture && cp ~/Library/Logs/Dispatch/Diagnostics/*
 
 Leave the trace off for performance baselines. `DISPATCH_CHAT_VIEWPORT_TRACE=0` suppresses it without changing the setting, and `DISPATCH_TESTING=1` disables the production sink.
 
-What caused it before (fixed 2026-10-27): many rows (10 and more) leaving at once at the followed bottom, a user-expanded tool group collapsing because a history replacement reset it, left the lazy stack showing only hidden rows, on macOS 27 only. `ChatBlankTranscriptTests` (visible rows sampled every 8 ms) reproduces that class of failure and blanks only on macOS 27: run it on a macOS 27 machine or guest. Already ruled out as causes, so not worth auditing again: theme, font, sanitization and colour scheme; the always-on `.mask`; Liquid Glass; opacity transitions; drawing loss on occlusion, order-out or miniaturize; accessibility clients (though `AXScrollToBottom` on the lazy stack crashes SwiftUI on macOS 27); estimate drift alone; search; the empty-conversation placeholder; a new chat session; SSH reconnect resets; re-entering Chat during the mode transition. Bursts, a single row shrinking, width, theme and font changes, occlusion and remounts did not blank.
+What caused it before (fixed): many rows (10 and more) leaving at once at the followed bottom, a user-expanded tool group collapsing because a history replacement reset it, left the lazy stack showing only hidden rows, on macOS 27 only. `ChatBlankTranscriptTests` (visible rows sampled every 8 ms) reproduces that class of failure and blanks only on macOS 27: run it on a macOS 27 machine or guest. Already ruled out as causes, so not worth auditing again: theme, font, sanitization and colour scheme; the always-on `.mask`; Liquid Glass; opacity transitions; drawing loss on occlusion, order-out or miniaturize; accessibility clients (though `AXScrollToBottom` on the lazy stack crashes SwiftUI on macOS 27); estimate drift alone; search; the empty-conversation placeholder; a new chat session; SSH reconnect resets; re-entering Chat during the mode transition. Bursts, a single row shrinking, width, theme and font changes, occlusion and remounts did not blank.
 
-A further case (2026-11-03) did blank on remount: a history with very tall replies retained only hidden rows after opening, and rebuilding its content repeated the failure. In the capture, 83 transcript rows remained unchanged while the document estimate jumped from 4,927 to 42,672 points; scrolling finally realized the messages. `ChatBlankTranscriptTests.testOpeningHistoryWithATallReplyBeforeTheLatestTurnKeepsRowsOnScreen` reproduces this shape with fictional text and repeated mounts, with and without diagnostics. Opening and recovery now realize the final message by identity and correct to its measured frame instead of initially following the estimated document end. Established following still handles row recycling during resizing and live output. The regression checks the actual final row's visibility as well as sustained blanks, bottom position and unchanged user-interaction revision.
+A further case did blank on remount: a history with very tall replies retained only hidden rows after opening, and rebuilding its content repeated the failure. In the capture, 83 transcript rows remained unchanged while the document estimate jumped from 4,927 to 42,672 points; scrolling finally realized the messages. `ChatBlankTranscriptTests.testOpeningHistoryWithATallReplyBeforeTheLatestTurnKeepsRowsOnScreen` reproduces this shape with fictional text and repeated mounts, with and without diagnostics. Opening and recovery now realize the final message by identity and correct to its measured frame instead of initially following the estimated document end. Established following still handles row recycling during resizing and live output. The regression checks the actual final row's visibility as well as sustained blanks, bottom position and unchanged user-interaction revision.
 
 The initial version of that fix removed the initial bottom anchor and eager scroll target, allowing a tab switch to display its first history rows before jumping to the latest message. Screen captures confirmed the flash after that change and its absence before it. That recurring coordination failure motivated the AppKit-owned transcript container: row measurement, placement and scroll correction now complete in one native layout pass, with SwiftUI retained inside individual rows. The periodic viewport watchdog and lazy-stack rebuild escalation are removed. `NativeChatTranscriptTests` covers bounded hosting, synchronous measurement, anchor retention, removal/prepending, resizing, cancellation and idle behaviour. `ChatBlankTranscriptTests.testSwitchingChatsShowsTheLatestMessagesFromTheFirstIncomingFrame` checks actual presented pixels; row geometry alone can report the settled position while WindowServer presents an older frame.
 
@@ -95,7 +95,7 @@ unchanged, and stays hidden in a bounded cache after it leaves the lookahead. A 
 nothing invalidated does no work. The 10,000-row regression verifies that initial bottom layout constructs only the
 two required rows. A large-arrival regression exposed 461 constructions for a 1,000-row burst; short arrivals now glide over at most two viewports, while larger bursts pin directly with viewport-sized hosting work.
 
-Measured 2026-11-03 on macOS 27.2, Xcode 27.2, AC power. Baseline
+Measured on macOS 27.2, Xcode 27.2, AC power. Baseline
 `d7f0cbc5` has only the identical harness added. Each renderer ran three fresh Release processes, six ten-second
 phases per process, serially without concurrent builds or tests. The 1,000×740 window at 2× scale used the 120 Hz
 virtual display, alongside the unchanged 60 Hz main display. Its screen display link delivers 120 Hz; AppKit's
@@ -127,7 +127,7 @@ Raw frame reports: `tmp/native-transcript-baseline/build/chat-frame-benchmarks/o
 
 ### Measuring frame presentation
 
-#### Native row overhead experiments (2026-11-03)
+#### Native row overhead experiments
 
 Three candidate changes were measured against the final native renderer using the same hardware, display,
 Release settings and six scrolling phases above: three fresh processes per candidate, ten seconds per phase,
@@ -188,7 +188,7 @@ This instrumentation is compiled only with `DISPATCH_BENCHMARK`; normal Debug an
 timing calls. The harness probes optional native document hooks, so the same harness also compiles against the old
 SwiftUI renderer. The comparable top-level metrics and workload version remain unchanged.
 
-#### Transcript rewrite (2026-11-03)
+#### Transcript rewrite
 
 The rewritten scroll controller and document were measured against both earlier renderers above with the same
 harness, hardware, Release settings, 120 Hz virtual display and six phases, ten seconds per phase, serially while
@@ -301,7 +301,7 @@ Main-thread time a shown chat spends on one event, from a Release build-for-test
 Checker): two SSH hosts with remote tmux, three fixture Claude chats each (`scripts/claude_fixture.py`, prompt
 `thinking tool long reply`, whose last reply is 82 markdown blocks). The main thread's CPU time is sampled every 50 ms;
 a send is the 1.5 s after submit, a landing the reply's record arriving and its turn ending (0.5 s before to 2 s after),
-both less the idle rate before the send. Median of three, 2026-10-28, the same tree with and without the changes:
+both less the idle rate before the send. Median of three, the same tree with and without the changes:
 
 | Main thread per event | before | after |
 | --- | --- | --- |
@@ -318,7 +318,7 @@ drawn each frame) and a third the new row's first layout; a send is mostly its f
 composer folding). The text views themselves no longer show: a block's text is built and measured only when it changes
 (`ChatTextMetrics`), and none posts frame notifications.
 
-### Energy of a shown chat (2026-11-03)
+### Energy of a shown chat
 
 `ChatEnergyBenchmarkTests` (disabled in every suite; run it explicitly) holds a 1,000×740 `ChatView` over 200 fictional
 turns in each of seven ten-second states: idle at the bottom, busy without output, a 20 Hz stream while following and
@@ -468,7 +468,7 @@ connection owns (one process carries the helper channel and every terminal); `tm
 wc -c` sizes a screen. Five Claude Code panes of 132×64 in the user's tmux server, two of them busy (a spinner and
 tool output), the Mac on Wi‑Fi.
 
-| | 2026-10-27 before `screens.host` / `terminals.follow` | 2026-10-27 after |
+| | before `screens.host` / `terminals.follow` | after |
 | --- | --- | --- |
 | app → host | ~49 KB/s, ~14 packets/s | ~0.03–0.08 KB/s, ~0.4–0.7 packets/s |
 | host → app | ~5 KB/s, ~29 packets/s (mostly ACKs) | ~0.3–7 KB/s, ~1 packet/s (agent output and chat records, in bursts) |

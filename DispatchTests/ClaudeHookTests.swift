@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ClaudeHookTests: XCTestCase {
+final class ClaudeHookTests: RecordedCase {
 
     // Claude's hook events reach the app as the claude harness's interactions (hooks.rs): id
     // "<conversation>:<tool_use_id>" (or the operation without a tool id), one approval question whose text is
@@ -36,7 +36,7 @@ final class ClaudeHookTests: XCTestCase {
 
     func testLivePermissionDoesNotRequirePersistedToolButRejectsContradictions() throws {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let conversation = System.uuid().uuidString, input: [String: Any] = ["file_path": "/work/test.txt"]
         let arguments = TranscriptParser.printable(input)
         let interaction = permission(conversation, call: "call", tool: "Edit", input: input)
@@ -70,7 +70,7 @@ final class ClaudeHookTests: XCTestCase {
 
     func testLiveQuestionsAssociateOnlyWithTheAcknowledgedMatchingTool() throws {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let conversation = System.uuid().uuidString
         let input: [String: Any] = ["questions": [["question": "Which example?", "header": "Example",
             "options": [["label": "Swift"], ["label": "Rust"]]]]]
@@ -104,7 +104,7 @@ final class ClaudeHookTests: XCTestCase {
 
     func testPermissionEventValidationAndRequestWithoutToolID() throws {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let conversation = System.uuid().uuidString
         let session = session(chat, conversation: conversation)
         try deliver(permission(conversation, call: nil, tool: "Edit", input: ["file_path": "/work/test.txt"]), to: session, chat: chat)
@@ -131,7 +131,7 @@ final class ClaudeHookTests: XCTestCase {
 
     /// Runs `body` on the test home's Claude settings, restoring the previous file and installation after.
     private func settings(_ body: () async throws -> Void) async throws {
-        let fm = FileManager.default, previous = try? System.read(config)
+        let fm = FileManager.default, previous = try? await System.read(config)
         try fm.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
         defer { if let previous { try? previous.write(to: config) } else { try? fm.removeItem(at: config) } }
         try await body()
@@ -147,7 +147,8 @@ final class ClaudeHookTests: XCTestCase {
     private func command() async throws -> String {
         try? FileManager.default.removeItem(at: config)
         try await install(true)
-        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(config)) as? NSDictionary)
+        let got = try await System.read(config)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: got) as? NSDictionary)
         let command = try XCTUnwrap(root.value(forKeyPath: "hooks.PermissionRequest") as? [NSDictionary])
         return try XCTUnwrap((command.first?["hooks"] as? [NSDictionary])?.first?["command"] as? String)
     }
@@ -159,22 +160,25 @@ final class ClaudeHookTests: XCTestCase {
                 ["matcher": "Bash", "hooks": [["type": "command", "command": "other hook", "timeout": 7]]],
                 ["hooks": [["type": "command", "command": command, "timeout": 60]]]
             ]]]
-            try System.write(JSONSerialization.data(withJSONObject: original), to: config)
+            try await System.write(JSONSerialization.data(withJSONObject: original), to: config)
             let audit = try await install(nil)
             XCTAssertEqual(audit.installed, false, "An approval-only installation must be explicitly reinstalled")
             try await install(true)
-            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(config)) as? [String: Any])
+            let got2 = try await System.read(config)
+            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: got2) as? [String: Any])
             let hooks = try XCTUnwrap(root["hooks"] as? [String: [[String: Any]]])
             XCTAssertEqual(Set(hooks.keys), ["PermissionRequest", "PreToolUse", "SessionStart", "SessionEnd",
                                            "UserPromptSubmit", "PostToolUse", "SubagentStart", "SubagentStop", "Stop"])
-            let once = try System.read(config)
+            let once = try await System.read(config)
             try await install(true)
-            XCTAssertEqual(try System.read(config), once)
+            let got3 = try await System.read(config)
+            XCTAssertEqual(got3, once)
             try await install(false)
             let expected: [String: Any] = ["model": "custom", "hooks": ["PermissionRequest": [
                 ["matcher": "Bash", "hooks": [["type": "command", "command": "other hook", "timeout": 7]]]
             ]]]
-            XCTAssertEqual(try JSONSerialization.jsonObject(with: System.read(config)) as? NSDictionary, expected as NSDictionary)
+            let got4 = try await System.read(config)
+            XCTAssertEqual(try JSONSerialization.jsonObject(with: got4) as? NSDictionary, expected as NSDictionary)
         }
     }
 
@@ -182,30 +186,35 @@ final class ClaudeHookTests: XCTestCase {
         try await settings {
             _ = try await command()
             let original = Data(#"{"model":"mine","permissions":{"deny":["Read(secret)"]},"hooks":{"PermissionRequest":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo mine","timeout":7}]}]}}"#.utf8)
-            try System.write(original, to: config)
-            let trust = System.home.appendingPathComponent(".claude.json"), previousTrust = try? System.read(trust)
+            try await System.write(original, to: config)
+            let trust = System.home.appendingPathComponent(".claude.json"), previousTrust = try? await System.read(trust)
             defer { if let previousTrust { try? previousTrust.write(to: trust) } else { try? FileManager.default.removeItem(at: trust) } }
             let trustData = Data(#"{"projects":{"mine":{"hasTrustDialogAccepted":false}}}"#.utf8)
-            try System.write(trustData, to: trust)
+            try await System.write(trustData, to: trust)
             try await install(true)
             let audit = try await install(nil)
             XCTAssertEqual(audit.installed, true)
-            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(config)) as? NSDictionary)
+            let got5 = try await System.read(config)
+            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: got5) as? NSDictionary)
             let questions = try XCTUnwrap(root.value(forKeyPath: "hooks.PreToolUse") as? [NSDictionary])
             XCTAssertEqual(questions.first?["matcher"] as? String, "AskUserQuestion", "Questions are installed too")
-            let installed = try System.read(config)
+            let installed = try await System.read(config)
             try await install(true)
-            XCTAssertEqual(try System.read(config), installed)
+            let got6 = try await System.read(config)
+            XCTAssertEqual(got6, installed)
             try await install(false)
             let removed = try await install(nil)
             XCTAssertEqual(removed.installed, false)
-            XCTAssertEqual(try JSONSerialization.jsonObject(with: System.read(config)) as? NSDictionary,
+            let got7 = try await System.read(config)
+            XCTAssertEqual(try JSONSerialization.jsonObject(with: got7) as? NSDictionary,
                            try JSONSerialization.jsonObject(with: original) as? NSDictionary)
-            XCTAssertEqual(try System.read(trust), trustData)
+            let got8 = try await System.read(trust)
+            XCTAssertEqual(got8, trustData)
             let malformed = Data(#"{"hooks":[]}"#.utf8)
-            try System.write(malformed, to: config)
+            try await System.write(malformed, to: config)
             do { try await install(true); XCTFail("Malformed settings must not be repaired") } catch {}
-            XCTAssertEqual(try System.read(config), malformed)
+            let got9 = try await System.read(config)
+            XCTAssertEqual(got9, malformed)
         }
     }
 
@@ -213,11 +222,12 @@ final class ClaudeHookTests: XCTestCase {
         try await settings {
             let command = try await command()
             let legacy: [String: Any] = ["hooks": ["PermissionRequest": [["hooks": [["type": "command", "command": command, "timeout": 60]]]]]]
-            try System.write(JSONSerialization.data(withJSONObject: legacy), to: config)
+            try await System.write(JSONSerialization.data(withJSONObject: legacy), to: config)
             let audit = try await install(nil)
             XCTAssertEqual(audit.installed, false)
             try await install(true)
-            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(config)) as? [String: Any])
+            let got10 = try await System.read(config)
+            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: got10) as? [String: Any])
             let hooks = try XCTUnwrap(root["hooks"] as? [String: [[String: Any]]])
             XCTAssertEqual(hooks["PreToolUse"]?.first?["matcher"] as? String, "AskUserQuestion")
         }
@@ -230,41 +240,44 @@ final class ClaudeHookTests: XCTestCase {
         try await settings {
             let command = try await command()
             let legacy: [String: Any] = ["hooks": ["PermissionRequest": [["hooks": [["type": "command", "command": command, "timeout": 60]]]]]]
-            try System.write(JSONSerialization.data(withJSONObject: legacy), to: config)
+            try await System.write(JSONSerialization.data(withJSONObject: legacy), to: config)
             let audit = try await install(nil)
             XCTAssertEqual(audit.installed, false)
             XCTAssertTrue(audit.edits.contains { $0.before != $0.after }, "The audit shows the upgrade")
             let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
             chat.loadLaunches()
             await chat.integrationChanges?.value
-            XCTAssertEqual(try JSONSerialization.jsonObject(with: System.read(config)) as? NSDictionary, legacy as NSDictionary)
+            let unchanged = try await System.read(config)
+            XCTAssertEqual(try JSONSerialization.jsonObject(with: unchanged) as? NSDictionary, legacy as NSDictionary)
             try await install(true)
             let config = config
             try await TestSupport.eventually(timeout: .seconds(10)) {
-                let root = try? JSONSerialization.jsonObject(with: System.read(config)) as? NSDictionary
+                let root = try? JSONSerialization.jsonObject(with: await System.read(config)) as? NSDictionary
                 return root?.value(forKeyPath: "hooks.SubagentStop") != nil
             }
             await chat.integrationChanges?.value
-            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(config)) as? [String: Any])
+            let got11 = try await System.read(config)
+            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: got11) as? [String: Any])
             let hooks = try XCTUnwrap(root["hooks"] as? [String: [[String: Any]]])
             XCTAssertEqual(Set(hooks.keys), ["PermissionRequest", "PreToolUse", "SessionStart", "SessionEnd",
                                            "UserPromptSubmit", "PostToolUse", "SubagentStart", "SubagentStop", "Stop"])
             XCTAssertEqual(hooks["PermissionRequest"]?.count, 1, "The upgrade keeps one approval hook")
             // Reformatted (as Claude Code rewrites its settings): still complete, so nothing is rewritten.
             let reformatted = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted])
-            try System.write(reformatted, to: config)
+            try await System.write(reformatted, to: config)
             let complete = try await install(nil)
             XCTAssertEqual(complete.installed, true)
             XCTAssertFalse(complete.edits.contains { $0.before != $0.after }, "A complete installation audits without an edit")
             let installed = try await install(true)
             XCTAssertFalse(installed.restart)
-            XCTAssertEqual(try System.read(config), reformatted)
+            let got12 = try await System.read(config)
+            XCTAssertEqual(got12, reformatted)
         }
     }
 
     func testRealLocalClaudeAllowsDeniesAndRevokesApproval() async throws {
         let restore = TestSupport.preserveRuntime()
-        defer { restore() }
+        defer { AppReplay.retire { restore() } }
         try DesktopTestSupport.requireUnlocked()
         let fm = FileManager.default
         let claude = try XCTUnwrap([TestSupport.tool("claude")].first { fm.isExecutableFile(atPath: $0) })
@@ -273,12 +286,12 @@ final class ClaudeHookTests: XCTestCase {
         let server = Process(); server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         server.arguments = [script, "serve", "--state", state.path, "--delay", "0.01"]
         server.standardOutput = FileHandle.nullDevice; server.standardError = FileHandle.nullDevice
-        let child = try System.Child(server)
-        defer {
-            child.stop()
+        let child = try await System.Child(server)
+        defer { await AppReplay.retire {
+            await child.stop()
             print("Claude approval fixture: " + state.path)
-        }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         let runtime = TerminalRuntime.shared, controller = AppDelegate(), previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
         try await TestSupport.integrations(["claude"], enabled: true, chat: runtime.chat)
@@ -286,7 +299,7 @@ final class ClaudeHookTests: XCTestCase {
         // Turned off within the test (revocation, awaited); the fallback only runs when the test stops earlier.
         // An unawaited turn-off would still be writing the settings the next test installs into.
         var revokedIntegration = false
-        defer { if !revokedIntegration { chat.setHelperIntegration("claude", enabled: false) } }
+        defer { AppReplay.retire { if !revokedIntegration { chat.setHelperIntegration("claude", enabled: false) } } }
         runtime.workspace = controller.workspace; runtime.start(preferences: Preferences())
         let workspace = controller.workspace
         workspace.defaultDirectory = state.appendingPathComponent("work").path
@@ -295,14 +308,14 @@ final class ClaudeHookTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat } }
         let id = workspace.activeTab!.id
         try await TestSupport.eventually { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
-        defer { print("Claude approval final state: \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") }
+        defer { AppReplay.retire { print("Claude approval final state: \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") } }
         session.manualViewChoice = true
         // Claude reads the configuration the helper installed its integration into (the test home's).
-        try TestSupport.trustClaudeWorkspace(state.appendingPathComponent("work"), config: System.home.appendingPathComponent(".claude"))
+        try await TestSupport.trustClaudeWorkspace(state.appendingPathComponent("work"), config: System.home.appendingPathComponent(".claude"))
         TerminalTestSupport.send(["python3", script, "launch", "--state", state.path, "--claude", claude, "--integration", "--hooks",
             "--config", System.home.appendingPathComponent(".claude").path].map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: terminal.agentMenuScreen) {
@@ -327,7 +340,8 @@ final class ClaudeHookTests: XCTestCase {
             if let turn = approval.turnID {
                 XCTAssertEqual(turn, session.turns.last(where: { $0.items.contains { $0.kind == .user && $0.text == "permission tool " + decision.rawValue } })?.id)
             }
-            XCTAssertFalse(System.exists(marker))
+            let got13 = await System.exists(marker)
+            XCTAssertFalse(got13)
             if decision == .deny {
                 var visible = false
                 for _ in 0..<12 where !visible {
@@ -345,16 +359,18 @@ final class ClaudeHookTests: XCTestCase {
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: terminal.agentMenuScreen) {
                 !session.busy && session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text.contains("Tool result received: " + expected) }
             }
-            XCTAssertEqual(System.exists(marker), decision == .allow)
+            let got14 = await System.exists(marker)
+            XCTAssertEqual(got14, decision == .allow)
         }
         // Revoke an already-held request; its previous card cannot approve.
-        try System.remove(marker)
+        try await System.remove(marker)
         session.draft = "permission tool revoke"; runtime.chat.submit(session)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: terminal.agentMenuScreen) { session.approvals.contains(where: \.pending) }
         let revoked = try XCTUnwrap(session.approvals.last(where: \.pending))
         runtime.chat.setHelperIntegration("claude", enabled: false)
         XCTAssertFalse(revoked.pending); revoked.resolve(.allow)
-        XCTAssertFalse(System.exists(marker))
+        let got15 = await System.exists(marker)
+        XCTAssertFalse(got15)
         try await TestSupport.eventually { runtime.chat.hookStatus("claude") == .off }
         revokedIntegration = true
         // The unanswered request returns to Claude's native permission UI.

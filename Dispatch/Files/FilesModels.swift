@@ -1,3 +1,4 @@
+import DispatchLink
 import Foundation
 
 // The contract between the files views, the per-tab session and the sources that list, read and copy
@@ -148,7 +149,7 @@ enum FilesSourceError: Error, Hashable, Sendable {
 
 /// Lists, reads and copies files on one host. Paths are absolute on that host. Implementations are the
 /// helper on that host (`HelperFilesSource`) and the tests' in-memory tree (`FakeFilesSource`).
-protocol FilesSource: AnyObject, Sendable {
+protocol FilesSource: GitSource {
     var endpoint: FilesEndpoint { get }
     /// The account's home on that host: the default root and the `~` of the crumbs.
     var home: String? { get }
@@ -183,9 +184,13 @@ protocol FilesSource: AnyObject, Sendable {
     func writeUnpack(transfer: String, data: Data) async throws -> UInt64
     /// Extracts and moves the archive's entries into the target (`commit`), or removes the staging folder.
     func closeUnpack(transfer: String, commit: Bool) async throws -> UnpackResult
-    /// A read-only git command the helper allows (`files.git`), run in `path`, output bounded by `limit` (0: the
-    /// helper's own bound). A failed command answers with its status and stderr, not an error; a refused one throws.
-    func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput
+    /// A folder and the parents it lacks; one that is there stays. With `moveItem` and `removeItem` the file promise's
+    /// steps on this Mac: its copies arrive in a folder of their own, then each goes where the destination named it.
+    func createDirectory(_ path: String) async throws
+    /// `path` to `target`, where nothing may be (`.exists`): to another volume a copy, then the original removed.
+    func moveItem(_ path: String, to target: String) async throws
+    /// A file, or a folder with everything in it.
+    func removeItem(_ path: String) async throws
 }
 
 extension FilesSource {
@@ -254,6 +259,11 @@ enum FilesSort: String, Hashable, Sendable, CaseIterable {
     case name, modified, size
 }
 
+extension FilesSource {
+    /// Only the helper's sources reach a git part.
+    var route: UInt64? { nil }
+}
+
 /// One loaded (or loading, or failed) directory level, keyed by absolute path in `FilesSession.listings`.
 struct FileListingState: Sendable {
     var listing: FileListing?
@@ -262,4 +272,18 @@ struct FileListingState: Sendable {
     var loading = false
 
     var entries: [FileEntry] { listing?.entries ?? [] }
+}
+
+extension FilesSourceError {
+    /// The helper's codes as the files views word them. `path` names what the request was about; `host` is the
+    /// remote host's name, nil on this Mac (whose helper going away is a failure, not the host going offline).
+    init(_ error: any Error, path: String, host: String?) { self = Self.helper(error, path: path, host: host) }
+
+    private static func helper(_ error: any Error, path: String, host: String?) -> FilesSourceError {
+        if let error = error as? FilesSourceError { return error }
+        if error is CancellationError { return .cancelled }
+        // SSHTimeout's own failure: the request may still complete on the host.
+        if let timeout = error as? HerdrFailure { return .other(code: "uncertain", message: timeout.message) }
+        return FilesSourceFailure.map(error, path: path, context: .desktop(host: host))
+    }
 }

@@ -1,0 +1,1 @@
+{"id": 0, "name": "example.echo", "doc": "Answers its params.", "params": "example_echo", "result": "example_echo", "key": ["text", "color"]}

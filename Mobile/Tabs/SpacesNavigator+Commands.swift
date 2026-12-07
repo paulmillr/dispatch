@@ -112,7 +112,7 @@ extension SpacesNavigator {
         return tab.isChat && shownSegment(tab) == .chat
     }
 
-    private func connected(_ host: UUID) -> Bool { model.workspace(host)?.client != nil }
+    private func connected(_ host: UUID) -> Bool { model.workspace(host)?.route != nil }
 
     /// New Tab (⌘T): as the Mac's, in the space on screen (a shell in a plain host's Shell space); elsewhere as the tab
     /// bar's New (the most recent space, else the space picker).

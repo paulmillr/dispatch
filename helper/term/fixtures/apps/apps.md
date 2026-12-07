@@ -1,0 +1,20 @@
+# App fixtures
+
+Written by `apps.py`; do not edit. Each program ran in a 120x40 pty with this crate's terminal answering it
+(`record/`, with the colors of extras/ghostty/dispatch), in a world of its own: a fresh home holding
+`git archive 6624e1d1b0bbc5f31ec25a89a2f2530c983ae2e9 helper`, user `user` on host `hostname`, TZ=UTC, en_US.UTF-8, loopback only. bat with
+extras/bat/dispatch.tmTheme, vim with extras/vim/colors/dispatch.vim (extras/README.md's vimrc), nano, micro and mc
+with their defaults; the agents against the fake model APIs of helper/bed/fixtures (TOOLS: where the world binds
+them and the agents). Steps (record/src/main.rs): keys 60 ms apart, `wait` for text on the screen.
+
+| fixture | version | command | steps | kept |
+| --- | --- | --- | --- | --- |
+| batcat.stream | bat 0.25.0 | `batcat --theme=dispatch --paging=always helper/core/src/system/capture/screen.rs` | wait screen.rs, key page_down, key page_down, key j, key j, key j, text /erase_line, key enter, wait erase_line, key n, key page_up, key >, wait END, key <, key q | all |
+| claude.stream | 2.1.302 (Claude Code) | `python3 TOOLS/bed/claude_fixture.py launch --integration --state /home/user/fixture --claude TOOLS/claude` | wait ❯, text Show formatting with thinking, key enter, wait Formatting preview, text Use the tool with permission, key enter, wait Do you want, key enter, wait Tool result received, text A long answer, key enter, wait 80. Local, text /exit, key enter | all |
+| codex.stream | codex-cli 0.160.1 | `python3 TOOLS/bed/codex_fixture.py launch --state /home/user/fixture --codex TOOLS/node/bin/codex` | wait ›, text Explain the screen module with formatting, key enter, wait Formatting preview, text Run the tool, key enter, wait Tool result received, text /status, key enter, sleep 1000, key c ctrl, key c ctrl | all |
+| mc.stream | GNU Midnight Commander 4.8.33 | `mc` | wait Quit, key end, key enter, wait PROTOCOL.md, key down, key down, key down, key enter, wait build.rs, key down, key down, key enter, wait dispatch.rs, key tab, key down, key down, key tab, key end, key up, key f3, wait helper/core/src, key page_down, key q, key f9, key escape, sleep 1500, key f10 | all |
+| micro.stream | Version: 2.0.14 | `micro helper/core/src/system/capture/screen.rs` | wait screen.rs, key page_down, key page_down, key down, key down, key f ctrl, text fn feed, key enter, key end, key enter, text // a note, key e ctrl, text vsplit helper/core/src/date.rs, key enter, wait date.rs, key page_down, key q ctrl, key q ctrl, wait Save changes, key n | all |
+| nano.stream | GNU nano, version 8.4 | `nano helper/core/src/system/capture/screen.rs` | wait screen.rs, key page_down, key page_down, key down, key down, key w ctrl, text fn feed, key enter, key end, key enter, text     // a note, key k ctrl, key u ctrl, key page_up, key o ctrl, wait Write to File, key enter, wait Wrote, key x ctrl | all |
+| pi-image.stream | 0.84.2 | `python3 TOOLS/apps/images.py TOOLS/bed launch --state /home/user/fixture --pi TOOLS/pi/packages/coding-agent/dist/cli.js /home/user/images/icon.png /home/user/images/small.png` | wait dispatch-fixture, text Show icon.png, key enter, wait reply: Show icon.png, text Show small.png, key enter, wait reply: Show small.png, size 100 40, sleep 1000, text Show icon.png, key enter, sleep 2000, key c ctrl, key c ctrl | all |
+| pi.stream | 0.84.2 | `python3 TOOLS/bed/pi_fixture.py --state /home/user/fixture --pi TOOLS/pi/packages/coding-agent/dist/cli.js` | wait dispatch-fixture, text Show formatting with thinking, key enter, wait Formatting preview, text Use the tool, key enter, wait Tool result received, text A long answer, key enter, wait 80. Local, key c ctrl, key c ctrl | first 262144 output bytes |
+| vim.stream | VIM - Vi IMproved 9.1 (2024 Jan 02, compiled May 23 2025 00:48:59) | `vim helper/core/src/system/capture/screen.rs` | wait screen.rs, key f ctrl, key f ctrl, key j, key j, text /fn feed, key enter, key n, text o// a note, key escape, text :vsplit helper/core/src/date.rs, key enter, wait date.rs, key w ctrl, key w, key b ctrl, text :set number, key enter, text u, text :qa!, key enter | all |

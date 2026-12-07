@@ -6,18 +6,17 @@ extension TerminalPresence {
     /// full-screen program holds the screen, and whether the program asked for bracketed paste. Trust it only while the
     /// presence is `current`.
     var filesTypingState: (alternate: Bool, bracketed: Bool) {
-        session.locked { (session.surface.terminal.isAlternate, PasteOptions(session.surface.terminal).bracketed) }
+        if let feed = feed as? MobilePaneFeed { return feed.typingState }
+        return session.locked { (session.surface.terminal.isAlternate, PasteOptions(session.surface.terminal).bracketed) }
     }
 }
 
 extension TerminalPresences {
-    /// The node's presence through the session's current client and the pane's id on it, as the Terminal segment opens
-    /// it: a presence of a previous connection reattaches through this one.
-    func current(_ key: Key, pane: MobilePane, session: HostSession, client: HelperClient) -> TerminalPresence {
-        let node = session.topology?.nodes.first { $0.key == pane.key }
-        return open(key, feed: HelperTerminalFeed(client: client, terminal: pane.id, features: session.features),
-                    terminal: pane.id, client: client, scrollback: TerminalScrollback(multiplexer: session.following),
-                    grid: node?.size.map { (Int($0.columns), Int($0.rows)) })
+    /// The pane on the host's current helper route; a reconnect replaces its old feed before use.
+    func current(_ key: Key, pane: MobilePane, session: HostSession, route: UInt64) -> TerminalPresence {
+        let size = session.topology?.panes[pane.id]
+        return open(key, feed: MobilePaneFeed(route: route, terminal: pane.id), terminal: pane.id, route: route,
+                    scrollback: .server, grid: size.map { (Int($0.cols), Int($0.rows)) })
     }
 }
 
@@ -66,7 +65,6 @@ enum FilesTerminalTyping {
     static func type(_ folder: String, into presence: TerminalPresence, ready: () -> Bool,
                      send: @escaping @MainActor (Data) async throws -> Void, timeout: Duration = timeout,
                      limit: Duration = limit, step: Duration = .milliseconds(20)) async -> String? {
-        if presence.scrollback == .server { return unknownModes }
         let start = ContinuousClock.now
         let deadline = start + min(timeout, limit)
         while !presence.current {

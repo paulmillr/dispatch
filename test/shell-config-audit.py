@@ -3,7 +3,7 @@
 
 macOS: python3 test/shell-config-audit.py -v
 Optional: AUDIT_FISH=/path/to/fish AUDIT_BASH=/path/to/bash RUSTC=/path/to/rustc
-The S1-S6 findings of the 2026-10-31 audit are ordinary regressions now; AUDIT_STRICT=1 is kept for
+The S1-S6 findings of the audit are ordinary regressions now; AUDIT_STRICT=1 is kept for
 any case marked known_bug later.
 No app, SSH server, agent CLI, user configuration, or package installation needed.
 """
@@ -107,17 +107,14 @@ class ShellConfigAudit(unittest.TestCase):
         env = dict(self.env, SHELL=shell)
         if mode in ('native', 'local-helper'):
             env.update(self.generate()['environment'])
-        injected = False
         if mode == 'local-helper':
             launch = self.launch(shell, env)
-            env, injected = launch['environment'], launch['injected']
+            env = launch['environment']
         if mode == 'native':
             args = [shell, '-l', '-i']
         else:
             args = [self.remote, shell, self.home, self.root / 'startup', self.fake]
-            # The app tells the helper to skip its startup files only when Ghostty's integration went in.
-            if injected:
-                args.append('integrated')
+            # The helper owns startup preparation and detects Ghostty's resources from the environment.
         # Fish's system login configuration may rebuild PATH (macOS path_helper).
         # Restore the fixture PATH before any command probe can resolve a real CLI.
         if Path(shell).name == 'fish':
@@ -233,7 +230,7 @@ class ShellConfigAudit(unittest.TestCase):
             with self.subTest(mode=mode, user=False):
                 result = self.shell(mode, FISH, 'codex "two words"; ssh')
                 self.output_contains(result, 'WRAPPED <launch> <codex> <two words>')
-                self.output_contains(result, 'WRAPPED <--ssh-launch>')
+                self.output_contains(result, 'WRAPPED <ssh>' if mode == 'local-helper' else 'WRAPPED <--ssh-launch>')
 
     def test_remote_zsh_word_split_preserves_startup(self):
         """S3a: the source operand is quoted, so SH_WORD_SPLIT and a folder with spaces keep every file."""

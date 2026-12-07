@@ -1,8 +1,21 @@
 import AppKit
+import DispatchWire
 
-// UI model stand-ins only. PrefixKeys.swift, HelperClient.Prefix and the extracted AppDelegate methods
+// UI model stand-ins only. PrefixKeys.swift, DispatchWire and the extracted AppDelegate methods
 // (prefixTable(for:) with its neighbours, the selectWindow case) are production code; the runner copies them
 // verbatim at build time. The server table is what the real helper read from a real tmux server.
+// JSON is this audit's interchange; the app and helper use the generated typed wire table.
+private struct PrefixReply: Decodable {
+    struct Binding: Decodable { let key: String; let command: String; let `repeat`: Bool }
+    let key: String?
+    let repeat_ms: UInt64?
+    let bindings: [Binding]
+    let prefix2: String?
+    var value: Api.MuxPrefixTable {
+        .init(key: key, repeatMs: repeat_ms,
+              bindings: bindings.map { .init(key: $0.key, command: $0.command, repeat: $0.repeat) }, prefix2: prefix2)
+    }
+}
 enum LayoutPreset { case single, columns, rows, twoAbove, grid, six, eight; var title: String { "\(self)" } }
 final class WindowNotes { static let shared = WindowNotes(); func show(_ text: String) { print("NOTE=\(text)") } }
 struct AuditTab { var id = UUID(); var surfaceIDs: [UUID]; var terminal: UInt64? = 7 }
@@ -51,8 +64,8 @@ struct Audit {
         // --server FILE: the helper's backends.prefix reply as JSON (wire names), else none read yet.
         var server: PrefixTable?? = nil
         if arguments.first == "--server" {
-            let reply = try JSONDecoder().decode(HelperClient.Prefix.self, from: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
-            server = .some(PrefixTable.tmux(server: reply))
+            let reply = try JSONDecoder().decode(PrefixReply.self, from: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
+            server = .some(PrefixTable.tmux(server: reply.value))
             arguments.removeFirst(2)
         }
         let surface = UUID()

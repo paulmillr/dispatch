@@ -4,11 +4,11 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SpaceBranchTests: XCTestCase {
+final class SpaceBranchTests: RecordedCase {
     private func fixture() throws -> URL {
         let root = System.temporary.appendingPathComponent("dispatch-branch-\(System.uuid())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try await AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         return root
     }
 
@@ -77,7 +77,7 @@ final class SpaceBranchTests: XCTestCase {
         XCTAssertNil(SpaceBranchSource.firstTab(in: space, runtime: runtime), "Remote cwd must never be read on this Mac")
     }
 
-    func testFirstTmuxWindowDoesNotFollowSelectedWindow() {
+    func testFirstTmuxWindowDoesNotFollowSelectedWindow() async {
         var space = Space(name: "tmux", directory: "/unused")
         space.structure([TerminalTab(directory: "/first"), TerminalTab(directory: "/second")], selected: 1)
         XCTAssertEqual(SpaceBranchSource.firstTab(in: space, runtime: TerminalRuntime())?.key.directory, "/first")
@@ -155,7 +155,7 @@ final class SpaceBranchTests: XCTestCase {
         window.contentView = NSHostingView(rootView: SpaceSidebar(workspace: workspace,
             settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         func tooltip() -> SpaceHoverDetails? {
             guard let root = window.contentView else { return nil }
             return PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)

@@ -6,7 +6,7 @@ import XCTest
 /// The macOS app talks to a separate Linux VM. Configure it with
 /// `python3 test/vm.py linux`; no shared filesystem or model API is used.
 @MainActor
-final class SSHLinuxIntegrationTests: XCTestCase {
+final class SSHLinuxIntegrationTests: RecordedCase {
     func testLinuxDetachedTmuxRestorePreservesProcesses() async throws {
         try await checkDetachedTmuxRestore(grant: .init(profile: .full, hooks: true))
     }
@@ -16,8 +16,8 @@ final class SSHLinuxIntegrationTests: XCTestCase {
     }
 
     private func checkDetachedTmuxRestore(grant: SSHIntegrationGrant) async throws {
-        let profile = try SSHLinuxTestProfile.load()
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        let profile = try await SSHLinuxTestProfile.load()
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         @discardableResult
         func remote(_ arguments: [String]) async throws -> String {
             let result = try await SSHCommand.run(executable: "/usr/bin/ssh", arguments:
@@ -40,7 +40,7 @@ final class SSHLinuxIntegrationTests: XCTestCase {
             try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: grant)
             TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(25)) {
-                app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil }
+                TerminalTestSupport.loggedIn(app.runtime, source)
             }
             XCTAssertEqual(app.runtime.ssh.links.values.first { $0.launch.tabID == source }?.grant, grant)
             TerminalTestSupport.send([tmux, "-u", "-S", socket, "-f", "/dev/null", "-CC", "new-session", "-s", "restore", "/bin/bash"].map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
@@ -81,8 +81,8 @@ final class SSHLinuxIntegrationTests: XCTestCase {
     }
 
     func testLinuxExit255ReturnsToEditableLocalShell() async throws {
-        let profile = try SSHLinuxTestProfile.load()
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let profile = try await SSHLinuxTestProfile.load()
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[source])
@@ -90,7 +90,7 @@ final class SSHLinuxIntegrationTests: XCTestCase {
         TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " ")
             + "; printf 'LINUX_EXIT_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, source)
         }
         TerminalTestSupport.send("exit 255", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic:
@@ -105,7 +105,7 @@ final class SSHLinuxIntegrationTests: XCTestCase {
         // A receipt from the preceding login must not turn this into an exit.
         TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, source)
         }
         let host = try XCTUnwrap(app.workspace.hosts.terminals[source]).host
         app.runtime.hosts.disconnect(host)
@@ -138,22 +138,22 @@ final class SSHLinuxIntegrationTests: XCTestCase {
     }
 
     private func walkthrough(_ backend: String, hooks: Bool = false, supportedTmux: Bool = false, twoChats: Bool = false) async throws {
-        let profile = try SSHLinuxTestProfile.load()
+        let profile = try await SSHLinuxTestProfile.load()
         let runtime = TerminalRuntime.shared, previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previousChat }
+        defer { AppReplay.retire { runtime.chat = previousChat } }
         if hooks { try await TestSupport.integrations(["codex"], enabled: true, chat: runtime.chat) }
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let origin = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let original = try XCTUnwrap(runtime.views[origin])
         try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: .init(profile: .full, hooks: hooks))
         TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
         try await TestSupport.eventually(timeout: .seconds(25), diagnostic: TerminalTestSupport.screen(terminal: original)) {
-            runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(runtime, origin)
         }
         let ssh = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == origin })
-        let greeting = ssh.greeting, master = ssh.launch.master
+        let greeting = ssh.greeting, destination = ssh.launch.shell.destination
         let root = greeting.home + "/.cache/dispatch-tests/linux-" + System.uuid().uuidString
         let state = root + "/state", script = root + "/codex_fixture.py"
         let tmuxSocket = root + "/tmux.sock", herdrSocket = root + "/herdr.sock"
@@ -162,7 +162,7 @@ final class SSHLinuxIntegrationTests: XCTestCase {
 
         @discardableResult
         func remote(_ arguments: [String], input: Data = Data()) async throws -> Data {
-            let result = try await SSHTestCommand.run(master: master, argv: arguments, input: input)
+            let result = try await SSHTestCommand.run(destination: destination, argv: arguments, input: input)
             guard result.status == 0 else { throw HerdrFailure("Linux test command failed: " + String(decoding: result.output, as: UTF8.self)) }
             return result.output
         }
@@ -171,7 +171,7 @@ final class SSHLinuxIntegrationTests: XCTestCase {
             // else first, then kill tmux and remove the fixture in one command.
             await fixture?.stop()
             if herdrStarted {
-                do { try await SSHTestCommand.stopHerdr(master: master, socket: herdrSocket) }
+                do { try await SSHTestCommand.stopHerdr(destination: destination, socket: herdrSocket) }
                 catch { XCTFail("Cannot stop isolated Linux herdr fixture: " + error.localizedDescription) }
             }
             var commands: [String] = []
@@ -214,7 +214,7 @@ final class SSHLinuxIntegrationTests: XCTestCase {
                 try await remote(["/usr/bin/tee", root + "/" + name],
                     input: Data(contentsOf: CodexTestSupport.root.appendingPathComponent("scripts/" + name)))
             }
-            let daemon = try SSHTestDaemon(master: master,
+            let daemon = try await SSHTestDaemon(destination: destination,
                 argv: ["/usr/bin/python3", script, "serve", "--state", state, "--delay", "0.01", "--no-hooks"], pidFile: root + "/model.pid")
             fixture = daemon
             try await daemon.waitUntilReady()
@@ -445,7 +445,8 @@ final class SSHLinuxIntegrationTests: XCTestCase {
             try await remote(["/usr/bin/tee", state + "/work/preview.txt"], input: Data(text.utf8))
             let preview = try await ToolDocument(path: "preview.txt", diff: "").source(in: state + "/work", endpoint: try XCTUnwrap(session.helper).endpoint)
             XCTAssertEqual(preview, text)
-            XCTAssertFalse(System.exists(URL(fileURLWithPath: state + "/work/preview.txt")), "Remote source previews must not depend on a shared filesystem")
+            let got = await System.exists(URL(fileURLWithPath: state + "/work/preview.txt"))
+            XCTAssertFalse(got, "Remote source previews must not depend on a shared filesystem")
             _ = try await PresentationTestSupport.capture(app.window, named: "linux-" + backend + (hooks ? "-hooks" : supportedTmux ? "-checked" : ""), in: "ssh-linux-validation")
             session.draft = "Keep the Linux draft"
             runtime.chat.chooseChat(false, session: session)

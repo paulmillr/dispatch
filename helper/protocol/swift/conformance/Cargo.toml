@@ -1,0 +1,18 @@
+[package]
+name = "dispatch-protocol-swift-conformance"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+
+[[bin]]
+name = "conformance"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+messages = { package = "dispatch-protocol-messages", path = "../../messages" }
+
+[lints.rust]
+unsafe_code = "deny"

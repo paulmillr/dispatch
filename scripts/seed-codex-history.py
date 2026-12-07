@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import threading
-from codex_fixture import FixtureServer, environment, prepare
+from codex_fixture import FixtureServer, environment, prepare, ready
 
 
 def main():
@@ -69,6 +69,7 @@ def main():
         conversation_requests = [body for body in server.requests
             if body.get('text', {}).get('format', {}).get('schema', {}).get('required') != ['title']]
         assert len(conversation_requests) == args.turns
+        ready(args.state, server.server_port, home, work)
         (args.state / 'history.json').write_text(json.dumps({'session_id': session_id,
             'transcript_path': str(paths[0]), 'turns': args.turns, 'requests': len(server.requests),
             'paragraphs': args.paragraphs, 'codex_version': version}))

@@ -7,7 +7,7 @@ import XCTest
 /// Opt-in real SSH host scaling, driven by scripts/benchmark-host-scaling.py.
 /// All cases use the same transcript, visible remote space, window, and display.
 @MainActor
-final class HostScalingBenchmarkTests: XCTestCase {
+final class HostScalingBenchmarkTests: RecordedCase {
     private struct Profile: Decodable { let destination: String; let options: [String] }
     private struct Configuration: Decodable {
         let label: String
@@ -26,12 +26,12 @@ final class HostScalingBenchmarkTests: XCTestCase {
         let input = directory.appendingPathComponent("input.json")
         guard FileManager.default.fileExists(atPath: input.path) else { throw XCTSkip("Run scripts/benchmark-host-scaling.py") }
         let config = try JSONDecoder().decode(Configuration.self, from: Data(contentsOf: input))
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         app.runtime.chat.setEnabled(true)
         #if DISPATCH_BENCHMARK
         HostScalingAnimationProbe.paused = config.variant == "animation-off"
-        defer { HostScalingAnimationProbe.paused = false }
+        defer { AppReplay.retire { HostScalingAnimationProbe.paused = false } }
         #endif
         app.controller.settings.values = Preferences()
         app.controller.settings.values.spaceOrder = .tree
@@ -43,9 +43,9 @@ final class HostScalingBenchmarkTests: XCTestCase {
                 y: screen.visibleFrame.midY - app.window.frame.height / 2))
         }
         HostStats.shared.startBackgroundHistory()
-        defer { HostStats.shared.stop() }
+        defer { AppReplay.retire { HostStats.shared.stop() } }
         var scopes: [SSHIntegrationScope] = []
-        defer { for scope in scopes { app.runtime.ssh.permissions.reset(scope) } }
+        defer { AppReplay.retire { for scope in scopes { app.runtime.ssh.permissions.reset(scope) } } }
         for profile in config.profiles.prefix(config.spacesPerHost.count) {
             scopes.append(try await SSHTestServer.authorize(arguments: profile.options + [profile.destination],
                 grant: .init(profile: .full, hooks: false)))
@@ -72,7 +72,7 @@ final class HostScalingBenchmarkTests: XCTestCase {
                     TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "),
                         to: try XCTUnwrap(app.runtime.views[id]))
                     try await TestSupport.eventually(timeout: .seconds(40), diagnostic: "SSH host \(host) failed to authenticate") {
-                        app.runtime.ssh.links.values.contains { $0.launch.tabID == id && $0.shellPID != nil }
+                        TerminalTestSupport.loggedIn(app.runtime, id)
                             && app.workspace.hosts.terminals[id]?.authenticated == true
                     }
                     if config.backend == "tmux" {
@@ -103,7 +103,7 @@ final class HostScalingBenchmarkTests: XCTestCase {
                 var transcript = Data()
                 for record in records { transcript.append(try JSONSerialization.data(withJSONObject: record)); transcript.append(10) }
                 func remote(_ argv: [String], input: Data = Data()) async throws {
-                    let result = try await SSHTestCommand.run(master: ssh.launch.master, argv: argv, input: input)
+                    let result = try await SSHTestCommand.run(destination: ssh.launch.shell.destination, argv: argv, input: input)
                     guard result.status == 0 else { throw HerdrFailure(String(decoding: result.output, as: UTF8.self)) }
                 }
                 try await remote(["/bin/mkdir", "-m", "700", root])

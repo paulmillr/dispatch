@@ -6,35 +6,27 @@ import XCTest
 /// the files models, and the error mapping. Listing (W1) and copying (W2) land in the helper separately; until
 /// they do, the helper answers `unsupported` and these cases check exactly that, then their real assertions
 /// take over by themselves.
-final class FilesSourceTests: XCTestCase {
-    private var session: HelperSession!
+final class FilesSourceTests: RecordedCase {
     private var root: URL!
     private var source: HelperFilesSource!
 
-    override func setUp() async throws {
-        let process = Process()
-        process.executableURL = try XCTUnwrap(HelperApp.executable)
-        process.arguments = ["--stdio"]
-        process.standardError = FileHandle.nullDevice
-        session = try await HelperSession(process: process)
-        // Closed in a teardown block, not tearDown(): those run first, so the helper ends inside the case's app
-        // journal (TestSupport's block finishes it), as a `defer { session.close() }` would.
-        addTeardownBlock { [session] in session?.close() }
+    override func setUpCase() async throws {
         root = URL(fileURLWithPath: try XCTUnwrap(System.environment("TMPDIR")))
-            .appendingPathComponent("f" + System.uuid().uuidString.prefix(8))
+            .appendingPathComponent("f" + System.uuid(#fileID, "setUp()").uuidString.prefix(8))
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        source = HelperFilesSource(endpoint: .local, connection: session.connection, home: root.path, hostLabel: nil)
+        // This Mac's helper as the app reaches it (its files part on the local route).
+        source = HelperFilesSource(endpoint: .local, home: root.path, hostLabel: nil)
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         if let root { try? FileManager.default.removeItem(at: root) }
-    }
+    } }
 
     /// What the file system says of a path the helper made or changed: observed, so a replay answers what the capture
     /// saw (the helper's work is replayed too, so the path is not there).
     private struct Attributes: Codable { let inode: UInt64; let modified: Double; let permissions: Int }
-    private func attributes(_ path: String) throws -> Attributes {
-        try System.observe("file.attributes", path) {
+    private func attributes(_ path: String) async throws -> Attributes {
+        try await System.observe("file.attributes", path) {
             let attributes = try FileManager.default.attributesOfItem(atPath: path)
             return Attributes(inode: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0,
                               modified: (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0,
@@ -55,13 +47,13 @@ final class FilesSourceTests: XCTestCase {
 
     func testReadsWholeFilesAndRevisionGuardedWindows() async throws {
         let file = root.appendingPathComponent("rollout.bin"), bytes = pattern(300_000)
-        try System.write(bytes, to: file)
+        try await System.write(bytes, to: file)
 
         let whole = try await source.read(file.path, offset: 0, length: nil, revision: nil)
         XCTAssertEqual(whole.data, bytes, "No length reads to the end, across the helper's chunks")
         XCTAssertEqual(whole.revision.kind, .file)
         XCTAssertEqual(whole.revision.size, UInt64(bytes.count))
-        let attributes = try attributes(file.path)
+        let attributes = try await attributes(file.path)
         XCTAssertEqual(whole.revision.inode, attributes.inode)
         XCTAssertNotNil(Int64(whole.revision.modifiedNs), "Stamps stay the wire's decimal strings")
         let modified = try XCTUnwrap(whole.revision.modified)
@@ -76,7 +68,7 @@ final class FilesSourceTests: XCTestCase {
         XCTAssertEqual(tail.data, bytes.suffix(10), "A window past the end stops at it")
 
         // Rewritten (a new inode): a window guarded by the first revision refuses to mix versions.
-        try System.write(pattern(300_001), to: file)
+        try await System.write(pattern(300_001), to: file)
         do {
             _ = try await source.read(file.path, offset: 8192, length: 4096, revision: first.revision)
             XCTFail("A changed file answered a window of its old revision")
@@ -94,10 +86,10 @@ final class FilesSourceTests: XCTestCase {
     }
 
     func testListsAndSummarizesOnceTheHelperDoes() async throws {
-        try System.write(Data("hello".utf8), to: root.appendingPathComponent("a.txt"))
-        try System.write(Data("secret".utf8), to: root.appendingPathComponent(".hidden"))
+        try await System.write(Data("hello".utf8), to: root.appendingPathComponent("a.txt"))
+        try await System.write(Data("secret".utf8), to: root.appendingPathComponent(".hidden"))
         try FileManager.default.createDirectory(at: root.appendingPathComponent("dir"), withIntermediateDirectories: false)
-        try System.write(Data("12345678".utf8), to: root.appendingPathComponent("dir/b.txt"))
+        try await System.write(Data("12345678".utf8), to: root.appendingPathComponent("dir/b.txt"))
         try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("link").path, withDestinationPath: "a.txt")
         try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("dangling").path, withDestinationPath: "gone")
 
@@ -139,7 +131,8 @@ final class FilesSourceTests: XCTestCase {
         }) else { return }
         XCTAssertEqual(revision.kind, .file)
         XCTAssertEqual(revision.size, 5)
-        XCTAssertEqual(try System.read(URL(fileURLWithPath: written)), Data("hello".utf8))
+        let got = try await System.read(URL(fileURLWithPath: written))
+        XCTAssertEqual(got, Data("hello".utf8))
         do {
             _ = try await source.write(written, data: Data("again".utf8), mode: nil, replace: false,
                                        parent: rootIdentity, replaced: nil)
@@ -152,14 +145,15 @@ final class FilesSourceTests: XCTestCase {
         let replaced = try await source.write(written, data: Data("bye".utf8), mode: 0o600, replace: true,
                                               parent: rootIdentity, replaced: existing)
         XCTAssertEqual(replaced.size, 3)
-        XCTAssertEqual(try attributes(written).permissions, 0o600)
+        let read = try await attributes(written).permissions
+        XCTAssertEqual(read, 0o600)
 
         // Pack two items, stream the archive in windows, unpack it into another folder.
         let tree = root.appendingPathComponent("tree"), target = root.appendingPathComponent("target")
         try FileManager.default.createDirectory(at: tree.appendingPathComponent("docs"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
-        try System.write(pattern(10_000), to: tree.appendingPathComponent("docs/data.bin"))
-        try System.write(Data("readme".utf8), to: tree.appendingPathComponent("README.md"))
+        try await System.write(pattern(10_000), to: tree.appendingPathComponent("docs/data.bin"))
+        try await System.write(Data("readme".utf8), to: tree.appendingPathComponent("README.md"))
         let transfer = System.uuid().uuidString
         guard let packed = try await once("files.pack", {
             try await source.pack(transfer: transfer, base: tree.path,
@@ -168,7 +162,8 @@ final class FilesSourceTests: XCTestCase {
         XCTAssertEqual(packed.files, 2)
         XCTAssertEqual(packed.folders, 1)
         XCTAssertEqual(packed.bytes, 10_006)
-        XCTAssertTrue(System.exists(URL(fileURLWithPath: packed.archive)))
+        let got2 = await System.exists(URL(fileURLWithPath: packed.archive))
+        XCTAssertTrue(got2)
         var archive = Data(), first: FileRevision?
         while UInt64(archive.count) < packed.size {
             let window = try await source.read(packed.archive, offset: UInt64(archive.count), length: 4096, revision: first)
@@ -189,12 +184,16 @@ final class FilesSourceTests: XCTestCase {
         let result = try await source.closeUnpack(transfer: unpack, commit: true)
         XCTAssertEqual(result.entries, 3)
         XCTAssertEqual(result.bytes, 10_006)
-        XCTAssertEqual(try System.read(target.appendingPathComponent("docs/data.bin")), pattern(10_000))
-        XCTAssertEqual(try System.read(target.appendingPathComponent("README.md")), Data("readme".utf8))
-        XCTAssertFalse(System.exists(URL(fileURLWithPath: opened.staging)), "Staging is removed after the move")
+        let got3 = try await System.read(target.appendingPathComponent("docs/data.bin"))
+        XCTAssertEqual(got3, pattern(10_000))
+        let got4 = try await System.read(target.appendingPathComponent("README.md"))
+        XCTAssertEqual(got4, Data("readme".utf8))
+        let got5 = await System.exists(URL(fileURLWithPath: opened.staging))
+        XCTAssertFalse(got5, "Staging is removed after the move")
 
         try await source.dropArchive(transfer: transfer)
-        XCTAssertFalse(System.exists(URL(fileURLWithPath: packed.archive)))
+        let got6 = await System.exists(URL(fileURLWithPath: packed.archive))
+        XCTAssertFalse(got6)
     }
 
     func testKeepBothNamesMatchTheHelpers() async throws {
@@ -202,17 +201,17 @@ final class FilesSourceTests: XCTestCase {
         let files = ["a.txt", "Makefile", "archive.tar.gz", ".env", "notes."], folders = ["Photos.app", "build"]
         for name in files {
             try FileManager.default.createDirectory(at: tree, withIntermediateDirectories: true)
-            try System.write(Data("new".utf8), to: tree.appendingPathComponent(name))
+            try await System.write(Data("new".utf8), to: tree.appendingPathComponent(name))
             try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-            try System.write(Data("old".utf8), to: target.appendingPathComponent(name))
+            try await System.write(Data("old".utf8), to: target.appendingPathComponent(name))
         }
         for name in folders {
             try FileManager.default.createDirectory(at: tree.appendingPathComponent(name), withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: target.appendingPathComponent(name), withIntermediateDirectories: true)
         }
         // "a 2.txt" is taken already: the helper goes on to "a 3.txt".
-        try System.write(Data("older".utf8), to: target.appendingPathComponent("a 2.txt"))
-        let before = Set(try System.list(target))
+        try await System.write(Data("older".utf8), to: target.appendingPathComponent("a 2.txt"))
+        let before = Set(try await System.list(target))
 
         let names = files + folders, transfer = System.uuid().uuidString
         guard let packed = try await once("files.pack", {
@@ -232,7 +231,7 @@ final class FilesSourceTests: XCTestCase {
         let result = try await source.closeUnpack(transfer: unpack, commit: true)
         XCTAssertEqual(result.kept, UInt64(names.count))
 
-        let arrived = Set(try System.list(target)).subtracting(before)
+        let arrived = Set(try await System.list(target)).subtracting(before)
         var taken = before, expected = Set<String>()
         for name in names {
             let kept = FileTransferEngine.keptName(name, folder: folders.contains(name), taken: taken)
@@ -251,7 +250,7 @@ extension FilesSourceTests {
     @MainActor func testReadingAFolderSaysItIsOneAndPreviewsAsOne() async throws {
         let folder = root.appendingPathComponent("src")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        try System.write(Data("hello".utf8), to: folder.appendingPathComponent("a.txt"))
+        try await System.write(Data("hello".utf8), to: folder.appendingPathComponent("a.txt"))
         do {
             _ = try await source.read(folder.path, offset: 0, length: 4096, revision: nil)
             XCTFail("A folder was read")

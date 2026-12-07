@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatHistoryTests: XCTestCase {
+final class ChatHistoryTests: RecordedCase {
     private let sessionID = "11111111-1111-4111-8111-111111111111"
     private func line(_ type: String, _ payload: [String: Any], time: Int = 0) throws -> Data {
         var data = try JSONSerialization.data(withJSONObject: ["type": type, "timestamp": "2000-01-01T00:\(String(format: "%02d", time / 60 % 60)):\(String(format: "%02d", time % 60)).000Z", "payload": payload], options: [.sortedKeys])
@@ -33,9 +33,9 @@ final class ChatHistoryTests: XCTestCase {
     private func archived(_ data: Data) async throws -> (ChatCoordinator, ChatSession) {
         let url = System.temporary.appendingPathComponent("dispatch-history-" + System.uuid().uuidString + ".jsonl")
         try data.write(to: url)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        addTeardownBlock { try await AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        addTeardownBlock { chat.stop() }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { chat.stop() } }
         return (chat, try await chat.archived(url, agent: "codex", session: sessionID))
     }
     private func answers(_ session: ChatSession) -> [String] {
@@ -80,11 +80,11 @@ final class ChatHistoryTests: XCTestCase {
 
     func testPartialTailAndReplacementInvalidateOldPageRequests() async throws {
         let (path, data) = try transcript(turns: 100)
-        defer { try? FileManager.default.removeItem(at: path) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: path) } }
         let next = try turn(100)
         try (data + next.prefix(next.count - 20)).write(to: path)
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = try await chat.archived(path, agent: "codex", session: sessionID)
         let helper = try XCTUnwrap(session.helper), cursor = try XCTUnwrap(session.helperEarlier)
         let writer = try FileHandle(forWritingTo: path)
@@ -115,7 +115,7 @@ final class ChatHistoryTests: XCTestCase {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
         session.helper = HelperChat(terminal: 0); session.sessionID = sessionID
-        addTeardownBlock { @MainActor in chat.stop() }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { chat.stop() } }
         chat.receiveHelper(.records([record("turn_started", "start")]), session: session)
         chat.receiveHelper(.state(state(true)), session: session)
         return (chat, session)
@@ -124,11 +124,11 @@ final class ChatHistoryTests: XCTestCase {
     /// A history page without record times dates them at the epoch (Pi's live events still send 0).
     /// A running turn it introduces counts from when the activity appeared and finishes on that clock;
     /// a live end gives no "worked for" duration measured from 1970.
-    func testUntimedHistoryTurnIsNotTimedFromTheEpoch() throws {
+    func testUntimedHistoryTurnIsNotTimedFromTheEpoch() async throws {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
         session.helper = HelperChat(terminal: 0); session.sessionID = sessionID
-        addTeardownBlock { @MainActor in chat.stop() }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { chat.stop() } }
         chat.receiveHelper(.history(.init(terminal: 0,
             binding: .init(session: sessionID, transcript: nil, pid: nil, start: nil, executable: nil),
             session: sessionID, key: "codex", label: "Codex", commands: [], native_queue: false,
@@ -237,7 +237,7 @@ final class ChatHistoryTests: XCTestCase {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
         session.helper = HelperChat(terminal: 0)
-        addTeardownBlock { @MainActor in chat.stop() }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { chat.stop() } }
         func bind(_ key: String, _ label: String, _ conversation: String, model: String? = nil) {
             chat.receiveHelper(.history(.init(terminal: 0,
                 binding: .init(session: conversation, transcript: nil, pid: nil, start: nil, executable: nil),
@@ -326,13 +326,15 @@ final class ChatHistoryTests: XCTestCase {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         process.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/seed-codex-history.py").path, "--state", state.path, "--turns", String(turnCount), "--codex", binary]
         process.standardError = FileHandle.nullDevice
-        defer { try? FileManager.default.removeItem(at: state) }
-        XCTAssertEqual(try System.run(process).status, 0, "Local Codex history generation failed")
-        let info = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(state.appendingPathComponent("history.json"))) as? [String: Any])
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: state) } }
+        let got = try await System.run(process)
+        XCTAssertEqual(got.status, 0, "Local Codex history generation failed")
+        let got2 = try await System.read(state.appendingPathComponent("history.json"))
+        let info = try XCTUnwrap(JSONSerialization.jsonObject(with: got2) as? [String: Any])
         let id = try XCTUnwrap(info["session_id"] as? String), path = try XCTUnwrap(info["transcript_path"] as? String)
         XCTAssertEqual(info["requests"] as? Int, turnCount)
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = try await chat.archived(URL(fileURLWithPath: path), agent: "codex", session: id)
         func replies() -> Set<String> { Set(answers(session).filter { $0.hasPrefix("Local fixture reply:") }) }
         XCTAssertTrue(session.hasEarlier)
@@ -340,7 +342,7 @@ final class ChatHistoryTests: XCTestCase {
         XCTAssertFalse(replies().contains("Local fixture reply: history message 0"))
         _ = try await loadAll(session, chat, pages: 10)
         XCTAssertEqual(replies().count, turnCount)
-        let requests = try String(decoding: try System.read(state.appendingPathComponent("requests.jsonl")), as: UTF8.self).split(separator: "\n")
+        let requests = try String(decoding: try await System.read(state.appendingPathComponent("requests.jsonl")), as: UTF8.self).split(separator: "\n")
         XCTAssertEqual(requests.count, turnCount, "Loading existing history must not request model responses")
     }
 
@@ -372,7 +374,7 @@ final class ChatHistoryTests: XCTestCase {
 
     func testPagesThroughOneLargeLegacyTurnKeepToolContextAndOutputs() async throws {
         let path = System.temporary.appendingPathComponent("dispatch-history-legacy-" + System.uuid().uuidString + ".jsonl")
-        defer { try? FileManager.default.removeItem(at: path) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: path) } }
         var data = try line("session_meta", ["id": sessionID, "cli_version": "0.153.2"])
         data += try line("event_msg", ["type": "task_started", "turn_id": "one-long-turn"])
         for index in 0..<250 {
@@ -383,9 +385,9 @@ final class ChatHistoryTests: XCTestCase {
         let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
         let root = path.deletingLastPathComponent().appendingPathComponent("dispatch-history-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = try await chat.archived(lines, agent: "codex", session: sessionID, in: root)
         for _ in 0..<5 where session.hasEarlier {
             chat.loadEarlier(session)
@@ -412,7 +414,7 @@ final class ChatHistoryTests: XCTestCase {
 
     func testPrependingToolsKeepsAnExpandedStandaloneToolVisible() async throws {
         let path = System.temporary.appendingPathComponent("dispatch-history-group-" + System.uuid().uuidString + ".jsonl")
-        defer { try? FileManager.default.removeItem(at: path) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: path) } }
         var data = try line("session_meta", ["id": sessionID, "cli_version": "0.154.0"])
         data += try line("event_msg", ["type": "task_started", "turn_id": "long-turn"])
         for id in ["older", "recent"] {
@@ -428,9 +430,9 @@ final class ChatHistoryTests: XCTestCase {
         let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
         let root = path.deletingLastPathComponent().appendingPathComponent("dispatch-history-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let coordinator = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = try await coordinator.archived(lines, agent: "codex", session: sessionID, in: root)
         let row = try XCTUnwrap(session.visibleTranscriptRows.first)
         XCTAssertEqual(session.visibleTranscriptRows.count, 1)
@@ -446,7 +448,7 @@ final class ChatHistoryTests: XCTestCase {
     func testOpeningTallChatAutomaticallyPreloadsCollapsedHistoryAndKeepsLatestReplyVisible() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let path = System.temporary.appendingPathComponent("dispatch-opening-dense-" + System.uuid().uuidString + ".jsonl")
-        defer { try? FileManager.default.removeItem(at: path) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: path) } }
         let totalTurns = 40
         var data = try line("session_meta", ["id": sessionID])
         for turn in 0..<totalTurns {
@@ -464,9 +466,9 @@ final class ChatHistoryTests: XCTestCase {
         }
         let root = path.deletingLastPathComponent().appendingPathComponent("dispatch-opening-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let coordinator = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = try await coordinator.archived(String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init),
                                                      agent: "codex", session: sessionID, in: root)
         session.showChat = true
@@ -482,7 +484,7 @@ final class ChatHistoryTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 900),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let hosting = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
         window.contentView = hosting
         window.makeKeyAndOrderFront(nil)
@@ -529,7 +531,7 @@ final class ChatHistoryTests: XCTestCase {
         let session = coordinator.session(for: System.uuid())
         session.sessionID = sessionID; session.transcriptPath = path.path; session.showChat = true
         session.scrollPosition.automaticHistoryPrefetch = false // Search owns the page requests in this case.
-        coordinator.start(); defer { coordinator.stop() }
+        coordinator.start(); defer { AppReplay.retire { coordinator.stop() } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -570,16 +572,16 @@ final class ChatHistoryTests: XCTestCase {
     func testNativePagingPreservesPixelOffsetAndSeparatesNewMessages() async throws {
         AppFont.register()
         let (path, _) = try transcript(turns: 1_000)
-        defer { try? FileManager.default.removeItem(at: path) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: path) } }
         let coordinator = ChatCoordinator(enabled: false)
         let session = coordinator.session(for: System.uuid())
         session.sessionID = sessionID; session.transcriptPath = path.path; session.showChat = true
         // Control the explicit prepends independently of viewport prefetch; exercise prefetch at the end.
         session.scrollPosition.automaticHistoryPrefetch = false
-        coordinator.start(); defer { coordinator.stop() }
+        coordinator.start(); defer { AppReplay.retire { coordinator.stop() } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         func mount() {
             window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false)
                 .foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
@@ -590,7 +592,7 @@ final class ChatHistoryTests: XCTestCase {
             if geometry.count == 64 { geometry.removeFirst() }
             geometry.append($0)
         }
-        defer {
+        defer { AppReplay.retire {
             session.scrollPosition.diagnosticSink = nil
             if let data = try? JSONEncoder().encode(geometry) {
                 let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
@@ -598,7 +600,7 @@ final class ChatHistoryTests: XCTestCase {
                 attachment.lifetime = .keepAlways
                 add(attachment)
             }
-        }
+        } }
         mount()
         try await eventually { session.hasEarlier && !session.turns.isEmpty }
         try await Task.sleep(for: .milliseconds(400))
@@ -672,7 +674,7 @@ final class ChatHistoryTests: XCTestCase {
         try await eventually { session.turns.count > countBeforeScroll }
     }
 
-    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async throws {
+    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         try await TestSupport.eventually(file: file, line: line, diagnostic: "History condition timed out", condition)
     }
 }

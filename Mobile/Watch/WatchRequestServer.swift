@@ -245,7 +245,7 @@ final class WatchRequestServer {
         case .opening: return false
         case .detached:
             if host.link.isPending { return false }
-            return !host.link.isConnected || (host.topologyIsLive && session.binding == nil)
+            return !host.link.isConnected || (host.topologyIsLive && session.chat == nil)
         }
     }
 
@@ -274,11 +274,11 @@ final class WatchRequestServer {
     /// Why a conversation that must be live is not.
     private func notLive(_ session: MobileChatSession, snapshot: @MainActor () -> WatchSnapshot) -> WatchFailure {
         if case .paused(let reason) = session.phase {
-            return session.binding == nil ? WatchFailure(.noConversation, reason) : WatchFailure(.failed, reason)
+            return session.chat == nil ? WatchFailure(.noConversation, reason) : WatchFailure(.failed, reason)
         }
         if let host = composition.hosts.session(session.key.host) {
             if let failure = hostFailure(host, snapshot: snapshot) { return failure }
-            if host.topologyIsLive, session.binding == nil { return Self.noConversation }
+            if host.topologyIsLive, session.chat == nil { return Self.noConversation }
         }
         return WatchFailure(.timedOut, "\(session.agentName) on \(session.hostName) didn't answer in time.")
     }

@@ -1,4 +1,5 @@
 import AppKit
+import DispatchWire
 import Observation
 
 /// A multiplexer's prefix table: ⌃B, then a key. tmux control mode and herdr's input API deliver keys to
@@ -325,10 +326,10 @@ extension PrefixTable {
         return Array(rest)
     }
 
-    /// The server's table as the helper read it (`backends.prefix`): the node's session's prefix, prefix2 and
-    /// repeat time, and `list-keys -T prefix`; nil when the prefix is None or a key Dispatch cannot see.
-    static func tmux(server: HelperClient.Prefix) -> PrefixTable? {
-        tmux(prefix: server.key ?? "None", prefix2: server.prefix2, repeatTime: server.repeatMilliseconds.map(String.init) ?? "",
+    /// The server's table as the helper read it: the node's session's prefix, prefix2 and repeat time,
+    /// and `list-keys -T prefix`; nil when the prefix is None or a key Dispatch cannot see.
+    static func tmux(server: Api.MuxPrefixTable) -> PrefixTable? {
+        tmux(prefix: server.key ?? "None", prefix2: server.prefix2, repeatTime: server.repeatMs.map(String.init) ?? "",
              bindings: server.bindings.map { ($0.key, $0.command, $0.repeat) })
     }
 

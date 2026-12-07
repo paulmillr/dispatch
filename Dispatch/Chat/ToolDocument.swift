@@ -154,13 +154,15 @@ struct ToolDocument: Identifiable, Hashable, Codable, Sendable {
             $0.hasPrefix("/") ? $0 : URL(fileURLWithPath: directory).appendingPathComponent($0).path
         } ?? directory
         let url = path.hasPrefix("/") ? URL(fileURLWithPath: path) : URL(fileURLWithPath: base).appendingPathComponent(path)
-        // The helper reads it on the directory's machine (UTF-8 text up to its preview limit).
-        let connection = try await HelperApp.shared.connection(endpoint)
-        do {
-            return try await connection.request("files.text", params: ["path": url.path])
-        } catch let failure as HelperFailure where failure.code == "unsupported" {
-            throw SourceError.unsupported
-        }
+        // The helper reads it on the directory's machine (UTF-8 text up to its preview limit): the files part's read of
+        // the limit and one byte more; larger or not UTF-8 is unsupported, as files.text answered.
+        let files: FilesEndpoint = endpoint.connection.map(FilesEndpoint.remote) ?? .local
+        guard let route = files.route else { throw HelperFailure(code: "unavailable", message: "The host is not connected.") }
+        let limit: UInt64 = 2_000_000
+        let read = try await FilesLink.read(route, path: url.path, offset: 0, length: limit + 1)
+        guard read.data.count <= limit, !read.data.contains(0),
+              let text = String(data: read.data, encoding: .utf8) else { throw SourceError.unsupported }
+        return text
     }
     #endif
     enum SourceError: LocalizedError {

@@ -300,9 +300,9 @@ struct Preferences: Codable, Equatable {
     /// The modifiers for choosing spaces, tabs and layouts with the digit keys.
     var keyGroups = KeyGroups()
     var enableDiagnostics = false
-    /// Settings › Experimental › Slow connection mode: helpers started from then on keep at most 256 KB of terminal output in
-    /// flight to this app (`terminals.window`, HelperOutputWindow), so a keystroke or a reply never waits behind megabytes
-    /// parked in SSH and TCP buffers on a slow link. Off: output streams as before.
+    /// Settings › Experimental › Slow connection mode (`local.output`, AppHelper.Settings): a terminal whose newest screen
+    /// has not been taken for a round trip pauses its program until it is, so keystrokes and replies are not left behind
+    /// a flood. Off: programs print as fast as they like and only the newest screen goes, as before.
     var outputWindow = false
     /// Settings › Experimental › Model sliders: Chat's model picker as two tracks when the agent's models allow it
     /// (`ChatModelPicker.tracksEnabled`). Off: the two lists.
@@ -329,6 +329,9 @@ struct Preferences: Codable, Equatable {
     var autoApproveUnsafePastes = true
     /// A helper connection lost while Dispatch runs logs back in by itself, with keys or the SSH agent only.
     var autoReconnectSSH = false
+    /// mosh's MOSH_SERVER_NETWORK_TMOUT (mosh.md "Server over server"), in seconds: how long a host's UDP helper
+    /// outlives a connection it no longer hears from. nil is the helper's own 24 hours (AppHelper.launchEnvironment).
+    var moshServerNetworkTimeout: Int? = nil
     /// Keystrokes kept from other apps whenever Dispatch is active; off, only at a password prompt (SecureKeyboardEntry).
     var secureKeyboardEntry = false
     /// nil until onboarding is answered; both nil and false make no automatic update requests.
@@ -416,6 +419,7 @@ struct Preferences: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case automaticUpdates, setupShown
         case enableHostDetection, autoGrantNewHosts, autoReconnectSSH, secureKeyboardEntry, autoApproveUnsafePastes, attentionNotifications, attentionDockBadge, attentionSound, attentionTextContent, shipsBell
+        case moshServerNetworkTimeout
         case spaceOrder, automaticTabNames, fontFamily, fontLigatures, chatFont, fontSize, appTheme, theme, lightTheme, cursor, cursorBlink, lineSpacing, scrollback
         case keyGroups
         // Stored under the key of the mode it replaced (tabs only, "Vertical tabs, no spaces"): a choice made there carries over.
@@ -448,6 +452,7 @@ struct Preferences: Codable, Equatable {
         allowClipboardWrites = try fields.decodeIfPresent(Bool.self, forKey: .allowClipboardWrites) ?? allowClipboardWrites
         autoApproveUnsafePastes = try fields.decodeIfPresent(Bool.self, forKey: .autoApproveUnsafePastes) ?? autoApproveUnsafePastes
         autoReconnectSSH = try fields.decodeIfPresent(Bool.self, forKey: .autoReconnectSSH) ?? autoReconnectSSH
+        moshServerNetworkTimeout = try fields.decodeIfPresent(Int.self, forKey: .moshServerNetworkTimeout)
         secureKeyboardEntry = try fields.decodeIfPresent(Bool.self, forKey: .secureKeyboardEntry) ?? secureKeyboardEntry
         attentionNotifications = try fields.decodeIfPresent(Bool.self, forKey: .attentionNotifications) ?? attentionNotifications
         attentionDockBadge = try fields.decodeIfPresent(Bool.self, forKey: .attentionDockBadge) ?? attentionDockBadge
@@ -567,6 +572,8 @@ enum Home {
         guard System.testing else { return }
         try? FileManager.default.createDirectory(at: System.home, withIntermediateDirectories: true)
         setenv("HOME", System.home.path, 1)
+        setenv("ZDOTDIR", System.home.path, 1)
+        setenv("DISPATCH_SSH_ZDOTDIR", "/var/empty", 1)
         setenv("PATH", System.path, 1)
         for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "RUN_DESTINATION_DEVICE_NAME",
                      "RUN_DESTINATION_DEVICE_UDID", "RUN_DESTINATION_DEVICE_PLATFORM_IDENTIFIER", "SSH_AUTH_SOCK"] { unsetenv(name) }
@@ -626,13 +633,13 @@ final class SettingsStore {
 
     /// Moves the unreadable file aside under a name of its own; nil when it is gone already.
     private func keepUnreadable() throws -> URL? {
-        guard System.exists(file) else { return nil }
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyyMMdd-HHmmss"
         let name = "settings.unreadable-\(format.string(from: System.date()))-\(System.uuid().uuidString.prefix(8)).json"
         let target = file.deletingLastPathComponent().appendingPathComponent(name)
-        try System.move(file, to: target)
+        try FileManager.default.moveItem(at: file, to: target)
         return target
     }
 

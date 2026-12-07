@@ -15,7 +15,7 @@ struct Audit {
     static func main() throws {
         if CommandLine.arguments[1] == "--launch" {
             // The production surface launch: its command, environment and whether Ghostty's integration went in
-            // (what HelperWorkspace.environment reports to the helper as `integrated`).
+            // (the helper independently detects the resources from the launch environment).
             let env = ProcessInfo.processInfo.environment
             let machine = Launch.Machine(name: nil, home: env["HOME"], shell: CommandLine.arguments[2], quiet: true,
                                          executable: nil, host: "audit")

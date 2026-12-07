@@ -7,7 +7,7 @@ import TermApple
 @MainActor
 final class SwiftEngine: TerminalEngine {
     private var config: Config
-    private let backends = NSHashTable<SwiftBackend>.weakObjects()
+    private let backends = NSHashTable<AnyObject>.weakObjects()
 
     init(_ text: String, dark: Bool) throws {
         // Like ghostty_init: a Finder-launched app has no LANG; its terminals get the system's.
@@ -17,8 +17,10 @@ final class SwiftEngine: TerminalEngine {
 
     func configure(_ text: String, dark: Bool) throws {
         config = try Self.checked(text, dark: dark)
-        for backend in backends.allObjects { backend.session.configure(config) }
+        for case let backend as any TerminalBackend in backends.allObjects { backend.configure(config) }
     }
+
+    func register(_ backend: any TerminalBackend) { backends.add(backend) }
 
     /// Ghostty's app focus only serves global keybinds, which Dispatch has none of.
     func setActive(_ active: Bool) {}
@@ -36,7 +38,7 @@ final class SwiftEngine: TerminalEngine {
 
     private func backend(view: TerminalView, renderer: NSView, scale: Double, allowHostMedia: Bool, history: [UInt8]?) -> SwiftBackend? {
         guard let backend = SwiftBackend(config: config, view: view, renderer: renderer, scale: scale, allowHostMedia: allowHostMedia, history: history) else { return nil }
-        backends.add(backend)
+        register(backend)
         return backend
     }
 
@@ -93,14 +95,6 @@ final class SwiftBackend: TerminalBackend {
             }
             view?.handle(.childExited)
         }
-        session.onUpdate = { [weak view] in view?.screenChanged() }
-        session.surface.control = { [weak view] event, id in
-            switch event {
-            case .start: view?.handle(.control(.start, nil, session: id))
-            case .data(let bytes): view?.handle(.control(.data, Data(bytes), session: id))
-            case .end: view?.handle(.control(.end, nil, session: id))
-            }
-        }
         // Before the process: its first output follows the history, which reflows with the grid.
         if let history { session.locked { history.withUnsafeBufferPointer { session.surface.feed($0) } } }
         // Output alone draws at the motion policy's terminal pace; input at the display's.
@@ -127,9 +121,7 @@ final class SwiftBackend: TerminalBackend {
         return true
     }
 
-    func plain(_ bytes: Data, session id: Int) {
-        call { surface in bytes.withUnsafeBytes { surface.plain($0.bindMemory(to: UInt8.self), session: id) } }
-    }
+    func configure(_ config: Config) { session.configure(config) }
 
     /// A surface call from the main queue, then the surface's queued work.
     private func call<T>(_ body: (Surface) -> T) -> T {
@@ -183,8 +175,6 @@ final class SwiftBackend: TerminalBackend {
     func bindingAction(_ action: String) -> Bool { call { $0.bindingAction(Array(action.utf8)) } }
 
     func readText(_ region: PointTag) -> String { session.locked { String(decoding: session.surface.readText(region), as: UTF8.self) } }
-    func markRows() { session.locked { session.surface.markRows() } }
-    func readUnmarkedText() -> String { session.locked { String(decoding: session.surface.readUnmarkedText(), as: UTF8.self) } }
     func readHistory() -> String { session.locked { String(decoding: session.surface.readPrimaryText(), as: UTF8.self) } }
     func readSelection() -> String? { session.locked { session.surface.readSelection().map { String(decoding: $0, as: UTF8.self) } } }
     func cursorFaintTail() -> (column: UInt32, row: UInt32, faint: Bool) {

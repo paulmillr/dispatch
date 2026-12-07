@@ -1,0 +1,1 @@
+{"name":"example_leaf","kind":"message","fields":[{"name":"reference","type":"object"},{"name":"label","type":"string"}]}

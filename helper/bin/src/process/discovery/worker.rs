@@ -1,0 +1,59 @@
+//! One captured native scan at a time, with physical worker completion before final release.
+use crate::{parts::work::Executor,tape::Tape,value};
+use std::{io,os::fd::AsRawFd};
+
+pub(crate) struct Worker {
+    tape:Tape,section:String,names:Vec<&'static str>,worker:Option<Executor<io::Result<Vec<u8>>>>,descriptor:Option<crate::io::Descriptor>,
+    requested:Option<Vec<u8>>,last:Option<Vec<u8>>,made:bool,closing:bool,joined:bool,
+}
+impl Worker {
+    pub fn new(tape:Tape,section:String,names:Vec<&'static str>)->Self {
+        Self{tape,section,names,worker:None,descriptor:None,requested:None,last:None,made:false,closing:false,joined:false}
+    }
+    pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{if !self.joined{self.descriptor.clone().map(|fd|vec![(fd,false)]).unwrap_or_default()}else{Vec::new()}}
+    pub fn step(&mut self,input:impl FnOnce()->Vec<u8>)->io::Result<Option<(Vec<u8>,Vec<u8>)>> {
+        let names=self.names.clone();self.step_with(input,move|input,stop|super::scan(input,&names,stop))
+    }
+    pub fn step_with(&mut self,input:impl FnOnce()->Vec<u8>,scan:impl FnOnce(&[u8],&std::sync::atomic::AtomicBool)->io::Result<Vec<u8>>+Send+'static)->io::Result<Option<(Vec<u8>,Vec<u8>)>> {
+        let mut done=None;
+        if self.requested.is_some()&&let Some((args,result))=self.tape.ready(&self.section,"complete",||{
+            let worker=self.worker.as_mut()?;let mut came=None;
+            let result=worker.drain_with(|completion,_|came=Some(completion.value.unwrap_or_else(||Err(io::ErrorKind::Interrupted.into()))));
+            if let Err(error)=result{return Some((self.requested.clone().unwrap_or_default(),Err(error)))}
+            came.map(|result|(self.requested.clone().unwrap_or_default(),result))
+        })? {
+            if self.requested.take().as_deref()!=Some(args.as_slice()){return Err(io::ErrorKind::InvalidData.into())}
+            match result {Ok(bytes)=>{if !self.closing{done=Some((args,bytes))}},Err(error) if self.closing&&error.kind()==io::ErrorKind::Interrupted=>{},Err(error)=>return Err(error)}
+        }
+        if !self.closing&&self.requested.is_none() {
+            let input=self.tape.call(&self.section,"panes",value::null().encoded(),||Ok(input()))?;
+            if self.last.as_ref()!=Some(&input) {
+                if self.descriptor.is_none(){
+                    self.descriptor=Some(self.tape.descriptor(&format!("{}/resource",self.section),"open",Vec::new(),||{let worker=Executor::new(1,1)?;let fd=worker.as_raw_fd();self.worker=Some(worker);Ok(fd)})?);
+                }
+                self.last=Some(input.clone());self.requested=Some(input.clone());self.made=true;
+                if !self.tape.replaying() {
+                    self.worker.as_mut().unwrap().submit_cancellable(1,move|stop|scan(&input,&stop)).map_err(|_|io::ErrorKind::WouldBlock)?;
+                }
+            }
+        }
+        Ok(done)
+    }
+    pub fn close(&mut self){self.closing=true;if let Some(worker)=&mut self.worker{worker.close()}}
+    pub fn closed(&self)->bool{self.closing}
+    pub fn joined(&self)->bool{self.joined}
+    pub fn resume(&mut self)->io::Result<bool> {
+        if !self.closing{return Ok(true)}
+        if !self.finished()?{return Ok(false)}
+        *self=Self::new(self.tape.clone(),self.section.clone(),self.names.clone());Ok(true)
+    }
+    pub fn finished(&mut self)->io::Result<bool> {
+        if !self.made{return Ok(true)}
+        if !self.joined&&let Some((_,result))=self.tape.ready(&self.section,"joined",||{
+            let worker=self.worker.as_mut()?;
+            match worker.finish(){Ok(false)=>None,Ok(true)=>Some((Vec::new(),Ok(Vec::new()))),Err(error)=>Some((Vec::new(),Err(error)))}
+        })?{self.joined=true;result?;}
+        if self.joined&&let Some(descriptor)=&self.descriptor{self.tape.call(&format!("{}/resource",self.section),"close",value::signed(descriptor.id().into()).encoded(),||{self.worker.take();Ok(Vec::new())})?;self.descriptor=None;}
+        Ok(self.joined)
+    }
+}

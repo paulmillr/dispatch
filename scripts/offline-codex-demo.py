@@ -11,7 +11,7 @@ import subprocess
 import sys
 import urllib.request
 import uuid
-from codex_fixture import FixtureServer, prepare
+from codex_fixture import FixtureServer, prepare, ready
 
 HERE = Path(__file__).resolve().parent
 
@@ -51,8 +51,9 @@ def main():
                 parser.error('The server for this history is already running.')
             prepare(state, 1)
             server = FixtureServer(state, delay=0.01)
-            home, _ = prepare(state, server.server_port)
+            home, work = prepare(state, server.server_port)
             (home / 'hooks.json').unlink()
+            ready(state, server.server_port, home, work)
             metadata = json.loads(history.read_text())
             print('\nHistory ready: ' + str(metadata['turns']) + ' turns. Keep this server running.', flush=True)
             print(f'Local endpoint: http://127.0.0.1:{server.server_port}/v1', flush=True)

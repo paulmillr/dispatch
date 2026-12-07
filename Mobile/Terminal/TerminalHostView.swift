@@ -130,6 +130,7 @@ final class TerminalHostView: UIView {
         momentum?.invalidate()
         // Another view may show the presence by now.
         if session.layer.superlayer === layer {
+            (presence.feed as? MobilePaneFeed)?.show(false)
             session.setVisible(false)
             session.setFocus(false)
         }
@@ -195,12 +196,14 @@ final class TerminalHostView: UIView {
         super.didMoveToWindow()
         if window != nil, session.layer.superlayer !== layer { layer.insertSublayer(session.layer, at: 0) }
         guard window != nil else {
+            (feed as? MobilePaneFeed)?.show(false)
             blinkTimer?.invalidate(); blinkTimer = nil
             // Another view may show the presence by now (it took the session's layer): leave its frames on.
             if session.layer.superlayer === layer { session.setVisible(false) }
             return
         }
         session.setVisible(true)
+        (feed as? MobilePaneFeed)?.show(true)
         session.setScale(traitCollection.displayScale > 0 ? traitCollection.displayScale : 3)
         if blinkTimer == nil {
             let timer = Timer(timeInterval: 0.6, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.session.blinkTick() } }

@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 import SwiftUI
 import XCTest
@@ -7,17 +8,6 @@ import XCTest
 enum TabsFixtures {
     static let host = TabsHost(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000B1")!, name: "mba2", tint: .blue,
                                system: .mac, home: "/Users/alex")
-
-    /// The real tmux topologies the helper published in `live-tmux` (DispatchTests/HelperClient/Fixtures): two
-    /// sessions with one window of two panes each, split in columns and in rows.
-    static func liveTmux() throws -> [HelperTopology] {
-        try HelperClientTests.fixture("live-tmux").frames["write"]!.compactMap { frame in
-            guard frame.kind == HelperWire.Kind.notify.rawValue,
-                  case .object(let object) = try HelperBinary.decode(frame.body),
-                  object["method"] == .string("topology"), let params = object["params"] else { return nil }
-            return try HelperBinary.decode(HelperTopology.self, from: params)
-        }
-    }
 
     /// The app space of the mockup: claude (an agent), dev, and zsh with two panes.
     static func app(backend: UInt64 = 1, first: UInt64 = 10, devName: String = "dev", extraTab: Bool = false,
@@ -38,9 +28,9 @@ enum TabsFixtures {
         ])
     }
 
-    static func workspace(client: HelperClient? = nil, now: @escaping () -> Date = Date.init,
+    static func workspace(route: UInt64? = nil, now: @escaping () -> Date = Date.init,
                           store: TabActivityStore = TabActivityStore(url: nil)) -> MobileWorkspace {
-        MobileWorkspace(host: host, client: client, activity: store, now: now)
+        MobileWorkspace(host: host, route: route, activity: store, now: now)
     }
 }
 
@@ -59,7 +49,7 @@ enum ShellFixtures {
                                system: nil, home: nil, plain: true)
 
     /// `opener` nil: the host is not plain-connected (New tab opens nothing). `now`: the tabs' creation and output times.
-    static func sessions(opener: ScriptedShellOpener? = ScriptedShellOpener(), now: (@Sendable () -> Date)? = nil,
+    static func sessions(opener: (any ShellOpener)? = ScriptedShellOpener(), now: (@Sendable () -> Date)? = nil,
                          presences: TerminalPresences = TerminalPresences()) -> ShellSessions {
         let shells = ShellSessions(host: host.id)
         shells.presences = presences
@@ -70,11 +60,11 @@ enum ShellFixtures {
 
     /// The host as Spaces takes it: plain (`mode`), connected or not, with the shells' tabs.
     static func input(_ shells: ShellSessions?, mode: HostSession.Mode? = .plain(reason: nil), state: SpacesHostState = .connected,
-                      topology: HelperTopology? = nil) -> TabsHostInput {
+                      topology: Mux.Tree? = nil) -> TabsHostInput {
         var host = host
         host.state = state
         host.plain = state == .connected && mode != nil && mode != .helper
-        return TabsHostInput(host: host, client: nil, topology: topology, mode: mode, shells: shells?.tabs ?? [])
+        return TabsHostInput(host: host, topology: topology, mode: mode, shells: shells?.tabs ?? [])
     }
 
     static func model(_ suite: String = #function) -> MobileTabs {
@@ -83,9 +73,4 @@ enum ShellFixtures {
         return MobileTabs(activity: TabActivityStore(url: nil), defaults: defaults, deviceState: SpacesDeviceState(url: nil))
     }
 
-    /// The tab of a shell, once its presence attached: the scripted shell its feed opened.
-    static func shell(_ opener: ScriptedShellOpener, _ index: Int) async throws -> ScriptedShell {
-        try await TestSupport.eventually { opener.shells.count > index }
-        return opener.shells[index]
-    }
 }

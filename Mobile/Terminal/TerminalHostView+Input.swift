@@ -18,13 +18,13 @@ extension TerminalHostView {
             inputAssistantItem.trailingBarButtonGroups = []
         }
         let became = super.becomeFirstResponder()
-        if became { session.setFocus(true) }
+        if became { session.setFocus(true); (feed as? MobilePaneFeed)?.focus(true) }
         return became
     }
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned { session.setFocus(false) }
+        if resigned { session.setFocus(false); (feed as? MobilePaneFeed)?.focus(false) }
         return resigned
     }
 
@@ -32,6 +32,7 @@ extension TerminalHostView {
     func send(_ key: TerminalInputKey) {
         var key = key
         key.mods.formUnion(pendingMods())
+        if let feed = feed as? MobilePaneFeed { feed.key(key); return }
         if !key.mods.isEmpty, key.text.isEmpty == false, key.keycode == TerminalInputKey.unidentified, key.mods.contains(.ctrl),
            let control = Self.controlByte(key.text) {
             // A Ctrl chord on a character with no US key (the encoder needs the key): the C0 byte itself.
@@ -54,14 +55,14 @@ extension TerminalHostView {
         for character in text { send(.character(character)) }
     }
 
-    /// A paste: bracketed when the program asked for it.
+    /// A paste: bracketed when the program asked for it; one that could run commands asks first unless approved in
+    /// Settings, a helper pane's as the surface's.
     func paste(text: String) {
         guard !text.isEmpty else { return }
         var completion = ClipboardCompletion(contents: [ClipboardContent(mime: Array("text/plain".utf8), data: Array(text.utf8))],
                                              confirmed: MobileSettings.autoApprovesUnsafePastes())
         do {
-            try session.locked { try session.surface.completeClipboard(.paste(.standard), completion) }
-            session.pump()
+            try deliver(text, completion)
         } catch ClipboardError.unsafePaste {
             guard pasteConfirmation == nil, let window, let originalFeed = feed,
                   var presenter = window.rootViewController else { return }
@@ -78,13 +79,24 @@ extension TerminalHostView {
                 self.pasteConfirmation = nil
                 guard let originalFeed, let window, self.window === window, self.feed === originalFeed,
                       self.presence.attachments == attachment else { return }
-                try? self.session.locked { try self.session.surface.completeClipboard(.paste(.standard), approved) }
-                self.session.pump()
+                try? self.deliver(text, approved)
             })
             alert.preferredAction = alert.actions.first
             pasteConfirmation = alert
             presenter.present(alert, animated: true)
         } catch { return }
+    }
+
+    /// The paste to the program: a helper pane's to its helper (`pty.paste`, the same protection checked here), any
+    /// other through the surface; throws ClipboardError.unsafePaste for one not `completion.confirmed` that could run commands.
+    private func deliver(_ text: String, _ completion: ClipboardCompletion) throws {
+        if let pane = feed as? MobilePaneFeed {
+            guard completion.confirmed || pane.safe(text) else { throw ClipboardError.unsafePaste }
+            pane.paste(text)
+            return
+        }
+        try session.locked { try session.surface.completeClipboard(.paste(.standard), completion) }
+        session.pump()
     }
 
     static func controlByte(_ text: String) -> UInt8? {

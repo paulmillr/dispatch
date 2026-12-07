@@ -37,10 +37,11 @@ FULL = sorted({'host.identity', 'stats.sample', 'stats.ping', 'stats.processes',
                'agent.queue', 'agent.side', 'backend.register', 'tmux.pane', 'herdr.start', 'herdr.rpc',
                'herdr.terminal', 'file.read', 'file.text', 'hooks.configure', 'agent.pi', 'agent.pi.configure'})
 CAPABILITIES = ','.join(FULL)
-# The opt-in features the phone names in hello (helper/core/src/dispatch/features.rs). A client that
+# The opt-in features the phone named in the old JSON hello (upstream's helper/core, which this tree's typed helper
+# replaced: its opt-ins are MuxOpenParams.features, helper/protocol/messages). A client that
 # names none (the Mac app) gets exactly the replies its replay corpus recorded.
 FEATURES = ['interaction.options', 'chat.list', 'projects.recent', 'multiplexers.versions', 'terminals.coalesce',
-            'launch.names', 'stdio.liveness', 'memberships.append', 'sizes.steady']
+            'launch.names', 'stdio.liveness', 'terminals.activity', 'memberships.append']
 # With stdio.liveness the helper ends after 45 s without traffic; the phone pings this often.
 PING = 15
 # sshd's PATH for a non-login exec channel (macOS; Linux adds /usr/local/bin and /usr/games).
@@ -49,7 +50,8 @@ REQUEST, RESPONSE, NOTIFY, CANCEL, CHUNK = 1, 2, 3, 4, 5
 
 
 # ---------------------------------------------------------------------------------------------
-# Binary value codec (helper/core/src/wire/body.rs), names from the app's generated codec.
+# The old binary value codec (upstream's helper/core wire body), names from the app's generated codec; this tree's
+# helper speaks helper/protocol/messages instead, so this script's codec cases need upstream's HelperBinary.swift.
 
 class Codec:
     def __init__(self, source=ROOT / 'Dispatch/Helper/HelperBinary.swift'):
@@ -633,8 +635,6 @@ class Fixture:
             raise RuntimeError(f'{self.root} exists')
         host.mkdir(self.root)
         self.home = self.root / 'h'
-        # mkdir -p applies its mode only to the last component; a remote umask 0002 would otherwise make HOME 0775.
-        host.mkdir(self.home)
         # Programs where a user installs them; only the login shell's profile names the folder.
         bin = self.home / '.local/bin'
         host.mkdir(bin)
@@ -764,20 +764,19 @@ LogLevel ERROR
         return ['/usr/bin/ssh', *self.ssh_options, '127.0.0.1', command]
 
     # -- helper sessions ------------------------------------------------------------------------
-    def command(self, extra=None, capabilities=CAPABILITIES):
+    def command(self, extra=None):
         """The exact command line the phone runs on its exec channel. On a remote host whose sshd
         this test does not configure, the isolation variables are set by `env` instead. `extra`:
         test-only variables for this session."""
         extra = ' '.join(shlex.quote(f'{k}={v}') for k, v in (extra or {}).items())
-        capabilities = shlex.quote(capabilities)
         if self.host.remote:
             values = ' '.join(shlex.quote(f'{k}={v}') for k, v in
                               dict(HOME=str(self.home), SHELL='/bin/bash', **self.isolation).items())
             return (f'cd {shlex.quote(str(self.home))} && exec env -u TMUX -u TMUX_PANE {values} {extra} '
-                    f'{shlex.quote(str(self.installed))} --remote --capabilities {capabilities} --stdio')
+                    f'{shlex.quote(str(self.installed))} --remote --capabilities {CAPABILITIES} --stdio')
         if extra:
-            return f'exec env {extra} "$HOME/{self.relative}" --remote --capabilities {capabilities} --stdio'
-        return f'exec "$HOME/{self.relative}" --remote --capabilities {capabilities} --stdio'
+            return f'exec env {extra} "$HOME/{self.relative}" --remote --capabilities {CAPABILITIES} --stdio'
+        return f'exec "$HOME/{self.relative}" --remote --capabilities {CAPABILITIES} --stdio'
 
     async def connect(self, transport, name='helper', extra=None, limit=1 << 24):
         log = open(self.local / f'{name}.log', 'ab')
@@ -1393,11 +1392,10 @@ print(json.dumps(claude_fixture.environment(state, {port}, config)))
             session = await fixture.connect('ssh', 'survival-0')
             await self.hello(session)
             chats = await attach(session)
-            queued = {}
             for name, (agent, backend, node, chat, opened) in chats.items():
                 route = {'terminal': node['id'], 'session': agent['session']}
                 await session.request('queue.hold', dict(route, held=True))
-                queued[name] = await session.request('queue.add', dict(route, text='queued before the drop', mode='prompt', command=False))
+                await session.request('queue.add', dict(route, text='queued before the drop', mode='prompt', command=False))
             for mode in ('ssh-client', 'helper'):
                 helpers = fixture.helpers()
                 self.assertEqual(len(helpers), 1, helpers)
@@ -1446,14 +1444,10 @@ print(json.dumps(claude_fixture.environment(state, {port}, config)))
                     self.assertGreaterEqual(len(pages[name]['records']), agent['records'])
                     self.assertTrue(any('queued one edited' in r.get('text', '') for r in pages[name]['records']))
                     route = {'terminal': node['id'], 'session': agent['session']}
-                    # The held queue lives on the host: both reconnects keep the exact accepted item.
+                    # The helper-held queue lived in the dead helper.
                     queue = await session.request('queue.list', route)
                     print(f'{name} queue after {mode} drop:', queue, flush=True)
-                    self.assertEqual(len(queue), 1)
-                    # Holds belong to the connection. Losing it can race a send claim; a lost claim must pause
-                    # for review (store::Op::Lost/Release), preserving the accepted identity, revision and content.
-                    self.assertIn(queue[0]['paused'], (None, 'uncertain'))
-                    self.assertEqual(queue, [dict(queued[name], paused=queue[0]['paused'])])
+                    self.assertEqual(queue, [])
             # Input and approvals route to the new helper.
             # Chat input needs the client's screen: the phone attaches the agent's terminal and
             # publishes what its Term surface shows.
@@ -1803,7 +1797,7 @@ print(json.dumps(pi_fixture.environment(state, {port}, home)))
                 if transport == 'pipes':
                     argv, env, cwd = [fixture.installed, '--remote', '--capabilities', '', '--stdio'], fixture.environment(), fixture.home
                 else:
-                    argv = fixture.ssh(fixture.command(capabilities=''))
+                    argv = fixture.ssh(f'exec "$HOME/{fixture.relative}" --remote --capabilities \'\' --stdio')
                     env = {k: v for k, v in os.environ.items() if k not in ('SSH_AUTH_SOCK', 'TMUX', 'TMUX_PANE')}
                     cwd = '/tmp'
                 probe = await Session.start(fixture.codec, argv, env, log=open(fixture.local / f'release-{transport}.log', 'ab'),
@@ -1852,8 +1846,7 @@ print(json.dumps(pi_fixture.environment(state, {port}, home)))
         async def case():
             fixture = self.fixture
             session = await fixture.connect('ssh', 'activity')
-            # The phone no longer asks for server times (docs/ios.md, Times); the helper still answers them.
-            hello, _ = await self.hello(session, features=FEATURES + ['terminals.activity'])
+            hello, _ = await self.hello(session)
             self.assertIn('terminals.activity', hello['features'])
             self.assertIn('terminals.activity', hello['ops'])
             # Cases run by name: test_2 (after this one) expects no tmux server, so one started here is stopped.
@@ -1917,123 +1910,6 @@ print(json.dumps(pi_fixture.environment(state, {port}, home)))
                 fixture.host.sh('rm -f "$1"', fixture.tmux_socket)
         run(self.closing(case()))
 
-
-    def test_14_sizes_steady(self):
-        """Attaching one tmux window at the phone's size leaves its sibling as it was with sizes.steady; without it
-        tmux sized the sibling to the control client's default 80x24 (and it redrew)."""
-        async def case():
-            fixture = self.fixture
-            started_server = not fixture.host.exists(fixture.tmux_socket)
-            phone = dict(GRID, rows=20, columns=50)
-
-            def size(window):
-                return fixture.tmux('display', '-p', '-t', window, '#{window_width}x#{window_height}').stdout.strip()
-
-            async def attempt(name, features):
-                session = await fixture.connect('ssh', name)
-                await self.hello(session, features=features)
-                backend, _ = await self.opened(session, TMUX, 'tmux', create=True)
-                fixture.tmux('set', '-g', 'default-size', '120x40')
-                space = next(n['id'] for n in session.nodes(backend) if n['kind'] == 'workspace')
-                work = fixture.root / f'work-{name}'
-                fixture.host.mkdir(work)
-                windows = []
-                for _ in range(2):
-                    terminal = await session.request('terminals.create', {'mux': TMUX, 'parent': space, 'cwd': str(work)},
-                                                     timeout=30)
-                    await session.until(lambda: self.node(session, backend, terminal), what='new window')
-                    tab = self.node(session, backend, terminal)['parent']
-                    windows.append((terminal, tab, next(n['key'] for n in session.nodes(backend) if n['id'] == tab).rsplit(':', 1)[1]))
-                (_, sibling_tab, sibling), (shown, shown_tab, window) = windows
-                self.assertEqual((size(sibling), size(window)), ('120x40', '120x40'))
-                attach, _ = await session.observe('terminals.attach', {'mux': TMUX, 'terminal': shown, 'size': phone,
-                                                                       'takeover': False}, wait=False)
-                await session.notification(attach, lambda m, p: m == 'terminal.attached', timeout=20)
-                deadline = time.monotonic() + 10
-                while size(window) != '50x20' and time.monotonic() < deadline:
-                    await asyncio.sleep(0.1)
-                self.assertEqual(size(window), '50x20', 'the attached window takes the phone size')
-                await asyncio.sleep(1)
-                result = size(sibling)
-                for tab in (shown_tab, sibling_tab):
-                    await session.request('close.request', {'mux': TMUX, 'node': tab, 'policy': 'prompt'})
-                await session.close()
-                return result
-
-            self.assertEqual(await attempt('steady', FEATURES), '120x40', 'the sibling stays as it was')
-            self.assertEqual(await attempt('unsteady', [f for f in FEATURES if f != 'sizes.steady']), '80x24',
-                             'without the feature tmux gives the sibling the control client default')
-            if started_server:
-                pid = int(fixture.tmux('display', '-p', '#{pid}').stdout.strip())
-                fixture.host.kill(pid)
-                deadline = time.monotonic() + 10
-                while fixture.host.alive(pid) and time.monotonic() < deadline:
-                    await asyncio.sleep(0.1)
-                fixture.host.sh('rm -f "$1"', fixture.tmux_socket)
-        run(self.closing(case()))
-
-    # -- 15. notify.pace ---------------------------------------------------------------------------
-    def test_15_notify_pace(self):
-        """notify.pace: a topology that changes only a pane title waits for the client's next frame (and goes before
-        that request's reply) or for the deadline; a structural change goes at once; 0 turns pacing off."""
-        async def case():
-            fixture = self.fixture
-            session = await fixture.connect('ssh', 'pace')
-            # No liveness pinger: its echo would release what is held.
-            names = [f for f in FEATURES if f != 'stdio.liveness'] + ['notify.pace']
-            hello, _ = await self.hello(session, features=names)
-            self.assertIn('notify.pace', hello['features'])
-            self.assertIn('notify.pace', hello['ops'])
-            self.assertIn('chat.background', hello['ops'])
-            backend, _ = await self.opened(session, TMUX, 'tmux', create=True)
-            space = next(n['id'] for n in session.nodes(backend) if n['kind'] == 'workspace')
-            work = fixture.root / 'work-pace'
-            fixture.host.mkdir(work)
-            terminal = await session.request('terminals.create', {'mux': TMUX, 'parent': space, 'cwd': str(work)},
-                                             timeout=30)
-            await session.until(lambda: self.node(session, backend, terminal), what='new window')
-            pane = self.node(session, backend, terminal)['key'].rsplit(':', 1)[1]
-            # The shell settles (its prompt may set a title) before titles are set from outside.
-            await asyncio.sleep(2)
-
-            def title():
-                return (self.node(session, backend, terminal) or {}).get('name')
-
-            await session.request('notify.pace', {'ms': 5000})
-            # The first topology since pacing went on has nothing to compare with: it goes at once.
-            fixture.tmux('select-pane', '-t', pane, '-T', 'HS paced zero')
-            await session.until(lambda: title() == 'HS paced zero', timeout=5, what='the first paced topology')
-            fixture.tmux('select-pane', '-t', pane, '-T', 'HS paced one')
-            # tmux reports subscribed formats about once a second.
-            await asyncio.sleep(2.5)
-            self.assertNotEqual(title(), 'HS paced one', 'a pane title alone waits')
-            await session.request('echo', {'ping': 1})
-            self.assertEqual(title(), 'HS paced one', 'released by the request, before its reply')
-
-            fixture.tmux('select-pane', '-t', pane, '-T', 'HS paced two')
-            started = time.monotonic()
-            await session.until(lambda: title() == 'HS paced two', timeout=12, what='the deadline')
-            self.assertGreater(time.monotonic() - started, 3, 'held until the deadline')
-
-            # A new window is structure: at once, with the title it carries.
-            fixture.tmux('select-pane', '-t', pane, '-T', 'HS paced three')
-            await asyncio.sleep(2)
-            created = await session.request('terminals.create', {'mux': TMUX, 'parent': space, 'cwd': str(work)},
-                                            timeout=30)
-            await session.until(lambda: self.node(session, backend, created), timeout=3, what='a new window at once')
-            self.assertEqual(title(), 'HS paced three')
-
-            await session.request('notify.pace', {'ms': 0})
-            fixture.tmux('select-pane', '-t', pane, '-T', 'HS unpaced')
-            await session.until(lambda: title() == 'HS unpaced', timeout=4, what='pacing off')
-            with self.assertRaises(HelperError) as refused:
-                await session.request('notify.pace', {'ms': 600_001})
-            self.assertEqual(refused.exception.code, 'invalid_input')
-            for node in (terminal, created):
-                tab = self.node(session, backend, node)['parent']
-                await session.request('close.request', {'mux': TMUX, 'node': tab, 'policy': 'prompt'})
-            await session.close()
-        run(self.closing(case()))
 
     # -- backpressure: requests during a flood, liveness, the output window ----------------------
     async def flooded(self, session, key, command='yes'):

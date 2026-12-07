@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatModelPickerTests: XCTestCase {
+final class ChatModelPickerTests: RecordedCase {
     func testNativeModelNameMatchesSlugAndCatalogDisplayName() {
         for (text, expected) in [("model: dispatch-fixture", true), ("model: Dispatch fixture", true),
                                  ("Model changed to Dispatch fixture high", true), ("model: another", false),
@@ -984,49 +984,55 @@ final class ChatModelPickerTests: XCTestCase {
     func testRealSSHHerdrChatCommands() async throws { try await walkthrough("ssh-herdr", commandsOnly: true) }
 
     func testRealQueuedMessagesCancelledByPermissionRevocation() async throws {
-        for backend in ["ssh", "ssh-tmux", "ssh-herdr"] {
-            try await walkthrough(backend, revokeQueued: true)
+        let backends = ["ssh", "ssh-tmux", "ssh-herdr"]
+        for backend in backends {
+            try await AppReplay.lifetime(backend == backends.last) {
+                try await walkthrough(backend, revokeQueued: true)
+            }
         }
     }
 
     func testRealQueuedMessagesStayPausedAfterAcceptedTurnIsRevoked() async throws {
-        for backend in ["ssh", "ssh-tmux", "ssh-herdr"] {
-            try await walkthrough(backend, revokeQueued: true, afterAccepted: true)
+        let backends = ["ssh", "ssh-tmux", "ssh-herdr"]
+        for backend in backends {
+            try await AppReplay.lifetime(backend == backends.last) {
+                try await walkthrough(backend, revokeQueued: true, afterAccepted: true)
+            }
         }
     }
 
     private func walkthrough(_ backend: String, commandsOnly: Bool = false, revokeQueued: Bool = false, afterAccepted: Bool = false, transportOnly: Bool = false) async throws {
         let phaseTimings = WalkthroughTimings(test: name, agent: "codex", transport: backend)
         phaseTimings.begin("endpoint_startup")
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-model-picker-", delay: 0, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-model-picker-", delay: 0, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed); phaseTimings.save(passed: passed && testRun?.failureCount == 0) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed); phaseTimings.save(passed: passed && testRun?.failureCount == 0) } }
         try await fixture.start(timeout: .seconds(15))
         if commandsOnly || transportOnly {
             let catalog = transportOnly ? fixture.state.appendingPathComponent("transport-models.json")
                 : CodexTestSupport.root.appendingPathComponent("DispatchTests/Fixtures/codex-command-models.json")
-            if transportOnly { try System.write(CodexTestSupport.transportModelCatalog(), to: catalog) }
+            if transportOnly { try await System.write(CodexTestSupport.transportModelCatalog(), to: catalog) }
             let config = fixture.state.appendingPathComponent("codex-home/config.toml")
-            let contents = try String(decoding: try System.read(config), as: UTF8.self)
-            try System.write(Data(("model_catalog_json = \"\(catalog.path)\"\n" + contents).utf8), to: config)
+            let contents = try String(decoding: try await System.read(config), as: UTF8.self)
+            try await System.write(Data(("model_catalog_json = \"\(catalog.path)\"\n" + contents).utf8), to: config)
         }
         phaseTimings.begin("SSH_setup")
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
         if !backend.hasPrefix("ssh") { runtime.chat.disabledIntegrations.insert("codex") }
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(liquidGlass: false); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         do {
             let server: SSHTestServer?
             if backend.hasPrefix("ssh") { server = try await SSHTestServer() } else { server = nil }
-            defer { server?.stop() }
+            defer { await server?.stop() }
             // Keep Unix-domain socket paths below sockaddr_un's path limit.
             let backendRoot = server?.root ?? System.temporary
                 .appendingPathComponent("dmp-" + String(System.uuid().uuidString.prefix(8)))
             try FileManager.default.createDirectory(at: backendRoot, withIntermediateDirectories: true)
             defer { if server == nil { CodexTestSupport.removeFixture(backendRoot) } }
             let socket = backendRoot.appendingPathComponent("herdr.sock").path
-            defer { _ = try? HerdrSocket(path: socket).request("server.stop") }
+            defer { _ = try? await HerdrSocket(path: socket).request("server.stop") }
             let origin = try XCTUnwrap(app.workspace.activeTab?.id)
             try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
             let original = try XCTUnwrap(runtime.views[origin])
@@ -1034,7 +1040,7 @@ final class ChatModelPickerTests: XCTestCase {
                 let server = try XCTUnwrap(server)
                 TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
                 try await TestSupport.eventually(timeout: .seconds(20)) {
-                    runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil }
+                    TerminalTestSupport.loggedIn(runtime, origin)
                 }
             }
             if backend.hasSuffix("tmux") {
@@ -1055,7 +1061,7 @@ final class ChatModelPickerTests: XCTestCase {
                 + CodexTestSupport.command(state: fixture.state, binary: fixture.binary)
             TerminalTestSupport.send(command, to: terminal)
             let session = runtime.chat.session(for: id)
-            func wait(_ condition: () -> Bool) async throws {
+            func wait(_ condition: () async throws -> Bool) async throws {
                 try await TestSupport.eventually(timeout: .seconds(20), diagnostic:
                     "\(backend): \(session.modelPicker?.error ?? session.status ?? "no error"), busy=\(session.busy), active=\(session.active), tab=\(session.id)\n\(terminal.agentMenuScreen)", condition)
             }
@@ -1068,6 +1074,9 @@ final class ChatModelPickerTests: XCTestCase {
             if backend.hasPrefix("ssh") {
                 try await SSHChatTestSupport.trustHooks(state: fixture.state, command: command, session: session, terminal: terminal)
             }
+            // The agent's integration setup reopens its chat once it is installed (installHelperIntegration), which loads its
+            // history again: ready only after that (the wait passed between the two opens, the prompt was refused).
+            await runtime.chat.integrationChanges?.value
             // Its chat history (the binding) arrived too: a prompt sent before it names no conversation, by timing.
             try await wait { session.active && session.binding != nil && !session.loadingHistory
                 && AgentModelMenu.containsModel(terminal.agentMenuScreen, slug: "dispatch-fixture", name: "Dispatch fixture") }
@@ -1095,7 +1104,7 @@ final class ChatModelPickerTests: XCTestCase {
                 XCTAssertNil(picker.error)
                 XCTAssertEqual(session.model, "gpt-5.6-sol")
                 XCTAssertEqual(session.effort, "low")
-                let before = try requests(fixture.state).count
+                let before = try await requests(fixture.state).count
                 let messages = ["transport first via \(backend)", "transport second via \(backend)\nwith λ"]
                 for message in messages { session.draft = message; runtime.chat.queue(session) }
                 session.draft = "keep transport draft"
@@ -1106,7 +1115,7 @@ final class ChatModelPickerTests: XCTestCase {
                 XCTAssertEqual(session.draft, "keep transport draft")
                 XCTAssertNil(session.queuePaused)
                 XCTAssertEqual(Array(session.turns.flatMap(\.items).filter { $0.kind == .user }.map(\.text).suffix(2)), messages)
-                let delivered = Array(try requests(fixture.state).dropFirst(before))
+                let delivered = await Array(try requests(fixture.state).dropFirst(before))
                 XCTAssertEqual(delivered.count, 2, "Queued input must reach \(backend) exactly once")
                 for request in delivered {
                     let body = try XCTUnwrap(request["body"] as? [String: Any])
@@ -1121,14 +1130,14 @@ final class ChatModelPickerTests: XCTestCase {
                 try await wait { terminal.agentMenuScreen.contains("TRANSPORT_SHELL_READY") }
                 passed = testRun?.failureCount == 0
                 phaseTimings.begin("teardown")
-                await app.close().value
+                await AppReplay.retire { await app.close().value }
                 return
             }
             if revokeQueued {
                 let login = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == origin })
-                let before = try requests(fixture.state).count
+                let before = try await requests(fixture.state).count
                 let barrier = ModelFixtureBarrier(state: fixture.state)
-                defer { barrier.cancel() }
+                defer { await barrier.cancel() }
                 let first = afterAccepted ? barrier.prompt + " accepted via \(backend)" : "cancel first queued via \(backend)"
                 let messages = [first, "cancel second queued via \(backend)"]
                 for message in messages { session.draft = message; runtime.chat.queue(session) }
@@ -1138,7 +1147,7 @@ final class ChatModelPickerTests: XCTestCase {
                 if afterAccepted {
                     try await barrier.accepted()
                     try await wait {
-                        (try? requests(fixture.state).count) == before + 1 && session.submissionID == nil && session.busy
+                        await (try? requests(fixture.state).count) == before + 1 && session.submissionID == nil && session.busy
                             && !session.awaitingPromptAck && session.turns.flatMap(\.items).contains { $0.kind == .user && $0.text == first }
                     }
                     XCTAssertEqual(session.queuedMessages.map(\.text), [messages[1]])
@@ -1151,7 +1160,7 @@ final class ChatModelPickerTests: XCTestCase {
                 XCTAssertNil(session.submissionID)
                 XCTAssertNotNil(session.queuePaused)
                 if afterAccepted {
-                    try barrier.release()
+                    try await barrier.release()
                     try await barrier.completed()
                     try await fixture.waitForTurnCompletion(path: XCTUnwrap(transcript), sessionID: XCTUnwrap(session.sessionID), turn: XCTUnwrap(turn))
                 }
@@ -1162,7 +1171,8 @@ final class ChatModelPickerTests: XCTestCase {
                 await runtime.chat.operations.wait(for: session.id)
                 XCTAssertFalse(session.active)
                 XCTAssertNil(session.submissionID)
-                XCTAssertEqual(try requests(fixture.state).count, before + (afterAccepted ? 1 : 0), "Revoked queued messages reached the agent via \(backend)")
+                let got = try await requests(fixture.state)
+                XCTAssertEqual(try got.count, before + (afterAccepted ? 1 : 0), "Revoked queued messages reached the agent via \(backend)")
                 XCTAssertEqual(session.queuedMessages.map(\.text), afterAccepted ? [messages[1]] : messages)
                 XCTAssertEqual(session.draft, "Keep typing after cancellation")
                 XCTAssertFalse(session.drafts.saved.contains { $0.text == first }, "An accepted message must not become an unsent draft")
@@ -1173,18 +1183,18 @@ final class ChatModelPickerTests: XCTestCase {
                 XCTAssertNotNil(session.queuePaused)
                 passed = testRun?.failureCount == 0
                 phaseTimings.begin("teardown")
-                await app.close().value
+                await AppReplay.retire { await app.close().value }
                 return
             }
             if commandsOnly {
                 try await exerciseCommands(session, terminal: terminal, coordinator: runtime.chat, state: fixture.state, backend: backend)
                 passed = testRun?.failureCount == 0
                 phaseTimings.begin("teardown")
-                await app.close().value
+                await AppReplay.retire { await app.close().value }
                 return
             }
             let oldEffort = session.effort
-            let initialRequests = try requests(fixture.state).count
+            let initialRequests = try await requests(fixture.state).count
             session.draft = "Draft survives browsing · λ"
             // First open and cancel without choosing; neither a request nor a draft
             // mutation may result from browsing the live agent's menu.
@@ -1199,7 +1209,8 @@ final class ChatModelPickerTests: XCTestCase {
             try await wait { session.modelPicker == nil }
             XCTAssertEqual(session.model, "dispatch-fixture"); XCTAssertEqual(session.effort, oldEffort)
             XCTAssertEqual(session.draft, "Draft survives browsing · λ")
-            XCTAssertEqual(try requests(fixture.state).count, initialRequests)
+            let got2 = try await requests(fixture.state)
+            XCTAssertEqual(try got2.count, initialRequests)
             if backend == "local" {
                 app.window.makeKeyAndOrderFront(nil)
                 session.focusRequest = System.uuid()
@@ -1246,7 +1257,8 @@ final class ChatModelPickerTests: XCTestCase {
             XCTAssertEqual(session.model, "gpt-5.6-sol"); XCTAssertEqual(session.effort, "low")
             XCTAssertEqual(session.draft, "Draft survives browsing · λ")
             XCTAssertTrue(session.showChat)
-            XCTAssertEqual(try requests(fixture.state).count, initialRequests)
+            let got3 = try await requests(fixture.state)
+            XCTAssertEqual(try got3.count, initialRequests)
             var cachedDurations: [Double] = []
             for column in [ChatModelPicker.Column.model, .effort, .model, .effort] {
                 let started = ContinuousClock.now
@@ -1286,7 +1298,8 @@ final class ChatModelPickerTests: XCTestCase {
                 !session.busy && !session.awaitingPromptAck && session.activityCheck == nil && session.submissionID == nil
                     && session.draft.isEmpty && session.turns.flatMap(\.items).contains { $0.text == "Local fixture reply: model selection reaches the endpoint" }
             }
-            let body = try XCTUnwrap(try requests(fixture.state).last?["body"] as? [String: Any])
+            let got4 = try await requests(fixture.state)
+            let body = try XCTUnwrap(try got4.last?["body"] as? [String: Any])
             XCTAssertEqual(body["model"] as? String, "gpt-5.6-sol")
             XCTAssertEqual((body["reasoning"] as? [String: Any])?["effort"] as? String, "medium")
             XCTAssertEqual(session.model, "gpt-5.6-sol"); XCTAssertEqual(session.effort, "medium")
@@ -1332,15 +1345,15 @@ final class ChatModelPickerTests: XCTestCase {
             }
             passed = testRun?.failureCount == 0
             phaseTimings.begin("teardown")
-            await app.close().value
+            await AppReplay.retire { await app.close().value }
         } catch {
             phaseTimings.begin("teardown")
-            await app.close().value
+            await AppReplay.retire { await app.close().value }
             throw error
         }
     }
 
-    private func requests(_ state: URL) throws -> [[String: Any]] {
-        try CodexTestSupport.conversationRequests(in: state)
+    private func requests(_ state: URL) async throws -> [[String: Any]] {
+        try await CodexTestSupport.conversationRequests(in: state)
     }
 }

@@ -1,0 +1,185 @@
+{
+ "profiles": {
+  "clean": {"client": {"netem": {}}, "server": {"netem": {}}},
+  "spec-example": {"client": {"netem": {"delay": ["100ms"], "loss": ["10%"]}}, "server": {"netem": {"delay": ["100ms"], "loss": ["10%"]}}},
+  "devtools-slow-3g": {"client": {"netem": {"delay": ["1000ms"], "rate": ["400kbit"]}}, "server": {"netem": {"delay": ["1000ms"], "rate": ["400kbit"]}}},
+  "devtools-fast-3g": {"client": {"netem": {"delay": ["281ms"], "rate": ["750kbit"]}}, "server": {"netem": {"delay": ["281ms"], "rate": ["1600kbit"]}}},
+  "devtools-slow-4g": {"client": {"netem": {"delay": ["75ms"], "rate": ["750kbit"]}}, "server": {"netem": {"delay": ["75ms"], "rate": ["1600kbit"]}}},
+  "3g-like": {"client": {"netem": {"delay": ["75ms"], "rate": ["1600kbit"]}}, "server": {"netem": {"delay": ["75ms"], "rate": ["1600kbit"]}}},
+  "4g-like": {"client": {"netem": {"delay": ["20ms"], "rate": ["10mbit"]}}, "server": {"netem": {"delay": ["20ms"], "rate": ["10mbit"]}}},
+  "high-latency": {"client": {"netem": {"delay": ["250ms"]}}, "server": {"netem": {"delay": ["250ms"]}}},
+  "packet-loss": {"client": {"netem": {"delay": ["20ms"], "loss": ["10%"]}}, "server": {"netem": {"delay": ["20ms"], "loss": ["10%"]}}},
+  "reorder": {"client": {"netem": {"delay": ["20ms"], "reorder": ["50%"]}}, "server": {"netem": {"delay": ["20ms"], "reorder": ["50%"]}}},
+  "damage": {"client": {"netem": {"delay": ["20ms"], "loss": ["5%"], "duplicate": ["5%"], "reorder": ["25%"], "corrupt": ["5%"]}}, "server": {"netem": {"delay": ["20ms"], "loss": ["5%"], "duplicate": ["5%"], "reorder": ["25%"], "corrupt": ["5%"]}}},
+  "jitter": {"client": {"netem": {"delay": ["40ms", "30ms"], "rate": ["1gbit"]}}, "server": {"netem": {"delay": ["40ms", "30ms"], "rate": ["1gbit"]}}},
+  "lossy-wifi": {"client": {"netem": {"delay": ["10ms", "5ms"], "rate": ["50mbit"]}}, "server": {"netem": {"delay": ["10ms", "5ms"], "rate": ["50mbit"]}}, "fades": {"between": 2, "for": 0.1}},
+  "bad-cell": {"client": {"netem": {"delay": ["75ms", "20ms"], "rate": ["1mbit"]}}, "server": {"netem": {"delay": ["75ms", "20ms"], "rate": ["4mbit"]}}, "fades": {"between": 1, "for": 0.25}},
+  "edge": {"client": {"netem": {"delay": ["100ms", "30ms"], "rate": ["500kbit"]}}, "server": {"netem": {"delay": ["100ms", "30ms"], "rate": ["1mbit"]}}, "fades": {"between": 1, "for": 1}},
+  "bufferbloat": {"client": {"netem": {"delay": ["30ms", "0ms"], "rate": ["1mbit"], "limit": ["200"]}}, "server": {"netem": {"delay": ["30ms", "0ms"], "rate": ["4mbit"], "limit": ["700"]}}},
+  "mixed": {"links": [{"client": {"netem": {"delay": ["20ms"], "rate": ["10mbit"]}}, "server": {"netem": {"delay": ["20ms"], "rate": ["10mbit"]}}}, {"client": {"netem": {"delay": ["10ms", "5ms"], "rate": ["50mbit"]}}, "server": {"netem": {"delay": ["10ms", "5ms"], "rate": ["50mbit"]}}, "fades": {"between": 2, "for": 0.1}}]},
+  "paper-loss": {"client": {"netem": {"delay": ["50ms"], "loss": ["29%"]}}, "server": {"netem": {"delay": ["50ms"], "loss": ["29%"]}}},
+  "unstable": {"client": {"netem": {"delay": ["50ms", "40ms"], "loss": ["15%"], "rate": ["2mbit"]}}, "server": {"netem": {"delay": ["50ms", "40ms"], "loss": ["15%"], "rate": ["2mbit"]}}},
+  "blackout-45s": {"client": {"netem": {"delay": ["20ms"]}}, "server": {"netem": {"delay": ["20ms"]}}, "events": [{"kind": "blackout", "at": 5, "for": 45}]},
+  "blackout-90s": {"client": {"netem": {"delay": ["20ms"]}}, "server": {"netem": {"delay": ["20ms"]}}, "events": [{"kind": "blackout", "at": 5, "for": 90}]},
+  "roam": {"client": {"netem": {"delay": ["20ms"]}}, "server": {"netem": {"delay": ["20ms"]}}, "events": [{"kind": "roam", "at": 5}]},
+  "server-roam": {"client": {"netem": {"delay": ["20ms"]}}, "server": {"netem": {"delay": ["20ms"]}}, "dns": {"server.test": ["192.0.2.2"]}, "events": [{"kind": "server-roam", "at": 5, "for": 5}]},
+  "nat-idle": {"client": {"netem": {"delay": ["20ms"]}}, "server": {"netem": {"delay": ["20ms"]}}, "nat": {"tcp": 120}, "events": [{"kind": "idle", "at": 0, "for": 150}]},
+  "nat-sleep": {"client": {"netem": {"delay": ["20ms"]}}, "server": {"netem": {"delay": ["20ms"]}}, "nat": {"tcp": 120}, "events": [{"kind": "sleep", "at": 0, "for": 150}]}
+ },
+ "transports": {
+  "local": {"command": "bash", "client": ["bash"], "server": [], "targets": ["shell", "shared-local"]},
+  "ssh": {"command": "ssh -F $HOME/.ssh/config -t server", "client": ["ssh"], "server": ["sshd", "sshd-session", "sshd-auth"], "download": {"run": "scp -q -F $HOME/.ssh/config server:f ."}},
+  "mosh": {"command": "mosh --ssh=\"ssh -F $HOME/.ssh/config\" server", "client": ["mosh-client"], "server": ["mosh-server"], "download": {"run": "scp -q -F $HOME/.ssh/config server:f ."}},
+  "mosh-nopredict": {"command": "mosh --predict=never --ssh=\"ssh -F $HOME/.ssh/config\" server", "client": ["mosh-client"], "server": ["mosh-server"], "download": {"run": "scp -q -F $HOME/.ssh/config server:f ."}},
+  "ssp-client": {"command": "mosh --client=/tmp/dispatch-protocol-test/bin/ssp --ssh=\"ssh -F $HOME/.ssh/config\" server", "client": ["ssp"], "server": ["mosh-server"], "download": {"run": "scp -q -F $HOME/.ssh/config server:f ."}},
+  "ssp-server": {"command": "mosh --server=/tmp/dispatch-protocol-test/bin/ssp --ssh=\"ssh -F $HOME/.ssh/config\" server", "client": ["mosh-client"], "server": ["ssp"], "download": {"run": "scp -q -F $HOME/.ssh/config server:f ."}},
+  "ssp": {"command": "mosh --client=/tmp/dispatch-protocol-test/bin/ssp --server=/tmp/dispatch-protocol-test/bin/ssp --ssh=\"ssh -F $HOME/.ssh/config\" server", "client": ["ssp"], "server": ["ssp"], "download": {"run": "scp -q -F $HOME/.ssh/config server:f ."}},
+  "helper": {"command": "DISPATCH_TRANSPORT=udp /tmp/dispatch-protocol-test/bin/helper ssh --udp --ssh=\"ssh -F $HOME/.ssh/config\" --server=/tmp/dispatch-protocol-test/bin/helper server", "client": ["helper"], "server": ["helper"], "targets": ["shell", "screen", "scrollback", "wide", "codex", "pi", "scale-tmux", "scale-herdr"]},
+  "helper-ssh": {"command": "/tmp/dispatch-protocol-test/bin/helper ssh --pipe --ssh=\"ssh -F $HOME/.ssh/config\" --server=/tmp/dispatch-protocol-test/bin/helper server", "client": ["helper", "ssh"], "server": ["helper", "sshd", "sshd-session", "sshd-auth"], "targets": ["shell", "screen", "scrollback", "wide", "codex", "pi"]}
+ },
+ "targets": {
+  "shared": {
+   "participants": [0, 1],
+   "start": ["env -u TMUX tmux new -A -s shared", "Enter"],
+   "ready": "[shared]",
+   "steps": [
+    {"name": "type", "who": 0, "keys": [], "type": "echo a-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "seen", "who": 0, "on": 1, "keys": ["Enter"], "expect": "a-{n}", "timeout": 60},
+    {"name": "type-b", "who": 1, "keys": [], "type": "echo b-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "seen-b", "who": 1, "on": 0, "keys": ["Enter"], "expect": "b-{n}", "timeout": 60},
+    {"name": "resize-b", "who": 1, "on": 0, "size": [100, 30], "keys": ["echo c-{n}", "Enter"], "expect": "c-{n}", "timeout": 60},
+    {"name": "burst", "who": 0, "on": 1, "keys": ["C-u", "seq 1 20000 | sed s/^/n{n}-/", "Enter"], "expect": "n{n}-20000", "timeout": 300}
+   ]
+  },
+  "shared-local": {
+   "participants": [0, 0],
+   "start": ["env -u TMUX tmux new -A -s shared", "Enter"],
+   "ready": "[shared]",
+   "steps": [
+    {"name": "type", "who": 0, "keys": [], "type": "echo a-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "seen", "who": 0, "on": 1, "keys": ["Enter"], "expect": "a-{n}", "timeout": 60},
+    {"name": "type-b", "who": 1, "keys": [], "type": "echo b-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "seen-b", "who": 1, "on": 0, "keys": ["Enter"], "expect": "b-{n}", "timeout": 60},
+    {"name": "resize-b", "who": 1, "on": 0, "size": [100, 30], "keys": ["echo c-{n}", "Enter"], "expect": "c-{n}", "timeout": 60},
+    {"name": "burst", "who": 0, "on": 1, "keys": ["C-u", "seq 1 20000 | sed s/^/n{n}-/", "Enter"], "expect": "n{n}-20000", "timeout": 300}
+   ]
+  },
+  "scrollback": {"start": [], "ready": "user@hostname:~$", "steps": [
+    {"name": "burst", "keys": ["C-u", "seq 1 20000 | sed s/^/n{n}-/", "Enter"], "expect": "n{n}-20000", "timeout": 300, "count": "n{n}-[0-9]+"},
+    {"name": "complete", "keys": [], "lines": 20000, "count": "n{n}-[0-9]+", "timeout": 120}
+  ]},
+  "wide": {"start": [], "ready": "user@hostname:~$", "steps": [
+    {"name": "type", "keys": [], "type": "echo ab日本cd語e🙂f-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "command", "keys": ["Enter"], "expect": "ab日本cd語e🙂f-{n}", "timeout": 60},
+    {"name": "frozen", "keys": [], "type": "echo 漢字ab日本cd🙂-{n}", "pace": 0.15, "timeout": 60, "freeze": [2, 3]},
+    {"name": "settle", "keys": ["Enter"], "expect": "漢字ab日本cd🙂-{n}", "timeout": 60}
+  ]},
+  "download": {"start": [], "ready": "user@hostname:~$", "steps": [
+    {"name": "prepare", "keys": ["head -c 50M /dev/urandom > f && echo made-$((2+3))-{n}", "Enter"], "expect": "made-5-{n}", "timeout": 120},
+    {"name": "download", "keys": [], "download": "f", "timeout": 60},
+    {"name": "type", "keys": [], "type": "echo bed-$((6*7))-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "command", "keys": ["Enter"], "expect": "bed-42-{n}", "timeout": 60},
+    {"name": "history", "keys": ["Up"], "expect": "echo bed-$((6*7))-{n}", "timeout": 60},
+    {"name": "downloaded", "keys": ["C-u"], "file": "f", "bytes": 52428800, "timeout": 900}
+  ]},
+  "image": {"start": [], "ready": "user@hostname:~$", "steps": [
+    {"name": "show", "keys": ["python3 /tmp/dispatch-protocol-test/helper/bed/fixtures/kitty_image.py 1500 {n} &", "Enter"], "expect": "image-start-{n}", "timeout": 60},
+    {"name": "type", "keys": [], "type": "echo bed-$((6*7))-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "command", "keys": ["Enter"], "expect": "bed-42-{n}", "timeout": 60},
+    {"name": "history", "keys": ["Up"], "expect": "echo bed-$((6*7))-{n}", "timeout": 60},
+    {"name": "shown", "keys": ["C-u", "wait; echo shown-$((2+3))-{n}", "Enter"], "expect": "shown-5-{n}", "timeout": 900}
+  ]},
+  "scale-tmux": {"setup": "sh /tmp/dispatch-protocol-test/helper/bed/fixtures/scale.sh tmux 500", "start": ["tmux -S /tmp/dispatch-protocol-test/t.sock attach -t bed", "Enter"], "ready": "w$", "steps": [
+    {"name": "type", "keys": [], "type": "echo bed-$((6*7))-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "command", "keys": ["Enter"], "expect": "bed-42-{n}", "timeout": 60},
+    {"name": "all", "keys": ["sh /tmp/dispatch-protocol-test/helper/bed/fixtures/scale.sh all-tmux; echo all-$((1+1))-{n}", "Enter"], "expect": "all-2-{n}", "timeout": 300},
+    {"name": "type-busy", "keys": [], "type": "echo busy-$((6*7))-{n}", "pace": 0.15, "timeout": 120},
+    {"name": "command-busy", "keys": ["Enter"], "expect": "busy-42-{n}", "timeout": 120}
+  ]},
+  "scale-herdr": {"setup": "sh /tmp/dispatch-protocol-test/helper/bed/fixtures/scale.sh herdr 500", "start": ["HERDR_SOCKET_PATH=/tmp/dispatch-protocol-test/h.sock HERDR_SESSION=scale HERDR_CONFIG_PATH=/tmp/dispatch-protocol-test/helper/bed/herdr/scale.toml /tmp/dispatch-protocol-test/bin/herdr", "Enter"], "ready": "w$", "steps": [
+    {"name": "type", "keys": [], "type": "echo bed-$((6*7))-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "command", "keys": ["Enter"], "expect": "bed-42-{n}", "timeout": 60},
+    {"name": "all", "keys": ["sh /tmp/dispatch-protocol-test/helper/bed/fixtures/scale.sh all-herdr; echo all-$((1+1))-{n}", "Enter"], "expect": "all-2-{n}", "timeout": 600},
+    {"name": "type-busy", "keys": [], "type": "echo busy-$((6*7))-{n}", "pace": 0.15, "timeout": 120},
+    {"name": "command-busy", "keys": ["Enter"], "expect": "busy-42-{n}", "timeout": 120}
+  ]},
+  "shell": {
+   "start": [],
+   "ready": "user@hostname:~$",
+   "steps": [
+    {"name": "type", "keys": [], "type": "echo bed-$((6*7))-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "command", "keys": ["Enter"], "expect": "bed-42-{n}", "timeout": 60},
+    {"name": "history", "keys": ["Up"], "expect": "echo bed-$((6*7))-{n}", "timeout": 60},
+    {"name": "burst", "keys": ["C-u", "seq 1 20000 | sed s/^/n{n}-/", "Enter"], "expect": "n{n}-20000", "timeout": 300, "count": "n{n}-[0-9]+"},
+    {"name": "flood", "keys": ["yes $((1+1))-flood-{n}", "Enter"], "expect": "2-flood-{n}", "timeout": 60},
+    {"name": "interrupt", "keys": ["C-c", "echo $((40+2))-int-{n}", "Enter"], "expect": "42-int-{n}", "timeout": 300}
+   ]
+  },
+  "screen": {
+   "start": [],
+   "ready": "user@hostname:~$",
+   "steps": [
+    {"name": "paint", "keys": ["python3 /tmp/dispatch-protocol-test/helper/bed/fixtures/paint.py {n}", "Enter"], "expect": "paint-end {n}", "timeout": 60},
+    {"name": "alternate", "keys": ["seq -f alt-%g 1 1000 | less", "Enter"], "expect": "alt-39", "timeout": 60},
+    {"name": "shrink", "size": [100, 30], "keys": [], "gone": "alt-39", "timeout": 60},
+    {"name": "grow", "size": [120, 40], "keys": [], "expect": "alt-39", "timeout": 60},
+    {"name": "quit", "keys": ["q"], "expect": "user@hostname:~$", "timeout": 60}
+   ]
+  },
+  "codex": {
+   "start": ["python3 /tmp/dispatch-protocol-test/helper/bed/fixtures/codex_fixture.py launch --state /tmp/dispatch-protocol-test/server/codex --codex /tmp/dispatch-protocol-test/bin/codex", "Enter"],
+   "ready": "Ask Codex to do anything",
+   "steps": [
+    {"name": "menu", "keys": ["/"], "expect": "/model", "timeout": 60},
+    {"name": "nav", "keys": ["Down", "Down", "Down", "Down"], "expect": ["› /ide", "› /permissions", "› /keymap", "› /vim"], "timeout": 60},
+    {"name": "close", "keys": ["BSpace"], "gone": "› /vim", "timeout": 60},
+    {"name": "type", "keys": [], "type": "bed-ping-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "prompt", "keys": ["Enter"], "expect": "Local fixture reply: bed-ping-{n}", "timeout": 120}
+   ]
+  },
+  "claude": {
+   "start": ["python3 /tmp/dispatch-protocol-test/helper/bed/fixtures/claude_fixture.py launch --integration --state /tmp/dispatch-protocol-test/server/claude --claude /tmp/dispatch-protocol-test/bin/claude", "Enter"],
+   "ready": "? for shortcuts",
+   "steps": [
+    {"name": "menu", "keys": ["/"], "expect": "/add-dir", "timeout": 60},
+    {"name": "nav", "keys": ["Down", "Down", "Down", "Down"], "expect": ["❯ /autocompact", "❯ /background", "❯ /branch", "❯ /btw"], "timeout": 60},
+    {"name": "close", "keys": ["BSpace"], "gone": "❯ /btw", "timeout": 60},
+    {"name": "type", "keys": [], "type": "bed-ping-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "prompt", "keys": ["Enter"], "expect": "Local Claude fixture reply: bed-ping-{n}", "timeout": 120}
+   ]
+  },
+  "codex-tmux": {
+   "start": ["tmux new -s work 'python3 /tmp/dispatch-protocol-test/helper/bed/fixtures/codex_fixture.py launch --state /tmp/dispatch-protocol-test/server/codex --codex /tmp/dispatch-protocol-test/bin/codex'", "Enter"],
+   "ready": "Ask Codex to do anything",
+   "steps": [
+    {"name": "menu", "keys": ["/"], "expect": "/model", "timeout": 60},
+    {"name": "nav", "keys": ["Down", "Down", "Down", "Down"], "expect": ["› /ide", "› /permissions", "› /keymap", "› /vim"], "timeout": 60},
+    {"name": "close", "keys": ["BSpace"], "gone": "› /vim", "timeout": 60},
+    {"name": "type", "keys": [], "type": "bed-ping-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "prompt", "keys": ["Enter"], "expect": "Local fixture reply: bed-ping-{n}", "timeout": 120}
+   ]
+  },
+  "codex-herdr": {
+   "start": ["HERDR_CONFIG_PATH=/tmp/dispatch-protocol-test/helper/bed/herdr/codex.toml /tmp/dispatch-protocol-test/bin/herdr", "Enter"],
+   "ready": "Ask Codex to do anything",
+   "steps": [
+    {"name": "menu", "keys": ["/"], "expect": "/model", "timeout": 60},
+    {"name": "nav", "keys": ["Down", "Down", "Down", "Down"], "expect": ["› /ide", "› /permissions", "› /keymap", "› /vim"], "timeout": 60},
+    {"name": "close", "keys": ["BSpace"], "gone": "› /vim", "timeout": 60},
+    {"name": "type", "keys": [], "type": "bed-ping-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "prompt", "keys": ["Enter"], "expect": "Local fixture reply: bed-ping-{n}", "timeout": 120}
+   ]
+  },
+  "pi": {
+   "start": ["python3 /tmp/dispatch-protocol-test/helper/bed/fixtures/pi_fixture.py --state /tmp/dispatch-protocol-test/server/claude --pi /tmp/dispatch-protocol-test/bin/pi", "Enter"],
+   "ready": "/ commands",
+   "steps": [
+    {"name": "menu", "keys": ["/"], "expect": "Open settings menu", "timeout": 60},
+    {"name": "nav", "keys": ["Down", "Down", "Down", "Down"], "expect": ["→ model", "→ tree", "→ thinking", "→ scoped-models"], "timeout": 60},
+    {"name": "close", "keys": ["BSpace"], "gone": "→ scoped-models", "timeout": 60},
+    {"name": "type", "keys": [], "type": "bed-ping-{n}", "pace": 0.15, "timeout": 60},
+    {"name": "prompt", "keys": ["Enter"], "expect": "Local Claude fixture reply: bed-ping-{n}", "timeout": 120}
+   ]
+  }
+ }
+}

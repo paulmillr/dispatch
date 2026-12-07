@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatQueueTests: XCTestCase {
+final class ChatQueueTests: RecordedCase {
 
     func testMenuKeysUseCheckedSubmissionAndPreserveRejectedAndUncertainOutcomes() {
         let replies = [(true, true), (false, false), (false, true)]
@@ -320,7 +320,7 @@ final class ChatQueueTests: XCTestCase {
         let editor = ChatComposer.ComposerTextView()
         editor.session = session
         let window = NSWindow()
-        defer { window.orderOut(nil) }
+        defer { AppReplay.retire { window.orderOut(nil) } }
         editor.keyDown(with: TerminalTestSupport.keyEvent(126, "", in: window))
         XCTAssertEqual(session.selectedQueuedID, session.queuedMessages[0].id)
         editor.keyDown(with: TerminalTestSupport.keyEvent(125, "", in: window))
@@ -401,7 +401,7 @@ final class ChatQueueTests: XCTestCase {
         session.helper = HelperChat(terminal: 0)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: chat, focused: true, floatingSwitch: false))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
         try await TestSupport.eventually { window.firstResponder is ChatComposer.ComposerTextView }
@@ -467,7 +467,7 @@ final class ChatQueueTests: XCTestCase {
 
     func testQueueTipKeepsTheContainingWindowSize() async throws {
         let previous = ChatThemeStore.shared.current
-        defer { ChatThemeStore.shared.current = previous }
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previous } }
         var configured = ChatTheme.standard
         configured.typography = ChatTypography(preferences: Preferences())
         for theme in [ChatTheme.standard, configured] {
@@ -507,7 +507,7 @@ final class ChatQueueTests: XCTestCase {
         window.isReleasedWhenClosed = false
         let content = NSHostingView(rootView: ChatView(session: session, coordinator: chat, focused: true, floatingSwitch: false))
         window.contentView = content; window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         try await TestSupport.eventually { !PresentationTestSupport.views(of: ChatComposer.ComposerTextView.self, in: content).isEmpty }
         for text in ["first", "second", "third"] { session.draft = text; chat.queue(session) }
         let ids = session.queuedMessages.map(\.id); session.selectedQueuedID = ids.last  // opens the folded queue's list
@@ -540,7 +540,7 @@ final class ChatQueueTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: chat, focused: true, floatingSwitch: false))
         window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         try await Task.sleep(for: .milliseconds(150))
         let editor = try XCTUnwrap(PresentationTestSupport.views(of: ChatComposer.ComposerTextView.self, in: try XCTUnwrap(window.contentView)).first)
         for (code, text) in [(UInt16(36), "first"), (UInt16(76), "second")] {
@@ -632,29 +632,29 @@ final class ChatQueueTests: XCTestCase {
     }
 
     func testExistingDirectCodexAttachShowsSwitchAndControlReturnQueuesInOrder() async throws {
-        let endpoint = try CodexEndpointFixture(prefix: "dispatch-queue-", delay: 0.25, hooks: false)
+        let endpoint = try await CodexEndpointFixture(prefix: "dispatch-queue-", delay: 0.25, hooks: false)
         var passed = false
-        defer { endpoint.stop(removeState: passed) }
+        defer { await AppReplay.retire { await endpoint.stop(removeState: passed) } }
         try await endpoint.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator()
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true, liquidGlass: false) // Reads the queue through offscreen captures.
-        defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true, liquidGlass: false) // Reads the queue through offscreen captures.
+        defer { await AppReplay.retire { await app.close() } }
         runtime.chat.setHelperIntegration("codex", enabled: false)
         await runtime.chat.integrationChanges?.value
         let command = CodexTestSupport.command(state: endpoint.state, binary: endpoint.binary)
         // Codex itself is the pane's initial process, already running before
         // Dispatch attaches; no inherited app environment or hooks are required.
-        _ = try app.server(["respawn-pane", "-k", "-t", "%0", "exec " + command])
+        _ = try await app.server(["respawn-pane", "-k", "-t", "%0", "exec " + command])
         try await TestSupport.eventually(timeout: .seconds(15)) {
-            try app.server(["capture-pane", "-p", "-t", "%0"]).contains("dispatch-fixture default")
+            try await app.server(["capture-pane", "-p", "-t", "%0"]).contains("dispatch-fixture default")
         }
-        _ = try app.server(["send-keys", "-l", "-t", "%0", "existing conversation"])
+        _ = try await app.server(["send-keys", "-l", "-t", "%0", "existing conversation"])
         try await Task.sleep(for: .milliseconds(250))
-        _ = try app.server(["send-keys", "-t", "%0", "Enter"])
+        _ = try await app.server(["send-keys", "-t", "%0", "Enter"])
         try await TestSupport.eventually(timeout: .seconds(15)) {
-            try app.server(["capture-pane", "-p", "-t", "%0"]).contains("Local fixture reply: existing conversation")
+            try await app.server(["capture-pane", "-p", "-t", "%0"]).contains("Local fixture reply: existing conversation")
         }
         try await app.attach(); try await app.ready()
         let chat = runtime.chat, session = chat.session(for: try XCTUnwrap(app.workspace.activeSurfaceID))
@@ -694,6 +694,8 @@ final class ChatQueueTests: XCTestCase {
         chat.retryChat(session)
         chat.removeQueued(session.queuedMessages[1].id, from: session)
         session.draft = "draft survives queue delivery"
+        // Read the queue once the last message has landed: its copy in flight covers the composer and the queue.
+        try await TestSupport.eventually { session.sendFlight == nil }
         let queued = try await PresentationTestSupport.capture(app.window, named: "queued-messages", in: "chat-queue-validation")
         XCTAssertTrue(try queued.text().contains("queued"))
         try await TestSupport.eventually(timeout: .seconds(25)) {
@@ -726,7 +728,7 @@ final class ChatQueueTests: XCTestCase {
 
     func testExplicitChatOptOutIsPreservedWithoutHooks() throws {
         let domain = "dispatch-chat-opt-out-" + System.uuid().uuidString, defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: domain) } }
         defaults.set(false, forKey: "agentChatEnabled")
         XCTAssertFalse(ChatCoordinator(defaults: defaults).enabled)
         defaults.removeObject(forKey: "agentChatEnabled")
@@ -735,7 +737,7 @@ final class ChatQueueTests: XCTestCase {
 
     func testChatSwitchUsesShiftCommandC() throws {
         let previous = NSApp.mainMenu
-        defer { NSApp.mainMenu = previous }
+        defer { AppReplay.retire { NSApp.mainMenu = previous } }
         let controller = AppDelegate(); controller.buildMenus()
         let view = try XCTUnwrap(NSApp.mainMenu?.items.first { $0.title == "View" }?.submenu)
         let item = try XCTUnwrap(view.items.first { $0.title == "Switch Terminal / Chat" })
@@ -777,13 +779,10 @@ extension ChatQueueTests {
         XCTAssertTrue(session.drafts.current.isEmpty)
         XCTAssertEqual(ChatQueueView.text(row), "chart.png")
 
-        let input = ChatCoordinator.queueInput(row, route: HelperChat.Route(terminal: 7, session: "conversation"))
-        XCTAssertEqual(input.attachments, [try XCTUnwrap(chart.path)])
-        XCTAssertEqual(input.text, "")
-        XCTAssertEqual(input.mode, "prompt")
-        XCTAssertEqual(input.command, false)
-        XCTAssertNil(ChatCoordinator.queueInput(ChatQueuedMessage(text: "plain"), route: .init(terminal: 7)).attachments,
-                     "No attachments: none on the wire")
+        // What chat.queue.add carries for the row (ChatCoordinator.queue): its attachments' host paths, a prompt.
+        XCTAssertEqual(ChatCoordinator.attachmentPaths(row.attachments), [try XCTUnwrap(chart.path)])
+        XCTAssertFalse(row.isCommand)
+        XCTAssertNil(ChatCoordinator.attachmentPaths(ChatQueuedMessage(text: "plain").attachments), "No attachments: none sent")
 
         chat.editQueued(row.id, in: session)
         XCTAssertNil(session.editingQueuedID, "An edit would drop the attachments")

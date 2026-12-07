@@ -54,6 +54,8 @@ final class Workspace {
     @ObservationIgnored var helpers: [HelperWorkspace.Endpoint: HelperWorkspace] = [:]
     /// Tests may retain a multiplexer’s launching shell; production always closes it once the client attaches.
     var closeLaunching: [String: Bool] = [:]
+    /// Logins a Disconnect ended as their route's carriers (HelperWorkspace.stop): their panes here stay hidden.
+    @ObservationIgnored var endedCarriers: Set<UUID> = []
     /// Launching tabs that close once their multiplexer releases them (Herdr): shown until then, already leaving.
     var retiringLaunchers: Set<UUID> = []
     /// Spaces the chrome tells apart (a sidebar hidden for one space, the title row's space name). A space of
@@ -209,26 +211,61 @@ final class Workspace {
         let sources = [newSpaceSource(on: host)].compactMap { $0 }
             + (backend == nil ? [] : presentationSpaces.filter { $0.hostID == host })
         if backend != .native, let source = sources.first(where: { space in
-            guard space.structured, let node = space.backend, let helper = helper(space) else { return false }
+            // A Disconnect's stopped helper keeps its spaces offline; it creates nothing (HelperWorkspace.create).
+            guard space.structured, let node = space.backend, let helper = self.helper(space), !helper.stopped else { return false }
             return helper.external(node) && (backend == nil || helper.multiplexer(of: node) == backend?.rawValue)
-        }), let helper = helper(source), let node = source.backend {
+        }), let helper = self.helper(source), let node = source.backend {
             helper.create(node, in: source)
             return
         }
-        guard let machine = newSpaceMachine(on: host) else { return }
-        var tab = TerminalTab(directory: defaultDirectory)
+        // This Mac's new space is a local shell (0.1.9), whatever its source tab reached by a typed ssh.
+        let helper = host == .local ? nil : routed(newSpaceSource(on: host)?.activeTab.flatMap { hosts.terminals[$0.focusedSurfaceID] })
+            ?? helpers.values.first { $0.host == host && $0.endpoint.connection != nil && !$0.stopped }
+        let shell = helper?.endpoint.connection.flatMap { TerminalRuntime.shared.ssh.links[$0]?.launch.shell }
+        guard let machine = shell.map(TerminalMachine.ssh) ?? newSpaceMachine(on: host) else { return }
+        var tab = TerminalTab(directory: machine == .local ? defaultDirectory : "")
         tab.machine = machine
-        tab.launchCommand = machine.command(running: backend?.command)
-        hosts.seed(tab.id, from: host, generation: System.uuid())
-        var space = Space(name: nextSpaceName, tab: tab, usesDirectoryName: true)
+        // A host on a route: a pane of its helper (mux.create on that route) takes the helper's host; else a new login
+        // typed in a local tab (SSHShell.command) runs the backend's command there.
+        if let connection = helper?.endpoint.connection {
+            guard let opened = TerminalRuntime.shared.ssh.newSpace(tab.id, from: connection, command: backend?.command) else { return }
+            tab.isConnecting = true
+            var space = Space(name: initialSpaceName(for: machine), tab: tab, usesDirectoryName: true)
+            space.hostID = host
+            space.remote = opened
+            addSpace(space)
+            return
+        }
+        if helper != nil { tab.launchCommand = backend?.command } else {
+            tab.launchCommand = machine.command(running: backend?.command)
+            hosts.seed(tab.id, from: host, generation: System.uuid())
+        }
+        var space = Space(name: initialSpaceName(for: machine), tab: tab, usesDirectoryName: true)
         space.hostID = host
+        space.remote = helper?.endpoint.connection
         addSpace(space)
+    }
+
+    /// The helper of the connection a host context came over (its generation is that connection's id), when it reaches
+    /// the host on a route (ssh.open, or ssh typed in a pane).
+    private func routed(_ context: TerminalHostContext?) -> HelperWorkspace? {
+        guard let context, context.host != .local else { return nil }
+        return helpers[.remote(SSHConnectionID(context.generation))].flatMap { $0.stopped ? nil : $0 }
     }
 
     func newSpaceMachine(on host: HostID) -> TerminalMachine? {
         if host == .local { return .local }
-        guard let source = newSpaceSource(on: host), let tab = source.activeTab else { return nil }
-        return machineForTab?(tab) ?? tab.machine
+        if let source = newSpaceSource(on: host), let tab = source.activeTab {
+            // A restored backend's panes have no live route yet; retain its host's saved SSH launch.
+            if let connection = source.remote,
+               let recipe = TerminalRuntime.shared.hosts.reconnect.recipes[connection], recipe.host == host {
+                return .ssh(recipe.shell)
+            }
+            let machine = machineForTab?(tab) ?? tab.machine
+            if case .ssh = machine { return machine }
+        }
+        // An unbound pane is local until its host connects; the host request must still start SSH.
+        return hosts.record(host).destinations.first.map { .ssh(SSHShell(destination: $0)) }
     }
 
     /// The helper hosting a space's backend: its SSH link's, else this Mac's.
@@ -249,7 +286,7 @@ final class Workspace {
     }
 
     func newBackendSpace() {
-        if let current, let helper = helper(current), !current.containers.isEmpty, let backend = current.backend {
+        if let current, let helper = self.helper(current), !current.containers.isEmpty, let backend = current.backend {
             helper.create(backend, in: current)
         } else {
             newNativeSpace()
@@ -271,18 +308,24 @@ final class Workspace {
     }
 
     func newNativeSpace() {
-        let tab = makeNativeTab(machine: currentMachine, directory: defaultDirectory)
-        var space = Space(name: nextSpaceName, tab: tab, usesDirectoryName: true)
+        // A host on a route: a new plain space there, as the host menu makes one.
+        if currentMachine != .local, let context = activeSurfaceID.flatMap({ hosts.terminals[$0] }), routed(context) != nil {
+            return newSpace(on: context.host, backend: .native)
+        }
+        let machine = currentMachine
+        let tab = makeNativeTab(machine: machine, directory: defaultDirectory)
+        var space = Space(name: initialSpaceName(for: machine), tab: tab, usesDirectoryName: true)
         if let context = hosts.terminals[tab.id] { space.hostID = context.host }
         addSpace(space)
     }
 
     private func makeNativeTab(machine: TerminalMachine, directory: String) -> TerminalTab {
-        var tab = TerminalTab(directory: directory)
+        // The launcher's cwd is local; the remote shell has not reported a directory yet.
+        // An empty cwd lets Files use that helper's greeting home until OSC 7 arrives.
+        var tab = TerminalTab(directory: machine == .local ? directory : "")
         tab.machine = machine; tab.launchCommand = machine.command()
-        if machine != .local, let source = activeSurfaceID, let context = hosts.terminals[source] {
-            hosts.seed(tab.id, from: context.host, generation: System.uuid())
-        }
+        let context = machine == .local ? nil : activeSurfaceID.flatMap { hosts.terminals[$0] }
+        if let context { hosts.seed(tab.id, from: context.host, generation: System.uuid()) }
         return tab
     }
 
@@ -297,6 +340,13 @@ final class Workspace {
     func addSpace(_ space: Space) {
         updateLayout { next in next.spaces.append(space); next.selectedSpace = space.id }
         selectSpace(space.id)
+    }
+
+    /// Upstream starts a new SSH space with the default folder's name. Keep that as a label only:
+    /// the remote shell has not reported a working directory yet.
+    private func initialSpaceName(for machine: TerminalMachine) -> String {
+        if machine != .local, let name = Space.directoryName(defaultDirectory) { return name }
+        return nextSpaceName
     }
 
     var nextSpaceName: String {
@@ -364,7 +414,7 @@ final class Workspace {
         let nativeSplit = edge.flatMap { edge in
             current.flatMap { space in space.activeTab.map { NativeSplitPlacement(space: space, original: $0, edge: edge) } }
         }
-        if let current, let helper = helper(current), let node = current.node, !current.containers.isEmpty {
+        if let current, let helper = self.helper(current), let node = current.node, !current.containers.isEmpty {
             helper.create(node, in: current, splitting: nativeSplit)
             return
         }
@@ -631,10 +681,10 @@ final class Workspace {
 
     /// A programmatic close never asks (the user's Close Tab passes `.prompt`, as only user actions
     /// confirmed before): an external multiplexer's session keeps its work (detach), the app's own ends.
-    func closeTab(_ id: UUID, policy: HelperClient.Policy? = nil) {
+    func closeTab(_ id: UUID, policy: HelperWorkspace.Policy? = nil) {
         if isGone(id) { return removeGone([id]) }
         if let space = spaces.first(where: { $0.tabs.contains { $0.id == id } }),
-           let terminal = space.tabs.first(where: { $0.id == id })?.terminal, let helper = helper(space) {
+           let terminal = space.tabs.first(where: { $0.id == id })?.terminal, let helper = self.helper(space) {
             helper.close(terminal, policy: policy ?? (space.backend.map(helper.external) == true ? .prompt : .terminate))
             return
         }
@@ -653,14 +703,14 @@ final class Workspace {
     }
 
     /// Same policy as `closeTab`: a programmatic close never asks.
-    func closeSpace(_ id: UUID, policy: HelperClient.Policy? = nil) {
+    func closeSpace(_ id: UUID, policy: HelperWorkspace.Policy? = nil) {
         if helpers.values.contains(where: { $0.dismiss(id) }) { return }
         guard let s = spaces.firstIndex(where: { $0.id == id }) else { return }
         if spaces[s].backend != nil, spaces[s].containers.isEmpty {
             for tab in spaces[s].tabs { closeTab(tab.id, policy: policy) }
             return
         }
-        if let node = spaces[s].node, let helper = helper(spaces[s]) {
+        if let node = spaces[s].node, let helper = self.helper(spaces[s]) {
             if policy == nil, spaces[s].backend.map(helper.external) == true {
                 for container in spaces[s].containers { helper.close(container.node, policy: .prompt) }
                 return
@@ -673,7 +723,7 @@ final class Workspace {
 
     func detachSpace(_ id: UUID) {
         guard let s = spaces.firstIndex(where: { $0.id == id }) else { return }
-        if spaces[s].node != nil, !spaces[s].containers.isEmpty, let helper = helper(spaces[s]) { helper.detachSpace(spaces[s]); return }
+        if spaces[s].node != nil, !spaces[s].containers.isEmpty, let helper = self.helper(spaces[s]) { helper.detachSpace(spaces[s]); return }
         let ids = spaces[s].tabs.flatMap(\.surfaceIDs)
         removeSpace(at: s)
         onCloseTabs(ids)
@@ -687,7 +737,7 @@ final class Workspace {
         for space in spaces.filter({ space in
             space.hostID != host && space.backend.flatMap { helper(space)?.multiplexer(of: $0) } != "tmux"
         }) {
-            if let helper = helper(space), !space.containers.isEmpty {
+            if let helper = self.helper(space), !space.containers.isEmpty {
                 for container in space.containers where container.terminals.contains(where: onHost) {
                     helper.close(container.node, policy: .detach)
                 }
@@ -707,12 +757,12 @@ final class Workspace {
     func renameSpace(_ id: UUID, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let s = spaces.firstIndex(where: { $0.id == id }), !name.isEmpty else { return }
-        if let helper = helper(spaces[s]) { helper.rename(id, name: name); return }
+        if let helper = self.helper(spaces[s]) { helper.rename(id, name: name); return }
         updateLayout { $0.spaces[s].name = name }
     }
 
     func updateTab(_ id: UUID, title: String? = nil, directory: String? = nil, customTitle: String? = nil) {
-        if let helper = helper(containing: id), let customTitle {
+        if let helper = self.helper(containing: id), let customTitle {
             helper.rename(id, name: customTitle)
             return
         }

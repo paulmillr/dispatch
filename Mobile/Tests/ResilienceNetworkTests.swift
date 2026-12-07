@@ -4,7 +4,7 @@ import XCTest
 /// Network and foreground recovery: a path that becomes usable or changes interfaces retries every session at once;
 /// a waiting reconnect tries now, a connected session checks its link.
 @MainActor
-final class ResilienceNetworkTests: XCTestCase {
+final class ResilienceNetworkTests: RecordedCase {
     private let wifi = NetworkPath(satisfied: true, interfaces: ["wifi:en0"])
     private let cellular = NetworkPath(satisfied: true, interfaces: ["cellular:pdp_ip0"])
     private let none = NetworkPath(satisfied: false, interfaces: [])
@@ -42,12 +42,9 @@ final class ResilienceNetworkTests: XCTestCase {
     /// A reconnect waiting out its backoff tries at once when the network changes; in the background nothing retries.
     func testANetworkChangeRetriesAWaitingReconnect() async throws {
         let studio = ResilienceFixture.host("studio")
-        let since = Date()
-        let driver = ScriptedHostSessionDriver { host in
-            [.event(.link(.connecting)), .event(.link(.reconnecting(attempt: 1, since: since))), .awaitRetry]
-                + ScriptedHostSessionDriver.connects(host)
-        }
-        let hosts = ResilienceFixture.sessions([studio], driver: driver)
+        addTeardownBlock { try await TestSupport.ask("start-sshd") }
+        try await TestSupport.ask("stop-sshd")
+        let hosts = try await TestSupport.fixtureSessions([studio], active: true)
         let session = try XCTUnwrap(hosts.session(studio.id))
         try await TestSupport.eventually { if case .reconnecting = session.link { true } else { false } }
         hosts.setActive(false)
@@ -55,25 +52,11 @@ final class ResilienceNetworkTests: XCTestCase {
         XCTAssertEqual(session.link, .disconnected, "in the background sessions stay down")
         hosts.setActive(true)
         try await TestSupport.eventually { if case .reconnecting = session.link { true } else { false } }
+        try await TestSupport.ask("start-sshd")
         hosts.networkChanged()
         try await TestSupport.eventually { session.link == .connected }
     }
 
-    /// A connected session hands the retry to its driver, which checks the link (`SSHHostSessionDriver.alive`).
-    func testRetryWhileConnectedReachesTheDriver() async throws {
-        let studio = ResilienceFixture.host("studio")
-        let driver = ScriptedHostSessionDriver { _ in
-            [.ready(hello: HostFixture.hello(), multiplexers: HostFixture.multiplexers(["tmux"]), versions: [:], topology: nil),
-             .awaitRetry, .event(.latency(.milliseconds(7))), .hold]
-        }
-        let hosts = ResilienceFixture.sessions([studio], driver: driver)
-        let session = try XCTUnwrap(hosts.session(studio.id))
-        try await TestSupport.eventually { session.link == .connected }
-        XCTAssertNil(session.latency)
-        hosts.networkChanged()
-        try await TestSupport.eventually { session.latency == .milliseconds(7) }
-        XCTAssertEqual(driver.runs(studio.id), 1, "no new run: the same connection checked itself")
-    }
 }
 
 /// Readings pushed by the test.
@@ -85,4 +68,22 @@ final class PushedPaths: NetworkPathSource, @unchecked Sendable {
     func start(_ update: @escaping @Sendable (NetworkPath) -> Void) { lock.withLock { self.update = update } }
     func cancel() { lock.withLock { cancelled = true } }
     func push(_ path: NetworkPath) { lock.withLock { update }?(path) }
+}
+
+
+extension ResilienceNetworkTests {
+    /// Upstream's testRetryWhileConnectedReachesTheDriver through the real helper: a network change on a
+    /// connected session checks that link (`HostSessions.networkChanged`: a connected one checks its link still
+    /// answers) instead of opening another connection.
+    func testRetryWhileConnectedReachesTheDriver() async throws {
+        let studio = ResilienceFixture.host("studio")
+        let hosts = try await TestSupport.fixtureSessions([studio], active: true)
+        let session = try XCTUnwrap(hosts.session(studio.id))
+        try await TestSupport.eventually { session.link == .connected && session.route != nil }
+        let route = try XCTUnwrap(session.route)
+        hosts.networkChanged()
+        try await TestSupport.eventually { session.latency != nil }
+        XCTAssertEqual(session.link, .connected)
+        XCTAssertEqual(session.route, route, "no new connection: the same one checked itself")
+    }
 }

@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class NativeChatTranscriptTests: XCTestCase {
+final class NativeChatTranscriptTests: RecordedCase {
     @MainActor private final class Fixture {
         let position = ChatScrollPosition()
         let scroll = ChatTranscriptScrollView.TranscriptScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
@@ -100,7 +100,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testFirstLayoutMeasuresTheActualLastRowsAndBoundsHostingWork() throws {
         let fixture = try Fixture(count: 10_000, following: true, heights: ["row-9998": 4_000])
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         XCTAssertTrue(fixture.position.showsRows())
         XCTAssertEqual(fixture.position.isAtBottom(tolerance: 1), true)
         XCTAssertGreaterThan(fixture.document.mountedRows["row-9999"]?.frame.height ?? 0, 1)
@@ -110,7 +110,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testVisibleHeightChangesRetainTheReadingMessageAndPixelOffset() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: "row-3", offset: -20)
         let before = fixture.position.visibleAnchor()
         fixture.heights["row-1"] = 400
@@ -121,7 +121,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testLargeLiveArrivalKeepsHostingBoundedAndShowsTheLatestRows() throws {
         let fixture = try Fixture(following: true)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.rendered.removeAll()
         fixture.position.expectArrival()
         fixture.ids += (100..<1_100).map { "row-\($0)" }
@@ -134,7 +134,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testPrependingHistoryRetainsTheReadingMessageAndPixelOffset() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: "row-30", offset: -25)
         let before = fixture.position.visibleAnchor()
         fixture.position.preserveForPrepend()
@@ -146,7 +146,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testRemovingTheReadingRowRetainsItsNextVisibleNeighbour() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: "row-3", offset: -20)
         let nextOffset = CGFloat(60)
         fixture.ids.removeAll { $0 == "row-3" }
@@ -157,7 +157,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testUserInputCancelsAPendingJumpBeforeLayout() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: "row-30", offset: -20)
         let before = fixture.position.visibleAnchor()
         fixture.position.jumpToLatest()
@@ -168,7 +168,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testWidthChangesPreserveTheReadingAnchor() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: "row-30", offset: -25)
         let before = fixture.position.visibleAnchor()
         fixture.window.setContentSize(NSSize(width: 700, height: 300))
@@ -178,7 +178,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testRestoringInsideAnUnmeasuredTallRowMeasuresItBeforeChoosingTheViewport() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.heights["row-80"] = 3_000
         fixture.move(to: "row-80", offset: -1_500)
         XCTAssertEqual(fixture.position.visibleAnchor(), .init(id: "row-80", offset: -1_500))
@@ -187,7 +187,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testRestorationWaitsForARowPublishedByTheNextViewUpdate() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.position.rowExists = { _ in true }
         fixture.move(to: "next-page")
         XCTAssertTrue(fixture.position.isRestoring)
@@ -200,7 +200,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testAnIdleTranscriptHasNoPeriodicViewportRecovery() async throws {
         let fixture = try Fixture(following: true)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         var events: [ChatViewportTrace.Event] = []
         fixture.position.diagnosticSink = { events.append($0.event) }
         let start = ProcessInfo.processInfo.systemUptime
@@ -214,7 +214,7 @@ final class NativeChatTranscriptTests: XCTestCase {
     func testLiveArrivalGlidesAndUserInputCancelsTheGlide() async throws {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Motion disabled") }
         let fixture = try Fixture(following: true)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.position.expectArrival()
         fixture.ids.append("arrival")
         fixture.heights["arrival"] = 200
@@ -234,7 +234,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testVisibleRowsAreMeasuredBeforePresentationWhileTheLookaheadIsDeferred() async throws {
         let fixture = try Fixture(heights: Self.varied)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.rendered.removeAll()
         fixture.move(to: "row-40", offset: -10)
         assertPresentedRowsAreMeasured(fixture)
@@ -254,7 +254,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testAFastScrollThatOutrunsTheLookaheadNeverPresentsAnUnmeasuredRow() throws {
         let fixture = try Fixture(heights: Self.varied)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         // No run-loop turn between steps: the deferred builder never gets one, as when input outpaces it.
         for _ in 0..<24 {
             fixture.scrollBy(260)
@@ -269,7 +269,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testScrollingBackOverJustLeftRowsBuildsNothingAndIdleReleasesThem() async throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: "row-30")
         XCTAssertTrue((30...33).allSatisfy { fixture.document.hasMounted("row-\($0)") })
         fixture.scrollBy(320)
@@ -291,7 +291,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testCachedHostsAreNeverAnchorsOrHitsAndLeaveWithTheirRowsOrTheWidth() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: "row-30")
         fixture.scrollBy(320)
         XCTAssertTrue(fixture.document.isCached("row-30"))
@@ -319,7 +319,7 @@ final class NativeChatTranscriptTests: XCTestCase {
     /// a jump to the latest output while the view does not follow, and a restore while a lookahead step is pending.
     func testIntentsAreRealizedAgainstCachedRowsAndPendingLookahead() async throws {
         let fixture = try Fixture(heights: Self.varied)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: "row-30")
         fixture.scrollBy(320)
         XCTAssertTrue(fixture.document.isCached("row-30"))
@@ -348,7 +348,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testEachUpdateOrScrollLaysOutOnceAndAnUnchangedPassDoesNothing() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: "row-30")
         fixture.window.contentView?.layoutSubtreeIfNeeded()
         var reports = 0
@@ -375,7 +375,7 @@ final class NativeChatTranscriptTests: XCTestCase {
     /// must still get the pass it asked for.
     func testAnInvalidationFromTheCompletionCallbackInsideLayoutGetsItsPass() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.move(to: "row-30")
         fixture.window.contentView?.layoutSubtreeIfNeeded()
         var invalidations = 1
@@ -395,7 +395,7 @@ final class NativeChatTranscriptTests: XCTestCase {
     /// no new root: the document measures it again and keeps the reader's message where it was.
     func testRowContentGrowingOnItsOwnIsMeasuredAgain() async throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let model = GrowingRowModel()
         fixture.document.update(ids: fixture.ids, topInset: 22, bottomInset: 23, revision: { id in
             ChatTranscriptRowRevision(ChatTranscriptRow(id: id, item: ChatItem(id: id, kind: .assistant, text: id), approval: nil))
@@ -421,7 +421,7 @@ final class NativeChatTranscriptTests: XCTestCase {
     /// visible part) keeps its offset and grows downward: what the reader was pointing at stays where it was.
     func testATopRowThatGrowsWhileTheReaderRestsKeepsItsOffset() async throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let model = GrowingRowModel()
         model.height = 120
         fixture.document.update(ids: fixture.ids, topInset: 22, bottomInset: 23, revision: { id in
@@ -446,7 +446,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testNewRowsAreLaidOutOnlyAtTheirMeasuredHeight() throws {
         let fixture = try Fixture(heights: ["row-41": 150, "row-42": 37])
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         var layouts: [String: [CGFloat]] = [:]
         fixture.document.hostLaidOut = { id, size in layouts[id, default: []].append(size.height) }
         fixture.move(to: "row-40")
@@ -461,7 +461,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testOnlyARowWhoseRevisionChangedGetsANewRoot() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         fixture.items = Dictionary(uniqueKeysWithValues: fixture.ids.map { ($0, ChatItem(id: $0, kind: .assistant, text: "Reply \($0)")) })
         fixture.update()
         fixture.move(to: "row-30")
@@ -478,7 +478,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testElasticOverscrollIsNotPulledBackAndRowsAboveStillCorrectIt() throws {
         let fixture = try Fixture(elastic: true)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let clip = try XCTUnwrap(fixture.scroll.contentView as? ElasticClipView)
         clip.bouncing = true
         var observed: [CGFloat] = []
@@ -519,7 +519,7 @@ final class NativeChatTranscriptTests: XCTestCase {
     /// thousands of points past the document (a blank transcript).
     func testFollowingLeavesAppKitsBottomEdgeAndBounceToAppKit() throws {
         let fixture = try Fixture(following: true, elastic: true)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let clip = try XCTUnwrap(fixture.scroll.contentView as? ElasticClipView)
         func edge() -> CGFloat { fixture.document.frame.height - clip.bounds.height }
         let follow = edge() - 22
@@ -577,7 +577,7 @@ final class NativeChatTranscriptTests: XCTestCase {
         // Rows at their estimate: no measurement moves the reader here (that correction is wanted, and tested above).
         let fixture = try Fixture(following: true, heights: Dictionary(uniqueKeysWithValues: (0..<100).map { ("row-\($0)", 100) }),
                                   elastic: true)
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let clip = try XCTUnwrap(fixture.scroll.contentView as? ElasticClipView)
         func edge() -> CGFloat { fixture.document.frame.height - clip.bounds.height }
         let follow = edge() - 22
@@ -615,7 +615,7 @@ final class NativeChatTranscriptTests: XCTestCase {
 
     func testSendFlightCoordinatesCrossNativeRowHostingBoundaries() throws {
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let frames = ChatFlightFrames()
         frames.coordinateView = fixture.document
         let row = NSHostingView(rootView: Color.clear.overlay(alignment: .topLeading) {
@@ -637,7 +637,7 @@ final class NativeChatTranscriptTests: XCTestCase {
     func testRecycledToolRowsKeepTheirDetailsDisclosure() async throws {
         AppFont.register()
         let fixture = try Fixture()
-        defer { fixture.close() }
+        defer { AppReplay.retire { fixture.close() } }
         let cache = ChatToolLayoutCache()
         let item = ChatItem(id: "details", kind: .tool, text: #"{"cmd":"echo sample"}"#,
                             title: "exec_command", output: "sample", completed: true, exitCode: 0)

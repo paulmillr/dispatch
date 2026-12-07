@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatToolGroupingTests: XCTestCase {
+final class ChatToolGroupingTests: RecordedCase {
     private func tool(_ id: String) -> ChatItem {
         ChatItem(id: id, kind: .tool, text: "{\"cmd\":\"echo \(id)\"}", title: "exec_command", output: "Output for " + id, completed: true, exitCode: 0)
     }
@@ -355,7 +355,7 @@ final class ChatToolGroupingTests: XCTestCase {
         })]
         let baseline = await ToolPresentationCache.shared.builds
         let window = makeWindow()
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         mount(session, in: window)
         try await Task.sleep(for: .milliseconds(300))
         let builds = await ToolPresentationCache.shared.builds - baseline
@@ -378,7 +378,7 @@ final class ChatToolGroupingTests: XCTestCase {
         let groupID = session.transcriptRows[0].id
         let childID = session.transcriptRows[0].group!.children[0].id
         let window = makeWindow()
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         mount(session, in: window)
         try await Task.sleep(for: .milliseconds(300))
         func capture(_ name: String) async throws -> String {
@@ -430,7 +430,7 @@ final class ChatToolGroupingTests: XCTestCase {
         session.insert(tool("two"), turnID: "turn", at: date.addingTimeInterval(2))
         let group = try XCTUnwrap(session.transcriptRows.first?.group)
         let window = makeWindow()
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: ChatCoordinator(enabled: false), focused: false, floatingSwitch: false)
             .environment(\.locale, Locale(identifier: "en_GB")))
         window.makeKeyAndOrderFront(nil)

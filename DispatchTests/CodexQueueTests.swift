@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class CodexQueueTests: XCTestCase {
+final class CodexQueueTests: RecordedCase {
     /// A row of the helper's queue (chat.queue / queue.list), as the helper sends it.
     private func entry(_ id: String, text: String, editable: Bool = true) throws -> HelperChat.Queued {
         try JSONDecoder().decode(HelperChat.Queued.self, from: JSONSerialization.data(withJSONObject: [
@@ -140,14 +140,14 @@ final class CodexQueueTests: XCTestCase {
     }
 
     private func exerciseQueue(native: Bool) async throws {
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-native-queue-", delay: 0.04, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-native-queue-", delay: 0.04, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { runtime.views[id].map { $0.surface != nil && !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[id])
@@ -159,11 +159,11 @@ final class CodexQueueTests: XCTestCase {
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Queue error: \(session.queueError ?? "none"); native=\(session.helperNativeQueue) busy=\(session.busy) thread=\(session.sessionID ?? "none") turn=\(session.activeTurnID ?? "none") blocked=\(session.inputBlocked) submitting=\(session.submissionID != nil) ack=\(session.awaitingPromptAck)") { session.helperNativeQueue && runtime.chat.canInterrupt(session) }
         let helper = try XCTUnwrap(session.helper)
         let external = HelperChat(terminal: helper.route.terminal, session: helper.route.session, endpoint: helper.endpoint)
-        defer { external.close() }
+        defer { AppReplay.retire { external.close() } }
         func enqueue(_ text: String) async throws {
             if native {
-                var input = HelperChat.Input(external.route); input.text = text; input.mode = "prompt"
-                let _: HelperChat.Queued = try await external.call("queue.add", input: input)
+                try await external.open()
+                _ = try await external.linked().queue(text, mode: .prompt, command: false, attachments: nil, session: external.route.session)
             } else { session.draft = text; runtime.chat.queue(session) }
         }
         for text in ["queue first", "queue second"] { try await enqueue(text) }
@@ -202,7 +202,7 @@ final class CodexQueueTests: XCTestCase {
             // and settled delivery before checking order or submitting the next barrier prompt.
             guard session.queuedMessages.isEmpty, !session.busy, !session.queueBusy,
                   !session.awaitingPromptAck, session.submissionID == nil else { return false }
-            requests = try CodexTestSupport.conversationRequests(in: fixture.state)
+            requests = try await CodexTestSupport.conversationRequests(in: fixture.state)
             return ["external queued message", "edited second"].allSatisfy { expected in
                 requests.contains { prompt($0) == expected }
             }
@@ -214,7 +214,8 @@ final class CodexQueueTests: XCTestCase {
         let barrier = System.uuid().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         session.draft = "FIXTURE_BARRIER_" + barrier + " hold for steer"; runtime.chat.submit(session)
         try await TestSupport.eventually(timeout: .seconds(10)) {
-            runtime.chat.canInterrupt(session) && System.exists(fixture.state.appendingPathComponent("barriers/\(barrier)/accepted.json"))
+            let got = await System.exists(fixture.state.appendingPathComponent("barriers/\(barrier)/accepted.json"))
+            return runtime.chat.canInterrupt(session) && got
         }
         try await enqueue("steer from native queue")
         try await TestSupport.eventually(timeout: .seconds(10)) { session.queuedMessages.count == 1 && (session.queuedMessages[0].native != nil) == native && !session.queueBusy }
@@ -223,7 +224,7 @@ final class CodexQueueTests: XCTestCase {
             session.queuedMessages.isEmpty && !session.queueBusy
         }
         XCTAssertNil(session.submissionFailure)
-        try System.write(Data(), to: fixture.state.appendingPathComponent("barriers/\(barrier)/release"))
+        try await System.write(Data(), to: fixture.state.appendingPathComponent("barriers/\(barrier)/release"))
         try await TestSupport.eventually(timeout: .seconds(15)) {
             !session.busy && session.turns.flatMap(\.items).contains { $0.kind == .user && $0.text == "steer from native queue" }
         }
@@ -233,8 +234,8 @@ final class CodexQueueTests: XCTestCase {
         let stopBarrier = System.uuid().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         session.draft = "FIXTURE_BARRIER_" + stopBarrier + " hold for terminal stop"; runtime.chat.submit(session)
         try await TestSupport.eventually(timeout: .seconds(10)) {
-            session.busy && !session.awaitingPromptAck && session.submissionID == nil
-                && System.exists(fixture.state.appendingPathComponent("barriers/\(stopBarrier)/accepted.json"))
+            let got2 = await System.exists(fixture.state.appendingPathComponent("barriers/\(stopBarrier)/accepted.json"))
+            return session.busy && !session.awaitingPromptAck && session.submissionID == nil && got2
         }
         try await enqueue("keep queued after terminal stop")
         try await TestSupport.eventually(timeout: .seconds(10)) { session.queuedMessages.count == 1 && (session.queuedMessages[0].native != nil) == native && !session.queueBusy }

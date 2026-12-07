@@ -5,7 +5,29 @@ import XCTest
 
 /// P1's filter, the needs-you count, a tab's line and the row times.
 @MainActor
-final class TabsQueryTests: XCTestCase {
+final class TabsQueryTests: RecordedCase {
+    func testRecentSpace() {
+        let (model, _) = model()
+        XCTAssertNil(model.recentSpace, "no connected host")
+        let route: UInt64 = 1
+        model.workspace(TabsFixtures.host.id)?.connect(route)
+        XCTAssertEqual(model.recentSpace?.name, "app")
+        model.visited(SpaceRef(host: TabsFixtures.host.id, key: "herdr:docs"))
+        XCTAssertEqual(model.recentSpace?.name, "docs")
+    }
+
+    func testNewSpaceChoosesItsHostBeforeTheFirstFrame() {
+        let route: UInt64 = 1
+        let offline = MobileWorkspace(host: TabsHost(id: UUID(), name: "a", tint: .blue), activity: TabActivityStore(url: nil))
+        let online = MobileWorkspace(host: TabsHost(id: UUID(), name: "b", tint: .blue), route: route,
+                                     activity: TabActivityStore(url: nil))
+        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: offline.id), offline.id)
+        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: UUID()), online.id, "asked for a host not listed")
+        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: nil), online.id)
+        XCTAssertEqual(NewSpaceSheet.initialHost([offline], asked: nil), offline.id)
+        XCTAssertNil(NewSpaceSheet.initialHost([], asked: nil))
+    }
+
     private func model(_ urgency: [String: TabUrgency] = [:]) -> (MobileTabs, [UInt64: String]) {
         let defaults = UserDefaults(suiteName: "tabs-query-tests")!
         defaults.removePersistentDomain(forName: "tabs-query-tests")
@@ -222,33 +244,6 @@ final class TabsQueryTests: XCTestCase {
         XCTAssertEqual(rows.filter { $0.matches(.needsYou) }.map(\.tab.name), ["dev"], "nor listed under Needs you")
     }
 
-    /// New space (M7a) chooses its host before the first frame: the one asked for while it is listed, else the first
-    /// connected one, else the first.
-    func testNewSpaceChoosesItsHostBeforeTheFirstFrame() {
-        let helper = ScriptedHelper.scripted { _ in nil }
-        defer { helper.close() }
-        let offline = MobileWorkspace(host: TabsHost(id: UUID(), name: "a", tint: .blue), activity: TabActivityStore(url: nil))
-        let online = MobileWorkspace(host: TabsHost(id: UUID(), name: "b", tint: .blue), client: helper.client,
-                                     activity: TabActivityStore(url: nil))
-        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: offline.id), offline.id)
-        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: UUID()), online.id, "asked for a host not listed")
-        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: nil), online.id)
-        XCTAssertEqual(NewSpaceSheet.initialHost([offline], asked: nil), offline.id)
-        XCTAssertNil(NewSpaceSheet.initialHost([], asked: nil))
-    }
-
-    /// New tab goes to the last space opened on the phone, else the most active one, on a connected host.
-    func testRecentSpace() {
-        let (model, _) = model()
-        XCTAssertNil(model.recentSpace, "no connected host")
-        let helper = ScriptedHelper.scripted { _ in nil }
-        defer { helper.close() }
-        model.workspace(TabsFixtures.host.id)?.connect(helper.client)
-        XCTAssertEqual(model.recentSpace?.name, "app")
-        model.visited(SpaceRef(host: TabsFixtures.host.id, key: "herdr:docs"))
-        XCTAssertEqual(model.recentSpace?.name, "docs")
-    }
-
     /// Messages' times: now, the time today, Yesterday, the weekday, a date.
     func testTimeLabels() {
         var calendar = Calendar(identifier: .gregorian)
@@ -268,7 +263,7 @@ final class TabsQueryTests: XCTestCase {
 }
 
 /// M7a's folder times ("2h ago", "Yesterday", "Mon").
-final class TabsFolderTimeTests: XCTestCase {
+final class TabsFolderTimeTests: RecordedCase {
     func testAgoLabels() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!

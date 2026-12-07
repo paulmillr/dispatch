@@ -7,10 +7,10 @@ import XCTest
 /// A video's Play in the Files preview: nothing read before it, a host's video copied to this Mac first (a dragged
 /// row's copy), a video on this Mac played where it is, and the copy removed when the preview is left.
 @MainActor
-final class FilePreviewVideoTests: XCTestCase {
+final class FilePreviewVideoTests: RecordedCase {
     private var coordinator = FilesCoordinator { nil }
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         coordinator = FilesCoordinator { nil }
     }
 
@@ -30,8 +30,9 @@ final class FilePreviewVideoTests: XCTestCase {
         let video = FilePreviewVideo()
         XCTAssertTrue(session.transfers.isEmpty, "Nothing is read before Play")
 
-        video.play("/home/ivan/clips/launch.mp4", in: session, engine: engine(), local: { self.local(local) })
+        video.play("/home/ivan/clips/launch.mp4", in: session, engine: engine(), local: { local })
         XCTAssertTrue(video.copying)
+        try await TestSupport.eventually { !session.transfers.isEmpty }
         let transfer = try XCTUnwrap(session.transfers.first)
         XCTAssertEqual(transfer.kind, .copyOut)
         XCTAssertEqual(transfer.targetLabel, "this Mac")
@@ -41,10 +42,10 @@ final class FilePreviewVideoTests: XCTestCase {
         XCTAssertEqual(local.text(url.path), "not really a movie", "The player reads the copy on this Mac")
         let folder = url.deletingLastPathComponent()
         XCTAssertTrue(folder.lastPathComponent.hasPrefix("dispatch-video-"))
-        XCTAssertTrue(System.exists(folder))
+        XCTAssertNotNil(local.node(folder.path), "This Mac's helper made the folder")
 
         video.stop()
-        XCTAssertFalse(System.exists(folder), "Leaving the preview removes the copy")
+        try await TestSupport.eventually { local.node(folder.path) == nil }
         guard case .idle = video.stage else { return XCTFail("Stopped: \(video.stage)") }
     }
 
@@ -54,7 +55,7 @@ final class FilePreviewVideoTests: XCTestCase {
         let session = coordinator.session(for: System.uuid())
         session.availability = .available(local)
         let video = FilePreviewVideo()
-        video.play("/Users/ivan/Movies/launch.mov", in: session, engine: engine(), local: { self.local(local) })
+        video.play("/Users/ivan/Movies/launch.mov", in: session, engine: engine(), local: { local })
         XCTAssertEqual(try XCTUnwrap(playing(video)).path, "/Users/ivan/Movies/launch.mov")
         XCTAssertTrue(session.transfers.isEmpty, "Nothing is copied")
         video.stop()
@@ -68,13 +69,13 @@ final class FilePreviewVideoTests: XCTestCase {
         let session = coordinator.session(for: System.uuid())
         session.availability = .available(remote)
         let video = FilePreviewVideo()
-        video.play("/home/ivan/clips/launch.mp4", in: session, engine: engine(), local: { self.local(local) })
+        video.play("/home/ivan/clips/launch.mp4", in: session, engine: engine(), local: { local })
+        try await TestSupport.eventually { !session.transfers.isEmpty }
         let transfer = try XCTUnwrap(session.transfers.first)
         video.stop()
         try await TestSupport.eventually { transfer.stage == .cancelled || transfer.stage == .done }
         guard case .idle = video.stage else { return XCTFail("Stopped: \(video.stage)") }
-        let leftovers = try System.list(System.temporary).filter { $0.hasPrefix("dispatch-video-") }
-        XCTAssertEqual(leftovers, [], "No copy is left behind")
+        try await TestSupport.eventually { local.paths(below: System.temporary.path).isEmpty }
     }
 
     /// The preview's player is SwiftUI's `VideoPlayer`, from `_AVKit_SwiftUI`, whose view subclasses AVKit's player
@@ -86,14 +87,6 @@ final class FilePreviewVideoTests: XCTestCase {
         host.frame = NSRect(x: 0, y: 0, width: 320, height: 180)
         host.layoutSubtreeIfNeeded()
         XCTAssertFalse(host.subviews.isEmpty, "The system player is in the preview")
-    }
-
-    /// This Mac's fake source, given the folders the video made in the temporary folder (the real one has them).
-    private func local(_ local: FakeFilesSource) -> FakeFilesSource {
-        for name in (try? System.list(System.temporary)) ?? [] where name.hasPrefix("dispatch-video-") {
-            _ = local.directory(System.temporary.appendingPathComponent(name).path)
-        }
-        return local
     }
 
     private func playing(_ video: FilePreviewVideo) -> URL? {

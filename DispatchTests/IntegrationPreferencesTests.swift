@@ -3,20 +3,20 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class IntegrationPreferencesTests: XCTestCase {
+final class IntegrationPreferencesTests: RecordedCase {
     func testHerdrToggleRetainedLauncherEOFDetachAndClose() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
         let root = URL(fileURLWithPath: "/tmp/hi-\(System.uuid().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let socket = root.appendingPathComponent("herdr.sock").path
-        defer {
-            _ = try? HerdrSocket(path: socket).request("server.stop")
+        defer { await AppReplay.retire {
+            _ = try? await HerdrSocket(path: socket).request("server.stop")
             try? FileManager.default.removeItem(at: root)
-        }
-        func snapshot() throws -> HerdrSnapshot {
+        } }
+        func snapshot() async throws -> HerdrSnapshot {
             struct Reply: Decodable { let snapshot: HerdrSnapshot }
-            return try JSONDecoder().decode(Reply.self, from: HerdrSocket(path: socket).request("session.snapshot")).snapshot
+            return try await JSONDecoder().decode(Reply.self, from: HerdrSocket(path: socket).request("session.snapshot")).snapshot
         }
         let sourceID = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[sourceID].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
@@ -89,12 +89,13 @@ final class IntegrationPreferencesTests: XCTestCase {
         let closed = try XCTUnwrap(app.workspace.current)
         app.workspace.closeSpace(closed.id)
         try await TestSupport.eventually {
-            let remoteClosed = try !snapshot().workspaces.contains { $0.workspace_id == closed.key }
+            let remoteClosed = try await !snapshot().workspaces.contains { $0.workspace_id == closed.key }
             return !app.workspace.spaces.contains { $0.id == closed.id } && remoteClosed
         }
-        let before = try snapshot().panes.map(\.terminal_id)
+        let before = try await snapshot().panes.map(\.terminal_id)
         app.workspace.detachSpace(original.id)
         XCTAssertFalse(app.workspace.spaces.contains { $0.id == original.id })
-        XCTAssertEqual(try snapshot().panes.map(\.terminal_id), before, "Detach leaves server terminals alive")
+        let after = try await snapshot().panes.map(\.terminal_id)
+        XCTAssertEqual(after, before, "Detach leaves server terminals alive")
     }
 }

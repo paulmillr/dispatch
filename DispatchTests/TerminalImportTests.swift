@@ -4,7 +4,7 @@ import XCTest
 
 /// Ghostty's, iTerm2's and Terminal's settings read into an ImportPlan, from fictional fixtures: config text, and
 /// preference dictionaries as each app saves them.
-@MainActor final class TerminalImportTests: XCTestCase {
+@MainActor final class TerminalImportTests: RecordedCase {
     private let fonts = ["Example Mono", "Menlo", "Source Code Pro"]
 
     private func applied(_ plan: ImportPlan) -> Preferences {
@@ -16,7 +16,7 @@ import XCTest
     private func folder() throws -> URL {
         let url = System.temporary.appendingPathComponent("import-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        addTeardownBlock { try await AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
         return url
     }
 

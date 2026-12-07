@@ -347,7 +347,7 @@ the thread's route: Queue and Steer now on a working one; `stop` is Stop's confi
   leave `xcodebuild` waiting about 10 minutes after a failure before it exits.
 - **Logs.** `xcrun simctl spawn <udid> log stream --level debug --predicate 'subsystem == "yachts.dispatch.mobile"'`
   (or `yachts.dispatch.watch`), after `log config --subsystem … --mode level:debug` for the debug lines.
-- **Verified on simulators** (2026-10-21 and 2026-10-23, Xcode 27.1, iOS 27.0 phone paired with watchOS 27.0): the
+- **Verified on simulators** (Xcode 27.1, iOS 27.0 phone paired with watchOS 27.0): the
   snapshot at activation and on every change, pushed also as a message; every request kind, including a background
   wake that held a host and answered within its task; the live actions against the fixture (a question answered, an
   approval asked for from the watch and allowed, a message sent, Stop on a held turn); the redesign's fields and Open

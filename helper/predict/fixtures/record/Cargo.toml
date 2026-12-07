@@ -1,0 +1,12 @@
+[package]
+name = "dispatch-protocol-predict-record"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Records a program run in a pty as a .session fixture with timing (sessions.py drives it); a tool, not a dependency of
+# the crate.
+[dependencies]
+term = { package = "dispatch-protocol-term", path = "../../../term" }
+
+[workspace]

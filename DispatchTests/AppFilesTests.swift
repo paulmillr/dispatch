@@ -6,7 +6,7 @@ import XCTest
 /// The test host is the app itself: what its stores and agent setups write (Dispatch's own files,
 /// the hooks that Codex, Claude and Pi load) must stay away from the user's files while testing.
 @MainActor
-final class AppFilesTests: XCTestCase {
+final class AppFilesTests: RecordedCase {
     func testExplicitTerminalHomeOverridesRemainLiteral() throws {
         func launch(_ overrides: [(String, String)]) throws -> Launch {
             try Launch(command: "/bin/zsh", directory: nil, overrides: overrides, config: SwiftEngine.parse("", dark: true),
@@ -46,7 +46,7 @@ final class AppFilesTests: XCTestCase {
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         let user = directory.appendingPathComponent("zdotdir"), output = directory.appendingPathComponent("seen")
         try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         try "DISPATCH_ZSHRC=sourced\n".write(to: user.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
         let launch = try Launch(command: "/bin/zsh", directory: nil, overrides: [], config: SwiftEngine.parse("", dark: true),
                                 environment: ["HOME": directory.path, "ZDOTDIR": user.path, "PATH": "/usr/bin:/bin"], machine: System.machine.launch, resources: resources.path, id: 1)
@@ -67,7 +67,7 @@ final class AppFilesTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let output = directory.appendingPathComponent("home.json")
         let probe = #"import json, os, sys; seen = {k: v for k, v in os.environ.items() if k in ['HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'ZDOTDIR', 'GHOSTTY_ZSH_ZDOTDIR']}; seen['argv0'] = sys.argv[2]; f = open(sys.argv[1] + '.part', 'w'); json.dump(seen, f); f.close(); os.rename(sys.argv[1] + '.part', sys.argv[1])"#
         let script = ["/usr/bin/python3", "-c", probe, output.path].map(HerdrLaunch.quote).joined(separator: " ") + " \"$0\""
@@ -75,7 +75,7 @@ final class AppFilesTests: XCTestCase {
         let runtime = TerminalRuntime.shared
         let restore = TestSupport.preserveRuntime(), chat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: false)
-        defer { runtime.chat = chat; restore() }
+        defer { AppReplay.retire { runtime.chat = chat; restore() } }
         runtime.start(preferences: Preferences())
         runtime.chat.stop()
         do {
@@ -86,11 +86,11 @@ final class AppFilesTests: XCTestCase {
             window.contentView = terminal
             window.makeKeyAndOrderFront(nil)
             defer { terminal.destroy(); window.orderOut(nil); window.contentView = nil; window.close() }
-            try await TestSupport.eventually { System.exists(output) }
-            let seen = try JSONDecoder().decode([String: String].self, from: System.read(output))
+            try await TestSupport.eventually { await System.exists(output) }
+            let seen = try JSONDecoder().decode([String: String].self, from: await System.read(output))
             XCTAssertEqual(seen, ["HOME": System.home.path, "argv0": "-/bin/zsh", "ZDOTDIR": "/var/empty"])
-        } catch { await runtime.stop().value; throw error }
-        await runtime.stop().value
+        } catch { await AppReplay.retire { await runtime.stop().value }; throw error }
+        await AppReplay.retire { await runtime.stop().value }
     }
 
     func testStoresAndAgentSetupsLeaveTheUserFilesAlone() throws {

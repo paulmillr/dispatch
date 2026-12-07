@@ -5,10 +5,10 @@ import Term
 @testable import DispatchApp
 
 @MainActor
-final class HerdrIntegrationTests: XCTestCase {
+final class HerdrIntegrationTests: RecordedCase {
     func testLaunchFailuresAliasesServerRestartAndEmptySession() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         guard FileManager.default.isExecutableFile(atPath: TestSupport.tool("herdr")) else { throw XCTSkip("Install herdr 0.9.5 to run local integration tests.") }
         let root = URL(fileURLWithPath: "/tmp/he-\(System.uuid().uuidString.prefix(8))")
@@ -26,11 +26,11 @@ final class HerdrIntegrationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-        defer {
+        defer { await AppReplay.retire {
             window.orderOut(nil); window.contentView = nil; runtime.stop()
-            if let connection = try? HerdrSocket(path: socket) { try? connection.request("server.stop") }
+            _ = try? await HerdrSocket(path: socket).request("server.stop")
             try? FileManager.default.removeItem(at: root)
-        }
+        } }
         func localTerminal() async throws -> TerminalView {
             let id = try XCTUnwrap(workspace.activeTab?.id)
             try await TestSupport.eventually { runtime.views[id]?.surface != nil }
@@ -61,7 +61,8 @@ final class HerdrIntegrationTests: XCTestCase {
         // A second writable client can explicitly take over this test terminal.
         // Dispatch must wait, drop input while disconnected, and recover on release.
         // The first pane: its app tab, herdr's terminal id (node key) and pane id (server snapshot).
-        let paneID = try XCTUnwrap(HerdrTestSupport.pane(of: first.id, in: workspace, socket: socket)), terminalID = try XCTUnwrap(workspace.key(of: first))
+        let got = try await HerdrTestSupport.pane(of: first.id, in: workspace, socket: socket)
+        let paneID = try XCTUnwrap(got), terminalID = try XCTUnwrap(workspace.key(of: first))
         try await TestSupport.eventually { runtime.views[first.id]?.surface != nil }
         let native = runtime.views[first.id]!
         TerminalTestSupport.send("printf 'OWNER_%s\\n' NATIVE", to: native)
@@ -71,20 +72,21 @@ final class HerdrIntegrationTests: XCTestCase {
         process.arguments = ["terminal", "session", "control", terminalID, "--takeover", "--cols", "80", "--rows", "24"]
         process.environment = System.inherited.merging(["HERDR_SOCKET_PATH": socket]) { _, new in new }
         process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
-        let competitor = try System.Child(process)
-        defer { competitor.stop() }
+        let competitor = try await System.Child(process)
+        defer { await AppReplay.retire { await competitor.stop() } }
         try await TestSupport.eventually { TerminalTestSupport.screen(terminal: native).contains("disconnected") }
-        XCTAssertTrue(competitor.running, "Automatic reconnect must not take over another controller")
+        let running = await competitor.running
+        XCTAssertTrue(running, "Automatic reconnect must not take over another controller")
         TerminalTestSupport.send("printf 'SHOULD_%s\\n' NOT_RUN", to: native)
         var input = try JSONSerialization.data(withJSONObject: ["type": "terminal.input", "text": "printf 'OWNER_%s\\n' EXTERNAL\r"])
-        input.append(10); try competitor.write(input)
+        input.append(10); try await competitor.write(input)
         try await TestSupport.eventually {
-            let read = try self.api(socket, "pane.read", ["pane_id": paneID, "source": "visible", "format": "text"])
+            let read = try await self.api(socket, "pane.read", ["pane_id": paneID, "source": "visible", "format": "text"])
             return ((read["read"] as? [String: Any])?["text"] as? String)?.contains("OWNER_EXTERNAL") == true
         }
         _ = try await PresentationTestSupport.capture(window, named: "herdr-controller-busy", in: "herdr-audit")
-        try competitor.write(Data("{\"type\":\"terminal.release\"}\n".utf8))
-        try await TestSupport.eventually { !competitor.running }
+        try await competitor.write(Data("{\"type\":\"terminal.release\"}\n".utf8))
+        try await TestSupport.eventually { await !competitor.running }
         try await TestSupport.eventually { TerminalTestSupport.screen(terminal: native).contains("OWNER_EXTERNAL") }
         TerminalTestSupport.send("printf 'RECLAIM_%s · caffè 漢字\\n' NATIVE", to: native)
         try await TestSupport.eventually { TerminalTestSupport.screen(terminal: native).contains("RECLAIM_NATIVE · caffè 漢字") }
@@ -92,12 +94,13 @@ final class HerdrIntegrationTests: XCTestCase {
 
         // A disconnect does not restart anything by itself. Explicitly typing
         // herdr again is allowed to bootstrap a server that the user stopped.
-        _ = try api(socket, "server.stop")
-        try await TestSupport.eventually { (try? HerdrSocket(path: socket)) == nil }
+        _ = try await api(socket, "server.stop")
+        try await TestSupport.eventually { await (try? HerdrSocket(path: socket)) == nil }
         try await TestSupport.eventually { runtime.views[first.id].map { TerminalTestSupport.screen(terminal: $0).contains("disconnected") } == true }
         XCTAssertEqual(workspace.spaces.first { $0.id == space.id }?.shows("herdr"), true, "A stopped server's space stays until the user acts")
         _ = try await PresentationTestSupport.capture(window, named: "herdr-disconnected", in: "herdr-audit")
-        XCTAssertNil(try? HerdrSocket(path: socket), "Background reconnect must not restart a stopped server")
+        let stopped = await (try? HerdrSocket(path: socket))
+        XCTAssertNil(stopped, "Background reconnect must not restart a stopped server")
         workspace.newLocalSpace()
         let restart = try await localTerminal()
         TerminalTestSupport.send(launch, to: restart)
@@ -114,11 +117,11 @@ final class HerdrIntegrationTests: XCTestCase {
         let closing = workspace.activeTab!
         // Its surface first: the closure must release a shown terminal (else whether it ever showed depends on drawing).
         try await TestSupport.eventually { runtime.views[closing.id]?.surface != nil }
-        _ = try api(socket, "tab.close", ["tab_id": try XCTUnwrap(workspace.windowKey(of: closing))])
+        _ = try await api(socket, "tab.close", ["tab_id": try XCTUnwrap(workspace.windowKey(of: closing))])
         try await TestSupport.eventually { workspace.currentTabs.count == 1 && workspace.activeTab?.id != closing.id }
         XCTAssertNil(runtime.views[closing.id])
         let closingSpace = workspace.current!
-        _ = try api(socket, "workspace.close", ["workspace_id": try XCTUnwrap(closingSpace.key)])
+        _ = try await api(socket, "workspace.close", ["workspace_id": try XCTUnwrap(closingSpace.key)])
         try await TestSupport.eventually { workspace.spaces.isEmpty }
         workspace.newLocalSpace()
         let empty = try await localTerminal()
@@ -130,7 +133,7 @@ final class HerdrIntegrationTests: XCTestCase {
         let recoveredID = workspace.activeTab!.id
         try await TestSupport.eventually { runtime.views[recoveredID]?.surface != nil }
         let recovered = runtime.views[recoveredID]!
-        try await TerminalTestSupport.assertPhysicalTyping(in: window, terminal: recovered)
+        try await TerminalTestSupport.assertPhysicalTyping(in: window, terminal: recovered, scrollback: false)
         TerminalTestSupport.send("printf 'RECOVERED_%s\\n' READY", to: recovered)
         try await TestSupport.eventually { TerminalTestSupport.screen(terminal: recovered).contains("RECOVERED_READY") }
         try await Task.sleep(for: .milliseconds(200))
@@ -139,7 +142,7 @@ final class HerdrIntegrationTests: XCTestCase {
 
     func testRealHerdrHandoffNativeControlsAndPersistentTerminals() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         guard FileManager.default.isExecutableFile(atPath: TestSupport.tool("herdr")) else { throw XCTSkip("Install herdr 0.9.5 to run local integration tests.") }
         let root = URL(fileURLWithPath: "/tmp/hh-\(System.uuid().uuidString.prefix(8))")
@@ -160,13 +163,13 @@ final class HerdrIntegrationTests: XCTestCase {
         window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-        defer {
+        defer { await AppReplay.retire {
             window.orderOut(nil); window.contentView = nil; runtime.stop()
             for path in [socket, namedSocket] {
-                if let connection = try? HerdrSocket(path: path) { try? connection.request("server.stop") }
+                _ = try? await HerdrSocket(path: path).request("server.stop")
             }
             try? FileManager.default.removeItem(at: root)
-        }
+        } }
         try await TestSupport.eventually(diagnostic: "source=\(sourceID), views=\(runtime.views.keys), key=\(window.isKeyWindow), error=\(String(describing: runtime.error))") { runtime.views[sourceID]?.surface != nil }
         let source = try XCTUnwrap(runtime.views[sourceID])
         try await TestSupport.eventually { !TerminalTestSupport.screen(terminal: source).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -181,7 +184,8 @@ final class HerdrIntegrationTests: XCTestCase {
         let server = try XCTUnwrap(herdrSpace.backend), spaceKey = try XCTUnwrap(herdrSpace.key)
         let firstContainer = try XCTUnwrap(workspace.current?.activeWindow)
         let firstTab = try XCTUnwrap(workspace.activeTab)
-        let firstPane = try XCTUnwrap(HerdrTestSupport.pane(of: firstTab.id, in: workspace, socket: socket))
+        let got2 = try await HerdrTestSupport.pane(of: firstTab.id, in: workspace, socket: socket)
+        let firstPane = try XCTUnwrap(got2)
         let firstWindow = try XCTUnwrap(workspace.windowKey(of: firstTab))
         XCTAssertEqual(System.resolve(URL(fileURLWithPath: firstTab.directory)).path, System.resolve(root).path)
         try await TestSupport.eventually(timeout: .seconds(10)) { runtime.views[firstTab.id]?.surface != nil }
@@ -192,7 +196,7 @@ final class HerdrIntegrationTests: XCTestCase {
         }
         TerminalTestSupport.send("printf 'HERDR_%s\\n' NATIVE", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(10), diagnostic: TerminalTestSupport.screen(terminal: terminal)) { TerminalTestSupport.screen(terminal: terminal).contains("HERDR_NATIVE") }
-        let process = try api(socket, "pane.process_info", ["pane_id": firstPane])
+        let process = try await api(socket, "pane.process_info", ["pane_id": firstPane])
         let shellPID = try XCTUnwrap((process["process_info"] as? [String: Any])?["shell_pid"] as? Int)
 
         TerminalTestSupport.send("herdr tab rename \(firstWindow) 'Shell renamed'", to: terminal)
@@ -202,36 +206,36 @@ final class HerdrIntegrationTests: XCTestCase {
         workspace.renameWindow(firstContainer.id, to: "Native tab")
         try await TestSupport.eventually { workspace.current?.name == "Native space" && workspace.current?.activeWindow?.name == "Native tab" }
         try await TestSupport.eventually {
-            let state = try self.api(socket, "session.snapshot")
+            let state = try await self.api(socket, "session.snapshot")
             return String(decoding: try JSONSerialization.data(withJSONObject: state), as: UTF8.self).contains("Native tab")
         }
-        let state = try api(socket, "session.snapshot")
+        let state = try await api(socket, "session.snapshot")
         XCTAssertTrue(String(data: try JSONSerialization.data(withJSONObject: state), encoding: .utf8)!.contains("Native tab"))
         workspace.newTab()
         try await TestSupport.eventually { workspace.current?.windows.count == 2 && workspace.current?.activeWindow?.id != firstContainer.id && workspace.activeTab?.isConnecting == false }
         let secondContainer = try XCTUnwrap(workspace.current?.activeWindow)
         let second = workspace.activeTab!
         workspace.selectWindow(firstContainer.id)
-        try await TestSupport.eventually { try self.focusedTab(socket) == firstWindow }
+        try await TestSupport.eventually { try await self.focusedTab(socket) == firstWindow }
         let secondWindow = try XCTUnwrap(workspace.windowKey(of: second))
-        _ = try api(socket, "tab.focus", ["tab_id": secondWindow])
+        _ = try await api(socket, "tab.focus", ["tab_id": secondWindow])
         try await TestSupport.eventually { workspace.current?.activeWindow?.id == secondContainer.id }
-        _ = try api(socket, "tab.rename", ["tab_id": secondWindow, "label": "CLI tab"])
-        _ = try api(socket, "workspace.rename", ["workspace_id": spaceKey, "label": "CLI space"])
+        _ = try await api(socket, "tab.rename", ["tab_id": secondWindow, "label": "CLI tab"])
+        _ = try await api(socket, "workspace.rename", ["workspace_id": spaceKey, "label": "CLI space"])
         try await TestSupport.eventually { workspace.current?.activeWindow?.name == "CLI tab" && workspace.current?.name == "CLI space" }
 
         try await PresentationTestSupport.chooseNewSpace("New herdr space", in: workspace)
         try await TestSupport.eventually { workspace.spaces.filter { $0.shows("herdr") }.count == 2 && workspace.current?.id != herdrSpace.id && workspace.activeTab?.isConnecting == false }
         let otherSpace = workspace.current!
         workspace.selectSpace(herdrSpace.id)
-        try await TestSupport.eventually { try self.focusedWorkspace(socket) == spaceKey }
+        try await TestSupport.eventually { try await self.focusedWorkspace(socket) == spaceKey }
         workspace.selectSpace(otherSpace.id)
-        try await TestSupport.eventually { try self.focusedWorkspace(socket) == otherSpace.key }
+        try await TestSupport.eventually { try await self.focusedWorkspace(socket) == otherSpace.key }
         XCTAssertTrue(workspace.reorderSpace(otherSpace.id, relativeTo: herdrSpace.id, after: false))
         try await TestSupport.eventually { workspace.spaces.first { $0.shows("herdr") }?.id == otherSpace.id }
-        _ = try api(socket, "workspace.focus", ["workspace_id": spaceKey])
+        _ = try await api(socket, "workspace.focus", ["workspace_id": spaceKey])
         try await TestSupport.eventually(diagnostic: "Selected \(workspace.current?.key ?? "nil"), expected \(spaceKey); error \(runtime.helpers[.local]?.error.map { String(describing: $0) } ?? "none")") { workspace.selectedSpace == herdrSpace.id }
-        _ = try api(socket, "tab.create", ["workspace_id": spaceKey, "label": "CLI created", "focus": true])
+        _ = try await api(socket, "tab.create", ["workspace_id": spaceKey, "label": "CLI created", "focus": true])
         try await TestSupport.eventually { workspace.current?.windows.count == 3 && workspace.current?.activeWindow?.name == "CLI created" }
         XCTAssertTrue(workspace.moveContainer(secondContainer.id, beside: firstContainer.id, edge: nil))
         try await TestSupport.eventually { workspace.current?.windows.first?.id == secondContainer.id }
@@ -244,7 +248,7 @@ final class HerdrIntegrationTests: XCTestCase {
         TerminalTestSupport.send("printf 'RESIZED_%s\\n' OK", to: terminal)
         try await TestSupport.eventually { TerminalTestSupport.screen(terminal: terminal).contains("RESIZED_OK") }
 
-        _ = try api(socket, "pane.split", ["target_pane_id": firstPane, "direction": "right", "focus": true])
+        _ = try await api(socket, "pane.split", ["target_pane_id": firstPane, "direction": "right", "focus": true])
         try await TestSupport.eventually { workspace.current?.activeWindow?.terminals.count == 2 }
         XCTAssertEqual(workspace.current?.windows.count, 3, "Herdr panes remain inside their native tab")
         let splitSurface = try XCTUnwrap(workspace.current?.activeWindow?.terminals.first { $0.id != firstTab.id })
@@ -252,7 +256,7 @@ final class HerdrIntegrationTests: XCTestCase {
         let splitTerminal = runtime.views[splitSurface.id]!
         TerminalTestSupport.send("printf 'SPLIT_%s\\n' NATIVE", to: splitTerminal)
         try await TestSupport.eventually { TerminalTestSupport.screen(terminal: splitTerminal).contains("SPLIT_NATIVE") }
-        _ = try api(socket, "pane.focus", ["pane_id": firstPane])
+        _ = try await api(socket, "pane.focus", ["pane_id": firstPane])
         try await TestSupport.eventually { workspace.activeTab?.id == firstTab.id }
         let point = splitTerminal.convert(NSPoint(x: splitTerminal.bounds.midX, y: splitTerminal.bounds.midY), to: nil)
         let hit = window.contentView.flatMap { $0.hitTest($0.convert(point, from: nil)) }
@@ -260,7 +264,7 @@ final class HerdrIntegrationTests: XCTestCase {
         try PresentationTestSupport.click(window, at: point)
         try await TestSupport.eventually { workspace.activeTab?.id == splitSurface.id }
         try await TestSupport.eventually {
-            let read = try self.api(socket, "pane.read", ["pane_id": firstPane, "source": "visible", "format": "text"])
+            let read = try await self.api(socket, "pane.read", ["pane_id": firstPane, "source": "visible", "format": "text"])
             let text = (read["read"] as? [String: Any])?["text"] as? String ?? ""
             return self.normalized(text) == self.normalized(TerminalTestSupport.screen(terminal: terminal))
         }
@@ -273,14 +277,14 @@ final class HerdrIntegrationTests: XCTestCase {
         XCTAssertTrue(try image.text().replacingOccurrences(of: " ", with: "").contains("SPLIT_NATIVE"), "The second pane must be rendered, not just present in the terminal model")
 
         controller.detachWindow(firstContainer.id)
-        try await TestSupport.eventually { try self.focusedTab(socket) == workspace.activeWindowKey }
+        try await TestSupport.eventually { try await self.focusedTab(socket) == workspace.activeWindowKey }
         XCTAssertFalse(workspace.allTabIDs.contains(firstTab.id))
         workspace.detachSpace(herdrSpace.id)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertFalse(workspace.spaces.contains { $0.id == herdrSpace.id })
-        let after = try api(socket, "pane.process_info", ["pane_id": firstPane])
+        let after = try await api(socket, "pane.process_info", ["pane_id": firstPane])
         XCTAssertEqual((after["process_info"] as? [String: Any])?["shell_pid"] as? Int, shellPID)
-        let snapshot = try api(socket, "session.snapshot")
+        let snapshot = try await api(socket, "session.snapshot")
         XCTAssertTrue(String(data: try JSONSerialization.data(withJSONObject: snapshot), encoding: .utf8)!.contains("CLI space"))
 
         // Repeat through the real launch command from a single-tab local space.
@@ -307,20 +311,20 @@ final class HerdrIntegrationTests: XCTestCase {
         XCTAssertFalse(workspace.allTabIDs.contains(namedSource))
     }
 
-    private func api(_ path: String, _ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
+    private func api(_ path: String, _ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
         do {
-            let result = try HerdrSocket(path: path).request(method, params: JSONSerialization.data(withJSONObject: params))
+            let result = try await HerdrSocket(path: path).request(method, params: JSONSerialization.data(withJSONObject: params))
             return try XCTUnwrap(JSONSerialization.jsonObject(with: result) as? [String: Any])
         } catch {
             print("Herdr API failed: socket=\(path), method=\(method), params=\(params), error=\(error)")
             throw error
         }
     }
-    private func focusedTab(_ socket: String) throws -> String? {
-        (try api(socket, "session.snapshot")["snapshot"] as? [String: Any])?["focused_tab_id"] as? String
+    private func focusedTab(_ socket: String) async throws -> String? {
+        await (try api(socket, "session.snapshot")["snapshot"] as? [String: Any])?["focused_tab_id"] as? String
     }
-    private func focusedWorkspace(_ socket: String) throws -> String? {
-        (try api(socket, "session.snapshot")["snapshot"] as? [String: Any])?["focused_workspace_id"] as? String
+    private func focusedWorkspace(_ socket: String) async throws -> String? {
+        await (try api(socket, "session.snapshot")["snapshot"] as? [String: Any])?["focused_workspace_id"] as? String
     }
     private func normalized(_ text: String) -> String {
         text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)

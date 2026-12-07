@@ -3,10 +3,10 @@ import os
 @testable import DispatchApp
 
 @MainActor
-final class SSHStatisticsStoreTests: XCTestCase {
+final class SSHStatisticsStoreTests: RecordedCase {
     func testResetOneHostClearsHistoryAndPreservesOtherProviders() throws {
         let store = SSHStatisticsStore(), host = HostID.authenticated("reset-one"), other = HostID.authenticated("keep-other")
-        defer { store.reset() }
+        defer { AppReplay.retire { store.reset() } }
         let first = Provider(), second = Provider(account: "bob")
         let key = try XCTUnwrap(store.register(first, grant: .init(profile: .statistics), hostID: host))
         let otherKey = try XCTUnwrap(store.register(second, grant: .init(profile: .statistics), hostID: other))
@@ -76,20 +76,19 @@ final class SSHStatisticsStoreTests: XCTestCase {
     func testBackgroundSamplingSlowsWithoutSubscribersAndOneSamplerServesMultipleViews() async throws {
         let store = SSHStatisticsStore(interval: .milliseconds(10), backgroundInterval: .milliseconds(40)), provider = Provider()
         let key = store.register(provider, grant: .init(profile: .statistics))!
-        try await TestSupport.pause(for: .milliseconds(30))
-        XCTAssertGreaterThan(provider.samples, 0)
+        // Each wait is for what the sampler does, not for a duration: a replay does not wait on wall time (no recorded
+        // clock), so a count read after a pause would read whatever the replay reached.
+        try await TestSupport.eventually { provider.samples > 0 }
         XCTAssertEqual(provider.diskSamples, 0)
         let background = provider.samples
         try await TestSupport.eventually { provider.samples > background }
         let first = store.subscribe(key)!, second = store.subscribe(key)!
-        try await TestSupport.pause(for: .milliseconds(80))
-        XCTAssertGreaterThan(provider.samples, 2)
+        try await TestSupport.eventually { provider.samples > 2 && provider.diskSamples > 0 }
         XCTAssertEqual(provider.maximumPending, 1)
         XCTAssertEqual(provider.diskSamples, 1)
         store.unsubscribe(first, from: key)
         let previous = provider.samples
-        try await TestSupport.pause(for: .milliseconds(30))
-        XCTAssertGreaterThan(provider.samples, previous)
+        try await TestSupport.eventually { provider.samples > previous }
         store.unsubscribe(second, from: key)
         try await TestSupport.pause(for: .milliseconds(20))
         let slowed = provider.samples
@@ -106,54 +105,6 @@ final class SSHStatisticsStoreTests: XCTestCase {
         XCTAssertLessThan(started.duration(to: .now), .seconds(5))
         let answered = try await SSHTimeout.run(.seconds(5), "answered") { 42 }
         XCTAssertEqual(answered, 42)
-    }
-
-    func testLatencyTimeoutCancelsOnlyTheProbeAndLeavesTheHelperUsable() async throws {
-        struct Nonce: Codable, Equatable, Sendable { let nonce: UInt64 }
-        struct Request: Decodable { let method: String; let params: Nonce }
-        struct Reply: Decodable { let result: Nonce }
-        let frames = try HelperClientTests.fixture("live-tmux").frames
-        let captured = try XCTUnwrap(frames["read"]?.last)
-        let echo = try HelperClientTests.decode(Request.self, captured.body)
-        let response = try XCTUnwrap(frames["write"]?.last)
-        let expected = try HelperClientTests.decode(Reply.self, response.body).result
-        let incoming = Pipe(), outgoing = Pipe()
-        let client = HelperConnection(read: incoming.fileHandleForReading, write: outgoing.fileHandleForWriting)
-        let replay = HelperTransport(read: outgoing.fileHandleForReading, write: incoming.fileHandleForWriting)
-        let canceled = expectation(description: "Only the unanswered probe was canceled")
-        var decoder = HelperWire.Decoder(), requests: [UInt64] = [], cancellations: [UInt64] = []
-        let sent = OSAllocatedUnfairLock(initialState: 0)
-        replay.start(receive: { bytes in
-            do {
-                try decoder.feed(bytes) { message in
-                    if message.kind == .cancel {
-                        cancellations.append(message.id)
-                        XCTAssertEqual(cancellations, [1]); canceled.fulfill()
-                    } else {
-                        requests.append(message.id); sent.withLock { $0 += 1 }
-                        XCTAssertEqual(message.body, captured.body)
-                        if requests.count == 2 {
-                            replay.send(try HelperWire.encode(.init(kind: .response, id: message.id, body: response.body)))
-                        }
-                    }
-                }
-            } catch { XCTFail(String(describing: error)) }
-        }, closed: { _ in })
-        defer { client.close(); replay.close() }
-        do {
-            let _: Nonce = try await SSHTimeout.run(.milliseconds(100), "probe") {
-                async let reply: Nonce = client.request(echo.method, params: echo.params)
-                // The probe is out before its timeout ends it: replay ends the timer where capture did, and the pipe
-                // between them is not recorded.
-                try await TestSupport.eventually { sent.withLock { $0 } == 1 }
-                return try await reply
-            }
-            XCTFail("An unanswered latency probe must time out")
-        } catch { }
-        let answered: Nonce = try await client.request(echo.method, params: echo.params)
-        XCTAssertEqual(answered, expected)
-        await fulfillment(of: [canceled], timeout: 5)
-        XCTAssertEqual(requests, [1, 2]); XCTAssertEqual(cancellations, [1])
     }
 
     func testResetClearsRetainedSamplesAndCancelsInFlightLatency() async throws {
@@ -243,7 +194,7 @@ final class SSHStatisticsStoreTests: XCTestCase {
         let store = SSHStatisticsStore(latencyInterval: .milliseconds(20)), provider = Provider()
         provider.supportsLatency = true
         let key = try XCTUnwrap(store.register(provider, grant: .init(profile: .statistics)))
-        defer { store.remove(provider.id) }
+        defer { AppReplay.retire { store.remove(provider.id) } }
         let latency = try XCTUnwrap(store.series[key]?.latency)
         try await TestSupport.eventually { latency.state == .ready }
         XCTAssertGreaterThan(latency.milliseconds ?? 0, 0)
@@ -293,10 +244,10 @@ final class SSHStatisticsStoreTests: XCTestCase {
         let otherKey = try XCTUnwrap(store.register(other, grant: .init(profile: .statistics)))
         let latency = try XCTUnwrap(store.series[key]?.latency)
         let metrics = try XCTUnwrap(store.subscribe(key)), popup = try XCTUnwrap(store.subscribeLatency(key))
-        defer {
+        defer { AppReplay.retire {
             store.unsubscribe(metrics, from: key); store.unsubscribeLatency(popup, from: key)
             store.remove(provider.id); store.remove(other.id)
-        }
+        } }
         try await TestSupport.eventually { provider.pingCalls > 2 && provider.samples > 2 }
         XCTAssertEqual(latency.state, .unavailable)
         XCTAssertNil(latency.milliseconds)
@@ -411,14 +362,44 @@ extension SSHStatisticsStoreTests {
 
 // At the end of the file: replays mark test steps by source line, so lines added above a recorded step stall it.
 extension SSHStatisticsStoreTests {
-    @MainActor private final class Cadence { var value: Duration; init(_ value: Duration) { self.value = value } }
+    func testOnlyALatencySubscriberPutsTheProbeOnItsForegroundCadence() async throws {
+        let store = SSHStatisticsStore(backgroundInterval: .seconds(3600), latencyInterval: .milliseconds(10),
+                                       backgroundLatencyInterval: .seconds(3600)), provider = Provider()
+        provider.supportsLatency = true
+        let key = try XCTUnwrap(store.register(provider, grant: .init(profile: .statistics)))
+        defer { AppReplay.retire { store.remove(provider.id) } }
+        let latency = try XCTUnwrap(store.series[key]?.latency)
+        // A connection measures once, then waits the background interval: what a sidebar glyph (no subscriber) gets.
+        try await TestSupport.eventually { latency.state == .ready }
+        try await TestSupport.pause(for: .milliseconds(100))
+        XCTAssertEqual(provider.pingCalls, 1)
+        // A stats view without the identity header (metrics only) leaves the probe in the background.
+        let metrics = try XCTUnwrap(store.subscribe(key))
+        try await TestSupport.pause(for: .milliseconds(100))
+        XCTAssertEqual(provider.pingCalls, 1, "Metrics subscribers do not speed up latency")
+        // The popover's header: measured at once, then every latencyInterval, back in the background once it closes.
+        let header = try XCTUnwrap(store.subscribeLatency(key))
+        try await TestSupport.eventually { provider.pingCalls >= 4 }
+        store.unsubscribeLatency(header, from: key)
+        try await TestSupport.eventually { provider.pendingPings == 0 }
+        let closed = provider.pingCalls
+        try await TestSupport.pause(for: .milliseconds(100))
+        XCTAssertEqual(provider.pingCalls, closed)
+        store.unsubscribe(metrics, from: key)
+    }
+}
 
+extension SSHStatisticsStoreTests {
     func testBackgroundCadenceIsAChartBarWhileShownAndAMinuteOtherwise() {
         XCTAssertEqual(StatisticsCadence.background(shown: true, lowPower: false), .seconds(15), "one sample per 15 s chart bar")
         XCTAssertEqual(StatisticsCadence.background(shown: false, lowPower: false), .seconds(60), "inactive or every window covered")
         XCTAssertEqual(StatisticsCadence.background(shown: true, lowPower: true), .seconds(60), "Low Power Mode")
         XCTAssertEqual(StatisticsCadence.background(shown: false, lowPower: true), .seconds(60))
     }
+}
+
+extension SSHStatisticsStoreTests {
+    @MainActor private final class Cadence { var value: Duration; init(_ value: Duration) { self.value = value } }
 
     func testBackgroundCadenceChangeAppliesFromTheNextSampleAndOpeningSamplesAtOnce() async throws {
         let cadence = Cadence(.milliseconds(10)), provider = Provider()
@@ -443,31 +424,5 @@ extension SSHStatisticsStoreTests {
         store.unsubscribe(viewer, from: key)
         let closed = provider.samples
         try await TestSupport.eventually { provider.samples > closed + 2 }
-    }
-
-    func testOnlyALatencySubscriberPutsTheProbeOnItsForegroundCadence() async throws {
-        let store = SSHStatisticsStore(backgroundInterval: .seconds(3600), latencyInterval: .milliseconds(10),
-                                       backgroundLatencyInterval: .seconds(3600)), provider = Provider()
-        provider.supportsLatency = true
-        let key = try XCTUnwrap(store.register(provider, grant: .init(profile: .statistics)))
-        defer { store.remove(provider.id) }
-        let latency = try XCTUnwrap(store.series[key]?.latency)
-        // A connection measures once, then waits the background interval: what a sidebar glyph (no subscriber) gets.
-        try await TestSupport.eventually { latency.state == .ready }
-        try await TestSupport.pause(for: .milliseconds(100))
-        XCTAssertEqual(provider.pingCalls, 1)
-        // A stats view without the identity header (metrics only) leaves the probe in the background.
-        let metrics = try XCTUnwrap(store.subscribe(key))
-        try await TestSupport.pause(for: .milliseconds(100))
-        XCTAssertEqual(provider.pingCalls, 1, "Metrics subscribers do not speed up latency")
-        // The popover's header: measured at once, then every latencyInterval, back in the background once it closes.
-        let header = try XCTUnwrap(store.subscribeLatency(key))
-        try await TestSupport.eventually { provider.pingCalls >= 4 }
-        store.unsubscribeLatency(header, from: key)
-        try await TestSupport.eventually { provider.pendingPings == 0 }
-        let closed = provider.pingCalls
-        try await TestSupport.pause(for: .milliseconds(100))
-        XCTAssertEqual(provider.pingCalls, closed)
-        store.unsubscribe(metrics, from: key)
     }
 }

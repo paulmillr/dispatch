@@ -7,7 +7,7 @@ import XCTest
 /// fake source and the status and diff the git data layer would leave in the session, read back by OCR and
 /// accessibility. Desktop cases: they open windows. Its comments: ReviewPresentationTests.
 @MainActor
-final class GitChangesPresentationTests: XCTestCase {
+final class GitChangesPresentationTests: RecordedCase {
     private let root = "/Users/ivan/src/api"
     private let billingID = "unstaged:src/routes/billing.ts"
 
@@ -95,10 +95,10 @@ final class GitChangesPresentationTests: XCTestCase {
             .preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        addTeardownBlock { @MainActor in
+        addTeardownBlock { @MainActor in try await AppReplay.retire {
             window.orderOut(nil)
             window.contentView = nil
-        }
+        } }
         return window
     }
 

@@ -6,7 +6,23 @@ import XCTest
 /// Dynamic Type: the row grammar, bubbles, captions, chips, the thinking row, the banner and the key capsules grow with
 /// the text size (accessibility sizes included) instead of clipping; the bars' pills and the capsules stop at a cap.
 @MainActor
-final class DynamicTypeTests: XCTestCase {
+final class DynamicTypeTests: RecordedCase {
+    func testTheThinkingRowGrows() async throws {
+        let route = try await TestSupport.open().route
+        let barrier = TestSupport.barrier()
+        let conversation = try await TestSupport.claude(barrier + " Say hello for the case", route: route)
+        try await TestSupport.held(barrier)
+        let session = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:\(conversation.terminal ?? 0)"), hostName: "fixture",
+                                        drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
+        try await TestSupport.open(session, conversation, route: route)
+        try await TestSupport.eventually { session.working }
+        let row = ChatWorkingRow(session: session, directory: nil, expanded: .constant(false), openStep: { _ in })
+        let h = heights(row)
+        XCTAssertEqual(h[0], 45, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(h[1], h[0], "Its 44 points hold the line up to xxxLarge")
+        XCTAssertGreaterThan(h[2], h[1] + 20, "and grow with it at the accessibility sizes")
+    }
+
     static let sizes: [DynamicTypeSize] = [.large, .xxxLarge, .accessibility5]
 
     static func size(_ view: some View, _ type: DynamicTypeSize, width: CGFloat? = 402) -> CGSize {
@@ -75,33 +91,23 @@ final class DynamicTypeTests: XCTestCase {
         XCTAssertEqual(Self.size(keys, .large).height, CodeKeyRow.height, accuracy: 0.5, "M5e's 44 points by default")
     }
 
-    func testTerminalCapsuleLabelsScale() {
-        let controller = TerminalController(feed: ScriptedTerminalFeed(output: Data()), configuration: TerminalConfiguration())
+    func testTerminalCapsuleLabelsScale() async throws {
+        let terminal = try await TestSupport.fixtureTerminal(Data())
+        let controller = TerminalController.testing(feed: terminal.feed, configuration: TerminalConfiguration())
         let capsule = TerminalKeyCapsule(controller: controller)
         XCTAssertEqual(Self.size(capsule, .large).height, TerminalKeyCapsule.height, accuracy: 0.5, "M6a's 52 points by default")
         XCTAssertGreaterThan(Self.size(capsule, .accessibility1).height, Self.size(capsule, .large).height)
         XCTAssertEqual(Self.size(capsule, .accessibility1).height, Self.size(capsule, .accessibility5).height, accuracy: 0.5)
     }
 
-    /// M5a: the thinking row is 44 points by default and grows with its line.
-    func testTheThinkingRowGrows() async throws {
-        let helper = ScriptedHelper()
-        helper.script { $0.method == "chat.open" ? .open : .result([Any]()) }
-        let session = MobileChatSession.scripted(helper)
-        try await TestSupport.eventually { helper.subscription("chat.open") != nil }
-        helper.notify(helper.subscription("chat.open")!, "chat.history", ChatFixture.history(state: ChatFixture.state(busy: true)))
-        try await TestSupport.eventually { session.working }
-        let row = ChatWorkingRow(session: session, directory: nil, expanded: .constant(false), openStep: { _ in })
-        let h = heights(row)
-        XCTAssertEqual(h[0], 45, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(h[1], h[0], "Its 44 points hold the line up to xxxLarge")
-        XCTAssertGreaterThan(h[2], h[1] + 20, "and grow with it at the accessibility sizes")
-    }
 }
 
 /// VoiceOver: what the main rows, the thinking row and the queue say.
 @MainActor
-final class AccessibilityLabelTests: XCTestCase {
+final class AccessibilityLabelTests: RecordedCase {
+    /// A tab's back pill counts the conversations that need the user elsewhere; with none it names where Back goes,
+    /// never a bare "0".
+
     func testRowsReadNameDetailTimeAndLineWithTheDotAsValue() {
         let row = MobileRow(dot: .unread, tint: .blue, name: "e2e", detail: "mba2", time: "9:31",
                             subtitle: "Run playwright test --headed? It opens a browser on the host.", lines: 2) { EmptyView() }
@@ -178,7 +184,7 @@ final class AccessibilityLabelTests: XCTestCase {
         .listStyle(.plain)
         window.rootViewController = UIHostingController(rootView: list)
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         var row: NSObject?
         var labels: [String] = []
         try await TestSupport.eventually(diagnostic: "Elements: \(labels)") {
@@ -197,7 +203,7 @@ final class AccessibilityLabelTests: XCTestCase {
 /// Reduce Motion: every looping animation of the thread draws the same frame at any moment (static variants); without
 /// it they move. The cluster and the composer's offer cross-fade (their transitions are `.opacity`).
 @MainActor
-final class ReduceMotionTests: XCTestCase {
+final class ReduceMotionTests: RecordedCase {
     private func pixels(_ view: some View, reduceMotion: Bool, scheme: ColorScheme, at date: Date) -> Data? {
         let renderer = ImageRenderer(content: view.environment(\.reduceMotionOverride, reduceMotion)
             .environment(\.animationDateOverride, date)

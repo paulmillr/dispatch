@@ -1,0 +1,48 @@
+[package]
+name = "dispatch-protocol-replay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobins = false
+default-run = "replay"
+
+[[bin]]
+name = "replay"
+path = "src/main.rs"
+required-features = ["records"]
+
+[features]
+default = ["records"]
+# helper/core's records (a tape's and an engine's plain values, the trace container as core reads it): the `replay` tool
+# and the harness. The app's replay (src/peer.rs: replay-peer, the iPhone's linked peer) reads none of them.
+records = ["captures/reader"]
+harness = ["records", "dep:helper", "dep:state", "dep:ssp"]
+local = ["harness", "helper/local"]
+# The linked app's parts, without local processes, and its pure SSH key inspection.
+parent = ["harness", "dep:ssh"]
+
+# The app's replay: a recorded case answered on standard input and output, as `dispatch-helper local` is (src/peer.rs).
+[[bin]]
+name = "replay-peer"
+path = "src/bin/peer.rs"
+
+[[bin]]
+name = "replay-session"
+path = "src/bin/session.rs"
+required-features = ["harness"]
+
+[[bin]]
+name = "replay-worker"
+path = "src/bin/worker.rs"
+required-features = ["harness"]
+
+
+[dependencies]
+codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
+state = { package = "dispatch-protocol-state", path = "../protocol/state", optional = true }
+helper = { package = "dispatch-helper", path = "../bin", default-features = false, features = ["capture"], optional = true }
+ssh = { package = "dispatch-protocol-ssh", path = "../ssh", default-features = false, features = ["swift"], optional = true }
+captures = { package = "dispatch-protocol-captures", path = "../captures", default-features = false }
+messages = { package = "dispatch-protocol-messages", path = "../protocol/messages" }
+ssp = { package = "dispatch-protocol-ssp", path = "../protocol/ssp", optional = true }

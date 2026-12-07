@@ -8,10 +8,11 @@ import XCTest
 /// and the parser alone; plus the screenshot harness for comparing the terminal and the key capsule with M6a.
 /// Both are in the full suite: they measure, or wait for a person.
 @MainActor
-final class TerminalBenchmarkTests: XCTestCase {
+final class TerminalBenchmarkTests: RecordedCase {
     struct Summary: CustomStringConvertible {
         var bytes: Int, seconds: Double, frames: Int, build: [Double], total: [Double]
         var events = 0, batches = 0, grid = ""
+        var samples: [TerminalSession.FrameStats.Frame] = []
         static func percentile(_ values: [Double], _ p: Double) -> Double {
             guard !values.isEmpty else { return 0 }
             let sorted = values.sorted()
@@ -19,11 +20,21 @@ final class TerminalBenchmarkTests: XCTestCase {
         }
         var description: String {
             let mb = Double(bytes) / 1_048_576
+            let stages: [(String, KeyPath<TerminalSession.FrameStats.Frame, Double>, KeyPath<TerminalSession.FrameStats.Frame, Double>)] = [
+                ("draw lock wait", \.requested, \.started), ("drawable wait", \.started, \.drawable),
+                ("snapshot lock wait", \.drawable, \.acquired), ("snapshot", \.acquired, \.sampled),
+                ("shape", \.sampled, \.built), ("render + GPU completion", \.built, \.done),
+            ]
+            let detail = stages.map { name, start, end in
+                let values = samples.map { ($0[keyPath: end] - $0[keyPath: start]) * 1000 }
+                return String(format: "%@ median %.2f ms p95 %.2f ms max %.2f ms", name,
+                              Self.percentile(values, 0.5), Self.percentile(values, 0.95), values.max() ?? 0)
+            }.joined(separator: "; ")
             return "\(grid) grid; " + String(format: "%.0f MiB in %.2f s = %.1f MiB/s; %d events in %d parse batches; %d frames (%.0f/s); "
                           + "build median %.2f ms p95 %.2f ms max %.2f ms; to GPU done median %.2f ms p95 %.2f ms max %.2f ms",
                           mb, seconds, mb / seconds, events, batches, frames, Double(frames) / seconds,
                           Self.percentile(build, 0.5), Self.percentile(build, 0.95), build.max() ?? 0,
-                          Self.percentile(total, 0.5), Self.percentile(total, 0.95), total.max() ?? 0)
+                          Self.percentile(total, 0.5), Self.percentile(total, 0.95), total.max() ?? 0) + "; " + detail
         }
     }
 
@@ -58,7 +69,7 @@ final class TerminalBenchmarkTests: XCTestCase {
     private func cat(bytes size: Int, chunk: Int, rate: Int? = nil) async throws -> Summary {
         let data = TerminalFixtures.largeFile(bytes: size)
         let feed = ScriptedTerminalFeed(output: data, options: .init(chunk: chunk, rate: rate))
-        let controller = TerminalController(feed: feed, configuration: TerminalConfiguration())
+        let controller = TerminalController.testing(feed: feed, configuration: TerminalConfiguration())
         let view = controller.hostView
         let window = TerminalTestWindow.show(view, size: CGSize(width: 402, height: 874))
         defer {
@@ -75,7 +86,7 @@ final class TerminalBenchmarkTests: XCTestCase {
         let stats = view.session.frameStats()
         let grid = view.session.currentSize
         return Summary(bytes: size, seconds: seconds, frames: stats.frames, build: stats.build, total: stats.total,
-                       events: (size + chunk - 1) / chunk, batches: stats.batches, grid: "\(grid.columns)x\(grid.rows)")
+                       events: (size + chunk - 1) / chunk, batches: stats.batches, grid: "\(grid.columns)x\(grid.rows)", samples: stats.samples)
     }
 
     /// The parser alone (no frames): what a feed can push through the emulator.
@@ -115,13 +126,13 @@ final class TerminalBenchmarkTests: XCTestCase {
         default: Data(String(repeating: "\r\n", count: 60).utf8) + TerminalFixtures.viteDev
         }
         let feed = ScriptedTerminalFeed(output: output)
-        let controller = TerminalController(feed: feed, configuration: TerminalConfiguration())
+        let controller = TerminalController.testing(feed: feed, configuration: TerminalConfiguration())
         let root = UIHostingController(rootView: ScreenshotScreen(controller: controller).preferredColorScheme(.dark))
         let scene = (await TestSupport.windowScene())!
         let window = UIWindow(windowScene: scene)
         window.rootViewController = root
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         try await TestSupport.eventually { feed.record.attachments.count == 1 }
         if fixture == "cluster" || fixture == "vite" {
             controller.dpadDown()

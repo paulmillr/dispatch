@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class HostPerformanceTests: XCTestCase {
+final class HostPerformanceTests: RecordedCase {
     func testHostSidebarPresentationAndScaling() async throws {
         try DesktopTestSupport.requireUnlocked()
         let controller = AppDelegate(), workspace = controller.workspace
@@ -34,7 +34,7 @@ final class HostPerformanceTests: XCTestCase {
         window.appearance = NSAppearance(named: .darkAqua)
         let view = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
         window.contentView = view; window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         try await Task.sleep(for: .milliseconds(350))
         _ = try await PresentationTestSupport.capture(window, named: "host-cards-six-hosts", in: "host-detection-validation")
         try PresentationTestSupport.click(window, at: NSPoint(x: 96, y: 50))

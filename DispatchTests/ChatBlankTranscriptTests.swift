@@ -8,12 +8,12 @@ import XCTest
 /// replacement, a reset and refill) keep rows on screen. The oracle samples the rows' markers about every frame; a
 /// viewport whose markers are all hidden, gone or outside the clip while the transcript has rows is blank.
 @MainActor
-final class ChatBlankTranscriptTests: XCTestCase {
+final class ChatBlankTranscriptTests: RecordedCase {
     func testSwitchingChatsShowsTheLatestMessagesFromTheFirstIncomingFrame() async throws {
         guard #available(macOS 14.4, *) else { throw XCTSkip("Window capture requires macOS 14.4") }
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let names = ["ALPHA", "BRAVO"]
         let sessions = names.enumerated().map { tab, name in
             let session = coordinator.session(for: System.uuid())
@@ -29,10 +29,10 @@ final class ChatBlankTranscriptTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer {
+        defer { AppReplay.retire {
             sessions.forEach { $0.scrollPosition.disconnect() }
             window.orderOut(nil); window.contentView = nil; window.close()
-        }
+        } }
         func content(_ session: ChatSession) -> AnyView {
             // TerminalContentView changes this identity when its pane selects another tab.
             AnyView(ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false).id(session.id))

@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ToolCommandPresentationTests: XCTestCase {
+final class ToolCommandPresentationTests: RecordedCase {
     func testActionLabelsPreserveExactCommands() throws {
         let examples = [
             ("rg -n 'reconnect' Dispatch/", "Search", "reconnect · in Dispatch/", "Searching…"),
@@ -45,7 +45,7 @@ final class ToolCommandPresentationTests: XCTestCase {
         let root = System.temporary.appendingPathComponent("dispatch-tool-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop(); try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { chat.stop(); try? FileManager.default.removeItem(at: root) } }
         let state = try await chat.archived(String(decoding: record, as: UTF8.self).split(separator: "\n").map(String.init),
                                             agent: "claude", session: "00000000-0000-4000-8000-000000000103", in: root)
         let item = try XCTUnwrap(state.turns.flatMap(\.items).first { $0.kind == .tool })
@@ -192,7 +192,7 @@ final class ToolCommandPresentationTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 850, height: 820),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close() } }
         var theme = ChatTheme.standard; theme.typography.size = 17
         window.contentView = NSHostingView(rootView: VStack(spacing: 10) {
             ForEach(items) { item in ChatToolCard(item: item, expanded: .constant(item.id == "action-1"), directory: "/repo") }

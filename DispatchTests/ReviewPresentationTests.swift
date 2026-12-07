@@ -8,15 +8,15 @@ import XCTest
 /// the composer, ⏎ saves; in Create Review's overall comment ⏎ adds a line and ⌘⏎ copies the review, which keeps the
 /// comments until Clear Comments, whose Undo brings them back. Desktop cases.
 @MainActor
-final class ReviewPresentationTests: XCTestCase {
+final class ReviewPresentationTests: RecordedCase {
     private let root = "/Users/ivan/src/api"
     private let billingID = "unstaged:src/routes/billing.ts"
     private var repository: ReviewRepository!
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         repository = ReviewRepository(store: MemoryReviewStore())
         ReviewRepository.use(repository)
-        addTeardownBlock { @MainActor in ReviewRepository.use(nil) }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { ReviewRepository.use(nil) } }
     }
 
     private func mockupSession() -> FilesSession {
@@ -45,10 +45,10 @@ final class ReviewPresentationTests: XCTestCase {
             .preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        addTeardownBlock { @MainActor in
+        addTeardownBlock { @MainActor in try await AppReplay.retire {
             window.orderOut(nil)
             window.contentView = nil
-        }
+        } }
         return window
     }
 
@@ -130,10 +130,10 @@ final class ReviewPresentationTests: XCTestCase {
 
         // Create Review: in the overall comment ⏎ adds a line (nothing goes out), ⌘⏎ copies; the comments stay.
         let pasteboard = NSPasteboard.general.string(forType: .string)
-        addTeardownBlock { @MainActor in
+        addTeardownBlock { @MainActor in try await AppReplay.retire {
             NSPasteboard.general.clearContents()
             if let pasteboard { NSPasteboard.general.setString(pasteboard, forType: .string) }
-        }
+        } }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("before the review", forType: .string)
         var popover: NSWindow?

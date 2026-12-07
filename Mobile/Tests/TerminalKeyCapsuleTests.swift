@@ -4,7 +4,7 @@ import XCTest
 
 /// The key capsule's state machine (M6a) on a test clock: Ctrl and Alt latches, the d-pad's hold, drag and pinned
 /// modes, key repeat timing, and the cluster's hit test.
-final class TerminalKeyCapsuleTests: XCTestCase {
+final class TerminalKeyCapsuleTests: RecordedCase {
     /// Milliseconds on the test clock.
     private func ms(_ value: Int) -> Duration { .milliseconds(value) }
 

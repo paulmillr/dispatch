@@ -8,7 +8,7 @@ import XCTest
 /// Real AppKit/SwiftUI windows and terminal transports. Measurements end after
 /// layout/display submission or an observed terminal reply, not physical scanout.
 @MainActor
-final class UIBenchmarkTests: XCTestCase {
+final class UIBenchmarkTests: RecordedCase {
     private var output: URL {
         if let path = System.environment("DISPATCH_BENCHMARK_OUTPUT") {
             return URL(fileURLWithPath: path).appendingPathComponent("ui")
@@ -68,7 +68,7 @@ final class UIBenchmarkTests: XCTestCase {
     func testChatTranscriptContainerWorkloads() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let sessions = (0..<2).map { tab in
             let session = coordinator.session(for: System.uuid())
             session.sessionID = "container-benchmark-\(tab)"; session.showChat = true
@@ -83,7 +83,7 @@ final class UIBenchmarkTests: XCTestCase {
             return session
         }
         let window = try await mount(Color.clear.frame(width: 1000, height: 700))
-        defer { sessions.forEach { $0.scrollPosition.disconnect() }; close(window) }
+        defer { AppReplay.retire { sessions.forEach { $0.scrollPosition.disconnect() }; close(window) } }
         let host = NSHostingView(rootView: AnyView(Color.clear))
         window.contentView = host
         func show(_ session: ChatSession) {
@@ -129,11 +129,11 @@ final class UIBenchmarkTests: XCTestCase {
     /// Fixture/window readiness, not full application process launch or workspace restoration.
     func testTerminalLifecycle() async throws {
         let observer = try await mount(Text("Terminal lifecycle"))
-        defer { close(observer) }
+        defer { AppReplay.retire { close(observer) } }
         try await measure("local-terminal-create-ready-close", count: 8, window: observer, maximumSeconds: 20) { _ in
-            let app = try TmuxWalkthrough()
+            let app = try await TmuxWalkthrough()
             defer {
-                app.close()
+                await app.close()
                 XCTAssertTrue(app.runtime.views.isEmpty, "Closing the fixture must release terminal views")
             }
             let view = try await self.terminal(app)
@@ -143,7 +143,7 @@ final class UIBenchmarkTests: XCTestCase {
     }
 
     func testIdleTerminals() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         for index in 0..<4 {
             if index > 0 { app.workspace.newLocalSpace() }
             _ = try await terminal(app)
@@ -158,7 +158,7 @@ final class UIBenchmarkTests: XCTestCase {
     }
 
     func testMixedOutputAndNavigation() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         var spaces: [UUID] = []
         var terminals: [TerminalView] = []
         let duration = sustainedSeconds
@@ -256,7 +256,7 @@ final class UIBenchmarkTests: XCTestCase {
     }
 
     func testLocalChatSpaceSwitchingWithSingleAndTwoTabs() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let source = try XCTUnwrap(app.workspace.selectedSpace)
         let chatTab = try XCTUnwrap(app.workspace.activeTab).id
         let session = app.runtime.chat.session(for: chatTab)
@@ -284,16 +284,16 @@ final class UIBenchmarkTests: XCTestCase {
 
     /// Alternates an SSH herdr space and an SSH tmux space, two tabs each, over the loopback sshd.
     func testRemoteTmuxAndHerdrSpaceSwitching() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         // The SSH shell that started herdr then starts tmux; only herdr keeps it.
         app.workspace.closeLaunching["herdr"] = false
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { _ = try? HerdrSocket(path: socket).request("server.stop") }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let source = try await terminal(app, "local shell")
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: source)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == source.id && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, source.id)
         }
         TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path)
             + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: source)
@@ -331,7 +331,7 @@ final class UIBenchmarkTests: XCTestCase {
     }
 
     func testDesktopNavigationAndResize() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         var tabs: [UUID] = [], spaces: [UUID] = []
         for index in 0..<6 {
             if index > 0 { app.workspace.newLocalSpace() }
@@ -362,7 +362,7 @@ final class UIBenchmarkTests: XCTestCase {
         let environment = System.inherited
         let sshMode = environment["DISPATCH_BENCHMARK_SSH"] ?? "loopback"
         for backend in ["local", "ssh", "tmux", "herdr"] where backend != "ssh" || sshMode != "skipped" {
-            let app = try TmuxWalkthrough()
+            let app = try await TmuxWalkthrough()
             let server = backend == "ssh" && sshMode == "loopback" ? try await SSHTestServer() : nil
             let lima = try (backend == "ssh" && sshMode == "lima") ? environment["DISPATCH_BENCHMARK_SSH_PROFILE"].map {
                 try JSONDecoder().decode(SSHLinuxTestProfile.self, from: Data(contentsOf: URL(fileURLWithPath: $0)))
@@ -372,8 +372,8 @@ final class UIBenchmarkTests: XCTestCase {
             let socket = directory.appendingPathComponent("herdr.sock").path
             defer {
                 if let limaScope { app.runtime.ssh.permissions.reset(limaScope) }
-                app.close(); server?.stop()
-                if backend == "herdr", let api = try? HerdrSocket(path: socket) { try? api.request("server.stop") }
+                await app.close(); await server?.stop()
+                if backend == "herdr" { _ = try? await HerdrSocket(path: socket).request("server.stop") }
                 try? FileManager.default.removeItem(at: directory)
             }
             let origin = try await terminal(app)
@@ -407,7 +407,8 @@ final class UIBenchmarkTests: XCTestCase {
             try await measure("\(backend)-terminal-scroll", count: 48, window: app.window) { index in
                 let before = TerminalTestSupport.viewport(terminal: view)
                 try self.wheel(view, pixels: index < 24 ? 90 : -90)
-                try await TestSupport.eventually(timeout: .seconds(2), interval: .milliseconds(5)) {
+                try await TestSupport.eventually(timeout: .seconds(2), interval: .milliseconds(5),
+                    diagnostic: "\(backend) wheel \(index): viewport stays at \(before.split(separator: "\n").prefix(2).joined(separator: ","))") {
                     TerminalTestSupport.viewport(terminal: view) != before
                 }
             }
@@ -427,7 +428,7 @@ final class UIBenchmarkTests: XCTestCase {
                 ChatItem(id: "tool-\(index)", kind: .tool, text: #"{"cmd":"swift build"}"#, title: "exec_command", output: "Build complete.\n" + String(repeating: "Compiling module\n", count: 200), completed: true)])
         }
         let window = try await mount(ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
-        defer { close(window); coordinator.stop() }
+        defer { AppReplay.retire { close(window); coordinator.stop() } }
         let scroll = try scrollView(window)
         let start = scroll.contentView.bounds.minY
         try await measure("chat-mixed-history-scroll-450", count: 60, window: window) { index in
@@ -484,10 +485,14 @@ final class UIBenchmarkTests: XCTestCase {
 
     func testSettings() async throws {
         let root = URL(fileURLWithPath: "/tmp/ui-settings-\(System.uuid())")
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let store = SettingsStore(file: root.appendingPathComponent("settings.json"))
         let window = try await mount(SettingsView(store: store, workspace: Workspace()), size: .init(width: 560, height: 550))
-        defer { close(window) }
+        defer { AppReplay.retire { close(window) } }
+        await display(window)
+        // Extra: General folds its rarely changed rows and fits this window (402 of 409 pt, 2026-11-09); Extra's
+        // troubleshooting rows overflow it by about 200 pt.
+        try await PresentationTestSupport.selectSettingsTab("Extra", in: window)
         await display(window)
         // Extra: General folds its rarely changed rows and fits this window (402 of 409 pt, 2026-11-09); Extra's
         // troubleshooting rows overflow it by about 200 pt.

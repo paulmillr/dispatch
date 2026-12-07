@@ -5,10 +5,10 @@ import Term
 @testable import DispatchApp
 
 @MainActor
-final class ChatRoutingIntegrationTests: XCTestCase {
+final class ChatRoutingIntegrationTests: RecordedCase {
     func testTwoRealCodexProcessesInSameDirectoryAndResumeRouting() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         let binary = try CodexTestSupport.requireBinary()
         let runtime = TerminalRuntime.shared
         let controller = AppDelegate()
@@ -16,7 +16,7 @@ final class ChatRoutingIntegrationTests: XCTestCase {
         let workspace = controller.workspace
         let directory = System.temporary.appendingPathComponent("dispatch-codex-test-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { CodexTestSupport.removeFixture(directory) }
+        defer { AppReplay.retire { CodexTestSupport.removeFixture(directory) } }
         runtime.workspace = workspace; runtime.start(preferences: Preferences())
         workspace.defaultDirectory = directory.path
         workspace.onCloseTabs = { runtime.close($0) }
@@ -25,7 +25,7 @@ final class ChatRoutingIntegrationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.stop() }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop() } }
         let firstID = workspace.activeTab!.id
         try await eventually { runtime.views[firstID]?.surface != nil }
         let first = runtime.views[firstID]!
@@ -60,7 +60,7 @@ final class ChatRoutingIntegrationTests: XCTestCase {
         XCTAssertTrue(secondProcess.alive)
         // After its process exits, the chat keeps read-only history and input never falls through to the shell.
         let conversation = a.sessionID
-        first.drainCodexForTest()
+        await first.drainCodexForTest()
         try await eventually { !firstProcess.alive && !a.active }
         if let conversation {
             let refused = try await XCTUnwrap(a.helper).refuses("must not reach shell", conversation: conversation)
@@ -72,14 +72,14 @@ final class ChatRoutingIntegrationTests: XCTestCase {
     private func process(_ view: TerminalView) -> CodexProcess? {
         CodexTestSupport.process(view)
     }
-    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async throws {
+    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         try await TestSupport.eventually(file: file, line: line, diagnostic: "Condition did not become true", condition)
     }
 }
 
 private extension TerminalView {
-    func drainCodexForTest() {
+    func drainCodexForTest() async {
         guard surface != nil else { return }
-        if let process = CodexTestSupport.process(self) { System.signal(process.pid, SIGTERM) }
+        if let process = CodexTestSupport.process(self) { await System.signal(process.pid, SIGTERM) }
     }
 }

@@ -5,7 +5,7 @@ import XCTest
 /// The diff view's pure side: unified diffs as git prints them parsed into hunks and
 /// numbered lines, the fold rule, the Source fallback, and the Review tab's words. Fixtures are real `git diff` output.
 @MainActor
-final class GitDiffTests: XCTestCase {
+final class GitDiffTests: RecordedCase {
     private typealias Row = GitDiffPresentation.Row
 
     /// `git diff -- src/routes/billing.ts` with two hunks, the second named by its function.

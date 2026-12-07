@@ -1,0 +1,12 @@
+[package]
+name = "dispatch-protocol-term-record"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Records a program run in a pty as a .stream fixture, this crate's terminal answering the program (apps.py
+# drives it); a tool, not a dependency of the crate.
+[dependencies]
+dispatch-protocol-term = { path = "../../.." }
+
+[workspace]

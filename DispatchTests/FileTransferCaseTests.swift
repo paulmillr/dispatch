@@ -7,7 +7,7 @@ import XCTest
 /// the archive path leave the same. The matrix runs against in-memory hosts here, this Mac's helper in
 /// `FileTransferCaseEndToEndTests`, and a Linux host's helper over SSH in `SSHLinuxFileTransferTests`.
 @MainActor
-final class FileTransferCaseTests: XCTestCase {
+final class FileTransferCaseTests: RecordedCase {
     func testCaseVariantsAgreeOnBothPathsWhereTheTargetTellsThemApart() async throws {
         for resolution in TransferCaseMatrix.resolutions {
             for archive in [false, true] {
@@ -111,60 +111,53 @@ final class FileTransferCaseTests: XCTestCase {
 
 /// The case matrix against this Mac's helper, in a folder on the test's temporary volume (APFS, case folded).
 @MainActor
-final class FileTransferCaseEndToEndTests: XCTestCase {
-    private var session: HelperSession!
+final class FileTransferCaseEndToEndTests: RecordedCase {
     private var root: URL!
     private var source: HelperFilesSource!
 
-    override func setUp() async throws {
-        let process = Process()
-        process.executableURL = try XCTUnwrap(HelperApp.executable)
-        process.arguments = ["--stdio"]
-        process.standardError = FileHandle.nullDevice
-        session = try await HelperSession(process: process)
-        addTeardownBlock { [session] in session?.close() }
+    override func setUpCase() async throws {
         root = URL(fileURLWithPath: try XCTUnwrap(System.environment("TMPDIR")))
             .appendingPathComponent("c" + System.uuid().uuidString.prefix(8))
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        source = HelperFilesSource(endpoint: .local, connection: session.connection, home: root.path, hostLabel: nil)
+        source = HelperFilesSource(endpoint: .local, home: root.path, hostLabel: nil)
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         if let root { try? FileManager.default.removeItem(at: root) }
-    }
+    } }
 
     /// Whether the volume holding the test's folder folds case; observed, so a replay answers what the capture saw.
-    private func folds() throws -> Bool {
-        try System.observe("volume.case-sensitive", root.path) {
+    private func folds() async throws -> Bool {
+        try await System.observe("volume.case-sensitive", root.path) {
             try root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == false
         }
     }
 
     /// A fresh source tree and target folder for one run.
-    private func prepare(_ name: String, existing: [(String, String)], dragged: [(String, String)]) throws -> (String, String) {
+    private func prepare(_ name: String, existing: [(String, String)], dragged: [(String, String)]) async throws -> (String, String) {
         let base = root.appendingPathComponent(name)
         for (path, text) in dragged {
             let url = base.appendingPathComponent("src/" + path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try System.write(Data(text.utf8), to: url)
+            try await System.write(Data(text.utf8), to: url)
         }
         try FileManager.default.createDirectory(at: base.appendingPathComponent("dst"), withIntermediateDirectories: true)
-        for (path, text) in existing { try System.write(Data(text.utf8), to: base.appendingPathComponent("dst/" + path)) }
+        for (path, text) in existing { try await System.write(Data(text.utf8), to: base.appendingPathComponent("dst/" + path)) }
         return (base.appendingPathComponent("src").path, base.appendingPathComponent("dst").path)
     }
 
     func testCaseVariantsAgreeOnBothPathsOnThisMac() async throws {
-        let folds = try folds()
+        let folds = try await folds()
         for resolution in TransferCaseMatrix.resolutions {
             for archive in [false, true] {
-                let (sources, directory) = try prepare("\(resolution)-\(archive)", existing: TransferCaseMatrix.existing,
+                let (sources, directory) = try await prepare("\(resolution)-\(archive)", existing: TransferCaseMatrix.existing,
                                                        dragged: TransferCaseMatrix.dragged)
                 try await TransferCaseMatrix.run(resolution, archive: archive, folds: folds, from: source, to: source,
                                                  sources: sources, directory: directory)
             }
         }
         for archive in [false, true] {
-            let (sources, directory) = try prepare("respell-\(archive)", existing: [("README.md", "old README")],
+            let (sources, directory) = try await prepare("respell-\(archive)", existing: [("README.md", "old README")],
                                                    dragged: [("readme.md", "new readme")])
             try await TransferCaseMatrix.respell(archive: archive, folds: folds, from: source, to: source,
                                                  sources: sources, directory: directory)
@@ -299,10 +292,10 @@ enum TransferCaseMatrix {
 /// The case matrix from this Mac into a Linux host's folder over SSH: a target that tells case variants apart.
 /// Configure the host with `python3 test/vm.py linux` (see SSHLinuxIntegrationTests).
 @MainActor
-final class SSHLinuxFileTransferTests: XCTestCase {
+final class SSHLinuxFileTransferTests: RecordedCase {
     func testCaseVariantsAgreeOnBothPathsOnALinuxHost() async throws {
-        let profile = try SSHLinuxTestProfile.load()
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        let profile = try await SSHLinuxTestProfile.load()
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         @discardableResult
         func remote(_ arguments: [String]) async throws -> String {
             let result = try await SSHCommand.run(executable: "/usr/bin/ssh", arguments:
@@ -323,14 +316,8 @@ final class SSHLinuxFileTransferTests: XCTestCase {
     private func matrix(app: TmuxWalkthrough, profile: SSHLinuxTestProfile, root: String,
                         remote: ([String]) async throws -> String) async throws {
         let local = System.temporary.appendingPathComponent("lc-" + System.uuid().uuidString.prefix(8))
-        defer { try? FileManager.default.removeItem(at: local) }
-        let process = Process()
-        process.executableURL = try XCTUnwrap(HelperApp.executable)
-        process.arguments = ["--stdio"]
-        process.standardError = FileHandle.nullDevice
-        let helper = try await HelperSession(process: process)
-        addTeardownBlock { helper.close() }
-        let source = HelperFilesSource(endpoint: .local, connection: helper.connection, home: local.path, hostLabel: nil)
+        defer { await AppReplay.retire { try? FileManager.default.removeItem(at: local) } }
+        let source = HelperFilesSource(endpoint: .local, home: local.path, hostLabel: nil)
 
         let tab = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[tab].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
@@ -338,7 +325,7 @@ final class SSHLinuxFileTransferTests: XCTestCase {
         try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: .init(profile: .full))
         TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == tab && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, tab)
         }
         let (id, link) = try XCTUnwrap(app.runtime.ssh.links.first { $0.value.launch.tabID == tab })
         let system = try await remote(["uname", "-s"])
@@ -351,7 +338,7 @@ final class SSHLinuxFileTransferTests: XCTestCase {
             for (path, text) in dragged {
                 let url = base.appendingPathComponent("src/" + path)
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try System.write(Data(text.utf8), to: url)
+                try await System.write(Data(text.utf8), to: url)
             }
             let directory = root + "/" + name
             var script = "mkdir -p " + HerdrLaunch.quote(directory)

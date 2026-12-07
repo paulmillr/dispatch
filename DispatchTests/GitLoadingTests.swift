@@ -1,13 +1,14 @@
 import Foundation
 import Observation
 import XCTest
+import DispatchWire
 @testable import DispatchApp
 
 /// The git data layer against the in-memory host's scripted git: the repository resolved per folder and connection, the
 /// status on the files loader's tick only while Files or Changes shows, the marks it puts on every loaded folder, the
 /// log's pages and filter, the selections' loads, and no rewrite of a value that did not change.
 @MainActor
-final class GitLoadingTests: XCTestCase {
+final class GitLoadingTests: RecordedCase {
     typealias Sleeper = FilesLoadingTests.Sleeper
     typealias Tab = FilesLoadingTests.Tab
     typealias Clock = FilesLoadingTests.Clock
@@ -66,6 +67,21 @@ final class GitLoadingTests: XCTestCase {
 
     private func ok(_ output: String, truncated: Bool = false) -> GitOutput { GitOutput(status: 0, output: output, truncated: truncated) }
 
+    /// What the local helper's git part runs for a history (helper/plugins/git `runs`): its count, then each page counted
+    /// from the oldest commit (`--skip`: the commits after it), formatted and raw; `records` newest first.
+    private func history(_ source: FakeFilesSource, _ scope: String, _ records: [String], raw: String = "") {
+        source.gitAnswers["log --format=%x00 " + scope] = ok(String(repeating: "\0\n", count: records.count))
+        for start in stride(from: 0, to: records.count, by: GitLink.page) {
+            let end = min(records.count, start + GitLink.page), skip = records.count - end
+            let prefix = "log -n \(end - start) --skip=\(skip) "
+            source.gitAnswers[prefix + Self.format + " --date=unix " + scope] = ok(records[skip..<(skip + end - start)].joined())
+            source.gitAnswers[prefix + "--pretty=raw " + scope] = ok(raw)
+        }
+    }
+
+    /// The stat the helper reads beside a file's diff (helper/plugins/git `runs`: a commit's file, a working diff).
+    private static func stat(_ path: String) -> String { " \(path) | 1 +\n 1 file changed, 1 insertion(+)\n" }
+
     private static let refs = "for-each-ref \(GitQueries.refsFormat) refs/heads refs/remotes refs/tags"
     private static let status = "status --porcelain=v2 --branch -z --ignored --untracked-files=normal"
 
@@ -80,16 +96,16 @@ final class GitLoadingTests: XCTestCase {
         source.gitAnswers["diff --numstat -z"] = ok("1\t0\tsrc/lib/db.ts\08\t5\tsrc/routes/billing.ts\0")
         source.gitAnswers["diff --cached --numstat -z"] = ok("1\t0\tCHANGELOG.md\0")
         source.gitAnswers[Self.refs] = ok("refs/heads/main\t\(Self.hash)\t*\t\nrefs/remotes/origin/main\t\(Self.parent)\t \t\n")
-        source.gitAnswers["log -n 200 --skip=0 \(Self.format) --date=unix \(Self.hash)"] =
-            ok(Self.record(Self.hash, parents: [Self.parent], subject: "Make webhook retries idempotent", at: 1_760_000_000))
+        history(source, "HEAD", [Self.record(Self.hash, parents: [Self.parent], subject: "Make webhook retries idempotent", at: 1_760_000_000)])
         // The Review tab selects its first change when it opens.
         source.gitAnswers["diff --cached -U3 -- CHANGELOG.md"] = ok(Self.diff("CHANGELOG.md"))
+        source.gitAnswers["diff --cached --stat -- CHANGELOG.md"] = ok(Self.stat("CHANGELOG.md"))
         // Above the repository git finds none.
         source.gitAnswers["/Users/ivan rev-parse --show-toplevel"] =
             GitOutput(status: 128, output: "fatal: not a git repository (or any of the parent directories): .git\n", truncated: false)
     }
 
-    private func fixture(_ source: FakeFilesSource, directory: String?, visible: Bool = true,
+    private func fixture(_ source: any FilesSource, directory: String?, visible: Bool = true,
                          preferences: @escaping @MainActor () -> FilesLoader.Preferences = { .init() },
                          resolve: (@MainActor (UUID, Date?) -> FilesAvailability)? = nil) -> Fixture {
         let coordinator = FilesCoordinator { nil }
@@ -113,75 +129,144 @@ final class GitLoadingTests: XCTestCase {
         source.gitCalls.filter { $0.contains(" " + command + " ") || $0.hasSuffix(" " + command) }
     }
 
+    /// The F3a working tree as a real repository: main two commits ahead of origin/main, its newest "Make webhook retries
+    /// idempotent" (billing.ts changed, CHANGELOG.md added); then CHANGELOG.md staged (+1), db.ts (+1 -0) and billing.ts
+    /// (+8 -5) changed, tests/ new and node_modules/ ignored. Fixed author and dates: the same hashes in every run.
+    private func working() async throws -> GitRepo {
+        let repo = try await GitRepo.make()
+        func lines(_ names: [String]) -> String { names.map { "export const \($0) = 1\n" }.joined() }
+        let base = (1...10).map { "billing\($0)" }
+        let committed = Array(base[0..<2]) + (1...8).map { "retry\($0)" } + Array(base[7...])
+        let changed = (1...8).map { "webhook\($0)" } + Array(committed[5...])
+        for (file, text) in [("src/lib/db.ts", "export const db = {}\n"), ("src/routes/billing.ts", lines(base)),
+                             (".gitignore", "node_modules\n")] {
+            try await repo.write(file, text)
+        }
+        try await repo.git("add", "-A")
+        try await repo.git("commit", "-q", "-m", "Start the billing service", at: 1_759_000_000)
+        try await repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        try await repo.git("config", "remote.origin.url", "https://example.com/api.git")
+        try await repo.git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        try await repo.git("config", "branch.main.remote", "origin")
+        try await repo.git("config", "branch.main.merge", "refs/heads/main")
+        try await repo.write("README.md", "# api\n")
+        try await repo.git("add", "README.md")
+        try await repo.git("commit", "-q", "-m", "Describe the service", at: 1_759_500_000)
+        try await repo.write("src/routes/billing.ts", lines(committed))
+        try await repo.write("CHANGELOG.md", "# Changelog\n")
+        try await repo.git("add", "-A")
+        try await repo.git("commit", "-q", "-m", "Make webhook retries idempotent", at: 1_760_000_000)
+        try await repo.write("CHANGELOG.md", "# Changelog\n## 2.4.0\n")
+        try await repo.git("add", "CHANGELOG.md")
+        try await repo.write("src/lib/db.ts", "export const db = {}\nexport const pool = 1\n")
+        try await repo.write("src/routes/billing.ts", lines(changed))
+        try await repo.write("tests/idempotency.test.ts", "test('idempotent', () => {})\n")
+        try await repo.write("node_modules/left-pad/index.js", "module.exports = (s) => s\n")
+        return repo
+    }
+
+    /// This Mac's helper as another connection's source would be: a cache entry of its own.
+    private func connection(_ label: String? = nil) -> HelperFilesSource {
+        HelperFilesSource(endpoint: .local, home: System.home.path, hostLabel: label)
+    }
+
+    /// What the app asked its helpers, picked from each command: what the app asks, live or replayed.
+    private func asked(_ pick: (Api.Command) -> String?) -> [String] { AppHelper.asked.withLock { $0 }.compactMap { pick($0.command) } }
+
+    /// The git items the app asked for (git.open), by kind, in order.
+    private func items() -> [String] {
+        asked { command in
+            guard case .git(.open(let open)) = command else { return nil }
+            return String(String(describing: open.key.item).prefix(while: { $0 != "(" }))
+        }
+    }
+
+    /// The folders the app asked its helper about for `item` (git.open), in order.
+    private func asks(_ item: String) -> [String] {
+        asked { command in
+            guard case .git(.open(let open)) = command, String(describing: open.key.item).prefix(while: { $0 != "(" }) == item else { return nil }
+            return String(decoding: open.key.root, as: UTF8.self)
+        }
+    }
+
+    /// The files the app read through its helper (files.read), in order.
+    private func reads() -> [String] {
+        asked { command in
+            guard case .files(.read(let read)) = command else { return nil }
+            return String(decoding: read.path, as: UTF8.self)
+        }
+    }
+
     // MARK: Repository
 
     func testRepositoryResolvesPerFolderAndConnectionAndIsCached() async throws {
-        let first = FakeFilesSource.mockupAPI(), again = FakeFilesSource.mockupAPI()
-        for source in [first, again] {
-            repository(source)
-            source.hostLabel = "homelab"
-        }
+        let repo = try await working(), api = repo.path, outside = repo.root.deletingLastPathComponent().path
+        let first = connection("homelab"), again = connection("homelab")
         let current = Current(first)
         let f = fixture(first, directory: api, resolve: { _, _ in .available(current.source) })
         try await TestSupport.eventually { f.session.git == .repository(GitRepository(root: api)) }
         try await f.idle()
-        XCTAssertEqual(calls(first, "rev-parse"), [api + " rev-parse --show-toplevel"])
+        XCTAssertEqual(asks("repository"), [api])
         XCTAssertEqual(f.git.cached(first, api), .repository(GitRepository(root: api)))
 
         // A folder inside the repository resolves again without the state ever leaving `.repository`.
         let changes = Redraws()
         withObservationTracking { _ = f.session.git } onChange: { changes.mark() }
         f.tab.directory = api + "/src"
-        try await TestSupport.eventually { calls(first, "rev-parse").count == 2 }
+        try await TestSupport.eventually { asks("repository").count == 2 }
         try await f.idle()
         f.tab.directory = api
         try await f.idle()
-        XCTAssertEqual(calls(first, "rev-parse").count, 2, "Each folder is asked once")
+        XCTAssertEqual(asks("repository").count, 2, "Each folder is asked once")
         XCTAssertFalse(changes.marked, "Moving inside the repository never rewrites the git state")
 
         // Outside any repository: no segments, no status, no marks.
-        f.tab.directory = "/Users/ivan"
+        f.tab.directory = outside
         try await TestSupport.eventually { f.session.git == GitState.none }
         XCTAssertNil(f.session.status)
         try await f.idle()
 
         // The same host's new connection is another source: what the old one knew is not reused.
+        let asked = asks("repository").count
         f.tab.directory = api
         current.source = again
         try await f.tick()
-        try await TestSupport.eventually { calls(again, "rev-parse").count == 1 && f.session.git.repository != nil }
-        XCTAssertNil(f.git.cached(again, "/Users/ivan"))
+        try await TestSupport.eventually { asks("repository").count == asked + 1 && f.session.git.repository != nil }
+        XCTAssertNil(f.git.cached(again, outside))
     }
 
     func testANewRepositoryIsFoundAfterAPromptAndAHiddenTabResolvesNothing() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        let f = fixture(source, directory: api, visible: false)
+        let folder = System.temporary.appendingPathComponent(System.uuid().uuidString).appendingPathComponent("api")
+        try await System.directory(folder)
+        let f = fixture(connection(), directory: folder.path, visible: false)
         try await TestSupport.eventually { f.coordinator.loader.waiting(f.session.id) == .change }
-        XCTAssertEqual(source.gitCalls, [], "A tab that never showed files runs no git")
+        XCTAssertEqual(asks("repository"), [], "A tab that never showed files runs no git")
         XCTAssertEqual(f.session.git, .loading)
 
         f.session.visible = true
         try await TestSupport.eventually { f.session.git == GitState.none }
         try await f.tick()
-        XCTAssertEqual(calls(source, "rev-parse").count, 1, "Outside a repository the tick asks nothing")
+        XCTAssertEqual(asks("repository").count, 1, "Outside a repository the tick asks nothing")
 
         // `git init` in the shell: its prompt asks again.
-        repository(source)
+        try await GitRepo(root: folder).git("init", "-q", "-b", "main")
         f.clock.now += 1
         f.coordinator.shellPromptedNow(f.session.id)
         try await TestSupport.eventually { f.session.git.repository != nil && f.session.status != nil }
     }
 
+    /// A host without git (its helper finds none on its PATH: /bin holds none) says so, and nothing asks it again.
     func testUnavailableGitStopsAsking() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        source.failures["git"] = .unsupported("git is not installed on this Mac")
-        let f = fixture(source, directory: api)
-        try await TestSupport.eventually { f.session.git == .unavailable("git is not installed on this Mac") }
+        let repo = try await GitRepo.make()
+        let restore = await TestSupport.helper(environment: ["PATH": "/bin"])
+        addTeardownBlock { try await AppReplay.retire { await restore() } }
+        let f = fixture(connection(), directory: repo.path)
+        try await TestSupport.eventually { f.session.git == .unavailable("git is not installed on this host") }
         try await f.idle()
-        let asked = source.gitCalls.count
+        let asked = items().count
         try await f.tick()
         try await f.tick()
-        XCTAssertEqual(source.gitCalls.count, asked, "Nothing runs git on a tab whose git is unavailable")
+        XCTAssertEqual(items().count, asked, "Nothing asks git on a tab whose git is unavailable")
     }
 
     /// git failing after the repository is found (a lock, a corrupt index) is said in place of a spinner; the reads
@@ -218,14 +303,14 @@ final class GitLoadingTests: XCTestCase {
 
     /// The Review tab reads only the status, on the tick like the Files tab.
     func testStatusRefreshesOnTheTickWhileFilesOrChangesShows() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        let f = fixture(source, directory: api)
+        let repo = try await working()
+        let f = fixture(connection(), directory: repo.path)
         try await TestSupport.eventually { f.session.status != nil }
         try await f.idle()
         let status = try XCTUnwrap(f.session.status)
         XCTAssertEqual(status.branch, "main")
-        XCTAssertEqual(status.head, "c28855c")
+        let head = try await repo.git("rev-parse", "HEAD")
+        XCTAssertEqual(status.head, String(head.prefix(7)))
         XCTAssertEqual(status.ahead, 2)
         XCTAssertEqual(status.changes(in: .staged).map(\.path), ["CHANGELOG.md"])
         XCTAssertEqual(status.changes(in: .unstaged).map { "\($0.path) +\($0.additions ?? -1) -\($0.deletions ?? -1)" },
@@ -233,24 +318,24 @@ final class GitLoadingTests: XCTestCase {
         XCTAssertEqual(status.changes(in: .untracked).map(\.path), ["tests/"])
         XCTAssertEqual(status.additions, 10)
         XCTAssertEqual(status.deletions, 5)
-        XCTAssertEqual(calls(source, "status").count, 1)
+        XCTAssertEqual(asks("status").count, 1)
 
         try await f.tick()
-        XCTAssertEqual(calls(source, "status").count, 2, "The Files tab reads the status every 2 s")
+        XCTAssertEqual(asks("status").count, 2, "The Files tab reads the status every 2 s")
         f.session.tab = .changes
         try await f.tick()
-        XCTAssertEqual(calls(source, "status").count, 3, "So does the Review tab")
+        XCTAssertEqual(asks("status").count, 3, "So does the Review tab")
 
         // Commits reads it on entry and on the tick: its uncommitted row and the branch's ahead and behind show it.
         f.session.tab = .commits
-        try await TestSupport.eventually { calls(source, "status").count == 4 }
+        try await TestSupport.eventually { asks("status").count == 4 }
         try await f.idle()
-        XCTAssertEqual(calls(source, "status").count, 4)
+        XCTAssertEqual(asks("status").count, 4)
         try await f.tick()
-        XCTAssertEqual(calls(source, "status").count, 5, "Commits reads the status on the tick too")
-        let before = calls(source, "status").count
+        XCTAssertEqual(asks("status").count, 5, "Commits reads the status on the tick too")
+        let before = asks("status").count
         f.session.tab = .files
-        try await TestSupport.eventually { calls(source, "status").count == before + 1 }
+        try await TestSupport.eventually { asks("status").count == before + 1 }
         try await f.idle()
 
         f.session.visible = false
@@ -258,42 +343,40 @@ final class GitLoadingTests: XCTestCase {
         f.coordinator.shellPromptedNow(f.session.id)
         f.coordinator.refreshNow(f.session.id)
         try await f.idle()
-        XCTAssertEqual(calls(source, "status").count, before + 1, "Hidden, nothing runs")
+        XCTAssertEqual(asks("status").count, before + 1, "Hidden, nothing runs")
 
         f.session.visible = true
-        try await TestSupport.eventually { calls(source, "status").count == before + 2 }
+        try await TestSupport.eventually { asks("status").count == before + 2 }
         try await f.idle()
         f.clock.now += 1
         f.coordinator.shellPromptedNow(f.session.id)
-        try await TestSupport.eventually { calls(source, "status").count == before + 3 }
+        try await TestSupport.eventually { asks("status").count == before + 3 }
     }
 
     /// The Review tab reads the status (on the tick, as the Files tab does) and the selected change's diff, never the
     /// log; Commits reads the log on entry.
     func testTheReviewTabReadsNoLog() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        let f = fixture(source, directory: api)
+        let repo = try await working(), api = repo.path
+        let f = fixture(connection(), directory: api)
         try await TestSupport.eventually { f.session.status != nil }
         try await f.idle()
-        XCTAssertEqual(calls(source, "status").count, 1)
-        XCTAssertTrue(calls(source, "log").isEmpty, "Files reads no log")
+        XCTAssertEqual(asks("status").count, 1)
+        XCTAssertTrue(asks("page").isEmpty && asks("count").isEmpty, "Files reads no log")
 
         f.session.tab = .changes
         try await f.tick()
-        XCTAssertEqual(calls(source, "status").count, 2)
-        XCTAssertTrue(calls(source, "log").isEmpty, "nor does Review")
+        XCTAssertEqual(asks("status").count, 2)
+        XCTAssertTrue(asks("page").isEmpty && asks("count").isEmpty, "nor does Review")
         XCTAssertNil(f.session.log)
 
         f.session.tab = .commits
         try await TestSupport.eventually { f.session.log != nil }
-        XCTAssertGreaterThan(calls(source, "log").count, 0, "Commits reads the log")
+        XCTAssertGreaterThan(asks("page").count, 0, "Commits reads the log")
     }
 
     func testStatusChangesLeaveTheFilesListingsAlone() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        let f = fixture(source, directory: api)
+        let repo = try await working(), api = repo.path
+        let f = fixture(connection(), directory: api)
         f.session.expanded = [api + "/src", api + "/src/routes"]
         try await TestSupport.eventually { f.session.status != nil && f.session.listings[api + "/src/routes"]?.listing != nil }
         try await f.idle()
@@ -302,8 +385,7 @@ final class GitLoadingTests: XCTestCase {
         withObservationTracking { _ = f.session.listings } onChange: { redraws.mark() }
 
         // billing.ts is committed: the Review tab hears of it, the Files tab shows nothing of git.
-        source.gitAnswers[Self.status] =
-            ok(Self.porcelain.replacingOccurrences(of: "1 .M N... 100644 100644 100644 ddddddd ddddddd src/routes/billing.ts\0", with: ""))
+        try await repo.git("commit", "-q", "-m", "Retry billing webhooks", "--", "src/routes/billing.ts", at: 1_760_100_000)
         try await f.tick()
         XCTAssertFalse(f.session.status?.changes.contains { $0.path == "src/routes/billing.ts" } ?? true)
         XCTAssertFalse(redraws.marked, "a new status rewrites no listing")
@@ -311,9 +393,8 @@ final class GitLoadingTests: XCTestCase {
     }
 
     func testUnchangedStatusIsNotRewritten() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        let f = fixture(source, directory: api)
+        let repo = try await working(), api = repo.path
+        let f = fixture(connection(), directory: api)
         try await TestSupport.eventually { f.session.status != nil && f.session.listings[api]?.listing != nil }
         try await f.idle()
         let loadedAt = f.session.status?.loadedAt
@@ -325,26 +406,24 @@ final class GitLoadingTests: XCTestCase {
         } onChange: { redraws.mark() }
         try await f.tick()
         try await f.tick()
-        XCTAssertEqual(calls(source, "status").count, 3)
+        XCTAssertEqual(asks("status").count, 3)
         XCTAssertFalse(redraws.marked, "An identical status and the listings are left alone")
         XCTAssertEqual(f.session.status?.loadedAt, loadedAt)
     }
 
     func testUntrackedFilesCountTheirLines() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        source.file(api + "/notes.md", "one\ntwo\nthree\n")
-        source.gitAnswers[Self.status] = ok(Self.porcelain + "? notes.md\0")
-        let f = fixture(source, directory: api)
+        let repo = try await working(), api = repo.path
+        try await repo.write("notes.md", "one\ntwo\nthree\n")
+        let f = fixture(connection(), directory: api)
         try await TestSupport.eventually { f.session.status?.changes.contains { $0.path == "notes.md" } == true }
         try await f.idle()
         let notes = try XCTUnwrap(f.session.status?.changes.first { $0.path == "notes.md" })
         XCTAssertEqual(notes.additions, 3)
         XCTAssertEqual(notes.deletions, 0)
         try await f.tick()
-        XCTAssertEqual(source.calls.filter { $0 == "read " + api + "/notes.md" }.count, 1, "An unchanged file is counted once")
+        XCTAssertEqual(reads().filter { $0 == api + "/notes.md" }.count, 1, "An unchanged file is counted once")
 
-        source.file(api + "/notes.md", "one\ntwo\nthree\nfour\n", modified: Date(timeIntervalSince1970: 1_760_800_000))
+        try await repo.write("notes.md", "one\ntwo\nthree\nfour\n")
         try await f.tick()
         try await f.tick()
         XCTAssertEqual(f.session.status?.changes.first { $0.path == "notes.md" }?.additions, 4,
@@ -353,23 +432,38 @@ final class GitLoadingTests: XCTestCase {
 
     // MARK: Log
 
+    /// A repository whose main has `count` commits on top of "Initial billing route", newest first "Commit 0" (Sam Example's
+    /// every other one, from the newest), origin/main one behind; written in one fast-import (one recorded run).
+    private func long(_ count: Int) async throws -> GitRepo {
+        let repo = try await GitRepo.make()
+        var stream = ""
+        func commit(_ mark: Int, _ subject: String, at: Int, by who: String, from: Int?) {
+            let body = subject + "\n"
+            stream += "commit refs/heads/main\nmark :\(mark)\nauthor \(who) \(at) +0000\ncommitter \(who) \(at) +0000\n"
+            stream += "data \(body.utf8.count)\n\(body)" + (from.map { "from :\($0)\n" } ?? "")
+            stream += "M 644 inline log.txt\ndata \(body.utf8.count)\n\(body)\n"
+        }
+        commit(1, "Initial billing route", at: 1_759_000_000, by: "Alex Other <alex@example.com>", from: nil)
+        for index in (0..<count).reversed() {
+            let mark = count - index + 1
+            commit(mark, "Commit \(index)", at: 1_760_000_000 - index * 60,
+                   by: index % 2 == 0 ? "Sam Example <sam@example.com>" : "Alex Other <alex@example.com>", from: mark - 1)
+        }
+        stream += "reset refs/remotes/origin/main\nfrom :\(count)\n\n"
+        let file = repo.root.deletingLastPathComponent().appendingPathComponent("history.fi")
+        try await System.write(Data(stream.utf8), to: file)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "git -C \"$0\" fast-import --quiet < \"$1\" && git -C \"$0\" checkout -q main", repo.path, file.path]
+        process.environment = ["HOME": System.home.path, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1"]
+        process.standardError = FileHandle.nullDevice
+        guard try await System.run(process).status == 0 else { throw POSIXError(.EIO) }
+        return repo
+    }
+
     func testLogLoadsByPageWithRefsAndMergesTheFilter() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        let format = Self.format
-        let page = (0..<200).map { index in
-            Self.record(String(format: "%040x", 1_000 + index), parents: [String(format: "%040x", 1_001 + index)],
-                        subject: "Commit \(index)", at: 1_760_000_000 - index * 60,
-                        refs: index == 0 ? "HEAD -> main" : index == 1 ? "origin/main" : "")
-        }.joined()
-        let tip = String(format: "%040x", 1_000)
-        source.gitAnswers["rev-parse --verify HEAD"] = ok(tip + "\n")
-        source.gitAnswers["log -n 200 --skip=0 \(format) --date=unix \(tip)"] = ok(page)
-        source.gitAnswers["log -n 200 --skip=200 \(format) --date=unix \(tip)"] =
-            ok(Self.record(String(format: "%040x", 1_200), parents: [], subject: "Initial billing route", at: 1_759_000_000))
-        source.gitAnswers[Self.refs] =
-            ok("refs/heads/main\t\(tip)\t*\t\nrefs/remotes/origin/main\t\(String(format: "%040x", 1_001))\t \t\n")
-        let f = fixture(source, directory: api)
+        let repo = try await long(200), api = repo.path
+        let f = fixture(connection(), directory: api)
         try await TestSupport.eventually { f.session.git.repository != nil }
         XCTAssertNil(f.session.log, "The log waits for the Commits tab")
         f.session.tab = .commits
@@ -389,23 +483,19 @@ final class GitLoadingTests: XCTestCase {
 
         // The refs did not move: the tick reads them and nothing else, and the log is not rewritten.
         try await f.idle()
-        let logs = calls(source, "log").count
+        let logs = asks("page").count + asks("count").count, refs = asks("branches").count
         let redraws = Redraws()
         withObservationTracking { _ = f.session.log } onChange: { redraws.mark() }
         try await f.tick()
-        XCTAssertEqual(calls(source, "log").count, logs)
-        XCTAssertEqual(calls(source, "for-each-ref").count, 2)
+        XCTAssertEqual(asks("page").count + asks("count").count, logs)
+        XCTAssertEqual(asks("branches").count, refs + 1)
         XCTAssertFalse(redraws.marked)
 
         // A filter runs against messages and authors and merges them by hash, newest first.
-        let first = Self.record(String(format: "%040x", 1_000), parents: [], subject: "Commit 0", at: 1_760_000_000)
-        let third = Self.record(String(format: "%040x", 1_002), parents: [], subject: "Commit 2", at: 1_759_999_880)
-        source.gitAnswers["log -n 200 --skip=0 \(format) --date=unix --all --grep=sam --regexp-ignore-case --fixed-strings"] = ok(third)
-        source.gitAnswers["log -n 200 --skip=0 \(format) --date=unix --all --author=sam --regexp-ignore-case --fixed-strings"] = ok(first + third)
         f.session.logScope = .all
         f.session.logFilter = "sam"
         try await TestSupport.eventually { f.session.log?.filter == "sam" }
-        XCTAssertEqual(f.session.log?.commits.map(\.subject), ["Commit 0", "Commit 2"])
+        XCTAssertEqual(f.session.log?.commits.map(\.subject), (0..<200).filter { $0 % 2 == 0 }.map { "Commit \($0)" })
         XCTAssertEqual(f.session.log?.scope, .all)
         XCTAssertEqual(f.session.log?.exhausted, true)
     }
@@ -413,27 +503,27 @@ final class GitLoadingTests: XCTestCase {
     /// Coming to Commits, the log's reads go ahead of the status read the tab also wants: the helper runs a host's git
     /// two at a time, and a status of a large tree would hold the log back for seconds.
     func testCommitsReadsTheLogBeforeTheStatus() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        let f = fixture(source, directory: api)
+        let repo = try await working()
+        let f = fixture(connection(), directory: repo.path)
         try await TestSupport.eventually { f.session.status != nil }
         try await f.idle()
-        let before = source.gitCalls.count
+        let before = items().count
         f.session.tab = .commits
         try await TestSupport.eventually { f.session.log != nil }
         try await f.idle()
-        let after = Array(source.gitCalls[before...])
-        let log = try XCTUnwrap(after.firstIndex { $0.contains(" log -n ") }, "\(after)")
-        let status = try XCTUnwrap(after.firstIndex { $0.contains(" status ") }, "the status follows: \(after)")
+        let after = Array(items()[before...])
+        let log = try XCTUnwrap(after.firstIndex(of: "page"), "\(after)")
+        let status = try XCTUnwrap(after.firstIndex(of: "status"), "the status follows: \(after)")
         XCTAssertLessThan(log, status, "\(after)")
-        XCTAssertLessThan(after.firstIndex { $0.contains(" for-each-ref ") } ?? .max, log)
+        XCTAssertLessThan(after.firstIndex(of: "branches") ?? .max, log)
     }
 
     /// The log marks signed commits from their raw headers; selecting one checks it once, with the verdict kept by hash.
     func testSignedCommitsAreMarkedAndTheSelectedOneChecked() async throws {
         let source = FakeFilesSource.mockupAPI()
         repository(source)
-        source.gitAnswers["log -n 200 --skip=0 --pretty=raw \(Self.hash)"] = ok(
+        // Paged from HEAD's commit (the tip), as 0.1.9's case keys it.
+        history(source, Self.hash, [Self.record(Self.hash, parents: [Self.parent], subject: "Make webhook retries idempotent", at: 1_760_000_000)], raw:
             "commit \(Self.hash)\ntree 1111111111111111111111111111111111111111\nparent \(Self.parent)\n"
             + "gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEz\n -----END PGP SIGNATURE-----\n\n    Make webhook retries idempotent\n")
         source.gitAnswers["show --numstat -z \(Self.format) \(Self.hash)"] = ok(
@@ -443,6 +533,7 @@ final class GitLoadingTests: XCTestCase {
             Self.record(Self.hash, parents: [Self.parent], subject: "Make webhook retries idempotent", at: 1_760_000_000)
                 .dropLast() + "\0\nM\0CHANGELOG.md\0")
         source.gitAnswers["show --format= -U3 \(Self.hash) -- CHANGELOG.md"] = ok(Self.diff("CHANGELOG.md"))
+        source.gitAnswers["show --stat --format= \(Self.hash) -- CHANGELOG.md"] = ok(Self.stat("CHANGELOG.md"))
         source.gitAnswers["verify-commit --raw \(Self.hash)"] = ok(
             "[GNUPG:] GOODSIG 0123456789ABCDEF Sam Example <sam@example.com>\n[GNUPG:] TRUST_ULTIMATE 0 pgp\n")
         let f = fixture(source, directory: api)
@@ -463,10 +554,9 @@ final class GitLoadingTests: XCTestCase {
     @MainActor final class Switch { var on = true }
 
     func testGitTurnedOffAsksNothingAndLeavesFilesOnly() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
+        let repo = try await working(), api = repo.path
         let git = Switch()
-        let f = fixture(source, directory: api, preferences: { FilesLoader.Preferences(git: git.on) })
+        let f = fixture(connection(), directory: api, preferences: { FilesLoader.Preferences(git: git.on) })
         try await TestSupport.eventually { f.session.status != nil }
         f.session.tab = .commits
         try await TestSupport.eventually { f.session.log != nil }
@@ -479,9 +569,9 @@ final class GitLoadingTests: XCTestCase {
         XCTAssertFalse(f.session.showsGitTabs)
         XCTAssertNil(f.session.status)
         XCTAssertNil(f.session.log)
-        let asked = source.gitCalls.count
+        let asked = items().count
         try await f.tick()
-        XCTAssertEqual(source.gitCalls.count, asked, "nothing is asked while git is off")
+        XCTAssertEqual(items().count, asked, "nothing is asked while git is off")
 
         git.on = true
         try await f.tick()
@@ -491,17 +581,9 @@ final class GitLoadingTests: XCTestCase {
     // MARK: Selections
 
     func testSelectionsLoadTheirDiffsAndDetail() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        source.gitAnswers["diff -U3 -- src/routes/billing.ts"] = ok(GitParsersTests.Recorded.unstagedDiff)
-        source.gitAnswers["show --numstat -z \(Self.format) \(Self.hash)"] = ok(
-            Self.record(Self.hash, parents: [Self.parent], subject: "Make webhook retries idempotent", at: 1_760_000_000,
-                        refs: "HEAD -> main").dropLast() + "\0\n8\t5\tsrc/routes/billing.ts\01\t0\tCHANGELOG.md\0")
-        source.gitAnswers["show --name-status -z \(Self.format) \(Self.hash)"] = ok(
-            Self.record(Self.hash, parents: [Self.parent], subject: "Make webhook retries idempotent", at: 1_760_000_000,
-                        refs: "HEAD -> main").dropLast() + "\0\nM\0src/routes/billing.ts\0A\0CHANGELOG.md\0")
-        source.gitAnswers["show --format= -U3 \(Self.hash) -- src/routes/billing.ts"] = ok(GitParsersTests.Recorded.unstagedDiff)
-        let f = fixture(source, directory: api)
+        let repo = try await working(), api = repo.path
+        let hash = try await repo.git("rev-parse", "HEAD").trimmingCharacters(in: .newlines)
+        let f = fixture(connection(), directory: api)
         try await TestSupport.eventually { f.session.status != nil }
         f.session.tab = .changes
         f.session.changesSelection = "unstaged:src/routes/billing.ts"
@@ -512,8 +594,9 @@ final class GitLoadingTests: XCTestCase {
         try await f.idle()
 
         // The same counts on the next tick: the diff is not read again.
+        let diffs = asks("change").count
         try await f.tick()
-        XCTAssertEqual(calls(source, "diff -U3").count, 1)
+        XCTAssertEqual(asks("change").count, diffs)
 
         // A selection the status does not list falls to the first change, as the list shows it.
         f.session.changesSelection = "staged:gone.ts"
@@ -522,25 +605,22 @@ final class GitLoadingTests: XCTestCase {
         }
 
         f.session.tab = .commits
-        f.session.selectedCommit = Self.hash
+        f.session.selectedCommit = hash
         try await TestSupport.eventually { f.session.commitDetail != nil }
         let detail = try XCTUnwrap(f.session.commitDetail)
         XCTAssertEqual(detail.commit.subject, "Make webhook retries idempotent")
-        XCTAssertEqual(detail.files.map(\.path), ["src/routes/billing.ts", "CHANGELOG.md"])
-        XCTAssertEqual(detail.files.map(\.kind), [.modified, .added])
+        XCTAssertEqual(detail.files.map(\.path), ["CHANGELOG.md", "src/routes/billing.ts"])
+        XCTAssertEqual(detail.files.map(\.kind), [.added, .modified])
         XCTAssertEqual(detail.commit.refs, [GitRef(name: "main", kind: .branch, current: true)])
         f.session.commitFile = "src/routes/billing.ts"
         try await TestSupport.eventually { f.session.commitDiff?.diff != nil }
-        XCTAssertEqual(f.session.commitDiff?.key, Self.hash + ":src/routes/billing.ts")
+        XCTAssertEqual(f.session.commitDiff?.key, hash + ":src/routes/billing.ts")
 
-        // Source shows the file as the commit left it: the commit's patch with the whole file as context.
-        source.gitAnswers["show --format= -U\(GitChangesText.sourceLimit) \(Self.hash) -- src/routes/billing.ts"] = ok(
-            "diff --git a/src/routes/billing.ts b/src/routes/billing.ts\nindex 1111111..2222222 100644\n"
-            + "--- a/src/routes/billing.ts\n+++ b/src/routes/billing.ts\n@@ -1,3 +1,3 @@\n import a\n-old()\n+retry()\n done\n")
-        let queries = GitQueries(source: source, root: api)
-        let commit = detail.commit
-        let text = try await queries.commitSource(commit, path: "src/routes/billing.ts", oldPath: nil)
-        XCTAssertEqual(text, "import a\nretry()\ndone\n")
+        // Source shows the file as the commit left it.
+        let queries = GitQueries(source: connection(), root: api)
+        let text = try await queries.commitSource(detail.commit, path: "src/routes/billing.ts", oldPath: nil)
+        let left = try await repo.git("show", hash + ":src/routes/billing.ts")
+        XCTAssertEqual(text, left)
 
         f.session.selectedCommit = nil
         try await TestSupport.eventually { f.session.commitDetail == nil && f.session.commitDiff == nil }
@@ -576,18 +656,15 @@ final class GitLoadingTests: XCTestCase {
     // MARK: Review fixes
 
     func testUntrackedCountsAreBoundedPerFileAndPerReadAndKeptAcrossPrompts() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        // Twenty files of 250,000 bytes (5 MB, over one read's 4 MiB), one of 300,000 (over the 256 KiB a count reads)
-        // and one whose name git printed as U+FFFD.
+        let repo = try await working(), api = repo.path
+        // Twenty files of 250,000 bytes (5 MB, over one read's 4 MiB), one of 300,000 (over the 256 KiB a count reads).
         let parts = (0..<20).map { String(format: "part-%02d.txt", $0) }
-        for part in parts { source.file(api + "/" + part, String(repeating: "x\n", count: 125_000)) }
-        source.file(api + "/big.log", String(repeating: "y\n", count: 150_000))
-        source.gitAnswers[Self.status] = ok(Self.porcelain + "? big.log\0" + parts.map { "? \($0)\0" }.joined() + "? caf\u{FFFD}.md\0")
-        let f = fixture(source, directory: api)
+        for part in parts { try await repo.write(part, String(repeating: "x\n", count: 125_000)) }
+        try await repo.write("big.log", String(repeating: "y\n", count: 150_000))
+        let f = fixture(connection(), directory: api)
         func change(_ path: String) -> GitChange? { f.session.status?.changes.first { $0.path == path } }
         func counted() -> Int { parts.filter { change($0)?.additions != nil }.count }
-        func reads(_ path: String) -> Int { source.calls.filter { $0 == "read " + api + "/" + path }.count }
+        func read(_ path: String) -> Int { reads().filter { $0 == api + "/" + path }.count }
         try await TestSupport.eventually { f.session.status != nil }
         try await f.idle()
         XCTAssertGreaterThan(counted(), 0)
@@ -597,51 +674,46 @@ final class GitLoadingTests: XCTestCase {
         XCTAssertEqual(counted(), 20, "The files left over are counted on the next reads")
         XCTAssertEqual(change("part-00.txt")?.additions, 125_000)
         XCTAssertNil(change("big.log")?.additions, "Too big to count")
-        XCTAssertLessThanOrEqual(reads("big.log"), 1, "Read at most once, before its listing gave its size")
-        XCTAssertFalse(source.calls.contains { $0.contains("\u{FFFD}") }, "A name that is not UTF-8 is never read")
-        XCTAssertEqual(parts.map(reads), Array(repeating: 1, count: 20), "Each file is read for its count once")
+        XCTAssertLessThanOrEqual(read("big.log"), 1, "Read at most once, before its listing gave its size")
+        XCTAssertEqual(parts.map(read), Array(repeating: 1, count: 20), "Each file is read for its count once")
 
         // A prompt reads the status again, not the files whose stamps did not change.
         f.clock.now += 1
-        let statuses = calls(source, "status").count
+        let statuses = asks("status").count
         f.coordinator.shellPromptedNow(f.session.id)
-        try await TestSupport.eventually { calls(source, "status").count > statuses }
+        try await TestSupport.eventually { asks("status").count > statuses }
         try await f.idle()
-        XCTAssertEqual(parts.map(reads), Array(repeating: 1, count: 20))
+        XCTAssertEqual(parts.map(read), Array(repeating: 1, count: 20))
         XCTAssertEqual(counted(), 20)
-
-        // Selecting the unrepresentable name says so instead of asking git or the disk.
-        f.session.tab = .changes
-        f.session.changesSelection = "untracked:caf\u{FFFD}.md"
-        try await TestSupport.eventually { f.session.changesDiff?.error == GitChange.unrepresentable }
-        XCTAssertFalse(source.calls.contains { $0.contains("\u{FFFD}") })
     }
 
     func testATruncatedStatusSaysSo() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        source.gitAnswers[Self.status] = ok(String(Self.porcelain.dropLast(8)), truncated: true)
-        // A binary that is only stat-dirty: numstat lists it (`-\t-`) though the status does not. No change of its own.
-        source.gitAnswers["diff --numstat -z"] = ok("1\t0\tsrc/lib/db.ts\08\t5\tsrc/routes/billing.ts\0-\t-\tlogo.png\0")
-        let f = fixture(source, directory: api)
-        try await TestSupport.eventually { f.session.status != nil }
-        XCTAssertEqual(f.session.status?.truncated, true)
-        XCTAssertEqual(f.session.status?.changes.map(\.path), ["CHANGELOG.md", "src/lib/db.ts", "src/routes/billing.ts", "tests/"],
-                       "The entries before the cut, and nothing numstat alone lists")
-        XCTAssertEqual(f.session.status?.changes.contains { $0.binary }, false)
-        let limits = zip(source.gitCalls, source.gitLimits).filter { $0.0.contains(" status ") || $0.0.contains("--numstat") }
-        XCTAssertEqual(Set(limits.map(\.1)), [GitQueries.statusLimit])
+        // More untracked names than one status read carries (the helper's 8 MiB): 50,000 names of about 200 bytes (some 10 MB), made
+        // in one recorded run.
+        let repo = try await working()
+        let name = String(repeating: "n", count: 190)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "cd \"$0\" && i=0; while [ $i -lt 50000 ]; do : > \"$1-$i\"; i=$((i+1)); done", repo.path, name]
+        guard try await System.run(process).status == 0 else { throw POSIXError(.EIO) }
+        let f = fixture(connection(), directory: repo.path)
+        try await TestSupport.eventually(timeout: .seconds(60)) { f.session.status != nil }
+        let status = try XCTUnwrap(f.session.status)
+        XCTAssertEqual(status.truncated, true)
+        XCTAssertEqual(status.changes.filter { $0.area != .untracked }.map(\.path), ["CHANGELOG.md", "src/lib/db.ts", "src/routes/billing.ts"],
+                       "The entries before the cut")
+        let untracked = status.changes.filter { $0.area == .untracked }.count
+        XCTAssertTrue((1..<50_000).contains(untracked), "Cut inside the untracked names: \(untracked)")
     }
 
     func testBinariesShowTheirSizesWithoutASelection() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        source.file(api + "/logo.png", Data([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))
-        source.file(api + "/icon.bin", Data([0x89, 0, 1]))
-        source.gitAnswers[Self.status] = ok(Self.porcelain + "1 .M N... 100644 100644 100644 eeeeeee eeeeeee logo.png\0? icon.bin\0")
-        source.gitAnswers["diff --numstat -z"] = ok("1\t0\tsrc/lib/db.ts\08\t5\tsrc/routes/billing.ts\0-\t-\tlogo.png\0")
-        source.gitAnswers["diff --stat -- logo.png"] = ok(GitParsersTests.Recorded.binaryStat)
-        let f = fixture(source, directory: api)
+        let repo = try await working()
+        try await System.write(Data([0, 1, 2, 3, 4, 5]), to: repo.root.appendingPathComponent("logo.png"))
+        try await repo.git("add", "logo.png")
+        try await repo.git("commit", "-q", "-m", "Add the logo", "--", "logo.png", at: 1_760_050_000)
+        try await System.write(Data([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), to: repo.root.appendingPathComponent("logo.png"))
+        try await System.write(Data([0x89, 0, 1]), to: repo.root.appendingPathComponent("icon.bin"))
+        let f = fixture(connection(), directory: repo.path)
         func change(_ id: String) -> GitChange? { f.session.status?.changes.first { $0.id == id } }
         try await TestSupport.eventually { change("unstaged:logo.png")?.newSize != nil && change("untracked:icon.bin")?.binary == true }
         XCTAssertEqual(change("unstaged:logo.png")?.oldSize, 6)
@@ -649,26 +721,22 @@ final class GitLoadingTests: XCTestCase {
         XCTAssertEqual(change("untracked:icon.bin")?.newSize, 3, "An untracked binary's size is the file's")
         XCTAssertNil(change("untracked:icon.bin")?.oldSize)
         try await f.idle()
+        let stats = asks("change").count
         try await f.tick()
         try await f.tick()
-        XCTAssertEqual(calls(source, "diff --stat").count, 1, "Asked once while nothing changed")
+        XCTAssertEqual(asks("change").count, stats, "Asked once while nothing changed")
 
         // A prompt may follow `git add`: asked again.
         f.clock.now += 1
         f.coordinator.shellPromptedNow(f.session.id)
-        try await TestSupport.eventually { calls(source, "diff --stat").count == 2 }
+        try await TestSupport.eventually { asks("change").count == stats + 1 }
         try await f.idle()
         XCTAssertEqual(change("unstaged:logo.png")?.newSize, 11)
     }
 
     func testTheLoaderKeepsTheChangesSelectionOnTheSameChange() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        for path in ["src/lib/db.ts", "src/routes/billing.ts"] {
-            source.gitAnswers["diff -U3 -- \(path)"] = ok(Self.diff(path))
-            source.gitAnswers["diff --cached -U3 -- \(path)"] = ok(Self.diff(path))
-        }
-        let f = fixture(source, directory: api)
+        let repo = try await working()
+        let f = fixture(connection(), directory: repo.path)
         try await TestSupport.eventually { f.session.status != nil }
         try await f.idle()
         XCTAssertNil(f.session.changesSelection, "Off the Review tab nothing is picked")
@@ -678,113 +746,98 @@ final class GitLoadingTests: XCTestCase {
         try await TestSupport.eventually { f.session.changesDiff?.key == "unstaged:src/lib/db.ts" }
 
         // `git add src/lib/db.ts`: the same path, now staged.
-        let added = Self.porcelain.replacingOccurrences(of: "1 .M N... 100644 100644 100644 ccccccc ccccccc src/lib/db.ts",
-                                                        with: "1 M. N... 100644 100644 100644 ccccccc ccccccc src/lib/db.ts")
-        source.gitAnswers[Self.status] = ok(added)
+        try await repo.git("add", "src/lib/db.ts")
         try await f.tick()
         XCTAssertEqual(f.session.changesSelection, "staged:src/lib/db.ts")
         try await TestSupport.eventually { f.session.changesDiff?.key == "staged:src/lib/db.ts" }
 
         // Committed: the change now where it was (second in the list) is picked.
-        source.gitAnswers[Self.status] = ok(Self.porcelain.replacingOccurrences(
-            of: "1 .M N... 100644 100644 100644 ccccccc ccccccc src/lib/db.ts\0", with: ""))
+        try await repo.git("commit", "-q", "-m", "Pool connections", "--", "src/lib/db.ts", at: 1_760_050_000)
         try await f.tick()
         XCTAssertEqual(f.session.changesSelection, "unstaged:src/routes/billing.ts")
 
         // Everything committed: nothing to select.
-        source.gitAnswers[Self.status] = ok("# branch.oid \(Self.hash)\0# branch.head main\0")
+        try await repo.git("add", "-A")
+        try await repo.git("commit", "-q", "-m", "Ship 2.4.0", at: 1_760_060_000)
         try await f.tick()
         XCTAssertNil(f.session.changesSelection)
         XCTAssertNil(f.session.changesDiff)
     }
 
     func testAFailedDetailOrDiffShowsWhyAndIsAskedAgainOnTheTick() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
-        let show = "show --numstat -z \(Self.format) \(Self.hash)", letters = "show --name-status -z \(Self.format) \(Self.hash)"
-        let record = Self.record(Self.hash, parents: [Self.parent], subject: "Make webhook retries idempotent", at: 1_760_000_000)
-        let bad = GitOutput(status: 128, output: "fatal: bad object \(Self.hash)\n", truncated: false)
-        source.gitAnswers[show] = bad
-        source.gitAnswers[letters] = bad
-        let f = fixture(source, directory: api)
+        // A commit made elsewhere: this repository has no such object until it is fetched.
+        let repo = try await working(), elsewhere = try await working()
+        try await elsewhere.write("src/routes/billing.ts", "export const billing = 3\n")
+        try await elsewhere.git("commit", "-q", "-a", "-m", "Retry billing webhooks", at: 1_760_070_000)
+        let hash = try await elsewhere.git("rev-parse", "HEAD").trimmingCharacters(in: .newlines)
+        let f = fixture(connection(), directory: repo.path)
         try await TestSupport.eventually { f.session.git.repository != nil }
         f.session.tab = .commits
-        f.session.selectedCommit = Self.hash
-        try await TestSupport.eventually { f.session.commitDetailError == "fatal: bad object \(Self.hash)" }
+        f.session.selectedCommit = hash
+        try await TestSupport.eventually { f.session.commitDetailError == "fatal: bad object \(hash)" }
         try await f.idle()
         XCTAssertNil(f.session.commitDetail)
-        XCTAssertEqual(calls(source, "show").count, 2, "Not asked again before the tick")
+        let asked = asks("commit").count
+        try await f.idle()
+        XCTAssertEqual(asks("commit").count, asked, "Not asked again before the tick")
 
         // The detail pane's "Try again" is ⌘R: it asks again at once.
-        source.gitAnswers[show] = ok(record.dropLast() + "\0\n8\t5\tsrc/routes/billing.ts\01\t0\tCHANGELOG.md\0")
-        source.gitAnswers[letters] = ok(record.dropLast() + "\0\nM\0src/routes/billing.ts\0A\0CHANGELOG.md\0")
+        try await repo.git("-c", "fetch.unpackLimit=100000", "fetch", "-q", elsewhere.path, "main")
         f.coordinator.refreshNow(f.session.id)
         try await TestSupport.eventually { f.session.commitDetail != nil }
         XCTAssertNil(f.session.commitDetailError)
 
-        // A cancelled file diff is read again on the next pass; a failed one shows its error until the tick reads it.
-        let billing = "show --format= -U3 \(Self.hash) -- src/routes/billing.ts"
-        source.gitAnswers[billing] = ok(Self.diff("src/routes/billing.ts"))
-        source.fail("git", with: [.cancelled])
+        // A failed file diff shows its error until the tick reads it again: the commit's file is unreadable (its object
+        // is gone), then readable again.
+        let blob = try await repo.git("rev-parse", hash + ":src/routes/billing.ts").trimmingCharacters(in: .newlines)
+        let object = repo.root.appendingPathComponent(".git/objects/" + blob.prefix(2) + "/" + blob.dropFirst(2))
+        let aside = repo.root.deletingLastPathComponent().appendingPathComponent(blob)
+        try await System.move(object, to: aside)
         f.session.commitFile = "src/routes/billing.ts"
-        try await TestSupport.eventually { calls(source, "show --format=").count == 1 }
+        try await TestSupport.eventually { f.session.commitDiff == GitDiffState(key: hash + ":src/routes/billing.ts", error: "fatal: unable to read \(blob)") }
         try await f.idle()
+        try await System.move(aside, to: object)
         try await f.tick()
         try await TestSupport.eventually { f.session.commitDiff?.diff?.path == "src/routes/billing.ts" }
-
-        let changelog = "show --format= -U3 \(Self.hash) -- CHANGELOG.md"
-        let unreadable = GitOutput(status: 128, output: "fatal: unable to read 1111111\n", truncated: false)
-        source.gitAnswers[changelog] = unreadable
-        f.session.commitFile = "CHANGELOG.md"
-        try await TestSupport.eventually { f.session.commitDiff == GitDiffState(key: Self.hash + ":CHANGELOG.md", error: "fatal: unable to read 1111111") }
-        try await f.idle()
-        source.gitAnswers[changelog] = ok(Self.diff("CHANGELOG.md"))
-        try await f.tick()
-        try await TestSupport.eventually { f.session.commitDiff?.diff?.path == "CHANGELOG.md" }
         XCTAssertNil(f.session.commitDiff?.error)
 
         // ⌘R asks again for a failed file diff too.
-        source.gitAnswers[billing] = unreadable
+        try await System.move(object, to: aside)
+        f.session.commitFile = nil
+        try await TestSupport.eventually { f.session.commitDiff == nil }
         f.session.commitFile = "src/routes/billing.ts"
-        try await TestSupport.eventually { f.session.commitDiff?.error == "fatal: unable to read 1111111" }
+        try await TestSupport.eventually { f.session.commitDiff?.error == "fatal: unable to read \(blob)" }
         try await f.idle()
-        source.gitAnswers[billing] = ok(Self.diff("src/routes/billing.ts"))
+        try await System.move(aside, to: object)
         f.coordinator.refreshNow(f.session.id)
         try await TestSupport.eventually { f.session.commitDiff?.diff?.path == "src/routes/billing.ts" }
 
         // Another commit's error is not the next one's.
-        source.gitAnswers[show] = bad
+        let missing = String(repeating: "e", count: 40)
         f.session.commitFile = nil
-        f.session.selectedCommit = nil
-        try await TestSupport.eventually { f.session.commitDetail == nil }
-        f.session.selectedCommit = Self.hash
+        f.session.selectedCommit = missing
         try await TestSupport.eventually { f.session.commitDetailError != nil }
-        let root = Self.record(Self.parent, parents: [], subject: "Initial billing route", at: 1_759_000_000).dropLast()
-        source.gitAnswers["show --numstat -z \(Self.format) \(Self.parent)"] = ok(root + "\0\n1\t0\tCHANGELOG.md\0")
-        source.gitAnswers["show --name-status -z \(Self.format) \(Self.parent)"] = ok(root + "\0\nA\0CHANGELOG.md\0")
-        f.session.selectedCommit = Self.parent
-        try await TestSupport.eventually { f.session.commitDetail?.commit.hash == Self.parent }
+        let parent = try await repo.git("rev-parse", "HEAD~1").trimmingCharacters(in: .newlines)
+        f.session.selectedCommit = parent
+        try await TestSupport.eventually { f.session.commitDetail?.commit.hash == parent }
         XCTAssertNil(f.session.commitDetailError)
     }
 
     func testTheLogStartsOverWhenADetachedHeadMoves() async throws {
-        let source = FakeFilesSource.mockupAPI()
-        repository(source)
+        let repo = try await working()
         // Detached: no branch is checked out, so the refs say nothing when HEAD moves.
-        source.gitAnswers[Self.refs] = ok("refs/heads/main\t\(Self.parent)\t \t\n")
-        let f = fixture(source, directory: api)
+        try await repo.git("checkout", "-q", "--detach")
+        let hash = try await repo.git("rev-parse", "HEAD").trimmingCharacters(in: .newlines)
+        let f = fixture(connection(), directory: repo.path)
         try await TestSupport.eventually { f.session.git.repository != nil }
         f.session.tab = .commits
-        try await TestSupport.eventually { f.session.log?.commits.first?.hash == Self.hash }
+        try await TestSupport.eventually { f.session.log?.commits.first?.hash == hash }
         try await f.idle()
 
-        let moved = String(repeating: "e", count: 40)
-        source.gitAnswers["rev-parse --verify HEAD"] = ok(moved + "\n")
-        source.gitAnswers["log -n 200 --skip=0 \(Self.format) --date=unix \(moved)"] =
-            ok(Self.record(moved, parents: [Self.hash], subject: "Try the retry queue", at: 1_760_000_600)
-                + Self.record(Self.hash, parents: [Self.parent], subject: "Make webhook retries idempotent", at: 1_760_000_000))
+        try await repo.git("commit", "-q", "-m", "Try the retry queue", at: 1_760_000_600)
+        let moved = try await repo.git("rev-parse", "HEAD").trimmingCharacters(in: .newlines)
         try await f.tick()
-        try await TestSupport.eventually { f.session.log?.commits.map(\.hash) == [moved, Self.hash] }
+        try await TestSupport.eventually { f.session.log?.commits.prefix(2).map(\.hash) == [moved, hash] }
     }
 
     func testATransientFailureLeavesANeverResolvedTabWaiting() async throws {

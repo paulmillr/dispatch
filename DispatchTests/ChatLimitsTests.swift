@@ -2,7 +2,7 @@ import XCTest
 @testable import DispatchApp
 
 /// An agent's limits are read only after consent for that agent, as a popover opens, at most once a minute.
-@MainActor final class ChatLimitsTests: XCTestCase {
+@MainActor final class ChatLimitsTests: RecordedCase {
     private var time = Date(timeIntervalSince1970: 1_794_000_000)
     private var reads = 0
     private let window = ChatLimitWindow(name: "seven_day", used: 18, resets_at: 1_794_866_400)

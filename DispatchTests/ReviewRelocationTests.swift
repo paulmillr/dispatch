@@ -6,7 +6,7 @@ import XCTest
 /// the lines around it, in the area the comment was written on, in exactly one place; a repeated line, a block that is
 /// no longer whole, or an area that is gone never moves a comment somewhere it was not.
 @MainActor
-final class ReviewRelocationTests: XCTestCase {
+final class ReviewRelocationTests: RecordedCase {
     private let created = Date(timeIntervalSince1970: 1_760_700_000)
 
     private func new(_ number: Int) -> ReviewLine { ReviewLine(side: .new, number: number) }

@@ -3,30 +3,30 @@ import SwiftUI
 import XCTest
 @testable import DispatchApp
 
-@MainActor final class SSHProcessStatisticsIntegrationTests: XCTestCase {
+@MainActor final class SSHProcessStatisticsIntegrationTests: RecordedCase {
     func testMacOSStatisticsProfileProcessRowsAndTerminalTraffic() async throws {
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { server.stop() }
+        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
         try await smoke(options: server.options, destination: server.destination, profile: .statistics, platform: "macos")
     }
     func testMacOSFullProfileProcessRowsAndTerminalTraffic() async throws {
-        let server = try await SSHTestServer(grant: .init(profile: .full)); defer { server.stop() }
+        let server = try await SSHTestServer(grant: .init(profile: .full)); defer { await AppReplay.retire { await server.stop() } }
         try await smoke(options: server.options, destination: server.destination, profile: .full, platform: "macos")
     }
     func testLinuxProcessRowsAndTerminalTraffic() async throws {
-        let target = try SSHLinuxTestProfile.load()
+        let target = try await SSHLinuxTestProfile.load()
         for profile in [SSHIntegrationProfile.statistics, .full] {
             try await smoke(options: target.options, destination: target.destination, profile: profile, platform: "linux")
         }
     }
     private func smoke(options: [String], destination: String, profile: SSHIntegrationProfile, platform: String) async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let origin = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[origin])
         try await SSHTestServer.authorize(arguments: options + [destination], grant: .init(profile: profile))
         TerminalTestSupport.send("ssh " + (options + [destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(30), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, origin)
         }
         let session = try XCTUnwrap(app.runtime.ssh.links.values.first { $0.launch.tabID == origin })
         // The visible facts below (process rows, latency) cover these; capability names differ by route.

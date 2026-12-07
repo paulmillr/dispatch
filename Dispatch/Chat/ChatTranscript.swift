@@ -209,7 +209,7 @@ struct ChatTranscript {
                     _ = turn(record.turnID, at: record.date, fileOffset: record.fileOffset, in: &turns)
                 case .ended:
                     let index = turn(record.turnID, at: record.date, fileOffset: record.fileOffset, in: &turns)
-                    turns[index].ended = record.date
+                    turns[index].finish(record)
                 default: break
                 }
             }
@@ -249,7 +249,7 @@ struct ChatTranscript {
             }
             switch record.action {
             case .item: itemsByTurn[index, default: []].append(record)
-            case .ended: updatedTurns[index].ended = record.date
+            case .ended: updatedTurns[index].finish(record)
             default: break
             }
         }

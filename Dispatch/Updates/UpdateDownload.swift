@@ -13,7 +13,7 @@ extension System {
         var resume: Data?
         for attempt in 0... {
             do {
-                _ = try await AppReplay.run(kind: "update.download", input: AppReplay.value([url.absoluteString, destination.path])) {
+                _ = try await System.act("update.download", [url.absoluteString, destination.path]) {
                     guard UpdateDownloadDelegate.allowed(url) else { throw UpdateFailure("The update download address is not trusted.") }
                     let configuration = URLSessionConfiguration.ephemeral
                     configuration.httpCookieStorage = nil
@@ -30,7 +30,7 @@ extension System {
                     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
                     request.setValue("Dispatch-Updater", forHTTPHeaderField: "User-Agent")
                     try await delegate.run(resume.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: request))
-                    return .null
+                    return true
                 }
                 return
             } catch let error as URLError where attempt < updateDownloadRetries.count && UpdateDownloadDelegate.interrupted(error) {

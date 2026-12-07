@@ -57,14 +57,6 @@ final class OldServerTests: XCTestCase {
           XCTAssertTrue(HostConnectionPolicy.refused(error), "\(mode): retried")
         }
       }
-      #if DISPATCH_RUSSH
-      // The same server on russh (no such rule): it connects.
-      let russh = try oldServer(ciphers: ciphers, macs: macs)
-      try await on(.russh) {
-        let connection = try await russh.loggedIn()
-        await connection.close()
-      }
-      #endif
       XCTAssertEqual(server.trust.asked.value, [], "\(mode): refused before the host key question")
     }
   }

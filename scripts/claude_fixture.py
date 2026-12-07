@@ -155,6 +155,12 @@ def prompt_and_result(body):
     return '', list(reversed(results))
 
 
+def unpasted(prompt):
+    """Use the typed text for fixture control markers, as 0.1.11 reads Claude's pasted prompts."""
+    text, spans = re.subn(r'<pasted_content id="([^"\n]+)">\n([\s\S]*?)\n</pasted_content id="\1">', r'\2', prompt)
+    return text.strip('\n') if spans else prompt
+
+
 def response(body):
     prompt, results = prompt_and_result(body)
     lowered = prompt.lower()
@@ -170,7 +176,12 @@ def response(body):
         questions = [{'question': 'How much detail should the reply include?', 'header': 'Detail',
                       'options': [{'label': 'Compact', 'description': 'A short reply.'},
                                   {'label': 'Detailed', 'description': 'Include the reasoning.'}], 'multiSelect': False}]
-        if 'multiple' in lowered:
+        if 'comma options' in lowered:
+            options = [{'label': 'One, two', 'description': 'The label includes a comma.'},
+                       {'label': 'Three', 'description': 'A single label.'}]
+            questions = [{'question': 'Choose several', 'header': 'Choices', 'options': options, 'multiSelect': True},
+                         {'question': 'Your text', 'header': 'Custom', 'options': options, 'multiSelect': False}]
+        elif 'multiple' in lowered:
             questions += [{'question': 'Which checks should be included?', 'header': 'Checks',
                            'options': [{'label': 'Tests', 'description': 'Run the focused tests.'},
                                        {'label': 'Documentation', 'description': 'Check the usage notes.'}], 'multiSelect': True},
@@ -215,7 +226,7 @@ def response(body):
                       'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0}}
 
 
-def events(message):
+def events(message, *, text_chunk=32):
     yield {'type': 'message_start', 'message': {**message, 'content': [], 'stop_reason': None,
                                               'usage': {**message['usage'], 'output_tokens': 0}}}
     for index, block in enumerate(message['content']):
@@ -226,10 +237,14 @@ def events(message):
             start['signature'] = ''
         yield {'type': 'content_block_start', 'index': index, 'content_block': start}
         value = json.dumps(block[field]) if kind == 'tool_use' else block[field]
-        for offset in range(0, len(value), 32):
-            delta = ({'type': 'input_json_delta', 'partial_json': value[offset:offset + 32]}
-                     if kind == 'tool_use' else {'type': kind + '_delta', field: value[offset:offset + 32]})
+        offset = 0
+        while offset < len(value):
+            # Keep the first text delta small. The larger iOS paging deltas then straddle the 16 KiB boundary.
+            end = offset + (text_chunk if offset and kind == 'text' else 32)
+            delta = ({'type': 'input_json_delta', 'partial_json': value[offset:end]}
+                     if kind == 'tool_use' else {'type': kind + '_delta', field: value[offset:end]})
             yield {'type': 'content_block_delta', 'index': index, 'delta': delta}
+            offset = end
         if kind == 'thinking':
             yield {'type': 'content_block_delta', 'index': index,
                    'delta': {'type': 'signature_delta', 'signature': block['signature']}}
@@ -353,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
             self.error('Invalid, incomplete or oversized fixture request/capture')
             return
         prompt = '' if path.endswith('/count_tokens') else prompt_and_result(body)[0]
-        with self.server.barriers.request(prompt, self.connection) as request:
+        with self.server.barriers.request(unpasted(prompt), self.connection) as request:
             self.server.record(path, body, request.identifier, 'helper' if helper else 'key')
             request.wait()
             self.respond(body, path, data)

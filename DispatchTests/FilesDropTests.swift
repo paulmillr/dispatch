@@ -6,18 +6,18 @@ import XCTest
 /// Drops on a terminal and on a files view, on private pasteboards: what is typed, what a dragged row carries and
 /// when a drop is taken. No window, no drag session.
 @MainActor
-final class FilesDropTests: XCTestCase {
+final class FilesDropTests: RecordedCase {
     private var pasteboards: [NSPasteboard] = []
     private var coordinator = FilesCoordinator { nil }
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         coordinator = FilesCoordinator { nil }
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         for pasteboard in pasteboards { pasteboard.releaseGlobally() }
         pasteboards = []
-    }
+    } }
 
     func testDroppedPathsAreShellQuoted() throws {
         XCTAssertEqual(TerminalDrop.quote("/Users/ivan/notes-2026_10.md"), "/Users/ivan/notes-2026_10.md")
@@ -132,7 +132,7 @@ final class FilesDropTests: XCTestCase {
         XCTAssertEqual(FilesDragPayload.read(remote)?.endpoint, host.endpoint)
         remote.clearContents()
         remote.setString("copied elsewhere", forType: .string)
-        try await TestSupport.eventually { !System.exists(url.deletingLastPathComponent()) }
+        try await TestSupport.eventually { !FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) }
 
         controller(local: fetched).copyToClipboard(["/home/ivan/nightly/run.log"], in: remoteSession, pasteboard: remote)
         let replacedFolder = try XCTUnwrap(remoteSession.transfers.last?.targetPath)
@@ -142,7 +142,7 @@ final class FilesDropTests: XCTestCase {
         try await TestSupport.eventually { remoteSession.transfers.last?.stage == .done }
         XCTAssertEqual(remote.string(forType: .string), "copied elsewhere")
         XCTAssertEqual(FilesDragController.fileURLs(remote), [])
-        try await TestSupport.eventually { !System.exists(URL(fileURLWithPath: replacedFolder)) }
+        try await TestSupport.eventually { !FileManager.default.fileExists(atPath: replacedFolder) }
     }
 
     func testClipboardSweepRemovesOnlyStaleDispatchFolders() throws {
@@ -150,38 +150,43 @@ final class FilesDropTests: XCTestCase {
         let current = try FilesClipboardFolder.next()
         let stale = System.temporary.appendingPathComponent(FilesClipboardFolder.prefix + "99999999-" + System.uuid().uuidString)
         let unrelated = System.temporary.appendingPathComponent("not-" + FilesClipboardFolder.prefix + System.uuid().uuidString)
-        try System.directory(stale)
-        try System.directory(unrelated)
-        defer { try? System.remove(unrelated) }
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: unrelated) }
+        let exists = { (url: URL) in FileManager.default.fileExists(atPath: url.path) }
 
         FilesClipboardFolder.sweep()
 
-        XCTAssertTrue(System.exists(current), "a running Dispatch keeps its clipboard folder")
-        XCTAssertFalse(System.exists(stale), "a crashed Dispatch's clipboard folder is removed")
-        XCTAssertTrue(System.exists(unrelated))
+        XCTAssertTrue(exists(current), "a running Dispatch keeps its clipboard folder")
+        XCTAssertFalse(exists(stale), "a crashed Dispatch's clipboard folder is removed")
+        XCTAssertTrue(exists(unrelated))
         FilesClipboardFolder.removeAll()
-        XCTAssertFalse(System.exists(current), "quit cleanup removes the clipboard backing folder")
+        XCTAssertFalse(exists(current), "quit cleanup removes the clipboard backing folder")
     }
 
-    func testDownloadReplacementIsBoundToTheApprovedObject() throws {
+    func testDownloadReplacementIsBoundToTheApprovedObject() async throws {
         let root = System.temporary.appendingPathComponent("download-replacement-" + System.uuid().uuidString)
-        defer { try? System.remove(root) }
-        try System.directory(root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await System.directory(root)
         let destination = root.appendingPathComponent("report.txt")
         let approved = root.appendingPathComponent("approved.txt")
         let firstDownload = root.appendingPathComponent("first-download.txt")
         let secondDownload = root.appendingPathComponent("second-download.txt")
         try Data("approved".utf8).write(to: destination)
-        let identity = try XCTUnwrap(System.identity(destination))
+        let found = await System.identity(destination)
+        let identity = try XCTUnwrap(found)
         try Data("first".utf8).write(to: firstDownload)
-        try System.replace(firstDownload, at: destination, replacing: identity)
+        try await System.replace(firstDownload, at: destination, replacing: identity)
         XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "first")
-        XCTAssertFalse(System.exists(firstDownload))
+        let firstLeft = await System.exists(firstDownload)
+        XCTAssertFalse(firstLeft)
 
-        try System.move(destination, to: approved)
+        try await System.move(destination, to: approved)
         try Data("new occupant".utf8).write(to: destination)
         try Data("second".utf8).write(to: secondDownload)
-        XCTAssertThrowsError(try System.replace(secondDownload, at: destination, replacing: identity))
+        var refused = false
+        do { try await System.replace(secondDownload, at: destination, replacing: identity) } catch { refused = true }
+        XCTAssertTrue(refused, "another object at the approved path is never replaced")
         XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "new occupant")
         XCTAssertEqual(try String(contentsOf: secondDownload, encoding: .utf8), "second")
 
@@ -189,7 +194,9 @@ final class FilesDropTests: XCTestCase {
         let thirdDownload = root.appendingPathComponent("third-download.txt")
         try Data("raced in".utf8).write(to: newlyOccupied)
         try Data("third".utf8).write(to: thirdDownload)
-        XCTAssertThrowsError(try System.move(thirdDownload, to: newlyOccupied))
+        var moved = true
+        do { try await System.move(thirdDownload, to: newlyOccupied) } catch { moved = false }
+        XCTAssertFalse(moved, "a move never overwrites what raced in")
         XCTAssertEqual(try String(contentsOf: newlyOccupied, encoding: .utf8), "raced in")
         XCTAssertEqual(try String(contentsOf: thirdDownload, encoding: .utf8), "third")
     }
@@ -420,7 +427,7 @@ final class FilesDropTests: XCTestCase {
         // folder may wait on a consent prompt, which must never happen while Finder's drag is live.
         // Made, moved and removed live: the reference and its lookup are the file system's, in replay too.
         let folder = System.temporary.appendingPathComponent("files-drop-" + System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: folder) } }
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("moved"), withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("report.pdf")
         try Data("%PDF".utf8).write(to: file)
@@ -500,6 +507,7 @@ final class FilesDropTests: XCTestCase {
         XCTAssertNil(target.node("/home/ivan/in/a.png"))
     }
 
+
     func testAFileInAProtectedFolderIsCopiedThroughTheAppsOwnCopyUntried() async throws {
         // The helper's read of a Desktop file would be the folder's first access, and raise macOS's consent prompt
         // when the app has no answer for Desktop yet: the app, which may read what was dropped, copies it first.
@@ -510,7 +518,7 @@ final class FilesDropTests: XCTestCase {
         target.directory("/home/ivan/in")
         let session = coordinator.session(for: System.uuid())
         session.availability = .available(target)
-        let (stage, asked, folder) = try stagingFake(local)
+        let (stage, asked, folder) = try await stagingFake(local)
         let controller = controller(local: local, stage: stage, home: "/Users/ivan")
         let finder = pasteboard()
         finder.writeObjects([URL(fileURLWithPath: "/Users/ivan/Desktop/report.pdf") as NSURL,
@@ -522,7 +530,8 @@ final class FilesDropTests: XCTestCase {
         XCTAssertTrue(local.calls.contains("read /Users/ivan/src/notes.txt"), "It tries the others")
         XCTAssertEqual(target.text("/home/ivan/in/report.pdf"), "%PDF")
         XCTAssertEqual(target.text("/home/ivan/in/notes.txt"), "notes")
-        XCTAssertFalse(System.exists(folder), "The app's copy goes once the copy is done")
+        let staged = await System.exists(folder)
+        XCTAssertFalse(staged, "The app's copy goes once the copy is done")
     }
 
     func testAFileTheHelperIsRefusedElsewhereIsCopiedThroughTheAppsOwnCopy() async throws {
@@ -536,7 +545,7 @@ final class FilesDropTests: XCTestCase {
         target.directory("/home/ivan/in")
         let session = coordinator.session(for: System.uuid())
         session.availability = .available(target)
-        let (stage, asked, folder) = try stagingFake(local)
+        let (stage, asked, folder) = try await stagingFake(local)
         let controller = controller(local: local, stage: stage, home: "/Users/ivan")
         let finder = pasteboard()
         finder.writeObjects([URL(fileURLWithPath: "/Volumes/Backup/report.pdf") as NSURL,
@@ -546,7 +555,8 @@ final class FilesDropTests: XCTestCase {
         XCTAssertEqual(asked.withLock { $0 }, [["/Volumes/Backup/report.pdf"]], "Only what the helper is refused")
         XCTAssertEqual(target.text("/home/ivan/in/report.pdf"), "%PDF")
         XCTAssertEqual(target.text("/home/ivan/in/notes.txt"), "notes")
-        XCTAssertFalse(System.exists(folder), "The app's copy goes once the copy is done")
+        let staged = await System.exists(folder)
+        XCTAssertFalse(staged, "The app's copy goes once the copy is done")
     }
 
     func testProtectedFoldersAreTheHomesOwn() {
@@ -561,40 +571,42 @@ final class FilesDropTests: XCTestCase {
         }
     }
 
-    func testStagingKeepsNamesAndRemovesItsFolder() throws {
+    func testStagingKeepsNamesAndRemovesItsFolder() async throws {
         let first = System.temporary.appendingPathComponent("drop-a-" + System.uuid().uuidString)
         let second = System.temporary.appendingPathComponent("drop-b-" + System.uuid().uuidString)
-        try System.directory(first.appendingPathComponent("shots"))
-        try System.directory(second)
-        try System.write(Data("one".utf8), to: first.appendingPathComponent("report.txt"))
-        try System.write(Data("png".utf8), to: first.appendingPathComponent("shots/a.png"))
-        try System.write(Data("two".utf8), to: second.appendingPathComponent("report.txt"))
-        defer { try? System.remove(first); try? System.remove(second) }
+        try await System.directory(first.appendingPathComponent("shots"))
+        try await System.directory(second)
+        try await System.write(Data("one".utf8), to: first.appendingPathComponent("report.txt"))
+        try await System.write(Data("png".utf8), to: first.appendingPathComponent("shots/a.png"))
+        try await System.write(Data("two".utf8), to: second.appendingPathComponent("report.txt"))
+        defer { try? await System.remove(first); try? await System.remove(second) }
         let items = [first.appendingPathComponent("report.txt").path, first.appendingPathComponent("shots").path,
                      second.appendingPathComponent("report.txt").path]
-        let staging = try FilesDropStaging.make(items)
+        let staging = try await FilesDropStaging.make(items)
         let copies = items.compactMap { staging.paths[$0] }
         XCTAssertEqual(copies.count, 3)
         XCTAssertEqual(Set(copies).count, 3, "Two report.txt stay apart")
         XCTAssertEqual(copies.map { ($0 as NSString).lastPathComponent }, ["report.txt", "shots", "report.txt"])
-        XCTAssertEqual(try System.read(URL(fileURLWithPath: copies[0])), Data("one".utf8))
-        XCTAssertEqual(try System.read(URL(fileURLWithPath: copies[1] + "/a.png")), Data("png".utf8))
-        XCTAssertEqual(try System.read(URL(fileURLWithPath: copies[2])), Data("two".utf8))
-        staging.remove()
-        XCTAssertFalse(System.exists(staging.folder))
+        let one = try await System.read(URL(fileURLWithPath: copies[0]))
+        let png = try await System.read(URL(fileURLWithPath: copies[1] + "/a.png"))
+        let two = try await System.read(URL(fileURLWithPath: copies[2]))
+        XCTAssertEqual([one, png, two], [Data("one".utf8), Data("png".utf8), Data("two".utf8)])
+        await staging.remove()
+        let left = await System.exists(staging.folder)
+        XCTAssertFalse(left)
     }
 
     // MARK: Support
 
     /// Staging that puts the one item it is asked for into `local` as `report.pdf` of a real staging folder, and
     /// records what it was asked.
-    private func stagingFake(_ local: FakeFilesSource) throws
-        -> (@Sendable ([String]) throws -> FilesDropStaging, OSAllocatedUnfairLock<[[String]]>, URL) {
+    private func stagingFake(_ local: FakeFilesSource) async throws
+        -> (@Sendable ([String]) async throws -> FilesDropStaging, OSAllocatedUnfairLock<[[String]]>, URL) {
         let folder = System.temporary.appendingPathComponent(FilesDropStaging.prefix + System.uuid().uuidString)
-        try System.directory(folder)
+        try await System.directory(folder)
         let staged = folder.appendingPathComponent("report.pdf").path
         let asked = OSAllocatedUnfairLock(initialState: [[String]]())
-        let stage: @Sendable ([String]) throws -> FilesDropStaging = { paths in
+        let stage: @Sendable ([String]) async throws -> FilesDropStaging = { paths in
             asked.withLock { $0.append(paths) }
             local.file(staged, "%PDF")
             return FilesDropStaging(folder: folder, paths: [paths[0]: staged])
@@ -611,7 +623,7 @@ final class FilesDropTests: XCTestCase {
 
     private func controller(local: (any FilesSource)? = FakeFilesSource(endpoint: .local),
                             enabled: @escaping @MainActor () -> Bool = { true },
-                            stage: @escaping @Sendable ([String]) throws -> FilesDropStaging = FilesDropStaging.make,
+                            stage: @escaping @Sendable ([String]) async throws -> FilesDropStaging = FilesDropStaging.make,
                             home: String = System.home.path)
         -> FilesDragController {
         let engine = FileTransferEngine(coordinator: { [unowned self] in coordinator }, asksBeforeReplacing: { true })

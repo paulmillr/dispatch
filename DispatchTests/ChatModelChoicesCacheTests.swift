@@ -2,7 +2,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatModelChoicesCacheTests: XCTestCase {
+final class ChatModelChoicesCacheTests: RecordedCase {
     func testClaudeCanonicalModelAliasesReuseChoicesAndExpireWithCatalog() {
         var now = Date(timeIntervalSince1970: 1_000_000)
         let cache = ChatModelChoicesCache(now: { now }), agent = MenuFixture()
@@ -101,7 +101,7 @@ final class ChatModelChoicesCacheTests: XCTestCase {
 
     func testChatsOfOneAgentVersionOnOneHostShareChoices() {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         var pid: pid_t = 100
         func session(_ agent: String = "claude", host: String? = nil, version: String? = "2.1.302", model: String? = "claude-opus-5-5") -> ChatSession {
             let session = ChatSession(id: System.uuid())

@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import plistlib
 import shutil
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -35,6 +37,162 @@ simulators = load('ios_simulator', 'scripts/ios_simulator.py')
 watches = load('watch_simulator', 'scripts/watch_simulator.py')
 setup_mobile = load('setup_mobile', 'scripts/setup_mobile.py')
 adhoc = load('release_adhoc', 'scripts/release/adhoc.py')
+
+
+class RunnerSignalTests(unittest.TestCase):
+    def test_a_terminated_run_still_stops_its_live_fixture(self):
+        """ios.py stops its live fixture (/tmp/sim-<pid>, its sshd) only in the `finally` around xcodebuild; SIGTERM (a
+        leg's timeout, a killed run) ended Python without it (0.1.9 the same). A terminated run exits through it."""
+        import signal
+        import textwrap
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / 'stopped'
+            code = textwrap.dedent(f'''
+                import importlib.util, os, signal, time
+                spec = importlib.util.spec_from_file_location('ios_runner', {str(ROOT / 'test/ios.py')!r})
+                ios = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(ios)
+                ios.terminations()
+                try:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    time.sleep(10)
+                finally:
+                    open({str(marker)!r}, 'w').close()
+            ''')
+            done = subprocess.run([sys.executable, '-c', code], timeout=30, capture_output=True)
+            self.assertEqual(done.returncode, 128 + signal.SIGTERM, done.stderr)
+            self.assertTrue(marker.exists())
+
+
+class LiveFixtureCaptureTests(unittest.TestCase):
+    def test_fixture_teardown_keeps_remote_captures_beside_app_captures(self):
+        ios = load('ios_runner', 'test/ios.py')
+        fixture = load('mobile_live_fixture', 'scripts/mobile-live-fixture.py')
+        # The runner only moves recordings, never decodes them: any bytes prove they are kept unchanged.
+        recording = bytes(range(256)) * 4
+        for staging, collision in (('build/ios-captures', False), ('build/ipad-captures', False),
+                                   ('build/ios-captures', True)):
+            with self.subTest(staging=staging, collision=collision), tempfile.TemporaryDirectory() as checkout, \
+                 tempfile.TemporaryDirectory(prefix='sim-') as directory, contextlib.ExitStack() as stack:
+                root, host = Path(checkout), Path(directory)
+                sources = root / 'Mobile/Tests'
+                sources.mkdir(parents=True)
+                (sources / 'Example.swift').write_text('final class Example: XCTestCase {\n'
+                                                      ' func testOne() { TestSupport.open() }\n}\n')
+                stage = root / staging
+                stage.mkdir(parents=True)
+                app = stage / 'Example/testOne/observed-app.rpl.zst'
+                app.parent.mkdir(parents=True)
+                app.write_bytes(recording)
+                remote = host / 'home/.cache/dispatch-capture'
+                for case in ('aabbcc', 'ddeeff'):
+                    folder = remote / case
+                    folder.mkdir(parents=True)
+                    for name in ('helper-42.rpl.zst', 'reactor-42-0.rpl.zst'):
+                        (folder / name).write_bytes(recording)
+                (host / 'sshd.log').write_text('fixture log\n')
+                kept = stage / 'remote-helper' / ('fixture-' + host.name.removeprefix('sim-'))
+                if collision:
+                    kept.mkdir(parents=True)
+                    (kept / 'earlier.rpl.zst').write_bytes(recording)
+                serve = Mock()
+                # A still-running serve loop would time out if the runner retained live.json after failed export.
+                serve.wait.side_effect = lambda **kw: self.assertTrue(not collision or serve.terminate.called)
+                # Native process setup is macOS-only. The runner's stop closure and the fixture's actual
+                # teardown run here, including removal by the SSH fixture, after evidence is exported.
+                def run(command, **kwargs):
+                    action = command[2]
+                    if command[1].endswith('mobile-ssh-fixture.py'):
+                        self.assertEqual(action, 'stop')
+                        shutil.rmtree(host)
+                    elif action == 'stop':
+                        captures = Path(command[command.index('--captures') + 1]) if '--captures' in command else None
+                        if captures is None:
+                            fixture.stop(host)
+                        else:
+                            try:
+                                fixture.stop(host, captures=captures)
+                            except OSError:
+                                return subprocess.CompletedProcess(command, 1)
+                    return subprocess.CompletedProcess(command, 0, stdout='{}')
+
+                stack.enter_context(patch.object(ios, 'ROOT', root))
+                stack.enter_context(patch.object(ios, 'STAGE', stage))
+                stack.enter_context(patch.object(ios.os, 'getpid', return_value=host.name.removeprefix('sim-')))
+                stack.enter_context(patch.dict(os.environ, {}, clear=True))
+                stack.enter_context(patch.object(ios.subprocess, 'run', side_effect=run))
+                stack.enter_context(patch.object(ios.subprocess, 'Popen', return_value=serve))
+                for name in ('git_signature', 'fixture_helper', 'chat_readback', 'stop_password', 'stop_sshd', 'git_gate'):
+                    stack.enter_context(patch.object(fixture, name))
+                _, stop = ios.live_fixture(['DispatchMobileTests/Example/testOne'], None, {})
+                self.assertIsNotNone(stop)
+                if collision:
+                    self.assertIn('teardown failed', stop()[0])
+                    self.assertTrue(host.exists())
+                    self.assertEqual((kept / 'earlier.rpl.zst').read_bytes(), recording)
+                    self.assertEqual((remote / 'aabbcc/helper-42.rpl.zst').read_bytes(), recording)
+                    continue
+                self.assertEqual(stop(), [])
+                self.assertFalse(host.exists())
+                self.assertEqual(sorted(str(path.relative_to(kept)) for path in kept.rglob('*.rpl.zst')),
+                                 [f'{case}/{name}' for case in ('aabbcc', 'ddeeff')
+                                  for name in ('helper-42.rpl.zst', 'reactor-42-0.rpl.zst')])
+                for path in kept.rglob('*.rpl.zst'):
+                    self.assertEqual(path.read_bytes(), recording)
+                self.assertEqual(app.read_bytes(), recording)
+
+
+class LiveFixtureGitHistoryTests(unittest.TestCase):
+    def test_linear_history_does_not_make_case_cleanup_visit_every_git_object(self):
+        fixture = load('commits_fixture', 'scripts/commits_fixture.py')
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / 'history'
+            hashes = fixture.build(repo, fixture.linear(120, None), {'refs/heads/main': '0'}, 'refs/heads/main', None)
+            self.assertEqual(fixture.git(repo, 'rev-list', '--count', 'HEAD'), '120')
+            self.assertEqual(fixture.git(repo, 'rev-parse', 'HEAD'), hashes['0'])
+            self.assertEqual(fixture.git(repo, 'show', '-s', '--format=%s', hashes['119']), 'Change 1')
+            self.assertEqual(fixture.git(repo, 'status', '--porcelain'), '')
+            storage = dict(line.split(': ', 1) for line in fixture.git(repo, 'count-objects', '-v').splitlines())
+            self.assertEqual(int(storage['count']), 0, 'unrelated case cleanup walks every loose fixture object')
+
+
+class LiveFixtureStartTests(unittest.TestCase):
+    def test_a_start_that_fails_after_the_claude_fixture_began_leaves_none_once_stopped(self):
+        """test/ios.py stops a start that failed half way; the Claude fixture it had begun ends with it (a failed
+        password build or tmux start once left mobile-claude-fixture.py serving for good)."""
+        import signal
+        import time
+        fixture = load('mobile_live_fixture', 'scripts/mobile-live-fixture.py')
+        real = subprocess.run
+        serving = lambda root: [line.split(None, 1)[0] for line in real(['/bin/ps', '-axww', '-o', 'pid=,command='],
+                                capture_output=True, text=True).stdout.splitlines() if f'serve --state {root}/cl' in line]
+        with tempfile.TemporaryDirectory(prefix='sim-', dir='/tmp') as directory, contextlib.ExitStack() as stack:
+            root = Path(directory)
+            self.addCleanup(lambda: [os.kill(int(pid), signal.SIGKILL) for pid in serving(root)])
+
+            def run(command, *args, **kwargs):
+                # The SSH fixture's own start (sshd, its user): only the profile the live fixture reads from it.
+                if len(command) > 1 and str(command[1]).endswith('mobile-ssh-fixture.py'):
+                    if command[2] == 'start':
+                        home = root / 'home'
+                        home.mkdir()
+                        (root / 'profile.json').write_text(json.dumps({'home': str(home), 'user': 'user', 'port': 1}))
+                        (root / 'sshd_config').write_text('')
+                    return subprocess.CompletedProcess(command, 0)
+                return real(command, *args, **kwargs)
+            stack.enter_context(patch.object(fixture.subprocess, 'run', side_effect=run))
+            for name in ('stop_sshd', 'start_sshd', 'git_gate'):
+                stack.enter_context(patch.object(fixture, name))
+            # tmux failing to start: the start fails after the Claude fixture began.
+            stack.enter_context(patch.object(fixture, 'tmux', return_value=subprocess.CompletedProcess([], 1, '', 'no server')))
+            with self.assertRaises(SystemExit):
+                fixture.start(root)
+            self.assertTrue(serving(root), 'the Claude fixture had begun')
+            fixture.stop(root)
+            deadline = time.monotonic() + 5
+            while serving(root) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(serving(root), [], 'the stop ended the Claude fixture')
 
 
 class SigningConfigTests(unittest.TestCase):
@@ -450,7 +608,7 @@ class ReleaseScriptTests(unittest.TestCase):
 
 
 class ReleaseBundleTests(unittest.TestCase):
-    def bundle(self, directory, protocol=42):
+    def bundle(self, directory):
         helper = Path(directory) / 'DispatchMobile.app/helper'
         helper.mkdir(parents=True)
         binaries = {'darwin-arm64': b'\xca\xfe\xba\xbe mac', 'linux-aarch64': elf(183), 'linux-x86_64': elf(62)}
@@ -458,41 +616,34 @@ class ReleaseBundleTests(unittest.TestCase):
             (helper / (name + '.gz')).write_bytes(gzip.compress(binary))
         digest = b''.join(hashlib.sha256(binaries[name]).digest() for name in release.HELPERS)
         (helper / 'version').write_text(hashlib.sha256(digest).hexdigest() + '\n')
-        (helper / 'protocol-version').write_text(f'{protocol}\n')
         return helper.parent
 
     def test_a_complete_bundle_passes(self):
         with tempfile.TemporaryDirectory() as directory:
             app = self.bundle(directory)
             version = (app / 'helper/version').read_text().strip()
-            self.assertEqual(release.helper_problems(app, 42, lambda _: ['arm64'], version), [])
+            self.assertEqual(release.helper_problems(app, lambda _: ['arm64'], version), [])
 
     def test_names_every_helper_fault(self):
         with tempfile.TemporaryDirectory() as directory:
             app = self.bundle(directory)
             (app / 'helper/linux-x86_64.gz').write_bytes(gzip.compress(elf(183)))
             # A universal Mac helper is a fault now: Apple silicon only.
-            problems = release.helper_problems(app, 7, lambda _: ['x86_64', 'arm64'], 'other')
+            problems = release.helper_problems(app, lambda _: ['x86_64', 'arm64'], 'other')
             self.assertTrue(any('darwin-arm64 has' in problem for problem in problems), problems)
             self.assertTrue(any('linux-x86_64 is not an ELF for machine 62' in problem for problem in problems))
             self.assertTrue(any('not the hash of the bundled binaries' in problem for problem in problems))
             self.assertTrue(any('differs from build/helper-rust' in problem for problem in problems))
-            self.assertTrue(any('protocol-version' in problem for problem in problems))
         with tempfile.TemporaryDirectory() as directory:
             app = self.bundle(directory)
             (app / 'helper/linux-aarch64.gz').unlink()
-            self.assertEqual(release.helper_problems(app, 42, lambda _: []), ['missing helper/linux-aarch64.gz'])
+            self.assertEqual(release.helper_problems(app, lambda _: []), ['missing helper/linux-aarch64.gz'])
         # A helper bundled as is: what App Store Connect refused ("Invalid bundle structure").
         with tempfile.TemporaryDirectory() as directory:
             app = self.bundle(directory)
             (app / 'helper/darwin-arm64').write_bytes(b'\xca\xfe\xba\xbe mac')
-            problems = release.helper_problems(app, 42, lambda _: ['arm64'])
+            problems = release.helper_problems(app, lambda _: ['arm64'])
             self.assertEqual(problems, ['helper/darwin-arm64 is bundled as is; App Store Connect refuses it (bundle it gzipped)'])
-
-    def test_reads_the_protocol_version_from_the_swift_source(self):
-        self.assertEqual(release.protocol_version('    public static let version: UInt64 = 1347\n'), 1347)
-        source = (ROOT / 'Dispatch/Helper/HelperBinary.swift').read_text()
-        self.assertIsNotNone(release.protocol_version(source))
 
     IPHONE = ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight']
 

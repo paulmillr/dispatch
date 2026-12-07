@@ -7,7 +7,7 @@ import XCTest
 /// iPhone, fixed for an iPad while the phone's rendering stays as it was. Rendered cases run on an iPad and skip on
 /// an iPhone; the rules run on both.
 @MainActor
-final class IPadPolishTests: XCTestCase {
+final class IPadPolishTests: RecordedCase {
     private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     /// The text names the device it runs on: "this iPad" on an iPad, "this iPhone" on the phone, never the other.

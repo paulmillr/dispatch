@@ -1,0 +1,22 @@
+[package]
+name = "dispatch-protocol-messages"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+build = "build.rs"
+
+[lib]
+name = "messages"
+path = "src/lib.rs"
+
+[dependencies]
+# The parts' types' behaviour (the generated `api` declares them).
+derive = { package = "dispatch-protocol-derive", path = "../derive" }
+
+[build-dependencies]
+codegen = { package = "dispatch-protocol-codegen", path = "../codegen" }
+
+[lints.rust]
+unsafe_code = "deny"

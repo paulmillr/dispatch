@@ -1,3 +1,4 @@
+import DispatchWire
 import SwiftUI
 import UIKit
 import XCTest
@@ -6,7 +7,7 @@ import XCTest
 /// Review's diff screen (R2–R4, S5; docs/ios.md, Review): the rows from a change's diff and file, the comments placed
 /// on them as the Mac places them, the outdated ones, the selection, and saving into the shared review model.
 @MainActor
-final class ReviewDiffTests: XCTestCase {
+final class ReviewDiffTests: RecordedCase {
     private let path = "src/components/Sidebar.tsx"
     private var sidebar: GitChange { ReviewSample.changes.first { $0.path == path }! }
     private let place = ReviewPlace(host: UUID(uuidString: "00000000-0000-0000-0000-00000000AB01")!, root: "/Users/alex/src/app")
@@ -177,7 +178,8 @@ final class ReviewDiffTests: XCTestCase {
         let comments = ReviewDiffComments(repository: repository, scope: scope, path: path, area: .unstaged)
         let quote = ReviewSample.sidebar[44...47].map { ReviewQuote(kind: .added, text: $0) }
         XCTAssertNil(comments.save(ReviewDiffDraft(start: nil, end: nil, quote: [], text: "  \n")), "nothing to save")
-        let before = Date()
+        // The app's clock (System.date): a replay gives the recorded one, as it does the comment's.
+        let before = System.date()
         let id = try XCTUnwrap(comments.save(ReviewDiffDraft(start: ReviewLine(side: .new, number: 45),
                                                             end: ReviewLine(side: .new, number: 48), quote: quote,
                                                             text: " Keep the old markup. ")))
@@ -217,8 +219,9 @@ final class ReviewDiffTests: XCTestCase {
 
     // MARK: Model
 
-    private func context(_ review: MobileReview) -> ReviewContext {
-        ReviewContext(review: review, place: place, tab: TabRef(host: place.host, key: "herdr:app:1"), host: "mba2",
+    private func context(_ review: MobileReview, place: ReviewPlace? = nil) -> ReviewContext {
+        let place = place ?? self.place
+        return ReviewContext(review: review, place: place, tab: TabRef(host: place.host, key: "herdr:app:1"), host: "mba2",
                       branch: "dark-mode", offline: false, push: { _ in })
     }
 
@@ -229,10 +232,78 @@ final class ReviewDiffTests: XCTestCase {
         return review
     }
 
+    private func realReview(model: Bool) async throws -> (review: MobileReview, place: ReviewPlace) {
+        let fixture = try await TestSupport.work() + "/review-" + System.uuid().uuidString
+        let root = fixture + "/repo"
+        TestSupport.temporary(fixture)
+        var old = Array(ReviewSample.sidebar.prefix(1)) + Array(ReviewSample.sidebar[4...40])
+        old += ["    <nav className=\"sidebar\">"] + Array(ReviewSample.sidebar[42...43])
+        old += ["          <li key={space.id}>", "            <NavLink to={`/s/${space.id}`}>{space.name}</NavLink>"]
+        old += Array(ReviewSample.sidebar[48...50]) + Array(ReviewSample.sidebar[54...56])
+        if model {
+            old[0] = "import { Link } from \"react-router-dom\";"
+            old[2] = "export function PreviousSidebar() {"
+            old[3] = "  const spaces = previousSpaces();"
+        }
+        let before = old.joined(separator: "\n") + "\n"
+        let after = ReviewSample.sidebar.joined(separator: "\n") + "\n"
+        let script = """
+        set -u
+        (
+        cd repo &&
+        /usr/bin/git init -q -b dark-mode &&
+        /usr/bin/git add -- src/components/Sidebar.tsx &&
+        /usr/bin/git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -qm Fixture &&
+        /bin/cp ../current src/components/Sidebar.tsx
+        )
+        status=$?
+        printf '%s\\n' "$status" > completed
+        exit "$status"
+        """
+        _ = try await AppReplay.call("test.review.repository", fixture) {
+            try FileManager.default.createDirectory(atPath: root + "/src/components", withIntermediateDirectories: true)
+            try before.write(toFile: root + "/" + self.path, atomically: true, encoding: .utf8)
+            try after.write(toFile: fixture + "/current", atomically: true, encoding: .utf8)
+            try script.write(toFile: fixture + "/setup.sh", atomically: true, encoding: .utf8)
+            return AppReplay.Nothing()
+        }
+        let route = try await TestSupport.open().route
+        let backends = try await Mux.backends(route: route)
+        let native = try XCTUnwrap(backends.backends.first { $0.kind == .native })
+        let quoted = "'" + fixture.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let pane = try await AppHelper.call(Api.Commands.MuxCreate.self,
+                                           .init(parent: native.id, command: "cd " + quoted + " && /bin/sh setup.sh", wait: true, detached: true), route: route).pane
+        let presence = TerminalPresence(feed: MobilePaneFeed(route: route, terminal: UInt64(pane)), configuration: TerminalConfiguration())
+        presence.start()
+        defer { presence.stop() }
+        var setupStatus: String?
+        try await TestSupport.eventually {
+            setupStatus = try await AppReplay.call("test.review.completed", fixture) { () throws -> String? in
+                let path = fixture + "/completed"
+                guard FileManager.default.fileExists(atPath: path) else { return nil }
+                return try String(contentsOfFile: path, encoding: .utf8)
+            }
+            return setupStatus != nil
+        }
+        guard setupStatus == "0\n" else {
+            throw HelperFailure(code: "fixture_git", message: "The review repository setup did not exit successfully: \(setupStatus ?? "no status")")
+        }
+        let place = ReviewPlace(host: place.host, root: root)
+        let store = ReviewMemoryStore([place.scope: Review(comments: ReviewSample.comments())])
+        let review = MobileReview(repository: ReviewRepository(store: store), demo: nil)
+        let reader = ReviewGitReader.helper(route)
+        review.reader = { _ in reader }
+        let status = try await reader.status(root)
+        let change = try XCTUnwrap(status.changes.first { $0.path == self.path })
+        XCTAssertEqual(change.additions, model ? 14 : 11)
+        XCTAssertEqual(change.deletions, model ? 6 : 3)
+        return (review, place)
+    }
+
     func testTheModelReadsTheChangeAndWritesANewComment() async throws {
-        let review = sampleReview()
+        let (review, place) = try await realReview(model: true)
         let model = ReviewDiffModel(path: path, area: .unstaged)
-        await model.reload(context(review))
+        await model.reload(context(review, place: place))
         XCTAssertNotNil(model.document)
         XCTAssertEqual(model.change.additions, 14)
         XCTAssertEqual(model.change.deletions, 6)
@@ -263,18 +334,57 @@ final class ReviewDiffTests: XCTestCase {
     /// A staged diff's new side is the index while the path has another unstaged change. Source and expanded gaps
     /// must not read working-tree text and attach comments to a different revision.
     func testStagedSourceUsesTheIndexWhileTheFileIsChangedAgain() async throws {
-        let review = sampleReview([])
-        let staged = GitChange(path: path, kind: .modified, area: .staged)
-        let unstaged = GitChange(path: path, kind: .modified, area: .unstaged)
-        let status = GitStatus(branch: "main", head: nil, changes: [staged, unstaged], loadedAt: .distantPast)
-        let diff = GitDiff(path: path, text: "@@ -1 +1 @@\n-old\n+index version\n")
-        let reader = ReviewGitReader(status: { _ in status }, diff: { _, _ in diff }, text: { _ in
+        let fixture = try await TestSupport.work() + "/review-index-" + System.uuid().uuidString
+        let root = fixture + "/repo"
+        TestSupport.temporary(fixture)
+        let script = """
+        set -u
+        (
+        cd repo &&
+        /usr/bin/git init -q -b main &&
+        /usr/bin/git add -- src/components/Sidebar.tsx &&
+        /usr/bin/git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -qm Fixture &&
+        printf 'index version\\n' > src/components/Sidebar.tsx &&
+        /usr/bin/git add -- src/components/Sidebar.tsx &&
+        printf 'working version\\n' > src/components/Sidebar.tsx
+        )
+        status=$?
+        printf '%s\\n' "$status" > completed
+        exit "$status"
+        """
+        _ = try await AppReplay.call("test.review.index", fixture) {
+            try FileManager.default.createDirectory(atPath: root + "/src/components", withIntermediateDirectories: true)
+            try "old\n".write(toFile: root + "/" + self.path, atomically: true, encoding: .utf8)
+            try script.write(toFile: fixture + "/setup.sh", atomically: true, encoding: .utf8)
+            return AppReplay.Nothing()
+        }
+        let route = try await TestSupport.open().route
+        let backends = try await Mux.backends(route: route)
+        let native = try XCTUnwrap(backends.backends.first { $0.kind == .native })
+        let quoted = "'" + fixture.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        _ = try await AppHelper.call(Api.Commands.MuxCreate.self,
+                                    .init(parent: native.id, command: "cd " + quoted + " && /bin/sh setup.sh", detached: true), route: route)
+        var status: String?
+        try await TestSupport.eventually {
+            status = try await AppReplay.call("test.review.index.completed", fixture) { () throws -> String? in
+                let path = fixture + "/completed"
+                guard FileManager.default.fileExists(atPath: path) else { return nil }
+                return try String(contentsOfFile: path, encoding: .utf8)
+            }
+            return status != nil
+        }
+        guard status == "0\n" else { throw HelperFailure(code: "fixture_git", message: "The staged review fixture failed: \(status ?? "no status")") }
+        let place = ReviewPlace(host: place.host, root: root)
+        let review = MobileReview(repository: ReviewRepository(store: ReviewMemoryStore()), demo: nil)
+        let source = TestSupport.reviewReader(route)
+        var reader = source
+        reader.text = { path in
             XCTFail("a staged file changed again must not read working-tree text")
-            return "working version\n"
-        })
+            return try await source.text(path)
+        }
         review.reader = { _ in reader }
         let model = ReviewDiffModel(path: path, area: .staged)
-        await model.reload(context(review))
+        await model.reload(context(review, place: place))
         let document = try XCTUnwrap(model.document)
         XCTAssertNil(document.fileLines)
         let rows = document.rows(.source)
@@ -299,8 +409,8 @@ final class ReviewDiffTests: XCTestCase {
 
     func testTheDiffScreenDrawsTheSampleWithLabels() async throws {
         AccessibilityLabelTests.enableAccessibility()
-        let review = sampleReview()
-        let screen = NavigationStack { ReviewDiffScreen(context: context(review), path: path, area: .unstaged) }
+        let (review, place) = try await realReview(model: false)
+        let screen = NavigationStack { ReviewDiffScreen(context: context(review, place: place), path: path, area: .unstaged) }
         let found = await TestSupport.windowScene()
         let scene = try XCTUnwrap(found)
         let window = UIWindow(windowScene: scene)
@@ -308,7 +418,7 @@ final class ReviewDiffTests: XCTestCase {
         let host = UIHostingController(rootView: screen)
         window.rootViewController = host
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         var labels: [String] = []
         try await TestSupport.eventually(timeout: .seconds(5)) {
             labels = Self.labels(host.view)

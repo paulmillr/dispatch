@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class TabCloseSelectionTests: XCTestCase {
+final class TabCloseSelectionTests: RecordedCase {
     func testNativeCloseSelection() async throws { try await exercise(.native) }
     func testSSHCloseSelection() async throws {
         try await exercise(.native, remote: true)
@@ -20,7 +20,7 @@ final class TabCloseSelectionTests: XCTestCase {
     }
 
     func testCloseConfirmationTracksLiveCommandsAndIdleShells() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(app.runtime.views[id])
@@ -38,7 +38,7 @@ final class TabCloseSelectionTests: XCTestCase {
 
     /// At a prompt with a job in the background, or one stopped with ⌃Z, closing still asks, and names the job.
     func testCloseConfirmationCountsBackgroundAndStoppedJobs() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(app.runtime.views[id])
@@ -61,7 +61,7 @@ final class TabCloseSelectionTests: XCTestCase {
     /// Right-click's menu: the edit items, Clear Screen and splitting, and no modes (the strip's mode button has them);
     /// Clear Screen is off while a full-screen program shows.
     func testTerminalContextMenuOffersEditingClearAndModes() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(app.runtime.views[id])
@@ -84,18 +84,19 @@ final class TabCloseSelectionTests: XCTestCase {
     }
 
     func testTmuxDetachDoesNotRequireConfirmation() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab)
-        let before = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let before = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         XCTAssertFalse(app.controller.needsCloseConfirmation([tab.id], detaching: true))
         app.controller.detachTab(tab.id)
         try await app.wait { !app.workspace.allTabIDs.contains(tab.id) }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), before)
+        let got = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got, before)
     }
 
     func testDetachPendingTmuxTabKeepsItDetachedAfterCreationAndRestoresSameProcess() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         app.workspace.newTab()
         let pending = try XCTUnwrap(app.workspace.current?.activeWindow)
@@ -106,22 +107,23 @@ final class TabCloseSelectionTests: XCTestCase {
         try await app.wait { !app.workspace.detached.isEmpty }
         let detached = try XCTUnwrap(app.workspace.detached.first?.id)
         // The server created its window anyway; it stays detached, not shown.
-        try await TestSupport.eventually(diagnostic: "panes=\((try? app.server(["list-panes", "-a", "-F", "#{session_name}:#{window_id}:#{pane_id}"])) ?? "-") shown=\(shown) detached=\(app.workspace.detached.map(\.name))") {
-            (try? app.server(["list-panes", "-a", "-F", "#{pane_id}"]).split(separator: "\n").count) == shown.count + 1
+        try await TestSupport.eventually(diagnostic: "panes=\(app.peek(["list-panes", "-a", "-F", "#{session_name}:#{window_id}:#{pane_id}"])) shown=\(shown) detached=\(app.workspace.detached.map(\.name))") {
+            await (try? await app.server(["list-panes", "-a", "-F", "#{pane_id}"]).split(separator: "\n").count) == shown.count + 1
         }
         XCTAssertEqual(Set(app.visiblePanes), shown)
-        let processes = try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         app.workspace.restoreDetached([detached])
         try await app.wait { app.workspace.detached.allSatisfy { $0.id != detached } && app.visiblePanes.count == shown.count + 1 }
-        XCTAssertEqual(try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]), processes)
+        let got2 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got2, processes)
         XCTAssertTrue(shown.isStrictSubset(of: Set(app.visiblePanes)))
     }
 
     private enum Backend { case native, tmux, herdr }
     private func exercise(_ backend: Backend, remote: Bool = false) async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
-        let answerer = CloseConfirmationAnswerer(); defer { answerer.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
+        let answerer = CloseConfirmationAnswerer(); defer { AppReplay.retire { answerer.stop() } }
         app.window.delegate = app.controller
         try await TestSupport.eventually(diagnostic: "Test window activation: key=\(app.window.isKeyWindow), active=\(NSApp.isActive), policy=\(NSApp.activationPolicy().rawValue), visible=\(app.window.isVisible), onSpace=\(app.window.isOnActiveSpace)") {
             NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
@@ -130,21 +132,21 @@ final class TabCloseSelectionTests: XCTestCase {
             return app.window.isKeyWindow && NSApp.isActive
         }
         let server = remote ? try await SSHTestServer() : nil
-        defer { server?.stop() }
+        defer { await AppReplay.retire { await server?.stop() } }
         let root = URL(fileURLWithPath: "/tmp/hc-\(System.uuid().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let socket = root.appendingPathComponent("herdr.sock").path
-        defer {
-            if backend == .herdr { _ = try? HerdrSocket(path: socket).request("server.stop") }
+        defer { await AppReplay.retire {
+            if backend == .herdr { _ = try? await HerdrSocket(path: socket).request("server.stop") }
             try? FileManager.default.removeItem(at: root)
-        }
+        } }
         let gateway = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[gateway].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[gateway])
         if let server {
             TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(20)) {
-                app.runtime.ssh.links.values.contains { $0.launch.tabID == gateway && $0.shellPID != nil }
+                TerminalTestSupport.loggedIn(app.runtime, gateway)
             }
         }
         if backend == .tmux { try await app.attach(); try await app.ready() }
@@ -178,7 +180,7 @@ final class TabCloseSelectionTests: XCTestCase {
                 struct Result: Decodable { let snapshot: HerdrSnapshot }
                 try await TestSupport.eventually {
                     guard let window = app.workspace.activeWindowKey, !window.hasPrefix("pending:") else { return false }
-                    return try JSONDecoder().decode(Result.self, from: HerdrSocket(path: socket).request("session.snapshot")).snapshot.focused_tab_id == window
+                    return try await JSONDecoder().decode(Result.self, from: HerdrSocket(path: socket).request("session.snapshot")).snapshot.focused_tab_id == window
                 }
             }
             try await TestSupport.eventually(diagnostic: "Stage \(check), selected \(String(describing: app.workspace.activeTab?.id)), expected \(id), window \(String(describing: app.workspace.current?.selectedContainer)), refs \(app.workspace.currentTabs.map { String(describing: app.target($0)) + ":connecting=\($0.isConnecting)" }), tabs \(tabs()), target \(String(describing: app.runtime.views[tab.focusedSurfaceID])), mounted \(app.runtime.views[tab.focusedSurfaceID]?.window === app.window), presented \(String(describing: app.runtime.views[tab.focusedSurfaceID]?.isPresented)), first responder \(String(describing: app.window.firstResponder))") {

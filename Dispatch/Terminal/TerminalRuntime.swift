@@ -28,7 +28,6 @@ final class TerminalRuntime {
         didSet { workspace?.helpers = helpers }
     }
     /// Draws every helper terminal, whichever helper runs it.
-    private(set) var renderer: HelperRenderer?
     weak var workspace: Workspace? {
         didSet {
             for helper in helpers.values { helper.bind(workspace) }
@@ -103,7 +102,20 @@ final class TerminalRuntime {
     }
 
     func start(preferences: Preferences) {
-        guard engine == nil else { return }
+        precondition(!sealed, "The runtime has finished its final shutdown.")
+        guard engine == nil, startup == nil else { return }
+        do { try SettingsStore.validate(preferences) } catch { self.error = error.localizedDescription; return }
+        if stopping != nil, let shutdown {
+            startup = Task {
+                await shutdown.value
+                guard !Task.isCancelled else { return }
+                startup = nil
+                start(preferences: preferences)
+            }
+            return
+        }
+        AppReplay.resume()
+        FilesWork.begin()
         error = nil
         var started = false
         defer { if !started { stop() } }
@@ -135,16 +147,10 @@ final class TerminalRuntime {
         chat.start()
         installFileTransfers()
         let resources = System.resources
+        herdrLaunch.renew()
         do {
-            // The launch mailbox, shims and shell wrappers (ssh/codex --*-launch) serve every terminal;
-            // helper terminals receive them through their creation environment.
-            try herdrLaunch.start()
             try ssh.start()
             setenv("GHOSTTY_RESOURCES_DIR", resources.appendingPathComponent("ghostty").path, 1)
-            herdrLaunch.sshHandler = { [weak self] request in self?.hosts.accept(request) }
-            herdrLaunch.sshConnecting = { [weak self] request in self?.hosts.accept(request, connectingOnly: true) }
-            herdrLaunch.sshConsent = { [weak self] request, reply in self?.hosts.consent(request, reply: reply) }
-            herdrLaunch.sshClosed = { [weak self] id, notice in self?.hosts.closed(id, notice: notice) }
             herdrLaunch.sshAskpass = { [weak self] request in self?.hosts.reconnect.ask(request) }
         } catch { self.error = error.localizedDescription; return }
         do {
@@ -153,14 +159,7 @@ final class TerminalRuntime {
             let config = SwiftEngine.parse(text, dark: dark)
             self.config = config
             ChatThemeStore.shared.current = ChatTheme(config: config, preferences: preferences)
-            let executable = HelperApp.executable ?? resources.appendingPathComponent("dispatch-helper")
-            // The app's own socket directory, made live in replay too: its run's own name (a replayed one meets the
-            // capture's leftover).
-            let directory = System.temporary.appendingPathComponent("r-\(UUID().uuidString.prefix(8))")
-            let renderer = try HelperRenderer(directory: directory, executable: executable)
-            renderer.onConnect = { [weak self] tab, channel in self?.workspace?.helper(containing: tab)?.attach(tab, channel) }
-            self.renderer = renderer
-            helpers[.local] = HelperWorkspace(workspace: workspace, renderer: renderer)
+            helpers[.local] = HelperWorkspace(workspace: workspace)
             hosts.start()
             started = true
         } catch { self.error = error.localizedDescription }
@@ -276,14 +275,14 @@ final class TerminalRuntime {
         catch { self.error = error.localizedDescription }
     }
 
-    /// Every tab is a helper terminal drawn by the renderer; its owning helper starts it.
+    /// Every tab is a helper pane drawn by its view (pty.*); its owning helper starts it.
     func view(for tab: TerminalTab) -> TerminalView {
         if let view = views[tab.id] { return view }
         // Kitty file/shared-memory media may read this Mac only for output produced on it: not a remote
         // helper's space, not a space whose host is elsewhere, not an SSH tab.
         let space = workspace?.spaces.first { $0.tabs.contains { $0.id == tab.id } }
         let local = tab.machine == .local && space?.remote == nil && (space?.hostID ?? .local) == .local
-        let view = TerminalView(id: tab.id, directory: tab.directory, machine: tab.machine, allowHostMedia: local, helper: renderer)
+        let view = TerminalView(id: tab.id, directory: tab.directory, machine: tab.machine, allowHostMedia: local)
         views[tab.id] = view
         if let helper = workspace?.helper(containing: tab.id) {
             helper.prepare(tab)
@@ -292,29 +291,78 @@ final class TerminalRuntime {
         return view
     }
 
-    /// A remote helper's backends open as spaces of that SSH link; clients started in its login
-    /// terminal (shown here as the local tab running ssh) are claimed like those in a shown tab.
-    func connect(_ id: SSHConnectionID, terminal: UInt64, tab: UUID, granted: Set<String>, host: HostID,
+    /// A host's backends open as spaces of that SSH link (its route).
+    func connect(_ id: SSHConnectionID, tab: UUID, granted: Set<String>, host: HostID,
                  previous: HelperWorkspace? = nil, retained: [HelperWorkspace.Detached] = []) {
-        guard let renderer, helpers[.remote(id)].map({ $0.stopped }) ?? true else {
-            print("Helper remote observation refused: connection=\(id), renderer=\(renderer != nil), existing=\(helpers[.remote(id)] != nil)")
-            return
-        }
-        print("Helper remote observation start: connection=\(id), terminal=\(terminal), tab=\(tab)")
-        let helper = HelperWorkspace(
-            workspace: workspace, renderer: renderer, endpoint: .remote(id), granted: granted, host: host, previous: previous, retained: retained)
-        helpers[.remote(id)] = helper
+        // A host's workspace is its route's: one without a route (ssh.open gave none) has nothing to call.
+        guard helpers[.remote(id)].map({ $0.stopped }) ?? true, AppHelper.routes.withLock({ $0[id] }) != nil else { return }
+        helpers[.remote(id)] = HelperWorkspace(workspace: workspace, endpoint: .remote(id), granted: granted, host: host, previous: previous, retained: retained)
         prune()
-        helper.observe(terminal, tab: tab)
+    }
+
+    /// Workspace stops continue after a retired helper leaves `helpers`.
+    private var retired: [UInt64: (workspace: HelperWorkspace, stopped: Task<Void, Never>)] = [:]
+    private var nextRetired: UInt64 = 0
+
+    @discardableResult
+    private func retire(_ helper: HelperWorkspace, retaining: Bool = true) -> Task<Void, Never> {
+        let task = helper.stop(retaining: retaining)
+        let id = nextRetired
+        nextRetired += 1
+        retired[id] = (helper, task)
+        Task {
+            await task.value
+            await helper.drain(cancelling: false)
+            retired.removeValue(forKey: id)
+        }
+        return task
+    }
+
+    /// When the local helper was restarted lately (restart(_:)); a stop forgets them.
+    private var restarted: [ContinuousClock.Instant] = []
+    /// At most `limit` restarts within `window`: a helper that keeps ending fails, shown, instead of restarting forever.
+    static let restarts = (limit: 3, window: Duration.seconds(60))
+
+    /// The local helper ended under a running workspace (a crash, or a stop that finished after this workspace began): the
+    /// workspace is rebuilt on the next helper as a remote reconnect is (`previous`: identities, detached entries, hidden
+    /// launchers). tmux and herdr spaces import again there; local panes ended with their helper. A stopping runtime has
+    /// already stopped its workspaces.
+    func restart(_ helper: HelperWorkspace) {
+        // Shutdown still lets admitted transfers use their helper; it must not create a workspace that waits on that same shutdown.
+        guard stopping == nil, !sealed, helpers[.local] === helper, !helper.stopped else { return }
+        let now = ContinuousClock.now
+        restarted = restarted.filter { now - $0 < Self.restarts.window } + [now]
+        guard restarted.count <= Self.restarts.limit else {
+            diagnostic("Helper restart refused: endpoint=local, restarts=\(Self.restarts.limit)")
+            return helper.fail(HelperFailure(code: "helper", message: "The local helper keeps ending (\(Self.restarts.limit) restarts within a minute). Quit and reopen Dispatch to start it again."))
+        }
+        diagnostic("Helper restart: endpoint=local")
+        retire(helper)
+        // A new helper process: the dead one's ids name nothing there (native panes ended with it; tmux and herdr spaces
+        // are matched again by the backend's own identity, mux `target`, which is not wired yet: a known gap).
+        helper.forgetIDs()
+        let next = HelperWorkspace(workspace: workspace, previous: helper)
+        helpers[.local] = next
+        // As the old app showed its helper's end (its tabs kept their last screen): the panes that helper ran ended.
+        next.fail(HelperFailure(code: "connection_closed", message: "Helper connection closed."))
+    }
+
+    /// The tab showing pane `terminal` of the new helper's workspace on `route` (its mux tree names panes so), else the tab
+    /// it still belongs to while hidden (an SSH login a gateway hid: that workspace's tab(of:)).
+    func tab(of terminal: UInt64, route: UInt64) -> UUID? {
+        workspace?.spaces.flatMap(\.tabs).first { $0.terminal == terminal && workspace?.helper(containing: $0.id)?.route == route }?.id
+            ?? helpers.values.first { $0.route == route && !$0.stopped }?.tab(of: terminal)
     }
 
     /// A lost transport leaves its tabs readable; only a fresh authenticated helper can resume them.
     @discardableResult
-    func disconnect(_ id: SSHConnectionID) -> HelperWorkspace? {
-        guard let helper = helpers[.remote(id)] else { return nil }
-        helper.stop(retaining: true)
+    func disconnect(_ id: SSHConnectionID) -> (workspace: HelperWorkspace, stopped: Task<Void, Never>)? {
+        guard let helper = helpers[.remote(id)] else {
+            return retired.filter { $0.value.workspace.endpoint == .remote(id) }.max { $0.key < $1.key }?.value
+        }
+        let stopped = retire(helper)
         if helper.disposable { helpers[.remote(id)] = nil }
-        return helper
+        return (helper, stopped)
     }
 
     func prune() {
@@ -323,7 +371,6 @@ final class TerminalRuntime {
 
     func close(_ ids: [UUID]) {
         let ids = ids.filter { id in !helpers.values.contains { $0.retains(id) } }
-        for helper in helpers.values { ids.forEach(helper.detach) }
         for id in ids {
             // Kept for Restore of a detached tab, which comes back with the same id (`FilesCoordinator.restoreViews`).
             files.retainView(id)
@@ -371,6 +418,7 @@ final class TerminalRuntime {
         for terminal in terminals { await terminal.value }
         await hosts.resetDiscoveryCache()
         if engine != nil {
+            herdrLaunch.renew()
             try ssh.start()
             hosts.start()
             if workspace?.spaces.isEmpty == true { workspace?.newSpace(on: .local, backend: .native) }
@@ -404,29 +452,41 @@ final class TerminalRuntime {
     }
 
     @discardableResult
-    func stop() -> Task<Void, Never> {
-        for helper in helpers.values { helper.stop() }
-        helpers = [:]
-        renderer?.stop()
-        renderer = nil
-        hosts.stop()
-        let cleanup = ssh.stop()
-        chat.stop()
-        close(Array(views.keys))
-        engine = nil
-        config = nil
-        let launcherCleanup = herdrLaunch.stop(after: cleanup)
-        let operations = chat.operations
-        // In order; `stopping` names the part still running (the quit deadline reports it).
-        let parts: [(String, () async -> Void)] = [
-            ("SSH masters and launchers", { await launcherCleanup.value }),
-            ("chat operations", { await operations.wait() }),
-            ("chat integrations", { await self.chat.integrationChanges?.value }),
-            ("helper processes", { await HelperApp.shared.stop() }),
-        ]
-        // Stopping from here on, not only once the task runs: a helper made meanwhile waits for this stop.
-        stopping = parts[0].0
+    func stop(final: Bool = false) -> Task<Void, Never> {
+        // Final shutdown belongs to this owner even after its task finishes; resume explicitly starts another.
+        if sealed, let shutdown { return shutdown }
+        if final { sealed = true; AppReplay.seal() }
+        startup?.cancel()
+        startup = nil
+        if stopping != nil, let shutdown { return shutdown }
+        restarted = []
+        let transfers = FilesWork.stop()
+        // Transfer aborts and promise cleanup still need their original SSH routes and workspace helpers.
+        stopping = "files transfers"
         let task = Task {
+            await transfers.value
+            let workspaceStops = retired.values.map { $0.workspace.stop() } + helpers.values.map { retire($0, retaining: false) }
+            helpers = [:]
+            hosts.stop()
+            let cleanup = ssh.stop()
+            chat.stop()
+            close(Array(views.keys))
+            engine = nil
+            config = nil
+            let launcherCleanup = herdrLaunch.stop(after: cleanup)
+            let operations = chat.operations
+            // In order; `stopping` names the part still running (the quit deadline reports it).
+            let parts: [(String, () async -> Void)] = [
+                ("SSH masters and launchers", { await cleanup.value; await launcherCleanup.value }),
+                ("chat operations", { await operations.wait() }),
+                ("chat integrations", { await self.chat.integrationChanges?.value }),
+                ("terminal operations", { for task in workspaceStops { await task.value } }),
+                ("pane closes", { await PaneBackend.drain() }),
+                ("statistics history", {
+                    if final { await SSHStatisticsStore.shared.close(); await HostStats.shared.close() }
+                }),
+                ("helper processes", { await AppHelper.shared.stop() }),
+            ]
             for (name, part) in parts { stopping = name; await part() }
             stopping = nil
         }
@@ -434,6 +494,12 @@ final class TerminalRuntime {
         return task
     }
     /// The part of `stop()` still running, if any.
+    private var sealed = false
+    private var startup: Task<Void, Never>?
+    func resume() {
+        precondition(stopping == nil)
+        sealed = false
+    }
     private(set) var stopping: String?
     private(set) var shutdown: Task<Void, Never>?
 

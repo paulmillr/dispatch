@@ -1,0 +1,2 @@
+# The scale-herdr target: no first-run onboarding (it would take the keys).
+onboarding = false

@@ -1,0 +1,1 @@
+{"name": "example_echo", "kind": "message", "fields": [{"name": "text", "type": "string"}, {"name": "times", "type": "u32"}, {"name": "tags", "type": "[string]"}, {"name": "color", "type": "example_color?"}]}

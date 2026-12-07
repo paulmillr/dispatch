@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchMobile
 
 @MainActor
-final class MobileRowTests: XCTestCase {
+final class MobileRowTests: RecordedCase {
     private func row(dot: MobileRow<Image>.Dot?, subtitle: String? = "astra-6 · needs approval", lines: Int = 1) -> some View {
         MobileRow(dot: dot, tint: .purple, name: "codex", detail: "e2e · mba2", time: "9:31", subtitle: subtitle, lines: lines) {
             Image(systemName: "apple.logo")

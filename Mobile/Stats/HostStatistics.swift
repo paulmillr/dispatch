@@ -1,18 +1,15 @@
+import DispatchWire
 import Foundation
 import Observation
 
 /// One host's stats (docs/ios.md, Host stats): CPU, load, memory, the home volume's disk and the top processes from its
 /// helper, and the last 15 minutes of CPU and memory as 60 bars of 15 s. Owned by the `HostSession`, which hands it
 /// each helper connection's client (`attach`); it samples only while `active` (the app in the foreground) and a helper
-/// client is attached: every 5 s while a stats sheet or popover shows it (`beginViewing`; the first at once), else every
-/// 15 s, both on the shared clock (`HostTraffic`: every third viewed sample is a 15 s tick's); under frugal mode
-/// (`Frugal`: Low Power Mode, Low Data Mode) every 30 s on the clock, viewed or not. Only the samples of a viewer that shows the process list ask for it (about 100 KB
-/// from a busy Mac; the sheet's large detent upright and the iPad's popover show it, the small detent and the phone's
-/// side do not); the disks are asked at most every 15 s while viewed, every minute otherwise; a sample's requests go out
-/// together. A sample on a tick stands in for the connection's liveness ping (`HostPulse`) and its round trip is the
-/// host's latency (`roundTrip`). A plain SSH connection, the background
-/// and a dropped link sample nothing; the last sample stays (`stale`, with its time) and so does the history, whose
-/// missing bars are gaps.
+/// client is attached: every 2 s while a stats sheet or popover shows it (`beginViewing`), else every 15 s, every 30 s
+/// under Low Power Mode. It reads what the helper pushes at its own rate (spec "Stats"); only a viewer asks for the
+/// faster one (stats.get, at once and once a minute while viewed), so a host nobody looks at stays at its slow rate. A
+/// plain SSH connection, the background and a dropped link sample nothing; the last sample stays (`stale`, with its
+/// time) and so does the history, whose missing bars are gaps.
 ///
 /// The API other areas read (the watch's snapshot, the stats views): `sample`, `disk`, `processes`, `bars(_:at:)`,
 /// `peak(_:at:)`, `average(_:at:)`, `live`, `stale`, `summary(at:)`.
@@ -63,24 +60,17 @@ final class HostStatistics {
     nonisolated static let window: TimeInterval = 15 * 60
     nonisolated static let barCount = 60
     nonisolated static var barSpan: TimeInterval { window / Double(barCount) }
-    /// How often the disks are asked: with a sample at most every 15 s while a sheet shows them, every minute otherwise
-    /// (the watch's and the host rows' free space changes slowly).
-    nonisolated static func diskInterval(viewing: Bool) -> TimeInterval { viewing ? 15 : 60 }
 
-    /// How often to sample: 5 s while a sheet or popover shows the stats, 15 s otherwise, 30 s under frugal mode
-    /// (`Frugal`; the phone samples only in the foreground; the Mac's `StatisticsCadence` keeps 15 s while shown, 60 s
-    /// otherwise). Each sample is a helper request, a frame that wakes the link and the radio. Every 15 s bar gets a
-    /// sample, or under frugal mode every other one and the bar between takes the later sample (`barHold`). The samples
-    /// land on the shared clock's marks (`HostTraffic`): a viewer's on its 5 s ones, which take in every 15 s tick, so
-    /// the samples there go with the liveness ping's (in its place) and every other host's.
+    /// How often to sample: 2 s while a sheet or popover shows the stats, 15 s otherwise, 30 s under frugal mode
+    /// (`Frugal`: Low Power Mode, Low Data Mode; the phone samples only in the foreground; the Mac's `StatisticsCadence`
+    /// keeps 15 s while shown, 60 s otherwise). Every 15 s bar gets a sample, or under frugal mode every other one and
+    /// the bar between takes the later sample (`barHold`). What goes over the link is the helper's rate (spec "Stats",
+    /// "Low-power mode": `local.power`, sent by `HostSessions.frugalChanged`), not this one.
     nonisolated static func cadence(viewing: Bool, frugal: Bool) -> Duration {
-        frugal ? HostTraffic.frugalInterval : viewing ? viewedInterval : HostTraffic.interval
+        frugal ? HostTraffic.frugalInterval : viewing ? .seconds(2) : HostTraffic.interval
     }
 
-    /// A viewer's cadence outside frugal mode: a third of the shared clock's tick, so its samples keep to the clock.
-    nonisolated static let viewedInterval: Duration = .seconds(5)
-
-    /// The longest gap between two samples whose empty bars take the later one (`bars`): frugal mode's 30 s cadence
+    /// The longest gap between two samples whose empty bars take the later one (`bars`): Low Power Mode's 30 s cadence
     /// leaves every other bar without a sample of its own, plus the requests' own time.
     nonisolated static let barHold: TimeInterval = 35
 
@@ -94,10 +84,10 @@ final class HostStatistics {
     /// The current connection has sampled (a helper client is attached, the app is in the foreground and a sample of
     /// this connection is in): the numbers are current. Until a new connection's first sample they stay stale.
     private(set) var live = false
-    /// Why the phone is frugal, as last read (the W7 banner); nil: it is not.
+    /// Why the phone is frugal as last read, nil when it is not (the W7 banner).
     private(set) var frugal: Frugal.Reason?
-    /// The stats sheets and popovers that show this host now, each with whether it shows the process list.
-    private(set) var viewers: [UUID: Bool] = [:]
+    /// How many stats sheets or popovers show this host now.
+    private(set) var viewers: Set<UUID> = []
 
     /// The app is in the foreground (`HostSessions.setActive`): nothing samples in the background.
     var active = false {
@@ -105,8 +95,6 @@ final class HostStatistics {
     }
 
     var viewing: Bool { !viewers.isEmpty }
-    /// A viewer shows the process list: the samples ask for it.
-    var viewingProcesses: Bool { viewers.values.contains(true) }
     var cadence: Duration { Self.cadence(viewing: viewing, frugal: frugal != nil) }
     /// The last sample is not current: the link dropped, the app went to the background or the connection is plain.
     var stale: Bool { !live && sample != nil }
@@ -114,68 +102,50 @@ final class HostStatistics {
     @ObservationIgnored var now: @MainActor () -> Date = { System.date() }
     @ObservationIgnored var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     @ObservationIgnored var readFrugal: @MainActor () -> Frugal.Reason? = { Frugal.reason }
-    /// How long a request may take (the Mac's 3 s); the disks get twice as long.
-    @ObservationIgnored var timeout: Duration = .seconds(3)
-    /// The connection's liveness ping, told which ticks a sample covers (`HostSession` shares it with the driver).
-    @ObservationIgnored var pulse: HostPulse?
-    /// A tick's `stats.sample` round trip, the host's latency while the ping skips (`HostSession.latency`).
-    @ObservationIgnored var roundTrip: (@MainActor (Duration) -> Void)?
-
-    @ObservationIgnored private var client: HelperClient?
-    /// This connection's last viewer's sample, process list and disks reading.
-    @ObservationIgnored private var viewedRead: Date?
-    @ObservationIgnored private var processesRead: Date?
-    @ObservationIgnored private var disksRead: Date?
-    /// The shared clock's mark the next sample is for; nil for one off the clock (a viewer's first).
-    @ObservationIgnored private var dueTick: Date?
+    @ObservationIgnored private var route: UInt64?
+    /// This connection's reader of its helper's pushes, and the last sample it put in the history.
+    @ObservationIgnored private var reader: Stats.Reader?
+    @ObservationIgnored private var received = Stats.Revision()
+    @ObservationIgnored private var attached: Date?
+    /// This connection's last sample and disks reading.
+    @ObservationIgnored private var sampled: Date?
     @ObservationIgnored private var samples = 0
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// While viewed: keeps the helper's faster rate (`Stats.viewing`).
+    @ObservationIgnored private var viewingTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
 
     init() {}
 
-    /// Each connection's helper client, nil when it goes (a drop, a disconnect, a plain SSH connection).
-    func attach(_ client: HelperClient?) {
-        guard client !== self.client else { return }
-        self.client = client
-        viewedRead = nil
-        processesRead = nil
-        disksRead = nil
+    /// Each connection's route, nil when it goes (a drop, a disconnect, a plain SSH connection).
+    func attach(_ route: UInt64?) {
+        guard route != self.route else { return }
+        self.route = route
+        reader = route.map { Stats.Reader(route: $0) }
+        received = .init()
+        attached = route == nil ? nil : now()
+        sampled = nil
         samples = 0
         // A new connection's numbers are not in yet.
         if live { live = false }
         reschedule()
     }
 
-    /// A stats view appeared; end it with `endViewing`. `processes`: it shows the process list (`showsProcesses` when
-    /// that changes). The first viewer samples now (with the process list when one shows it, unless a sample with one
-    /// is under a cadence old), then on the clock's 5 s marks; under frugal mode on its 30 s ticks (the first at once
-    /// only with a process list due).
-    func beginViewing(processes: Bool = true) -> UUID {
+    /// A stats view appeared; end it with `endViewing`. The first viewer samples now (unless a sample is under 2 s old)
+    /// and every 2 s from then.
+    func beginViewing() -> UUID {
         let token = System.uuid()
-        changeViewers { $0[token] = processes }
+        viewers.insert(token)
+        if viewers.count == 1 { reschedule() }
         return token
     }
 
-    /// Whether the viewer `token` shows the process list now (the sheet moved between its detents, or turned).
-    func showsProcesses(_ token: UUID, _ processes: Bool) {
-        guard let shown = viewers[token], shown != processes else { return }
-        changeViewers { $0[token] = processes }
-    }
-
     func endViewing(_ token: UUID) {
-        guard viewers[token] != nil else { return }
-        changeViewers { $0[token] = nil }
+        guard viewers.remove(token) != nil, viewers.isEmpty else { return }
+        reschedule()
     }
 
-    /// Sampling follows when the stats start or stop being viewed, or the process list starts or stops being shown.
-    private func changeViewers(_ change: (inout [UUID: Bool]) -> Void) {
-        let before = (viewing, viewingProcesses)
-        change(&viewers)
-        if viewing != before.0 || viewingProcesses != before.1 { reschedule() }
-    }
-
-    /// Frugal mode began, ended or changed its reason (`Frugal.changed`).
+    /// Frugal mode changed (`Frugal.changed`).
     func frugalChanged() {
         guard readFrugal() != frugal else { return }
         reschedule()
@@ -193,20 +163,24 @@ final class HostStatistics {
     // MARK: Sampling
 
     private func reschedule() {
-        // The ping skipped a tick for the sample this cancels: that tick's frame goes now (`HostPulse.owed`).
-        if let pulse, pulse.owed(at: now()), let client {
-            Task { let _: [String: String]? = try? await client.connection.request("echo", params: [String: String]()) }
-        }
         task?.cancel()
         task = nil
+        let previous = viewingTask
+        previous?.cancel()
+        viewingTask = nil
         generation += 1
-        dueTick = nil
-        pulse?.expect(nil)
         let reading = readFrugal()
         if frugal != reading { frugal = reading }
-        guard active, let client else {
+        guard active, let route else {
             if live { live = false }
             return
+        }
+        if viewing {
+            viewingTask = Task {
+                await previous?.value
+                guard !Task.isCancelled else { return }
+                await Stats.viewing(route: route)
+            }
         }
         let generation = generation
         let sleep = sleep
@@ -217,104 +191,51 @@ final class HostStatistics {
                     do { try await sleep(delay) } catch { return }
                 }
                 guard let self, self.generation == generation else { return }
-                await self.tick(client, generation: generation)
+                await self.tick(route, generation: generation)
             }
         }
     }
 
-    /// Until the next sample. A viewer with no sample of this connection under a cadence old (its last with the process
-    /// list while one shows it) samples now, off the clock; under frugal mode only for a process list due. Otherwise the
-    /// shared clock's next mark of the cadence at least half of one away (`HostTraffic`; no sample is needed before
-    /// anything shows it), told to the liveness ping, which skips a tick a sample lands on.
+    /// Until the next sample: a cadence after this connection's last one; without one, now for a viewer, else a cadence
+    /// after the connection came up (no sample is needed before anything shows it).
     private func delay(_ generation: Int) -> Duration? {
         guard self.generation == generation else { return nil }
-        let now = now()
-        if viewing {
-            let start = viewingProcesses ? processesRead : viewedRead
-            let due = start.map { now.timeIntervalSince($0) >= cadence.seconds } ?? true
-            if due, frugal == nil || viewingProcesses {
-                dueTick = nil
-                pulse?.expect(nil)
-                return .zero
-            }
-        }
-        let wait = HostTraffic.wait(every: cadence, from: now)
-        dueTick = wait.tick
-        pulse?.expect(wait.tick)
-        return wait.delay
+        if !viewing { return HostTraffic.wait(every: cadence, from: now()).delay }
+        let start = sampled ?? (viewing ? nil : attached)
+        guard let start else { return .zero }
+        let seconds = Double(cadence.components.seconds) - now().timeIntervalSince(start)
+        return seconds > 0 ? .milliseconds(Int((seconds * 1000).rounded(.up))) : .zero
     }
 
-    private func tick(_ client: HelperClient, generation: Int) async {
-        let started = now()
-        let viewed = viewing, listing = viewingProcesses
-        let tick = dueTick
-        if let tick { pulse?.sampled(tick) }
-        let readsDisks = disksRead.map { started.timeIntervalSince($0) >= Self.diskInterval(viewing: viewed) - 0.5 } ?? true
-        // The requests go out together, each bounded as the Mac's (3 s, the disks 6 s), so a stuck one cannot stall
-        // sampling (the helper runs each kind in its own slot); a cancelled loop (another connection, the background, a
-        // new cadence) cancels them. The process list only for a viewer that shows it.
-        let timeout = timeout
-        async let timed = Self.timedRequest(client, "stats.sample", timeout: timeout) as (HostStatsWire.Sample, Duration)?
-        async let listed: HostStatsWire.Processes? = listing ? Self.request(client, "stats.processes", timeout: timeout) : nil
-        async let volumes: [HostStatsWire.Disk]? = readsDisks ? Self.request(client, "stats.disks", timeout: timeout * 2) : nil
-        let (sampledWire, rows, disks) = await (timed, listed, volumes)
-        // The ping skipped this tick for the sample: without its answer (refused before it left, as a connection whose
-        // profile lacks `stats.sample` does, or lost) the tick's `echo` goes now, so the helper still hears the phone.
-        var echoed: Duration?
-        if sampledWire == nil, tick != nil, !Task.isCancelled {
-            let reply: ([String: String], Duration)? = await Self.timedRequest(client, "echo", timeout: timeout)
-            echoed = reply?.1
-        }
+    /// The helper's next push for this connection (any of its sample, processes and disk); a cancelled loop (another
+    /// connection, the background, a new cadence) keeps nothing, and only a new sample adds to the history.
+    private func tick(_ route: UInt64, generation: Int) async {
+        guard let reader else { return }
+        let pushed = try? await reader.next()
         // Another connection, a disconnect or the background since: not this connection's any more.
-        guard !Task.isCancelled, self.generation == generation, self.client === client else { return }
+        guard !Task.isCancelled, self.generation == generation, self.route == route else { return }
         let date = now()
-        if viewed { viewedRead = date }
-        if listing { processesRead = date }
-        if readsDisks { disksRead = date }
-        if let sampledWire {
-            apply(sampledWire.0, at: date)
-            // On a tick the sample is the ping (which skipped it); samples off the clock leave the latency to the ping.
-            if tick != nil { roundTrip?(sampledWire.1) }
-        } else if let echoed {
-            roundTrip?(echoed)
+        sampled = date
+        if let pushed, let sample = pushed.sample,
+           received.epoch != pushed.epoch || received.value != (pushed.versions[.sample] ?? 0) {
+            received = Stats.Revision(epoch: pushed.epoch, value: pushed.versions[.sample] ?? 0)
+            apply(sample, at: date)
         }
-        if let rows {
+        if let rows = pushed?.processes {
             let next = rows.rows.map { Process(id: $0.pid, name: $0.name, cpu: $0.cpu, memory: $0.rss ?? 0) }
             if processes != next { processes = next }
-            if processesPartial != rows.partial { processesPartial = rows.partial }
+            if processesPartial != rows.truncated { processesPartial = rows.truncated }
         }
-        if let home = disks?.first {
+        if let home = pushed?.disk {
             let next = Disk(total: home.total, free: home.available)
             if disk != next { disk = next }
         }
     }
 
-    /// `request`, with its round trip.
-    private static func timedRequest<Value: Decodable & Sendable>(_ client: HelperClient, _ method: String,
-                                                                 timeout: Duration) async -> (Value, Duration)? {
-        let started = ContinuousClock.now
-        let value: Value? = await request(client, method, timeout: timeout)
-        return value.map { ($0, ContinuousClock.now - started) }
-    }
-
-    /// `method` on `client`, nil after `timeout` (the request is cancelled) or on any failure.
-    private static func request<Value: Decodable & Sendable>(_ client: HelperClient, _ method: String, timeout: Duration) async -> Value? {
-        await withTaskGroup(of: Value?.self) { group in
-            group.addTask { try? await client.connection.request(method, params: [String: String]()) }
-            group.addTask {
-                try? await Task.sleep(for: timeout)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
-    }
-
-    private func apply(_ wire: HostStatsWire.Sample, at date: Date) {
+    private func apply(_ wire: Api.StatsSample, at date: Date) {
         let cpu = wire.cpu.flatMap { $0.isFinite ? min(100, max(0, $0)) : nil }
-        let next = Sample(date: date, cpu: cpu, load: wire.load.first, memoryUsed: wire.memory?.last,
-                          memoryTotal: wire.memory?.first)
+        let next = Sample(date: date, cpu: cpu, load: wire.load, memoryUsed: wire.memory?.used,
+                          memoryTotal: wire.memory?.total)
         history.append(Point(date: date, cpu: cpu, memory: next.memoryPercent))
         defer {
             let cutoff = date.addingTimeInterval(-Self.window - 60)
@@ -333,7 +254,7 @@ final class HostStatistics {
     /// The chart's bars, oldest first: one per 15 s on a fixed wall-clock grid, so only the newest bar changes as samples
     /// land and the chart steps one bar left every 15 s (the Mac's `HostStatisticsSnapshot.historyBars`). A bar is the
     /// peak of its own samples; one without, between two samples at most `hold` apart, takes the later one (the 15 s
-    /// cadence drifts past a bar now and then, frugal mode's 30 s skips every other one). Nil is a gap: no sample
+    /// cadence drifts past a bar now and then, Low Power Mode's 30 s skips every other one). Nil is a gap: no sample
     /// (offline, the background).
     func bars(_ metric: Metric, at now: Date, count: Int = HostStatistics.barCount, hold: TimeInterval = HostStatistics.barHold) -> [Double?] {
         Self.bars(history, metric: metric, at: now, count: count, hold: hold)

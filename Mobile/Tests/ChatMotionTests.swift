@@ -6,13 +6,13 @@ import XCTest
 /// its glint and the light on "thinking", the reconnect banner's dots. Each loop asks for its rate, runs only on screen
 /// in the foreground, and at any instant draws what the SwiftUI frame for that instant (`animationDateOverride`) draws.
 @MainActor
-final class ChatMotionTests: XCTestCase {
+final class ChatMotionTests: RecordedCase {
     private var windows: [UIWindow] = []
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         for window in windows { window.isHidden = true }
         windows = []
-    }
+    } }
 
     private func show(_ view: some View, size: CGSize) throws -> UIWindow {
         let scene = try XCTUnwrap(TestSupport.windowScene())
@@ -91,7 +91,7 @@ final class ChatMotionTests: XCTestCase {
     func testAWorkingAgentsRowKeepsAStillDotInLowPowerMode() async throws {
         let row = ChatConversation(key: ChatConversationKey(host: UUID(), node: "a"), terminal: 1, hostName: "studio",
                                    name: "Billing webhooks", space: nil, spaceNode: nil, cwd: nil,
-                                   binding: HelperTopology.Binding(session: "a", transcript: nil, pid: nil, start: nil, executable: nil),
+                                   chat: 1,
                                    summary: ChatConversationSummary(),
                                    urgency: PaneUrgency(waiting: false, working: true, unread: false), muted: false, unread: false)
         XCTAssertEqual(row.dot, .working)
@@ -233,4 +233,3 @@ final class ChatMotionTests: XCTestCase {
         }
     }
 }
-

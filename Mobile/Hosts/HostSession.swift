@@ -1,8 +1,9 @@
+import DispatchWire
 import Foundation
 import Observation
 
 /// A step after a connection is ready (see `HostSession.postConnect`).
-typealias HostPostConnectStep = @MainActor (HostSession, HelperClient) async -> Void
+typealias HostPostConnectStep = @MainActor (HostSession, UInt64) async -> Void
 
 /// A host's connection state (docs/ios.md, Areas and seams).
 enum HostLink: Equatable, Sendable {
@@ -21,9 +22,9 @@ enum HostLink: Equatable, Sendable {
     }
 }
 
-/// The one object the UI observes per host (docs/ios.md, Areas and seams): its link, and while connected the helper
-/// client, the `hello` record, the multiplexers and the latest topology. Other areas take the `HelperClient` and
-/// topology from here and never see SSH.
+/// The one object the UI observes per host (docs/ios.md, Areas and seams): its link, and while connected the host's
+/// route, its identity, the multiplexers and the latest tree. Other areas take the route and tree from here and never
+/// see SSH.
 @MainActor @Observable
 final class HostSession: Identifiable {
     /// How the current connection reaches the host: through its helper, or plain SSH (docs/ios.md) with the reason the
@@ -59,28 +60,23 @@ final class HostSession: Identifiable {
     /// change, pull to refresh, an edit, a watch request, a relaunch) until `connectByUser()`. Read from the record
     /// (`HostRecord.parked`) once; `parkChanged` saves each change.
     private(set) var parked: Bool
-    /// Non-nil only while connected.
-    private(set) var client: HelperClient?
-    /// The last `hello` (identity, OS line, schema); kept while offline for the host's labels.
-    private(set) var hello: HelperSession.Info?
-    /// The opt-in features the last hello accepted (`SSHHostSessionDriver.features` less what the helper dropped): the
-    /// current client's while connected (`hello` arrives with it), a cached or the last helper's otherwise.
-    var features: Set<String> { Set(hello?.features ?? []) }
-    /// The multiplexers installed on the host.
-    private(set) var multiplexers: [HelperClient.Multiplexer] = []
-    /// Their versions by name, when the driver knows them ("herdr": "0.9.3").
-    private(set) var multiplexerVersions: [String: String] = [:]
-    /// The multiplexer the driver follows (its topology is `topology`), when it chose one.
+    /// The host's route on the app's helper (ssh.open's); non-nil only while connected.
+    private(set) var route: UInt64?
+    /// The host's identity and account (ssh.open's); kept while offline for the host's labels.
+    private(set) var machine: Api.SshHost?
+    /// The multiplexers installed on the host, with their versions.
+    private(set) var multiplexers: [Api.MuxMultiplexer] = []
+    /// The multiplexer the driver follows (its tree is `topology`), when it chose one.
     private(set) var following: String?
-    /// The latest snapshot; kept while reconnecting so Host detail keeps its spaces.
-    private(set) var topology: HelperTopology?
+    /// The latest tree; kept while reconnecting so Host detail keeps its spaces.
+    private(set) var topology: Mux.Tree?
     /// Whether `topology` came from the current connection's helper. False for the launch cache's snapshot and, after a
     /// reconnect, for the previous helper's until the first live one arrives: node ids are per helper connection, so
     /// nothing that sends them (terminal presences, tab commands, chat) may use a snapshot that is not live, and its
-    /// rows show as stale. The client stays usable for what needs no node id (`backends.create`, `backends.open`).
+    /// rows show as stale. The route stays usable for what needs no node id (mux.backends, mux.open).
     private(set) var topologyIsLive = false
     /// The helper's own latest snapshot while `topology` keeps bindings it has not reported yet (`carryingBindings`).
-    private var reported: HelperTopology?
+    private var reported: Mux.Tree?
     /// Ends the window after `ready` in which snapshots keep the last bindings (`bindingGrace`).
     private var bindingGraceTask: Task<Void, Never>?
     /// How long a new connection's snapshots keep an agent binding the last snapshot showed for the same terminal: a
@@ -96,21 +92,21 @@ final class HostSession: Identifiable {
     private(set) var updated: Date?
     /// Set when the server's key differs from the trusted one: a hard stop until the user removes it and retries.
     private(set) var hostKeyMismatch: HostKeyOffer?
-    /// How long this host's helper may hold the notifications nothing waits for (helper/PROTOCOL.md, Features:
-    /// `notify.pace`): an agent's activity text or newest answer, pane titles, and the records and state of chats marked
-    /// background (`HelperClient.background(subscription:_:)`). They then reach the phone with whatever it gets or sends
-    /// next (a reply, terminal output, a turn starting or ending, an approval, the 15 s tick's request) or after this
-    /// long, so its radio wakes for a batch. nil (the default) sends everything at once. Applied to the current
-    /// connection when it changes and to each new one once ready (a helper starts unpaced); a helper that did not
-    /// accept `notify.pace` is left as it is. At most `HelperClient.longestPace` milliseconds, at least 1. No policy
-    /// sets it yet.
-    var notificationPace: Duration? {
-        didSet { if notificationPace != oldValue { applyPace() } }
-    }
     /// This iPhone has no usable network (`NetworkPathWatcher`, through `HostSessions.networkPath`).
     var networkUnavailable = false {
         didSet { if networkUnavailable != oldValue { changed?(self) } }
     }
+    /// How long this host's helper may hold the notifications nothing waits for (upstream aa2ec15 `notify.pace`; ours
+    /// `chat.pace`, helper/bin/src/pacing.rs): chat list rows whose busy and attention did not change, and the listing and
+    /// records of chats marked background (`ChatLink.markBackground`). They then reach the phone with whatever it gets
+    /// or sends next, or after this long, so its radio wakes for a batch. nil (the default) sends everything at once.
+    /// Applied to the current connection when it changes and to each new one once ready (a helper starts unpaced). At
+    /// most 600 s, at least 1 ms. No policy sets it yet (upstream: "No policy sets it yet"; main ruling A).
+    var notificationPace: Duration? {
+        didSet { if notificationPace != oldValue { applyPace() } }
+    }
+    /// The latest `chat.pace` request; each waits for the one before, so the helper gets them in order.
+    @ObservationIgnored private var paceTask: Task<Void, Never>?
 
     /// Why the host is not connected while it is on its way, for the screens: this iPhone's own network first, else
     /// what the transport reported (the latest attempt's failure, or why the link dropped). A refusal (`.failed`)
@@ -125,28 +121,24 @@ final class HostSession: Identifiable {
     @ObservationIgnored private let hostID: UUID
     @ObservationIgnored private let driver: any HostSessionDriver
     @ObservationIgnored private let context: (HostSession) -> HostSessionContext
-    /// The stats' ticks, which the driver's liveness ping skips (`HostTraffic`).
-    @ObservationIgnored private let pulse = HostPulse()
-    /// Wakes the driver's multiplexer follower from its backoff (`rediscover`).
-    @ObservationIgnored private let wake = MultiplexerWake()
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var producer: Task<Void, Never>?
+    @ObservationIgnored private var closing: Task<Void, Never>?
     @ObservationIgnored private var retry: AsyncStream<Void>.Continuation?
     /// The running driver's multiplexer preference (`HostSessionContext.preferences`).
     @ObservationIgnored private var preference: AsyncStream<HostRecord.MultiplexerPreference>.Continuation?
-    /// Called on the main actor with each `hello` (HostSessions saves the OS and the connection time).
-    @ObservationIgnored var helloReceived: ((HostSession, HelperSession.Info) -> Void)?
-    /// Called on the main actor when a connection comes up plain (no hello): HostSessions saves the connection time.
+    /// Called on the main actor with each opened connection's host (HostSessions saves the OS and the connection time).
+    @ObservationIgnored var opened: ((HostSession, Api.SshHost?) -> Void)?
+    /// Called on the main actor when a connection comes up plain (no helper): HostSessions saves the connection time.
     @ObservationIgnored var plainConnected: ((HostSession) -> Void)?
-    /// Runs after each connection is ready, in order, with that connection's client (`HostSessions.postConnect`:
-    /// enabling Pi with `installation.install` on every connection, docs/ios.md, Helper contract). Cancelled when the
+    /// Runs after each connection is ready, in order, with that connection's route (`HostSessions.postConnect`:
+    /// enabling Pi with chat.setup on every connection, docs/ios.md, Helper contract). Cancelled when the
     /// connection goes away; the link is already `.connected` while it runs.
     @ObservationIgnored var postConnect: [HostPostConnectStep] = []
     @ObservationIgnored private var postConnectTask: Task<Void, Never>?
-    /// The latest `notify.pace` request; each waits for the one before, so the helper gets them in order.
-    @ObservationIgnored private var paceTask: Task<Void, Never>?
-    /// Called on the main actor when a connection's client goes away (a drop, a reconnect, disconnect): what used it
+    /// Called on the main actor when a connection's route goes away (a drop, a reconnect, disconnect): what used it
     /// stops (`TerminalPresences.stopAll(host:)`) and reattaches after the next `.ready`.
-    @ObservationIgnored var clientEnded: ((HostSession) -> Void)?
+    @ObservationIgnored var routeEnded: ((HostSession) -> Void)?
     /// The helper said an agent changed (`HostSessionEvent.agentActivity`): Agents reads the host's rows again.
     @ObservationIgnored var agentActivity: ((HostSession) -> Void)?
     /// Called on the main actor when `parked` changed (HostSessions saves it with the host).
@@ -170,9 +162,12 @@ final class HostSession: Identifiable {
             guard let self else { return }
             self.changed?(self)
         }
-        stats.pulse = pulse
-        // A sample on a tick stands in for the ping: its round trip is the latency.
-        stats.roundTrip = { [weak self] in self?.apply(.latency($0)) }
+    }
+
+    deinit {
+        task?.cancel()
+        producer?.cancel()
+        postConnectTask?.cancel()
     }
 
     func connect() {
@@ -191,13 +186,18 @@ final class HostSession: Identifiable {
         let (preferences, preferring) = AsyncStream<HostRecord.MultiplexerPreference>.makeStream(bufferingPolicy: .bufferingNewest(1))
         preference = preferring
         let base = context(self)
-        let context = HostSessionContext(launch: base.launch, verifyHostKey: base.verifyHostKey, key: base.key,
+        let context = HostSessionContext(capabilities: base.capabilities, verifyHostKey: base.verifyHostKey, key: base.key,
                                          password: base.password, retries: retries, keyboardInteractive: base.keyboardInteractive,
-                                         keyAvailable: base.keyAvailable, preferences: preferences, pulse: pulse,
-                                         rediscover: wake)
-        let events = driver.run(host, context: context)
+                                         keyAvailable: base.keyAvailable, preferences: preferences)
+        let run: HostSessionRun
+        do { run = try driver.run(host, context: context) } catch {
+            disconnect()
+            link = .failed(error.localizedDescription)
+            return
+        }
+        producer = run.task
         task = Task { [weak self] in
-            for await event in events {
+            for await event in run.events {
                 guard let self, !Task.isCancelled else { return }
                 self.apply(event)
             }
@@ -206,9 +206,14 @@ final class HostSession: Identifiable {
         }
     }
 
-    func disconnect() {
-        task?.cancel()
+    @discardableResult
+    func disconnect() -> Task<Void, Never> {
+        if task == nil, producer == nil, postConnectTask == nil, let closing { return closing }
+        let consumer = task, producer = producer, postConnect = postConnectTask, previous = closing
+        consumer?.cancel()
+        producer?.cancel()
         task = nil
+        self.producer = nil
         retry?.finish()
         retry = nil
         preference?.finish()
@@ -216,6 +221,14 @@ final class HostSession: Identifiable {
         if link != .disconnected { link = .disconnected }
         drop()
         changed?(self)
+        let closing = Task {
+            await previous?.value
+            await producer?.value
+            await consumer?.value
+            await postConnect?.value
+        }
+        self.closing = closing
+        return closing
     }
 
     /// Network change, foregrounding: a waiting reconnect tries at once, a connected session checks that its link
@@ -233,13 +246,6 @@ final class HostSession: Identifiable {
         }
         guard hostKeyMismatch == nil else { return }
         connect()
-    }
-
-    /// The host's multiplexer server may have just started (New space made one, or the user pulled to refresh or came
-    /// back to the app): a connection waiting out its backoff for a server looks for it again at once
-    /// (`MultiplexerFollower`). Nothing while no connection runs.
-    func rediscover() {
-        wake.ring()
     }
 
     /// Disconnect in the host's stats (also while connecting or reconnecting: it stops the retries): the connection
@@ -269,13 +275,12 @@ final class HostSession: Identifiable {
 
     /// The last-known state from the device's cache (`HostCache`, at launch): the lists show it at once and the live
     /// data replaces it as it arrives. Ignored once the session has heard from its helper.
-    func restore(hello: HelperSession.Info?, multiplexers: [HelperClient.Multiplexer], versions: [String: String],
-                 following: String?, topology: HelperTopology?, updated: Date? = nil) {
-        guard client == nil, mode == nil, self.hello == nil, self.topology == nil else { return }
+    func restore(machine: Api.SshHost?, multiplexers: [Api.MuxMultiplexer], following: String?, topology: Mux.Tree?,
+                 updated: Date? = nil) {
+        guard route == nil, mode == nil, self.machine == nil, self.topology == nil else { return }
         if self.updated == nil { self.updated = updated }
-        self.hello = hello
-        self.multiplexers = multiplexers.filter { $0.name != "native" }
-        multiplexerVersions = versions
+        self.machine = machine
+        self.multiplexers = multiplexers.filter { $0.kind != .native }
         // Without the helper (the switch is off) the host has no spaces from a server: the cache's are an earlier helper's.
         self.following = host.helper ? following : nil
         self.topology = host.helper ? topology : nil
@@ -304,54 +309,52 @@ final class HostSession: Identifiable {
     }
 
     private func apply(_ event: HostSessionEvent) {
-        // An event that changed nothing the areas read (a repeated topology) tells no one.
         var quiet = false
         defer { if !quiet { changed?(self) } }
         switch event {
         case .link(let next):
-            // `.connected` only arrives with `.ready`: a client, a hello and the multiplexers in the same update.
+            // `.connected` only arrives with `.ready`: a route, the host and the multiplexers in the same update.
             guard next != .connected, next != link else { return }
             link = next
-            if client != nil || mode != nil { drop() }
-        case .ready(let client, let hello, let multiplexers, let versions, let topology):
-            if let previous = self.client, previous !== client { clientEnded?(self) }
+            if route != nil || mode != nil { drop() }
+        case .ready(let route, let machine, let backends, let topology):
+            if let previous = self.route, previous != route { routeEnded?(self) }
             // A plain connection before this one (no link change between them): its shells are gone with it.
             if shellOpener != nil { shells.connectionEnded() }
-            self.client = client
+            self.route = route
             mode = .helper
             shellOpener = nil
-            stats.attach(client)
+            stats.attach(route)
             updated = System.date()
-            self.hello = hello
-            self.multiplexers = multiplexers.filter { $0.name != "native" }
-            multiplexerVersions = versions
+            self.machine = machine
+            multiplexers = backends.multiplexers.filter { $0.kind != .native }
             startBindingGrace()
-            // A new helper starts unpaced.
-            paceTask = nil
-            if notificationPace != nil { applyPace() }
             if let topology { take(topology) }
             // Without a first snapshot the one kept is the cache's or the last helper's: stale until a live one comes.
             if topologyIsLive != (topology != nil) { topologyIsLive = topology != nil }
             if switchingMultiplexer { switchingMultiplexer = false }
+            // A new helper starts unpaced.
+            paceTask = nil
+            if notificationPace != nil { applyPace() }
             link = .connected
-            helloReceived?(self, hello)
-            postConnectTask?.cancel()
-            if !postConnect.isEmpty {
+            opened?(self, machine)
+            detach()
+            if !postConnect.isEmpty, let admitted = try? AppReplay.request() {
                 let steps = postConnect
                 postConnectTask = Task { [weak self] in
+                    defer { AppReplay.complete(admitted) }
                     for step in steps {
-                        guard let self, !Task.isCancelled, self.client === client else { return }
-                        await step(self, client)
+                        guard let self, !Task.isCancelled, self.route == route else { return }
+                        await step(self, route)
                     }
                 }
             }
         case .plain(let reason, let shells):
-            if client != nil {
-                client = nil
-                clientEnded?(self)
+            if route != nil {
+                route = nil
+                routeEnded?(self)
             }
-            postConnectTask?.cancel()
-            postConnectTask = nil
+            detach()
             // Another plain connection's shells (no link change between them) died with it.
             if shellOpener != nil { self.shells.connectionEnded() }
             mode = .plain(reason: reason)
@@ -367,9 +370,8 @@ final class HostSession: Identifiable {
             plainConnected?(self)
         case .topology(let snapshot):
             // A snapshot still in flight when the link dropped is not this (absent) connection's.
-            guard client != nil else { return }
-            // The live snapshot again (an older helper repeats unchanged topologies): nothing changed, so neither
-            // `updated` nor the areas hear of it.
+            guard route != nil else { return }
+            // When the live snapshot is repeated, neither `updated` nor the areas hear of it.
             if topologyIsLive, !switchingMultiplexer, snapshot == (reported ?? topology) {
                 quiet = true
                 return
@@ -379,7 +381,7 @@ final class HostSession: Identifiable {
             if !topologyIsLive { topologyIsLive = true }
             if switchingMultiplexer { switchingMultiplexer = false }
         case .noBackend:
-            guard client != nil else { return }
+            guard route != nil else { return }
             updated = System.date()
             // No server: the kept snapshot's spaces are not there any more (or never were on this connection).
             if topology != nil { topology = nil }
@@ -393,7 +395,7 @@ final class HostSession: Identifiable {
             if following != nil, name != nil {
                 topology = nil
                 reported = nil
-                if client != nil { switchingMultiplexer = true }
+                if route != nil { switchingMultiplexer = true }
             }
             following = name
         case .latency(let value):
@@ -418,24 +420,19 @@ final class HostSession: Identifiable {
         changed?(self)
     }
 
-    /// Sends `notificationPace` to the current helper, after any earlier pace request of this connection.
-    private func applyPace() {
-        guard let client, features.contains(HelperClient.notifyPace) else { return }
-        let milliseconds = notificationPace.map { pace -> UInt64 in
-            let (seconds, attoseconds) = pace.components
-            let total = min(max(0, seconds), 1_000_000) * 1000 + max(0, attoseconds) / 1_000_000_000_000_000
-            return UInt64(min(max(total, 1), Int64(HelperClient.longestPace)))
-        } ?? 0
-        let previous = paceTask
-        paceTask = Task {
+    private func detach() {
+        guard let task = postConnectTask else { return }
+        task.cancel()
+        postConnectTask = nil
+        let previous = closing
+        closing = Task {
             await previous?.value
-            // A failure (the connection went) leaves nothing to undo: the next helper starts unpaced.
-            try? await client.pace(milliseconds: milliseconds)
+            await task.value
         }
     }
 
     /// A live snapshot: within `bindingGrace` of `ready`, with the bindings the kept snapshot showed.
-    private func take(_ snapshot: HelperTopology) {
+    private func take(_ snapshot: Mux.Tree) {
         let next = bindingGraceTask == nil ? snapshot : Self.carryingBindings(snapshot, from: topology)
         reported = next == snapshot ? nil : snapshot
         if topology != next { topology = next }
@@ -458,7 +455,7 @@ final class HostSession: Identifiable {
         bindingGraceTask = nil
         guard let reported else { return }
         self.reported = nil
-        if client != nil, topology != reported {
+        if route != nil, topology != reported {
             topology = reported
             changed?(self)
         }
@@ -466,33 +463,63 @@ final class HostSession: Identifiable {
 
     /// `snapshot` with the agent bindings `previous` showed on terminals it reports without one (same topology key, not
     /// detached).
-    static func carryingBindings(_ snapshot: HelperTopology, from previous: HelperTopology?) -> HelperTopology {
-        let bound = Dictionary((previous?.nodes ?? []).compactMap { node in
-            node.kind == .terminal ? node.agent.map { (node.key, $0) } : nil
+    static func carryingBindings(_ snapshot: Mux.Tree, from previous: Mux.Tree?) -> Mux.Tree {
+        let bound = Dictionary((previous?.order ?? []).compactMap { node -> (String, Api.MuxPane)? in
+            guard node.kind == .pane, let pane = previous?.panes[node.id], pane.chat != nil else { return nil }
+            return (node.key, pane)
         }, uniquingKeysWith: { first, _ in first })
         guard !bound.isEmpty else { return snapshot }
         var carried = false
-        let nodes = snapshot.nodes.map { node in
-            guard node.kind == .terminal, node.agent == nil, !node.detached, let binding = bound[node.key] else { return node }
-            carried = true
-            return node.with(agent: binding)
+        func window(_ source: Api.MuxWindow) -> Api.MuxWindow {
+            var window = source
+            window.panes = source.panes.map { source in
+                guard source.chat == nil, !source.detached, let key = snapshot.nodes[UInt64(source.id)]?.key,
+                      let binding = bound[key] else { return source }
+                var pane = source
+                pane.chat = binding.chat
+                if pane.agent == nil { pane.agent = binding.agent }
+                carried = true
+                return pane
+            }
+            return window
         }
+        var tree = snapshot.tree
+        tree.sessions = tree.sessions.map { source in
+            var session = source
+            session.windows = source.windows.map(window)
+            return session
+        }
+        tree.detached = tree.detached.map(window)
         guard carried else { return snapshot }
-        return HelperTopology(backend: snapshot.backend, nodes: nodes, layouts: snapshot.layouts, focus: snapshot.focus,
-                              key: snapshot.key)
+        return Mux.Tree(tree, backend: UInt16(snapshot.backend))
+    }
+
+    /// Sends `notificationPace` to the current helper, after any earlier pace request of this connection.
+    private func applyPace() {
+        guard let route else { return }
+        let milliseconds = notificationPace.map { pace -> UInt64 in
+            let (seconds, attoseconds) = pace.components
+            let total = min(max(0, seconds), 1_000_000) * 1000 + max(0, attoseconds) / 1_000_000_000_000_000
+            return UInt64(min(max(total, 1), 600_000))
+        } ?? 0
+        let previous = paceTask
+        paceTask = Task {
+            await previous?.value
+            // A failure (the connection went) leaves nothing to undo: the next helper starts unpaced.
+            try? await AppHelper.call(Api.Commands.ChatPace.self, .init(ms: milliseconds), route: route)
+        }
     }
 
     /// What exists only while connected.
     private func drop() {
-        postConnectTask?.cancel()
-        postConnectTask = nil
         paceTask = nil
+        detach()
         bindingGraceTask?.cancel()
         bindingGraceTask = nil
         reported = nil
-        if client != nil {
-            client = nil
-            clientEnded?(self)
+        if route != nil {
+            route = nil
+            routeEnded?(self)
         }
         if latency != nil { latency = nil }
         if topologyIsLive { topologyIsLive = false }
@@ -513,7 +540,7 @@ extension HostSession {
 
     /// The multiplexer whose sessions are this host's spaces: the one the driver follows, else the host's preference
     /// when installed, else herdr, else tmux (plan 3.2).
-    var activeMultiplexer: HelperClient.Multiplexer? {
+    var activeMultiplexer: Api.MuxMultiplexer? {
         let installed = multiplexers
         if let following, let chosen = installed.first(where: { $0.name == following }) { return chosen }
         if host.multiplexer != .automatic, let chosen = installed.first(where: { $0.name == host.multiplexer.rawValue }) {
@@ -531,8 +558,9 @@ extension HostSession {
     /// "herdr 0.9.3", "tmux 3.7", "tmux", or "none" (M1f); nil before the host has been reached.
     /// Nil in plain mode too: no helper reports the multiplexers.
     var multiplexerLine: String? {
-        guard hello != nil, !plainSSH else { return nil }
+        guard machine != nil, !plainSSH else { return nil }
         guard let active = activeMultiplexer else { return "none" }
-        return [active.name, multiplexerVersions[active.name]].compactMap { $0 }.joined(separator: " ")
+        let versions = HelperLink.versions(multiplexers.compactMap { HelperLink.row($0) })
+        return [active.name, versions[active.name]].compactMap { $0 }.joined(separator: " ")
     }
 }

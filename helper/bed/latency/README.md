@@ -1,0 +1,25 @@
+- Helper predictive echo, over SSH or UDP, from one certified frontend capture.
+  - Build the helper with `--features capture`, then run the bed with `--record`. Recorded terminal clients inherit `DISPATCH_CAPTURE`; ordinary helper builds ignore it.
+  - Each participant writes `records/CELL/frontend-N/frontend-PID.rpl.zst`. The bed lets that exact producer finish before removing its namespace.
+  - Build this tool with `cargo build --offline --manifest-path helper/bed/latency/Cargo.toml --target-dir /absolute/build/directory`.
+  - Run `dispatch-protocol-bed-latency FILE [expanded-limit-bytes]`. It prints one JSON object only after checking the complete recording. The default expanded limit is64MiB; `--inspect FILE` prints the existing typed capture inspection instead.
+- New metric: `helper_prediction`, per input batch, in nanoseconds.
+  - `keypress_to_drawn_ns`: terminal input read to the first completed terminal write containing the new typed prefix.
+  - `keypress_to_predicted_glyph_ns`: that drawing, only when it precedes every matching authoritative frame received from the host.
+  - `keypress_to_confirmed_ns`: terminal input read to a matching authoritative frame whose own completed-input checkpoint includes this call.
+  - `keypress_record`, `input_record`, `drawn_record` and `confirmed_record` identify the evidence. `keypress_clock_ns` is relative to the frontend journal's start. Call IDs are opaque, including zero; observed input order supplies their sequence.
+  - Null means unobserved or unavailable, never zero latency. Controls and nonliteral input have status `nonliteral`; missing input reads have status `keypress-unavailable`. Old link-only recordings return `available:false`.
+- Boundaries and comparison.
+  - Both SSH and UDP use the same client journal: raw host envelopes before prediction, terminal input reads, and only bytes successfully written to the terminal. No remote-process clock is subtracted from a client clock.
+  - The adapter reconstructs authoritative values with the existing pty receiver, without feeding it prediction input. Full values and recovered UDP state use the same codec and state machine.
+  - The CLI also uses the mux part's receiver for its catalog and tree, including the direct route zero. A UDP catalog carried as root/chunk pieces reaches the same startup code as a whole SSH value.
+  - A queued render, command result, transport acknowledgment or matching text without a completed native-input checkpoint cannot confirm a key. Short writes inside synchronized output are observed only after the render ends.
+  - Drawing ends at the terminal write boundary. The bed's existing `latencies` end at its screen observation and include its polling delay; keep those values for comparisons with existing stock-Mosh rows. Neither measurement claims physical display presentation.
+  - This measures literal typing, using the bed's increasing-prefix observation, including cursor evidence for trailing spaces. The bed sends one character per input; a paste or coalesced terminal read is one batch. Editing controls end a prefix. This is not an attribution oracle for concurrent writers or a per-guess predictor trace.
+- Verification.
+  - `cargo test --offline --manifest-path helper/bed/latency/Cargo.toml --target-dir /absolute/build/directory`.
+  - The real bash fixture has15 printable inputs: all drawn and confirmed,14 drawn before authoritative receipt. One Enter is explicitly nonliteral. Its full JSON result is frozen.
+  - Tests also remove terminal writes or completed-write evidence, split every output byte, replace call IDs with decreasing IDs including zero, reject interrupted captures, and read an older link-only fixture as unavailable.
+  - A real UDP startup recording with no keys produces no input samples; the helper separately tests its complete catalog reconstruction.
+  - The fixture's SSH path has40ms delay in each direction. Median terminal-write drawing is1.187ms; the14 predicted drawings have median1.187ms; confirmation is85.847ms. The independent bed screen observation has median5.5ms. These are one diagnostic recording, not matrix performance estimates.
+  - A second bash diagnostic over actual UDP also draws and confirms all15 printable keys,14 locally before authoritative receipt: predicted terminal-write median1.119ms, confirmation86.462ms, with the same40ms per direction. Its normal bed steps all pass.

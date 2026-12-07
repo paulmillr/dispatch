@@ -257,7 +257,9 @@ def corpus_missing(root):
 
 
 def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=None, capture=False,
-            replays=None, required=False, live=False, output=None, replay=False):
+            replays=None, required=False, live=False, output=None, replay=False, no_scrub=False):
+    if no_scrub and not capture:
+        raise ValueError("--no-scrub requires --capture")
     if found := machine(root):
         raise ValueError('Machine facts come from System (docs/replay.md); read directly at:\n  ' + '\n  '.join(found))
     if found := processes(root):
@@ -323,6 +325,8 @@ def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=No
         environment['TEST_RUNNER_SWIFT_DETERMINISTIC_HASHING'] = '1'
         # A test with a journal in the corpus replays it; one without runs live (recorded with --capture).
         environment['TEST_RUNNER_DISPATCH_REPLAYS'] = linked(replays or root / 'replays')
+        # Helper-owned PTY replay endpoint (mosh.md:327-334,536-547).
+        environment['TEST_RUNNER_DISPATCH_REPLAY_PEER'] = str(root / 'build/Build/Products/Debug/Dispatch.app/Contents/Resources/replay-peer')
         # A diverging replay writes what it expected and got here, never into the corpus.
         (build / 'replay-diagnostics').mkdir(exist_ok=True)
         environment['TEST_RUNNER_DISPATCH_APP_DIAGNOSTICS'] = linked(build / 'replay-diagnostics')
@@ -342,6 +346,9 @@ def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=No
         command = ["xcodebuild", "-xctestrun", str(plan), "-destination", "platform=macOS",
                    "-parallel-testing-enabled", "NO", "-resultBundlePath", str(result), "test-without-building"]
         command += ["-only-testing:" + test for test in tests]
+        # User rulings: hang=fail; 300s=red.
+        command += ["-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", "300",
+                    "-maximum-test-execution-time-allowance", "300"]
         with profile.stage("xctest") as stage:
             try:
                 status = subprocess.run(command, cwd=root,
@@ -397,7 +404,8 @@ def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=No
         export_error = str(error)
     if recording:
         # The corpus keeps the run's passed tests (each replays on this helper, its ends agree).
-        if not corpus(root, recording, replays or root / 'replays', root / 'build/Build/Products/Debug/Dispatch.app/Contents/Resources/dispatch-helper'):
+        destination = root / 'build/captured-replays' if no_scrub else replays or root / 'replays'
+        if not corpus(root, recording, destination, root / 'build/Build/Products/Debug/Dispatch.app/Contents/Resources/dispatch-helper'):
             status = status or 1
             runner_error = (runner_error + '; ' if runner_error else '') + 'Some passed tests were not stored in the corpus'
     # A secondary VM shard leaves the one release launch to the primary.
@@ -441,6 +449,7 @@ def arguments(description=__doc__):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--capture', action='store_true', help='Record live tests in build/captures/<TestFile>/<test>/ (failed ones too); store the passed ones in replays/')
     mode.add_argument('--replay', action='store_true', help='Replay only: the tests of build/captures, each from its own journal, failed ones included (they reproduce their failure; a test without a journal fails)')
+    parser.add_argument('--no-scrub', action='store_true', help='With --capture, store in private build/captured-replays, never public replays/')
     parser.add_argument('--live', action='store_true', help='Run every test live, ignoring the corpus in replays/')
     parser.add_argument('--tests-from', type=Path, help='Additional selectors from a non-empty JSON array')
     return parser
@@ -479,7 +488,7 @@ def main():
         return execute(ROOT, args.tests, args.skip,
                        recheck=args.recheck or os.environ.get("DISPATCH_TEST_RECHECK") == "1",
                        benchmarks=benchmarks, selection=selection, capture=args.capture, replay=args.replay,
-                       live=args.live)
+                       live=args.live, no_scrub=args.no_scrub)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         print("Test runner: " + str(error), file=sys.stderr)
         return 1

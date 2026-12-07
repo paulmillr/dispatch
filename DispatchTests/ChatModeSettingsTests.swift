@@ -2,7 +2,7 @@ import XCTest
 @testable import DispatchApp
 
 /// Settings › Features › Chat mode's options and the fixed double-Escape stop shortcut.
-@MainActor final class ChatModeSettingsTests: XCTestCase {
+@MainActor final class ChatModeSettingsTests: RecordedCase {
     func testRemovedKeyboardSettingsAreIgnoredAndCurrentChoicesRoundTrip() throws {
         let old = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
         XCTAssertEqual(old.chatAgentStart, .chat)
@@ -31,7 +31,7 @@ import XCTest
 
     func testEscapeTwiceArmsTheStopFirst() throws {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()), defaults: nil)
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = chat.session(for: System.uuid())
         session.active = true; session.showChat = true; session.busy = true
         session.helper = HelperChat(terminal: 0)

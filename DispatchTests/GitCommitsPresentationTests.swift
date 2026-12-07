@@ -7,7 +7,7 @@ import XCTest
 /// header's row) over a fake source with the mockup's log, status and detail set directly (the git data layer is not
 /// under test): read back by OCR and accessibility, then clicked and scrolled.
 @MainActor
-final class GitCommitsPresentationTests: XCTestCase {
+final class GitCommitsPresentationTests: RecordedCase {
     /// The clock's now when the case starts (XCTest makes every case's instance before the run): the rows and the
     /// detail read their ages from the clock as they draw.
     private lazy var now = System.date()
@@ -81,10 +81,10 @@ final class GitCommitsPresentationTests: XCTestCase {
             .preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        addTeardownBlock { @MainActor in
+        addTeardownBlock { @MainActor in try await AppReplay.retire {
             window.orderOut(nil)
             window.contentView = nil
-        }
+        } }
         return window
     }
 
@@ -438,15 +438,26 @@ final class GitCommitsPresentationTests: XCTestCase {
     /// Source shows the whole file as the commit left it, not only the lines its diff holds: git's patch of the file
     /// with all of it as context.
     func testSourceShowsTheFileAsTheCommitLeftIt() async throws {
+        // A real repository whose commit changed line 30 of 40: Source asks the helper for the file as the commit left it.
+        let repo = try await GitRepo.make(), path = "src/routes/billing.ts"
+        try await repo.write(path, (1...40).map { $0 == 30 ? "old line\n" : "unchanged line \($0)\n" }.joined())
+        try await repo.git("add", "-A")
+        try await repo.git("commit", "-q", "-m", "Initial billing route", at: 1_759_000_000)
+        try await repo.write(path, (1...40).map { $0 == 30 ? "changed line 30\n" : "unchanged line \($0)\n" }.joined())
+        try await repo.git("commit", "-q", "-a", "-m", "Make webhook retries idempotent", at: 1_760_000_000)
+        let hash = try await repo.git("rev-parse", "HEAD").trimmingCharacters(in: .newlines)
         let session = mockupSession()
-        let source = try XCTUnwrap(session.source as? FakeFilesSource)
-        let head = mockupCommits[0], path = "src/routes/billing.ts"
+        session.availability = .available(HelperFilesSource(endpoint: .local, home: System.home.path, hostLabel: nil))
+        session.git = .repository(GitRepository(root: repo.path))
+        let mockup = mockupCommits[0]
+        let head = GitCommit(hash: hash, parents: mockup.parents, subject: mockup.subject, body: mockup.body, author: mockup.author,
+                             email: mockup.email, date: mockup.date, refs: mockup.refs)
+        session.log = GitLog(commits: [head] + mockupCommits.dropFirst(), exhausted: true, scope: .all, filter: "", loadedAt: now)
+        session.selectedCommit = hash
+        session.commitDetail = GitCommitDetail(commit: head, files: [GitChange(path: path, kind: .modified, area: .staged, additions: 1, deletions: 1)])
         let header = "diff --git a/\(path) b/\(path)\n--- a/\(path)\n+++ b/\(path)\n"
-        let whole = (1...40).map { $0 == 30 ? "-old line\n+changed line 30\n" : " unchanged line \($0)\n" }.joined()
-        source.gitAnswers["show --format= -U\(GitChangesText.sourceLimit) \(head.hash) -- \(path)"] =
-            GitOutput(status: 0, output: header + "@@ -1,40 +1,40 @@\n" + whole, truncated: false)
         session.commitFile = path
-        session.commitDiff = GitDiffState(key: GitCommitsText.diffKey(hash: head.hash, path: path), diff: GitDiff(
+        session.commitDiff = GitDiffState(key: GitCommitsText.diffKey(hash: hash, path: path), diff: GitDiff(
             path: path, text: header + "@@ -27,7 +27,7 @@\n unchanged line 27\n unchanged line 28\n unchanged line 29\n"
                 + "-old line\n+changed line 30\n unchanged line 31\n unchanged line 32\n unchanged line 33\n"))
         let window = try window(session)

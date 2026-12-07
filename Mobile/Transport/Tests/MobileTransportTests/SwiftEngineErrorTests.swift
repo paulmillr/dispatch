@@ -1,6 +1,3 @@
-#if DISPATCH_RUSSH
-import DispatchMobileSSHCore
-#endif
 import Foundation
 @testable import MobileTransport
 import SSHEngine
@@ -106,17 +103,6 @@ final class SwiftEngineErrorTests: XCTestCase {
     XCTAssertEqual(Set(rows.map { Self.name($0.error) }).count, 17, "every case of SSHError has a row")
     for row in rows {
       XCTAssertEqual(row.error.transportError, row.expected, "\(row.error)")
-      #if DISPATCH_RUSSH
-      let russh = row.russh.text.withCString { RusshEngine.error(row.russh.code, $0) }
-      if row.sameText {
-        XCTAssertEqual(russh, row.expected, "russh for \(row.error)")
-        XCTAssertEqual(row.russh.code, row.error.dmsCode)
-      } else {
-        XCTAssertEqual(Self.name(russh), Self.name(row.expected), "russh's case for \(row.error)")
-      }
-      // The app retries the same conditions on both engines.
-      XCTAssertEqual(HostConnectionPolicy.refused(row.expected), HostConnectionPolicy.refused(russh), "\(row.error)")
-      #endif
     }
   }
 
@@ -190,15 +176,8 @@ final class SwiftEngineErrorTests: XCTestCase {
     XCTAssertEqual(SSHTransportEngine.preferred, SSHTransportEngine.environmentChoice ?? .swift, "the Swift engine unless chosen")
     let previous = SSHTransportEngine.preferred
     defer { SSHTransportEngine.preferred = previous }
-    #if DISPATCH_RUSSH
-    XCTAssertEqual(SSHTransportEngine.allCases, [.swift, .russh])
-    XCTAssertTrue(SSHTransportEngine.russh.backend is RusshEngine)
-    SSHTransportEngine.preferred = .russh
-    XCTAssertThrowsError(try SSHKey.openSSH(Self.pkcs8ECDSA), "russh does not read this PKCS#8 file")
-    #else
     XCTAssertEqual(SSHTransportEngine.allCases, [.swift], "russh is built in only with DISPATCH_RUSSH=1")
     XCTAssertNil(SSHTransportEngine(rawValue: "russh"))
-    #endif
     SSHTransportEngine.preferred = .swift
     XCTAssertEqual(try SSHKey.openSSH(Self.pkcs8ECDSA).publicKey,
                    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHdqZFBQ2HO/kCKXPktiRZGNwvaK6G/IhfYhsxEy4MsezpatxGfqvYT7xwzIhuRdX35UnMu83zIWQr7Pc8U7CLw=")

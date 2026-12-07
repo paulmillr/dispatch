@@ -8,7 +8,7 @@ import XCTest
 /// scene (glass samples what is behind it). `DISPATCH_TABS_PNG` (`TEST_RUNNER_DISPATCH_TABS_PNG` through xcodebuild)
 /// names a folder to write the renders to.
 @MainActor
-final class TabsRenderTests: XCTestCase {
+final class TabsRenderTests: RecordedCase {
     private func render(_ view: some View, size: CGSize) throws -> UIImage {
         let scene = try XCTUnwrap(TestSupport.windowScene())
         let window = UIWindow(windowScene: scene)
@@ -32,7 +32,7 @@ final class TabsRenderTests: XCTestCase {
         defaults.removePersistentDomain(forName: "tabs-render-\(#function)")
         let model = MobileTabs(activity: TabActivityStore(url: nil), defaults: defaults)
         var sketch = TabsFixtures.app()
-        model.sync([TabsHostInput(host: TabsFixtures.host, client: nil, topology: sketch.topology)])
+        model.sync([TabsHostInput(host: TabsFixtures.host, topology: sketch.topology)])
         let ref = try XCTUnwrap(model.workspace(TabsFixtures.host.id)?.tabs.first { $0.panes.contains { $0.key == "p:docs" } }?.ref)
         final class Shown { var segments: [String] = [] }
         let shown = Shown()
@@ -44,11 +44,11 @@ final class TabsRenderTests: XCTestCase {
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 600)
         window.rootViewController = UIHostingController(rootView: NavigationStack { screen })
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         XCTAssertEqual(shown.segments.last, "terminal")
         sketch.spaces[1].tabs[0].panes[0].agent = "s5"
-        model.sync([TabsHostInput(host: TabsFixtures.host, client: nil, topology: sketch.topology)])
+        model.sync([TabsHostInput(host: TabsFixtures.host, topology: sketch.topology)])
         XCTAssertTrue(try XCTUnwrap(model.tab(ref)).isChat)
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         XCTAssertEqual(shown.segments.last, "terminal", "The screen switched to Chat by itself")
@@ -88,9 +88,9 @@ final class TabsRenderTests: XCTestCase {
     /// points too many: at 375 and on the iPhone Air's 420 the bar folded it into its "…".
     func testALongSpaceNameStaysInTheBar() async throws {
         AccessibilityLabelTests.enableAccessibility()
-        let helper = ScriptedHelper()
+        let route = try await TestSupport.open().route
         let (model, _, space) = headerModel(space: "sha3-keccak-speedups-without-writing-new-code", tab: "claude",
-                                            client: helper.client)
+                                            route: route)
         let facts = SpaceGitFacts()
         facts.seed(SpaceGitFacts.Key(host: space.host, key: space.key),
                    SpaceGitFacts.Facts(directory: "/Users/alex/src/ciphers", root: "/Users/alex/src/ciphers",
@@ -124,7 +124,7 @@ final class TabsRenderTests: XCTestCase {
         }
     }
 
-    private func headerModel(space: String, tab: String, client: HelperClient? = nil) -> (MobileTabs, TabRef, SpaceRef) {
+    private func headerModel(space: String, tab: String, route: UInt64? = nil) -> (MobileTabs, TabRef, SpaceRef) {
         let suite = "tabs-render-header"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
@@ -133,7 +133,7 @@ final class TabsRenderTests: XCTestCase {
             .init(key: "herdr:ciphers:1", name: tab, renamed: true,
                   panes: [.init(key: "p:ciphers", cwd: "/Users/alex/src/ciphers", agent: "s1")]),
         ])])
-        model.sync([TabsHostInput(host: TabsFixtures.host, client: client, topology: sketch.topology)])
+        model.sync([TabsHostInput(host: TabsFixtures.host, route: route, topology: sketch.topology)])
         let ref = model.workspace(TabsFixtures.host.id)!.tabs[0].ref
         return (model, ref, SpaceRef(host: TabsFixtures.host.id, key: "herdr:ciphers"))
     }
@@ -298,7 +298,10 @@ extension TabsRenderTests {
         let gone = try await shown(TerminalSegmentView(presence: running, ended: dropped))
         XCTAssertNotNil(gone.first { $0.accessibilityLabel == "New shell" }, "the connection went: the card shows")
 
-        let helper = try await shown(TerminalSegmentView(presence: exited))
+        // This assertion reads the key capsule, not the iPad's host-dependent hardware keyboard setting.
+        let controller = TerminalController(presence: exited)
+        controller.hardwareKeyboard = HardwareKeyboard(attached: false)
+        let helper = try await shown(TerminalSegmentView(controller: controller))
         XCTAssertNil(helper.first { $0.accessibilityLabel == "New shell" }, "a helper terminal shows no card")
         XCTAssertNotNil(helper.first { $0.accessibilityLabel == "Control" })
         XCTAssertEqual(taps.close, 0)
@@ -329,8 +332,8 @@ extension TabsRenderTests {
                 let clock = entry.urgency == .working ? line?.since : nil
                 let time = try clock.map { TabsTime.elapsed(Date().timeIntervalSince($0)) }
                     ?? XCTUnwrap(TabsTime.label(entry.activity, now: Date()))
-                // Measured as the row draws it: the turn clock in monospaced digits, a time of day in the font's own.
-                let label = (clock == nil ? Text(time) : Text(time).monospacedDigit()).font(.subheadline).lineLimit(1).fixedSize()
+                // The row draws both the turn clock and the time of day in monospaced digits.
+                let label = Text(time).font(.subheadline).monospacedDigit().lineLimit(1).fixedSize()
                 let full = UIHostingController(rootView: label).sizeThatFits(in: CGSize(width: 1000, height: 100)).width
                 _ = try render(row.frame(width: width), size: CGSize(width: width, height: 80))
                 XCTAssertEqual(try XCTUnwrap(widths.time.last, "\(entry.label)"), full, accuracy: 0.5, "\(entry.label)'s \(time) at \(width)")

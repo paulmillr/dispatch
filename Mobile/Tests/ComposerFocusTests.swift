@@ -7,13 +7,13 @@ import XCTest
 /// dismissal, a drag onto the composer, `endEditing`), the field does not take it back while SwiftUI catches up with its
 /// focus. Before, an update that still carried the old "focused" read as a new request and the keyboard came back up.
 @MainActor
-final class ComposerFocusTests: XCTestCase {
+final class ComposerFocusTests: RecordedCase {
     private var window: UIWindow?
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         window?.isHidden = true
         window = nil
-    }
+    } }
 
     /// Asks the host for focus, as the slash list's row and a completed command do (`focused = true`).
     @Observable final class Request { var count = 0 }

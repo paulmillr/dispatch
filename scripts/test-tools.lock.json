@@ -54,6 +54,18 @@
         "sha256": "fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2",
         "binary": "bin/herdr",
         "format": "binary"
+      },
+      "aarch64": {
+        "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64",
+        "sha256": "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c",
+        "binary": "bin/herdr",
+        "format": "binary"
+      },
+      "x86_64": {
+        "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64",
+        "sha256": "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d",
+        "binary": "bin/herdr",
+        "format": "binary"
       }
     }
   },
@@ -65,6 +77,16 @@
     "banner": "tmux {version}",
     "archives": {
       "arm64": {
+        "url": "https://github.com/tmux/tmux/releases/download/3.8/tmux-3.8.tar.gz",
+        "sha256": "e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e",
+        "binary": "tmux-3.8/tmux"
+      },
+      "aarch64": {
+        "url": "https://github.com/tmux/tmux/releases/download/3.8/tmux-3.8.tar.gz",
+        "sha256": "e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e",
+        "binary": "tmux-3.8/tmux"
+      },
+      "x86_64": {
         "url": "https://github.com/tmux/tmux/releases/download/3.8/tmux-3.8.tar.gz",
         "sha256": "e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e",
         "binary": "tmux-3.8/tmux"

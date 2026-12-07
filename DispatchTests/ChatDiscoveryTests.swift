@@ -5,17 +5,17 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatDiscoveryTests: XCTestCase {
-    func testOpenFileReplacementCannotChangeDiscoveredMetadata() throws {
+final class ChatDiscoveryTests: RecordedCase {
+    func testOpenFileReplacementCannotChangeDiscoveredMetadata() async throws {
         let url = System.temporary.appendingPathComponent("dispatch-descriptor-" + System.uuid().uuidString + ".jsonl")
         try Data("original".utf8).write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
         let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
+        defer { AppReplay.retire { try? handle.close() } }
         let process = try XCTUnwrap(AgentProcess.capture(System.pid))
         let opened = try XCTUnwrap(process.openFiles?.first { System.resolve(URL(fileURLWithPath: $0.path)) == System.resolve(url) })
         XCTAssertEqual(opened.prefix(limit: 100), Data("original".utf8))
-        try System.write(Data("replacement".utf8), to: url)
+        try await System.write(Data("replacement".utf8), to: url)
         XCTAssertNil(opened.prefix(limit: 100), "A pathname must still refer to the process's open inode")
     }
 
@@ -33,9 +33,9 @@ final class ChatDiscoveryTests: XCTestCase {
                      try row("assistant", "a1", ["role": "assistant", "model": "fixture", "content": [["type": "text", "text": "An agent-specific answer"]]])]
         let directory = System.temporary.appendingPathComponent("dispatch-adapter-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let claude = try await chat.archived(lines, agent: "claude", session: session, in: directory)
         XCTAssertEqual(claude.turns.flatMap(\.items).filter { $0.kind == .assistant }.map(\.text), ["An agent-specific answer"])
         let codex = try await chat.archived(directory.appendingPathComponent(session + ".jsonl"), agent: "codex", session: session, opens: false)
@@ -45,7 +45,7 @@ final class ChatDiscoveryTests: XCTestCase {
     func testAttentionNeverChangesManualViewPreference() {
         let coordinator = ChatCoordinator(enabled: true)
         let session = coordinator.session(for: System.uuid())
-        defer { coordinator.close(session.id) }
+        defer { AppReplay.retire { coordinator.close(session.id) } }
         coordinator.chooseChat(true, session: session)
         session.draft = "keep this draft"
         coordinator.requireTerminalAttention(session, status: "Native menu needs attention")
@@ -69,7 +69,7 @@ final class ChatDiscoveryTests: XCTestCase {
     func testNativeDialogDefersAutomaticChat() {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         session.helper = HelperChat(terminal: 0); session.sessionID = "dialog"
         func state(dialog: String?) -> HelperChat.State {
             .init(busy: dialog != nil, activity: dialog == nil ? "idle" : "waiting", model: nil, model_label: nil, effort: nil,
@@ -99,7 +99,7 @@ final class ChatDiscoveryTests: XCTestCase {
 
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         chat.terminalSubmitted("ls -la", tab: session.id)
         XCTAssertNil(session.launchingAgent)
         chat.terminalSubmitted("claude", tab: session.id)
@@ -123,7 +123,7 @@ final class ChatDiscoveryTests: XCTestCase {
         let store = ChatDraftMemoryStore()
         let coordinator = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: store))
         let session = coordinator.session(for: System.uuid())
-        defer { coordinator.close(session.id) }
+        defer { AppReplay.retire { coordinator.close(session.id) } }
         session.sessionID = System.uuid().uuidString
         session.active = true
         session.process = try XCTUnwrap(AgentProcess.capture(System.pid))
@@ -152,7 +152,7 @@ final class ChatDiscoveryTests: XCTestCase {
     func testPreviouslyOpenedEmptyChatRemainsReachableAfterAttachmentEnds() {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         session.active = true
         chat.chooseChat(true, session: session)
         session.active = false
@@ -167,7 +167,7 @@ final class ChatDiscoveryTests: XCTestCase {
         let store = ChatDraftMemoryStore()
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: store))
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         session.active = true; session.sessionID = "attention"
         session.process = try XCTUnwrap(AgentProcess.capture(System.pid))
         chat.chooseChat(true, session: session)
@@ -200,7 +200,7 @@ final class ChatDiscoveryTests: XCTestCase {
     func testConversationResetPreservesExplicitViewChoice() {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         for selected in [true, false] {
             chat.chooseChat(selected, session: session)
             session.sessionID = System.uuid().uuidString
@@ -232,12 +232,12 @@ final class ChatDiscoveryTests: XCTestCase {
         chat.requireTerminalAttention(old, status: "Old menu")
         chat.close(old.id)
         let wrong = chat.session(for: System.uuid())
-        defer { chat.close(wrong.id) }
+        defer { AppReplay.retire { chat.close(wrong.id) } }
         wrong.sessionID = "conversation"; remote(wrong, 20, host: "other@host")
         chat.restoreRemotePresentation(wrong)
         XCTAssertFalse(wrong.showChat); XCTAssertTrue(wrong.draft.isEmpty)
         let next = chat.session(for: System.uuid())
-        defer { chat.close(next.id) }
+        defer { AppReplay.retire { chat.close(next.id) } }
         next.sessionID = "conversation"; remote(next, 30)
         chat.restoreRemotePresentation(next)
         XCTAssertTrue(next.showChat); XCTAssertTrue(next.manualViewChoice)
@@ -307,7 +307,7 @@ final class ChatDiscoveryTests: XCTestCase {
         let draft = old.drafts.current, scope = old.drafts.scope
         chat.close(old.id)
         let next = chat.session(for: System.uuid()); remote(next)
-        defer { chat.close(next.id) }
+        defer { AppReplay.retire { chat.close(next.id) } }
         chat.restoreRemotePresentation(next)
         XCTAssertTrue(next.showChat); XCTAssertNil(next.sessionID)
         XCTAssertEqual(next.drafts.scope, scope)
@@ -329,7 +329,7 @@ final class ChatDiscoveryTests: XCTestCase {
         let scope = old.drafts.scope
         chat.close(old.id)
         let next = chat.session(for: System.uuid()); remote(next)
-        defer { chat.close(next.id) }
+        defer { AppReplay.retire { chat.close(next.id) } }
         next.drafts.edit(text: "Replacement draft"); next.drafts.keep()
         let selected = try XCTUnwrap(next.drafts.saved.first).id
         next.drafts.select(selected)
@@ -344,13 +344,14 @@ final class ChatDiscoveryTests: XCTestCase {
 
     func testRealCodexAttachesBeforeFirstPromptWithoutHooksAndResumesHistory() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-discovery-e2e-", delay: 0.05, hooks: false)
+        defer { AppReplay.retire { restoreRuntime() } }
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-discovery-e2e-", delay: 0.05, hooks: false)
         let state = fixture.state
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
-        XCTAssertFalse(System.exists(state.appendingPathComponent("codex-home/hooks.json")))
+        let got = await System.exists(state.appendingPathComponent("codex-home/hooks.json"))
+        XCTAssertFalse(got)
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
         let previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true); runtime.workspace = controller.workspace
@@ -362,7 +363,7 @@ final class ChatDiscoveryTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat } }
         func start(resume: String? = nil) async throws -> (TerminalView, ChatSession) {
             let id = workspace.activeTab!.id
             try await eventually {
@@ -376,13 +377,14 @@ final class ChatDiscoveryTests: XCTestCase {
             }
             return (terminal, session)
         }
-        func requests() -> Int { (try? CodexTestSupport.conversationRequests(in: state).count) ?? 0 }
+        func requests() async -> Int { await (try? CodexTestSupport.conversationRequests(in: state).count) ?? 0 }
         let (first, a) = try await start()
         let originalSurface = first.surface
         XCTAssertTrue(a.turns.isEmpty)
         workspace.newTab()
         let (_, b) = try await start()
-        XCTAssertTrue(b.turns.isEmpty); XCTAssertEqual(requests(), 0, "Both sessions must attach before any model request")
+        let attached = await requests()
+        XCTAssertTrue(b.turns.isEmpty); XCTAssertEqual(attached, 0, "Both sessions must attach before any model request")
         XCTAssertNotEqual(a.process, b.process)
         runtime.chat.chooseChat(true, session: b)
         b.draft = "second owns its transcript"; runtime.chat.submit(b)
@@ -420,11 +422,12 @@ final class ChatDiscoveryTests: XCTestCase {
         XCTAssertTrue(replacement.draft.isEmpty, "A replacement conversation starts with its own draft")
         XCTAssertTrue(replacement.drafts.recoverable.contains(retainedDraftScope))
         XCTAssertEqual(replacement.drafts.repository.buckets[retainedDraftScope]?.working.text, "Draft from the retained conversation")
-        let beforeResume = requests()
+        let beforeResume = await requests()
         workspace.newTab()
         let (_, resumed) = try await start(resume: savedID)
         try await eventually { resumed.sessionID == savedID && !resumed.loadingHistory && !resumed.turns.isEmpty }
-        XCTAssertEqual(requests(), beforeResume, "Loading resumed history must not send a new model request")
+        let resumedRequests = await requests()
+        XCTAssertEqual(resumedRequests, beforeResume, "Loading resumed history must not send a new model request")
         XCTAssertTrue(resumed.showChat)
         XCTAssertEqual(resumed.draft, "Draft from the retained conversation", "Resuming the original conversation restores its draft")
         XCTAssertFalse(resumed.busy, "Historical starts/completions must leave a resumed idle conversation ready")
@@ -433,11 +436,12 @@ final class ChatDiscoveryTests: XCTestCase {
         resumed.draft = "tool check"; runtime.chat.submit(resumed)
         try await eventually { !resumed.busy && resumed.turns.flatMap(\.items).contains { $0.kind == .tool && $0.output.contains("DISPATCH_LOCAL_TOOL_OK") } }
         XCTAssertEqual(resumed.sessionID, savedID)
-        XCTAssertFalse(System.exists(state.appendingPathComponent("hooks.jsonl")))
+        let got2 = await System.exists(state.appendingPathComponent("hooks.jsonl"))
+        XCTAssertFalse(got2)
         passed = testRun?.failureCount == 0
     }
 
-    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async throws {
+    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         try await TestSupport.eventually(timeout: .seconds(15), file: file, line: line,
                                          diagnostic: "Discovery condition timed out", condition)
     }

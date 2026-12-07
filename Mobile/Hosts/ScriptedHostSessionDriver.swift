@@ -1,22 +1,19 @@
+import DispatchWire
 import Foundation
 import Synchronization
 
-/// A driver that plays a script: link changes, a host key to verify, a ready helper with fixture hello and topology,
-/// latency, pauses. For previews, tests and the scripted demo (`DISPATCH_MOBILE_SCRIPTED=1`). Its `HelperClient` is
-/// real but talks to a silent peer over pipes: requests wait until the session disconnects.
+/// A driver that plays a script: link changes, a host key to verify, a ready host with fixture identity, multiplexers
+/// and tree, latency, pauses. For previews, tests and the scripted demo (`DISPATCH_MOBILE_SCRIPTED=1`). The scripted
+/// app has a silent helper peer: calls wait until the connection ends.
 final class ScriptedHostSessionDriver: HostSessionDriver {
     enum Step: Sendable {
         case event(HostSessionEvent)
         /// Offers the key through `verifyHostKey`; a refusal ends the run with `.failed`.
         case hostKey(HostKeyOffer)
-        /// `.ready` with a scripted client and these fixtures.
-        case ready(hello: HelperSession.Info, multiplexers: [HelperClient.Multiplexer], versions: [String: String],
-                   topology: HelperTopology?)
-        /// `.ready` with a client a peer answers (the simulator demo's `DemoHelper`), made for each connection.
-        case readyWith(client: @Sendable () -> HelperClient, hello: HelperSession.Info,
-                       multiplexers: [HelperClient.Multiplexer], versions: [String: String], topology: HelperTopology?)
+        /// `.ready` on a scripted route with these fixtures; `route` names one (the demo's, `DemoScenario.route`) instead.
+        case ready(machine: Api.SshHost, backends: Api.MuxBackends, topology: Mux.Tree?, route: UInt64? = nil)
         /// `.plain` (connected without a helper) with this opener: a fresh `ScriptedShellOpener` unless one is given, so a
-        /// test can keep it and read what its shells saw.
+        /// test can keep it and read which shells its code opened and closed.
         case plain(reason: String?, shells: any ShellOpener = ScriptedShellOpener())
         case sleep(Duration)
         /// Waits for `HostSession.retryNow()`.
@@ -26,9 +23,11 @@ final class ScriptedHostSessionDriver: HostSessionDriver {
     }
 
     private let script: @Sendable (HostRecord) -> [Step]
+    private let silent: Bool
     private let state = Mutex<(runs: [UUID: Int], refused: [UUID: Int])>(([:], [:]))
 
-    init(script: @escaping @Sendable (HostRecord) -> [Step] = { ScriptedHostSessionDriver.connects($0) }) {
+    init(silent: Bool = false, script: @escaping @Sendable (HostRecord) -> [Step] = { ScriptedHostSessionDriver.connects($0) }) {
+        self.silent = silent
         self.script = script
     }
 
@@ -36,13 +35,15 @@ final class ScriptedHostSessionDriver: HostSessionDriver {
     func runs(_ host: UUID) -> Int { state.withLock { $0.runs[host] ?? 0 } }
     func refusals(_ host: UUID) -> Int { state.withLock { $0.refused[host] ?? 0 } }
 
-    func run(_ host: HostRecord, context: HostSessionContext) -> AsyncStream<HostSessionEvent> {
+    func run(_ host: HostRecord, context: HostSessionContext) throws -> HostSessionRun {
         state.withLock { $0.runs[host.id, default: 0] += 1 }
         let steps = script(host)
         let (stream, continuation) = AsyncStream<HostSessionEvent>.makeStream()
         let task = Task {
-            var peers: [Pipe] = []
-            defer { withExtendedLifetime(peers) {} }
+            #if DEBUG
+            var peers: [UInt64] = []
+            defer { for route in peers { AppHelper.closeScriptedRoute(route) } }
+            #endif
             var retries = context.retries.makeAsyncIterator()
             var latency: Duration?
             for step in steps {
@@ -58,16 +59,15 @@ final class ScriptedHostSessionDriver: HostSessionDriver {
                         continuation.finish()
                         return
                     }
-                case .ready(let hello, let multiplexers, let versions, let topology):
-                    let incoming = Pipe(), outgoing = Pipe()
-                    peers += [incoming, outgoing]
-                    let client = HelperClient(HelperConnection(read: incoming.fileHandleForReading,
-                                                               write: outgoing.fileHandleForWriting))
-                    continuation.yield(.ready(client: client, hello: hello, multiplexers: multiplexers,
-                                              versions: versions, topology: topology))
-                case .readyWith(let client, let hello, let multiplexers, let versions, let topology):
-                    continuation.yield(.ready(client: client(), hello: hello, multiplexers: multiplexers,
-                                              versions: versions, topology: topology))
+                case .ready(let machine, let backends, let topology, let named):
+                    var route = named ?? UInt64(self.state.withLock { $0.runs[host.id] ?? 0 })
+                    #if DEBUG
+                    if named == nil, self.silent {
+                        route = AppHelper.openScriptedRoute()
+                        peers.append(route)
+                    }
+                    #endif
+                    continuation.yield(.ready(route: route, machine: machine, backends: backends, topology: topology))
                 case .plain(let reason, let shells):
                     continuation.yield(.plain(reason: reason, shells: shells))
                 case .sleep(let duration):
@@ -85,11 +85,11 @@ final class ScriptedHostSessionDriver: HostSessionDriver {
             continuation.finish()
         }
         continuation.onTermination = { _ in task.cancel() }
-        return stream
+        return HostSessionRun(events: stream, task: task)
     }
 
     /// Connecting, authenticating, starting the helper, then ready as a Mac with tmux and two spaces. Timed as the
-    /// helper spike measured over loopback ssh: about 90 ms to `hello` (71 to 113), a
+    /// helper spike measured over loopback ssh: about 90 ms to ready (71 to 113), a
     /// 0.16 ms ping; pass a network's latency for hosts elsewhere.
     @Sendable static func connects(_ host: HostRecord) -> [Step] { connects(host, latency: .microseconds(160)) }
 
@@ -99,47 +99,38 @@ final class ScriptedHostSessionDriver: HostSessionDriver {
          // As the SSH driver's follower names its choice while the first topology is awaited.
          .event(.following("tmux")),
          // Each record its own machine (its tint seed), as distinct hosts are; the same seed is the same machine.
-         .ready(hello: HostFixture.hello(identity: host.tintSeed), multiplexers: HostFixture.multiplexers(["tmux"]),
-                versions: ["tmux": "3.7"], topology: HostFixture.topology()),
+         .ready(machine: HostFixture.machine(identity: host.tintSeed), backends: HostFixture.backends(["tmux"], versions: ["tmux": "3.7"]),
+                topology: HostFixture.topology()),
          .event(.latency(latency)), .hold]
     }
 }
 
-/// Helper records for the scripted driver, decoded the way the helper's are.
+/// Helper values for the scripted driver.
 enum HostFixture {
-    /// A `hello` from a host with this identity and OS.
-    static func hello(identity: String = "00000000-0000-0000-0000-000000000001", hostname: String = "studio",
-                      os: String = "Darwin", distribution: String? = nil, osName: String? = nil,
-                      label: String? = "macOS 26.1", version: String? = "26.1",
-                      home: String = "/Users/alex") -> HelperSession.Info {
-        decode([
-            "version": HelperBinary.version, "os": os == "Darwin" ? "macos" : "linux", "arch": "aarch64",
-            "plugins": ["files", "stats"], "unavailable_harnesses": [String](), "ops": ["hello"],
-            "frame_limit": 12_000_013, "chunk_kind": 5, "chunk_limit": 65_536,
-            "account": ["uid": 501, "home": home] as [String: Any],
-            "identity": identityFields(identity, hostname: hostname, os: os, distribution: distribution, osName: osName,
-                                       label: label, version: version),
-        ])
+    /// The opened host's identity and account.
+    static func machine(identity: String = "00000000-0000-0000-0000-000000000001", hostname: String = "studio",
+                        os: String = "Darwin", distribution: String? = nil, osName: String? = nil,
+                        label: String? = "macOS 26.1", version: String? = "26.1", home: String = "/Users/alex") -> Api.SshHost {
+        Api.SshHost(identity: .init(host: identity, boot: "00000000-0000-0000-0000-000000000002", hostname: hostname, os: os,
+                                    distribution: distribution, osName: osName, osVersion: version, osLabel: label),
+                    account: .init(uid: 501, home: home))
     }
 
-    private static func identityFields(_ host: String, hostname: String, os: String, distribution: String?, osName: String?,
-                                       label: String?, version: String?) -> [String: Any] {
-        var fields: [String: Any] = ["host": host, "boot": "00000000-0000-0000-0000-000000000002",
-                                     "hostname": hostname, "os": os,
-                                     "distribution": distribution.map { $0 as Any } ?? NSNull(),
-                                     "os_name": osName.map { $0 as Any } ?? NSNull()]
-        // Newer helpers (host.identity): "macOS 26.1" or "Debian 13", and the version.
-        if let label { fields["os_label"] = label }
-        if let version { fields["os_version"] = version }
-        return fields
+    /// These multiplexers (`versions` gives the installed ones' versions by name: "tmux": "3.7"), each with one external
+    /// backend (the first is the tree's, id `backend`).
+    static func backends(_ names: [String], versions: [String: String] = [:]) -> Api.MuxBackends {
+        let kinds = names.map(Self.kind)
+        return Api.MuxBackends(
+            multiplexers: kinds.map { Api.MuxMultiplexer(kind: $0, version: versions[$0.name ?? ""], external: $0 != .native) },
+            backends: kinds.enumerated().map { index, kind in
+                Api.MuxBackend(id: backend + UInt16(index), kind: kind, name: kind.name ?? "", external: kind != .native, default: index == 0)
+            })
     }
 
-    /// `multiplexers.list` entries for these names.
-    static func multiplexers(_ names: [String]) -> [HelperClient.Multiplexer] {
-        names.enumerated().map { index, name in
-            decode(["mux": index + 1, "name": name, "external": true, "claimed": true])
-        }
-    }
+    static func kind(_ name: String) -> Api.MuxKind { name == "herdr" ? .herdr : name == "tmux" ? .tmux : .native }
+
+    /// The fixture tree's backend.
+    static let backend: UInt16 = 1
 
     struct Space {
         var name: String
@@ -148,160 +139,55 @@ enum HostFixture {
         var agents: Int
     }
 
-    /// A topology with these spaces: each a workspace with `tabs` tabs of one terminal, the first `agents` of them
-    /// running an agent.
+    /// A tree with these spaces: each a session with `tabs` windows of one pane, the first `agents` of them with a
+    /// chat bound.
     static func topology(_ spaces: [Space] = [Space(name: "docs", cwd: "/Users/alex/src/docs", tabs: 2, agents: 1),
                                               Space(name: "billing", cwd: "/Users/alex/src/api", tabs: 1, agents: 1)]
-    ) -> HelperTopology {
-        var nodes: [[String: Any]] = [], layouts: [[String: Any]] = []
-        var next = 3
-        func id() -> Int { defer { next += 1 }; return next }
-        for space in spaces {
-            let workspace = id()
-            nodes.append(["id": workspace, "parent": NSNull(), "key": "tmux:fixture:\(workspace)", "kind": "workspace",
-                          "name": space.name, "cwd": NSNull(), "size": NSNull(), "agent": NSNull(), "tty": NSNull(),
-                          "detached": false])
-            for index in 0..<space.tabs {
-                let tab = id(), terminal = id()
-                nodes.append(["id": tab, "parent": workspace, "key": "tmux:fixture:\(tab)", "kind": "tab",
-                              "name": "zsh", "cwd": NSNull(), "size": NSNull(), "agent": NSNull(), "tty": NSNull(),
-                              "detached": false])
-                let agent: Any = index < space.agents
-                    ? ["session": "fixture-\(terminal)", "transcript": NSNull(), "pid": NSNull(), "start": NSNull(),
-                       "executable": NSNull()] as [String: Any]
-                    : NSNull()
-                nodes.append(["id": terminal, "parent": tab, "key": "tmux:fixture:\(terminal)", "kind": "terminal",
-                              "name": "terminal", "cwd": space.cwd, "size": ["columns": 80, "rows": 24],
-                              "agent": agent, "tty": NSNull(), "detached": false])
-                layouts.append(["container": tab, "full": ["terminal": terminal], "visible": ["terminal": terminal],
-                                "focus": terminal])
+    ) -> Mux.Tree {
+        var next = backend + 2
+        func id() -> UInt16 { defer { next += 1 }; return next }
+        let sessions = spaces.map { space in
+            let session = id()
+            let windows = (0..<space.tabs).map { index in
+                let window = id(), pane = id()
+                let agent = index < space.agents
+                return Api.MuxWindow(id: window, name: "zsh", active: pane,
+                                     layout: Api.MuxLayout(cols: 80, rows: 24, cell: .pane(.init(id: pane))),
+                                     panes: [Api.MuxPane(id: pane, title: "terminal", directory: Array(space.cwd.utf8), cols: 80, rows: 24,
+                                                         agent: agent ? Api.MuxAgent(state: .working, app: "claude") : nil,
+                                                         chat: agent ? UInt32(pane) : nil, target: "%\(pane)")],
+                                     target: "@\(window)")
             }
+            return Api.MuxSession(id: session, name: space.name, active: windows.first?.id, windows: windows, target: "$\(session)")
         }
-        return decode(["backend": 2, "nodes": nodes, "layouts": layouts, "focus": NSNull()])
-    }
-
-    private static func decode<Value: Decodable>(_ object: [String: Any]) -> Value {
-        // Fixtures are literals above: a failure is a programming error.
-        try! JSONDecoder().decode(Value.self, from: JSONSerialization.data(withJSONObject: object))
+        return Mux.Tree(Api.MuxTree(active: sessions.first?.id, sessions: sessions), backend: backend)
     }
 }
 
-/// A scripted PTY shell (`ShellChannel`) for plain SSH tests: output pushed with `emit`, the end set with `end`; it
-/// records what was written, each resize, and whether it was closed. Closing it ends it as lost when no exit was set,
-/// as the SSH channel's does.
-final class ScriptedShell: ShellChannel, @unchecked Sendable {
-    struct Size: Equatable, Sendable {
-        let columns: Int
-        let rows: Int
-    }
-
-    let output: AsyncStream<Data>
-    /// The terminal type and size it was opened with.
-    let term: String
-    let size: Size
-    private let continuation: AsyncStream<Data>.Continuation
-    private let state = Mutex<State>(State())
-    private struct State {
-        var writes: [Data] = []
-        var resizes: [Size] = []
-        var closed = false
-        var exit: ShellExit?
-        var waiters: [CheckedContinuation<ShellExit, Never>] = []
-        /// What `write` and `resize` throw (a channel that broke).
-        var failure: (any Error)?
-    }
-
-    /// `output` is emitted at once; with `exit` the shell has already ended after it.
-    init(term: String = "xterm-256color", columns: Int = 80, rows: Int = 24, output: [Data] = [], exit: ShellExit? = nil) {
-        self.term = term
-        size = Size(columns: columns, rows: rows)
-        (self.output, continuation) = AsyncStream<Data>.makeStream()
-        for data in output { continuation.yield(data) }
-        if let exit { end(exit) }
-    }
-
-    var writes: [Data] { state.withLock { $0.writes } }
-    /// Everything written, joined.
-    var written: Data { writes.reduce(Data(), +) }
-    var resizes: [Size] { state.withLock { $0.resizes } }
-    var isClosed: Bool { state.withLock { $0.closed } }
-    var ended: ShellExit? { state.withLock { $0.exit } }
-
-    /// Makes `write` and `resize` throw from now on.
-    func fail(_ error: any Error) { state.withLock { $0.failure = error } }
-
-    /// PTY output from the host.
-    func emit(_ data: Data) { continuation.yield(data) }
-    func emit(_ text: String) { emit(Data(text.utf8)) }
-
-    /// The shell ends with `exit`: the output finishes and `exit()` answers. Later calls change nothing.
-    func end(_ exit: ShellExit) {
-        let waiters = state.withLock { state -> [CheckedContinuation<ShellExit, Never>] in
-            guard state.exit == nil else { return [] }
-            state.exit = exit
-            defer { state.waiters = [] }
-            return state.waiters
-        }
-        continuation.finish()
-        for waiter in waiters { waiter.resume(returning: exit) }
-    }
-
-    func write(_ data: Data) async throws {
-        try state.withLock { state in
-            if let failure = state.failure { throw failure }
-            state.writes.append(data)
-        }
-    }
-
-    func resize(columns: Int, rows: Int) async throws {
-        try state.withLock { state in
-            if let failure = state.failure { throw failure }
-            state.resizes.append(Size(columns: columns, rows: rows))
-        }
-    }
-
-    func exit() async -> ShellExit {
-        await withCheckedContinuation { (waiter: CheckedContinuation<ShellExit, Never>) in
-            let exit = state.withLock { state -> ShellExit? in
-                if let exit = state.exit { return exit }
-                state.waiters.append(waiter)
-                return nil
-            }
-            if let exit { waiter.resume(returning: exit) }
-        }
-    }
-
-    func close() async {
-        state.withLock { $0.closed = true }
-        end(.lost)
-    }
-}
-
-/// Opens `ScriptedShell`s (`HostSessionEvent.plain`): each open makes one through `make` (by default an empty shell of
-/// the asked size) and keeps it, so a test reaches the shells its code opened; `failure` makes the next opens throw.
+/// Opens shells for plain SSH tests and previews (`HostSessionEvent.plain`): each open is the next pane number on a
+/// route (as the driver's scripted routes, it names no host on the linked helper: the shells' commands fail), kept
+/// with each close, so a test reaches the shells its code opened and closed; `failure` makes the next opens throw.
 final class ScriptedShellOpener: ShellOpener, @unchecked Sendable {
-    private let make: @Sendable (_ term: String, _ columns: Int, _ rows: Int) -> ScriptedShell
-    private let state = Mutex<(shells: [ScriptedShell], failure: (any Error)?)>(([], nil))
+    let route: UInt64
+    private let state = Mutex<(opened: [UInt16], closed: [UInt16], failure: (any Error)?)>(([], [], nil))
 
-    init(make: @escaping @Sendable (_ term: String, _ columns: Int, _ rows: Int) -> ScriptedShell = {
-        ScriptedShell(term: $0, columns: $1, rows: $2)
-    }) {
-        self.make = make
-    }
+    init(route: UInt64 = 1) { self.route = route }
 
-    /// Every shell opened, in order.
-    var shells: [ScriptedShell] { state.withLock { $0.shells } }
+    /// Every shell's pane opened, in order; the ones closed.
+    var opened: [UInt16] { state.withLock { $0.opened } }
+    var closed: [UInt16] { state.withLock { $0.closed } }
 
     /// What the next opens throw; nil opens again.
     func fail(_ error: (any Error)?) { state.withLock { $0.failure = error } }
 
-    func open(term: String, columns: Int, rows: Int) async throws -> any ShellChannel {
-        let make = make
-        return try state.withLock { state in
+    func open() async throws -> UInt16 {
+        try state.withLock { state in
             if let failure = state.failure { throw failure }
-            let shell = make(term, columns, rows)
-            state.shells.append(shell)
-            return shell
+            let pane = UInt16(state.opened.count + 1)
+            state.opened.append(pane)
+            return pane
         }
     }
+
+    func close(_ pane: UInt16) async { state.withLock { $0.closed.append(pane) } }
 }

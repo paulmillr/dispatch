@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class HerdrLocalLayoutTests: XCTestCase {
+final class HerdrLocalLayoutTests: RecordedCase {
     func testPreciseWheelDeltasAccumulateAndReverseWithoutLeakingIntoKeys() {
         var scroll = HerdrScrollAccumulator()
         for _ in 0..<3 { XCTAssertEqual(scroll.consume(delta: 4, precise: true, lineHeight: 16), 0) }
@@ -14,12 +14,12 @@ final class HerdrLocalLayoutTests: XCTestCase {
         XCTAssertEqual(scroll.consume(delta: .nan, precise: true, lineHeight: 16), 0)
     }
 
-    func testSavedLayoutsUseServerIDsAndPruneClosedTabs() throws {
+    func testSavedLayoutsUseServerIDsAndPruneClosedTabs() async throws {
         // A multiplexer session's windows as the helper projects them: window ids follow the server's ids,
         // so a refresh with the same windows keeps the client layout and closed windows leave it.
         let workspace = Workspace()
         var space = Space(name: "herdr", tab: TerminalTab(directory: "/tmp"))
-        space.structure((0..<4).map { _ in TerminalTab(directory: "/tmp") }, selected: 0)
+        await space.structure((0..<4).map { _ in TerminalTab(directory: "/tmp") }, selected: 0)
         workspace.spaces = [space]; workspace.selectSpace(space.id)
         XCTAssertTrue(workspace.applyLayout(.grid))
         let divider = try XCTUnwrap(workspace.current?.layout.splitIDs.first)
@@ -40,7 +40,7 @@ final class HerdrLocalLayoutTests: XCTestCase {
 
     func testRealLocalLayoutsPreserveHerdrTabsAndWheelScrollsServerHistory() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         guard FileManager.default.isExecutableFile(atPath: TestSupport.tool("herdr")) else { throw XCTSkip("Install herdr for integration tests") }
         let root = URL(fileURLWithPath: "/tmp/hv-\(System.uuid().uuidString.prefix(8))")
@@ -53,13 +53,13 @@ final class HerdrLocalLayoutTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-        defer {
+        defer { await AppReplay.retire {
             window.orderOut(nil); window.contentView = nil; runtime.stop()
-            _ = try? HerdrSocket(path: socket).request("server.stop")
+            _ = try? await HerdrSocket(path: socket).request("server.stop")
             try? FileManager.default.removeItem(at: root)
-        }
-        func api(_ method: String, _ params: [String: Any] = [:]) throws -> Data {
-            try HerdrSocket(path: socket).request(method, params: JSONSerialization.data(withJSONObject: params))
+        } }
+        func api(_ method: String, _ params: [String: Any] = [:]) async throws -> Data {
+            try await HerdrSocket(path: socket).request(method, params: JSONSerialization.data(withJSONObject: params))
         }
         func terminal(_ id: UUID) async throws -> TerminalView {
             try await TestSupport.eventually { runtime.views[id]?.surface != nil }
@@ -72,7 +72,8 @@ final class HerdrLocalLayoutTests: XCTestCase {
         let original = workspace.activeTab!, first = original
         let originalWindow = try XCTUnwrap(workspace.current?.selectedContainer), originalKey = try XCTUnwrap(workspace.windowKey(of: original))
         let view = try await terminal(first.id), pty = view.surface
-        _ = try api("pane.split", ["target_pane_id": try XCTUnwrap(HerdrTestSupport.pane(of: first.id, in: workspace, socket: socket)), "direction": "right"])
+        let pane = try await HerdrTestSupport.pane(of: first.id, in: workspace, socket: socket)
+        _ = try await api("pane.split", ["target_pane_id": try XCTUnwrap(pane), "direction": "right"])
         try await TestSupport.eventually { workspace.current?.activeWindow?.terminals.count == 2 }
         func groups() -> [[UUID]] { workspace.current?.presentation?.groups.map(\.windows) ?? [workspace.current?.containers.map(\.id) ?? []] }
         func windowCount() -> Int { workspace.current?.windows.count ?? 0 }
@@ -98,16 +99,16 @@ final class HerdrLocalLayoutTests: XCTestCase {
         }
         workspace.selectTab(original.id)
         // The inner (server) divider follows the app; a stale write is the herdr mux's to refuse.
-        let before = try HerdrTestSupport.snapshot(socket), ids = workspace.allSurfaceIDs
+        let before = try await HerdrTestSupport.snapshot(socket), ids = workspace.allSurfaceIDs
         for preset in [LayoutPreset.grid, .rows, .columns, .twoAbove, .single, .grid] {
             XCTAssertTrue(workspace.applyLayout(preset))
             XCTAssertEqual(groups().count, preset.count)
-            _ = try api("tab.rename", ["tab_id": originalKey, "label": "Local layout \(preset.rawValue)"])
+            _ = try await api("tab.rename", ["tab_id": originalKey, "label": "Local layout \(preset.rawValue)"])
             try await TestSupport.eventually { workspace.current?.windows.first { $0.id == originalWindow }?.name == "Local layout \(preset.rawValue)" }
             XCTAssertEqual(groups().count, preset.count, "Server refresh must preserve the client layout")
             XCTAssertEqual(workspace.allSurfaceIDs, ids)
         }
-        let after = try HerdrTestSupport.snapshot(socket)
+        let after = try await HerdrTestSupport.snapshot(socket)
         XCTAssertEqual(after.tabs.map(\.tab_id), before.tabs.map(\.tab_id))
         XCTAssertEqual(after.panes.map(\.terminal_id), before.panes.map(\.terminal_id))
         XCTAssertEqual(after.layouts.map { $0.splits?.map(\.direction) }, before.layouts.map { $0.splits?.map(\.direction) })
@@ -135,7 +136,7 @@ final class HerdrLocalLayoutTests: XCTestCase {
         let target = try XCTUnwrap(groups().first { !$0.contains(createdWindow) }?.first)
         XCTAssertTrue(workspace.moveContainer(createdWindow, beside: target, edge: .right))
         XCTAssertEqual(groups().count, 3)
-        _ = try api("tab.rename", ["tab_id": try XCTUnwrap(workspace.windowKey(of: created)), "label": "Still grouped"])
+        _ = try await api("tab.rename", ["tab_id": try XCTUnwrap(workspace.windowKey(of: created)), "label": "Still grouped"])
         try await TestSupport.eventually { workspace.current?.windows.first { $0.id == createdWindow }?.name == "Still grouped" }
         XCTAssertEqual(groups().count, 3)
         workspace.selectSurface(first.id)
@@ -167,7 +168,7 @@ final class HerdrLocalLayoutTests: XCTestCase {
         let local = try await terminal(workspace.activeTab!.id)
         TerminalTestSupport.send("printf 'LOCAL_%s\\n' READY", to: local)
         try await TestSupport.eventually { TerminalTestSupport.screen(terminal: local).contains("LOCAL_READY") }
-        let final = try HerdrTestSupport.snapshot(socket)
+        let final = try await HerdrTestSupport.snapshot(socket)
         XCTAssertEqual(final.panes.count, after.panes.count + 1, "One herdr pane per new window; a local space adds none")
     }
 }

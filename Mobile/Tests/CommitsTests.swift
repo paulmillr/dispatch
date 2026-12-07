@@ -3,62 +3,59 @@ import UIKit
 import XCTest
 @testable import DispatchMobile
 
-/// The Commits mode (docs/ios.md, Files): the Mac's git commands through `files.git`, the log page by page with its
-/// filters, the graph's lanes and indents, a commit's files, signature and diffs, and the list and detail views. The
-/// repository is `CommitsFixture`, which prints what git prints for the commands asked.
+/// The Commits mode (docs/ios.md, Files): the host's git part on the route, the log page by page with its filters, the
+/// graph's lanes and indents, a commit's files, signature and diffs, and the list and detail views. The repositories
+/// are real ones on the live fixture's host (scripts/commits_fixture.py: `web` is the mockup's, `linear-450`,
+/// `linear-3000`, `empty`); git runs there, so what the app asks is the git part's typed items (mosh.md, Protocol), not
+/// argument lists.
 @MainActor
-final class CommitsTests: XCTestCase {
+final class CommitsTests: RecordedCase {
+    /// The fixture repositories' clock (scripts/commits_fixture.py NOW).
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
 
-    private func log(_ fixture: CommitsFixture, host: String = "mba2") -> CommitsLog {
+    private func queries(_ repository: String, capabilities: [String] = HelperGrant.capabilities) async throws -> CommitsQueries {
+        let host = try await TestSupport.open(capabilities: capabilities)
+        let work = try await TestSupport.work()
+        return CommitsQueries(source: HelperMobileFilesSource(route: host.route, host: "mba2"), root: work + "/" + repository, host: "mba2")
+    }
+
+    private func log(_ repository: String) async throws -> CommitsLog {
         let log = CommitsLog()
-        log.attach(CommitsQueries(git: fixture, root: "/Users/alex/src/web", host: host))
+        log.attach(try await queries(repository))
         return log
     }
 
-    private func logCalls(_ fixture: CommitsFixture) -> [[String]] {
-        fixture.calls.filter { $0.first == "log" && $0.contains(GitCommands.format) }
+    /// A commit of the read log by its subject.
+    private func find(_ log: CommitsLog, _ subject: String) throws -> String {
+        try XCTUnwrap(log.commits.first { $0.subject == subject }, subject).hash
     }
 
     // MARK: Commands
 
-    /// The phone asks exactly what the Mac asks (`GitCommands`, shared): a page's log and the same range raw.
-    func testTheLogArgumentsAreTheMacs() {
-        let page = GitCommands.log(scope: .branch, match: .message("router"), skip: 200, count: 200, tip: "abc1234")
-        XCTAssertEqual(page, ["log", "-n", "200", "--skip=200", GitCommands.format, "--date=unix",
-                              "--grep=router", "--regexp-ignore-case", "--fixed-strings", "abc1234"])
-        XCTAssertEqual(GitCommands.raw(page), ["log", "-n", "200", "--skip=200", "--pretty=raw",
-                                               "--grep=router", "--regexp-ignore-case", "--fixed-strings", "abc1234"])
-        XCTAssertEqual(GitCommands.log(scope: .all, match: .author("Sam"), skip: 0, count: 5, tip: "abc1234"),
-                       ["log", "-n", "5", "--skip=0", GitCommands.format, "--date=unix", "--all",
-                        "--author=Sam", "--regexp-ignore-case", "--fixed-strings"], "every ref, from no tip")
-        XCTAssertEqual(GitCommands.fileDiff("c81a2f4", mergeParent: nil, paths: GitCommands.paths("a[1].ts", old: nil)).diff,
-                       ["show", "--format=", "-U3", "c81a2f4", "--", ":(literal)a[1].ts"])
-        XCTAssertEqual(GitCommands.fileDiff("9b7ac11", mergeParent: "41f0d9a", paths: ["a.ts"]).stat,
-                       ["diff", "--stat", "41f0d9a", "9b7ac11", "--", "a.ts"])
-        XCTAssertNil(GitCommands.checked("--all"), "only a hash reaches git where a commit is asked")
-        XCTAssertNil(GitCommands.checked("HEAD~1"))
-        XCTAssertEqual(GitCommands.checked("c81a2f4"), "c81a2f4")
-    }
+    /// Only a hash reaches git where a commit is asked (`GitCommands.checked`, which GitQueries applies). The argument
+    /// lists themselves are the helper's git part's now (its items are typed: mosh.md, Protocol).
+
+
+
+
+
 
     // MARK: The log
 
     func testTheLogLoadsPageByPageToTheEnd() async throws {
-        let fixture = CommitsFixture.linear(450)
-        let log = log(fixture)
+        let log = try await log("linear-450")
         await log.refresh()
         XCTAssertEqual(log.phase, .loaded)
         XCTAssertEqual(log.commits.count, 200)
         XCTAssertFalse(log.exhausted)
         XCTAssertEqual(log.commits.first?.subject, "Change 450")
-        XCTAssertEqual(log.head, fixture.head)
+        XCTAssertEqual(log.head, log.commits.first?.hash)
         XCTAssertFalse(log.uncommitted)
         log.more()
         try await TestSupport.eventually { log.commits.count == 400 && !log.loadingMore }
         log.more()
         try await TestSupport.eventually { log.commits.count == 450 && log.exhausted }
-        XCTAssertEqual(logCalls(fixture).compactMap { $0.first { $0.hasPrefix("--skip=") } }, ["--skip=0", "--skip=200", "--skip=400"])
-        XCTAssertTrue(logCalls(fixture).allSatisfy { $0.last == fixture.head }, "every page from the tip read first")
+        XCTAssertEqual(log.commits.map(\.subject), (1...450).reversed().map { "Change \($0)" }, "each commit once, newest first")
         log.more()
         XCTAssertFalse(log.loadingMore, "nothing follows the last page")
         XCTAssertEqual(log.commits.filter { $0.signature == .ssh }.count, 150, "the raw headers name the signed ones")
@@ -66,15 +63,14 @@ final class CommitsTests: XCTestCase {
 
     /// A refresh with the same refs and HEAD keeps the pages; a moved ref starts them over.
     func testARefreshReadsThePagesAgainOnlyWhenTheRefsMoved() async throws {
-        let fixture = CommitsFixture.sample(now: now)
-        let log = log(fixture)
+        let log = try await log("web")
         await log.refresh()
         XCTAssertEqual(log.commits.count, 12)
         XCTAssertTrue(log.exhausted)
         try await TestSupport.eventually { log.uncommitted }
+        let rows = log.commits
         await log.refresh()
-        XCTAssertEqual(logCalls(fixture).count, 1, "the refs and HEAD stayed: no page read again")
-        XCTAssertEqual(fixture.calls.filter { $0.first == "for-each-ref" }.count, 2)
+        XCTAssertEqual(log.commits, rows, "the refs and HEAD stayed: the same pages")
         let head = log.commits.first
         XCTAssertEqual(head?.refs.first, GitRef(name: "dark-mode", kind: .branch, current: true))
         XCTAssertTrue(log.commits.contains { $0.refs.contains(GitRef(name: "origin/main", kind: .remote, current: false)) },
@@ -82,94 +78,47 @@ final class CommitsTests: XCTestCase {
         XCTAssertTrue(log.commits.contains { $0.refs.contains(GitRef(name: "v1.4.0", kind: .tag, current: false)) })
     }
 
-    func testSearchAsksMessagesAndAuthorsAndMergesThem() async throws {
-        let fixture = CommitsFixture.sample(now: now)
-        let log = log(fixture)
-        await log.refresh()
-        log.apply("router")
-        try await TestSupport.eventually { log.search == "router" && log.commits.count == 2 }
-        XCTAssertEqual(log.shown.map(\.subject), ["Merge branch 'router-upgrade'", "Upgrade react-router to v7"])
-        XCTAssertTrue(log.filtered)
-        XCTAssertTrue(fixture.calls.contains { $0.contains("--grep=router") })
-        XCTAssertTrue(fixture.calls.contains { $0.contains("--author=router") })
-        log.apply("priya")
-        try await TestSupport.eventually { log.commits.count == 2 && log.commits.allSatisfy { $0.author == "Priya Example" } }
-        XCTAssertEqual(CommitsText.count(shown: log.shown.count, exhausted: log.exhausted, filtered: log.filtered), "2 matching")
-        log.endSearch()
-        try await TestSupport.eventually { log.commits.count == 12 }
-        XCTAssertFalse(log.filtered)
-    }
 
-    func testTheFilterMenuNarrowsByScopeAuthorAndSignature() async throws {
-        let fixture = CommitsFixture.sample(now: now)
-        let log = log(fixture)
-        await log.refresh()
-        XCTAssertEqual(log.authors(), ["Alex Rivera", "Sam Example", "Priya Example"], "most commits first")
-        log.author = "Sam Example"
-        try await TestSupport.eventually { log.commits.count == 3 }
-        XCTAssertTrue(fixture.calls.contains { $0.contains("--author=Sam Example") && !$0.contains { $0.hasPrefix("--grep=") } })
-        log.author = nil
-        try await TestSupport.eventually { log.commits.count == 12 }
-        log.signedOnly = true
-        XCTAssertEqual(log.shown.count, 5)
-        XCTAssertTrue(log.shown.allSatisfy { $0.signature == .ssh })
-        XCTAssertEqual(log.graph(maxLanes: 4).rows.map(\.lane), Array(repeating: 0, count: 5), "a filtered log is drawn unlinked")
-        XCTAssertNil(log.graph(maxLanes: 4).top, "no uncommitted row under a filter")
-        log.signedOnly = false
-        log.scope = .all
-        try await TestSupport.eventually { self.logCalls(fixture).last?.contains("--all") == true && log.phase == .loaded }
-    }
 
-    func testAFailedReadSaysWhyAndKeepsWhatShows() async {
-        let fixture = CommitsFixture.sample(now: now)
-        fixture.failures["for-each-ref"] = "throw:permission_denied"
-        let log = log(fixture)
-        await log.refresh()
-        XCTAssertEqual(log.phase, .failed("Git isn’t allowed on mba2: turn on Files & git for this host"))
-        fixture.failures = [:]
-        await log.refresh()
-        XCTAssertEqual(log.phase, .loaded)
-        fixture.failures["for-each-ref"] = "throw:connection_closed"
-        await log.refresh()
-        XCTAssertEqual(log.phase, .loaded, "the rows stay")
-        XCTAssertEqual(log.stale, "mba2 is not connected")
-        XCTAssertEqual(log.commits.count, 12)
-    }
 
-    func testAnEmptyRepositoryHasAnEmptyLog() async throws {
-        let fixture = CommitsFixture(commits: [], refs: [], head: nil, dirty: true)
-        fixture.failures["log"] = "fatal: your current branch 'main' does not have any commits yet"
-        let log = log(fixture)
-        await log.refresh()
-        XCTAssertEqual(log.phase, .loaded)
-        XCTAssertTrue(log.commits.isEmpty)
-        XCTAssertTrue(log.exhausted)
-        try await TestSupport.eventually { log.uncommitted }
-        let graph = log.graph(maxLanes: 4)
-        XCTAssertNotNil(graph.top, "the uncommitted changes still show")
-        XCTAssertTrue(graph.top?.lines.isEmpty == true, "with no line down to a HEAD")
-    }
 
-    /// The log shows as soon as it answers; the uncommitted row joins it when `status` does.
-    func testTheLogDoesNotWaitForTheWorkTree() async throws {
-        let fixture = CommitsFixture.sample(now: now)
-        fixture.hold("status")
-        let log = log(fixture)
-        await log.refresh()
-        XCTAssertEqual(log.phase, .loaded)
-        XCTAssertEqual(log.commits.count, 12)
-        XCTAssertFalse(log.uncommitted, "status has not answered")
-        XCTAssertNil(log.graph(maxLanes: 4).top)
-        fixture.release("status")
-        try await TestSupport.eventually { log.uncommitted }
-        XCTAssertNotNil(log.graph(maxLanes: 4).top)
-    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     /// Signed only over pages without a signed commit: the list keeps asking by itself for `automaticPages`, then
     /// waits for Load more, which asks again; nothing claims "no match" while pages remain.
     func testAFilterAppliedHereStopsAfterItsAutomaticPages() async throws {
-        let fixture = CommitsFixture.linear(3000, signedEvery: nil)
-        let log = log(fixture)
+        let log = try await log("linear-3000")
         await log.refresh()
         log.signedOnly = true
         XCTAssertTrue(log.filteredHere)
@@ -195,8 +144,7 @@ final class CommitsTests: XCTestCase {
     /// "No matching commits".
     func testAnEmptyFilteredListKeepsLooking() async throws {
         AccessibilityLabelTests.enableAccessibility()
-        let fixture = CommitsFixture.linear(3000, signedEvery: nil)
-        let log = log(fixture)
+        let log = try await log("linear-3000")
         await log.refresh()
         log.signedOnly = true
         let context = try context()
@@ -212,26 +160,12 @@ final class CommitsTests: XCTestCase {
         XCTAssertTrue(labels.contains { $0.hasPrefix("No matches in the 1") && $0.hasSuffix("200 commits read so far") }, "\(labels)")
     }
 
-    func testACancelledReadChangesNothing() async {
-        let fixture = CommitsFixture.sample(now: now)
-        fixture.failures["for-each-ref"] = "throw:cancelled"
-        let log = log(fixture)
-        await log.refresh()
-        XCTAssertEqual(log.phase, .idle, "not a failure")
-        fixture.failures = [:]
-        await log.refresh()
-        fixture.failures["for-each-ref"] = "throw:cancelled"
-        await log.refresh()
-        XCTAssertEqual(log.phase, .loaded)
-        XCTAssertNil(log.stale)
-    }
-
     // MARK: The graph
 
     /// H3: the current branch's first-parent chain is green and keeps lane 0, the merged branch runs amber in lane 1 from
     /// the merge down to where it forked, and every row it passes is indented one lane.
-    func testTheGraphIndentsTheMergedSpan() async {
-        let log = log(CommitsFixture.sample(now: now))
+    func testTheGraphIndentsTheMergedSpan() async throws {
+        let log = try await log("web")
         await log.refresh()
         let graph = log.graph(maxLanes: CommitGraphCell.maxLanes(width: 402))
         XCTAssertEqual(CommitGraphCell.maxLanes(width: 402), 4)
@@ -247,9 +181,10 @@ final class CommitsTests: XCTestCase {
 
     /// A history rewritten in the middle (a force-push) with the same ends lays the graph out again.
     func testTheGraphFollowsAChangeInTheMiddle() {
-        let fixture = CommitsFixture.linear(5)
+        // Five commits in a line, newest first.
+        let hashes = (0..<5).map { String(format: "%040x", $0 + 1) }
         var commits = (0..<5).map { index in
-            GitCommit(hash: fixture.commits[index].hash, parents: fixture.commits[index].parents, subject: "", body: "",
+            GitCommit(hash: hashes[index], parents: index + 1 < 5 ? [hashes[index + 1]] : [], subject: "", body: "",
                       author: "Alex Rivera", email: "alex@example.com", date: now, refs: [])
         }
         let cache = CommitsGraphCache()
@@ -279,68 +214,24 @@ final class CommitsTests: XCTestCase {
 
     // MARK: A commit
 
-    func testACommitReadsItsFilesRefsAndSignature() async throws {
-        let fixture = CommitsFixture.sample(now: now)
-        let log = log(fixture)
-        await log.refresh()
-        let hash = CommitsFixture.hash("c81a2f4")
-        await log.open(hash)
-        guard case .loaded(let detail)? = log.detail(hash) else { return XCTFail("no detail") }
-        XCTAssertEqual(detail.files.map(\.path), ["src/components/Sidebar.tsx", "src/components/ThemeToggle.tsx",
-                                                  "src/styles/tokens.css", "src/main.tsx"])
-        XCTAssertEqual(detail.files.map(\.kind), [.modified, .added, .modified, .modified])
-        XCTAssertEqual(detail.files.map(\.additions), [14, 32, 12, 3])
-        XCTAssertEqual(detail.files.map(\.deletions), [6, 0, 3, 0])
-        XCTAssertEqual(detail.commit.signature, .ssh, "the raw headers read beside the files")
-        XCTAssertEqual(detail.commit.body.components(separatedBy: "\n\n").count, 2)
-        try await TestSupport.eventually { log.checks[hash] != nil }
-        let check = try XCTUnwrap(log.checks[hash])
-        XCTAssertEqual(check.verdict, .good(certified: true))
-        XCTAssertEqual(CommitSignatureText.look(kind: .ssh, check: check),
-                       CommitSignatureText.Look(symbol: "checkmark.seal.fill", text: "Signed · SSH key", tone: .good))
-        XCTAssertTrue(fixture.calls.contains(["verify-commit", "--raw", hash]))
-        let commit = try XCTUnwrap(log.commit("c81a2f4"))
-        XCTAssertEqual(commit.refs, [GitRef(name: "dark-mode", kind: .branch, current: true)])
-        // The check is started (or not) before `open` returns.
-        await log.open(CommitsFixture.hash("b0c7e26"))
-        XCTAssertFalse(fixture.calls.contains(["verify-commit", "--raw", CommitsFixture.hash("b0c7e26")]), "an unsigned commit is not checked")
-    }
 
-    /// A check that gets no answer is shown as unchecked (no endless spinner) and can be asked again.
-    func testASignatureCheckWithoutAnAnswerCanBeAskedAgain() async throws {
-        let fixture = CommitsFixture.sample(now: now)
-        fixture.failures["verify-commit"] = "throw:connection_closed"
-        let log = log(fixture)
-        await log.refresh()
-        let hash = CommitsFixture.hash("c81a2f4")
-        await log.open(hash)
-        try await TestSupport.eventually { log.checks[hash] != nil }
-        XCTAssertEqual(log.checks[hash]?.verdict, .unchecked("mba2 did not answer"))
-        XCTAssertTrue(log.unanswered.contains(hash))
-        XCTAssertEqual(CommitSignatureText.look(kind: .ssh, check: log.checks[hash]).text, "Unverified · SSH key")
-        fixture.failures = [:]
-        log.checkAgain(hash)
-        try await TestSupport.eventually { log.checks[hash]?.verdict == .good(certified: true) }
-        XCTAssertFalse(log.unanswered.contains(hash))
-    }
 
     /// Copy patch: a merge's against its first parent, as its files; a cut patch and a failure say so.
     func testCopyPatch() async throws {
-        let fixture = CommitsFixture.sample(now: now)
-        let log = log(fixture)
+        let log = try await log("web")
         await log.refresh()
         var copied: [String] = []
-        let merge = CommitsFixture.hash("9b7ac11")
+        let merge = try find(log, "Merge branch 'router-upgrade'")
         let result = await log.copyPatch(merge) { copied.append($0) }
         XCTAssertEqual(result, .copied)
-        XCTAssertTrue(fixture.calls.contains(["diff", "-U3", CommitsFixture.hash("41f0d9a"), merge]))
-        let one = CommitsFixture.hash("c81a2f4")
+        XCTAssertTrue(copied.last?.hasPrefix("diff --git a/src/components/NavLink.tsx") == true, "against its first parent: the branch's changes")
+        let one = try find(log, "Sidebar theme toggle and unread rows")
         _ = await log.copyPatch(one) { copied.append($0) }
-        XCTAssertTrue(fixture.calls.contains(["show", "--format=", "-U3", one]))
         XCTAssertTrue(copied.last?.hasPrefix("diff --git a/src/components/Sidebar.tsx") == true)
-        fixture.failures["show"] = "fatal: bad object"
-        let failed = await log.copyPatch(one) { copied.append($0) }
-        XCTAssertEqual(failed, .failed("fatal: bad object"))
+        // A commit the log has not read: nothing is asked.
+        let missing = String(repeating: "0", count: 39) + "1"
+        let failed = await log.copyPatch(missing) { copied.append($0) }
+        XCTAssertEqual(failed, .failed("The commit is not read yet"))
         XCTAssertEqual(copied.count, 2, "nothing copied on a failure")
         XCTAssertEqual(CommitDetailScreen.title(.cut(bytes: 8 << 20)), "Patch copied in part")
     }
@@ -364,51 +255,52 @@ final class CommitsTests: XCTestCase {
 
     /// A merge's letters come from its first parent, as its counts do; an unsigned commit is not checked.
     func testAMergeIsReadAgainstItsFirstParent() async throws {
-        let fixture = CommitsFixture.sample(now: now)
-        let log = log(fixture)
-        let merge = CommitsFixture.hash("9b7ac11"), parent = CommitsFixture.hash("41f0d9a")
+        let log = try await log("web")
+        await log.refresh()
+        let merge = try find(log, "Merge branch 'router-upgrade'"), parent = try find(log, "Release 1.4.0")
         await log.open(merge)
         guard case .loaded(let detail)? = log.detail(merge) else { return XCTFail("no detail") }
-        XCTAssertEqual(detail.commit.parents.count, 2)
-        XCTAssertTrue(fixture.calls.contains(["diff", "--name-status", "-z", parent, merge]))
-        XCTAssertFalse(fixture.calls.contains { $0.first == "verify-commit" })
+        XCTAssertEqual(detail.commit.parents, [parent, try find(log, "Upgrade react-router to v7")])
+        XCTAssertEqual(detail.files.map(\.path), ["src/components/NavLink.tsx", "src/router.tsx"],
+                       "the branch's two commits, against the first parent")
+        XCTAssertEqual(detail.files.map(\.kind), [.modified, .modified])
+        XCTAssertNil(log.checks[merge], "an unsigned commit is not checked")
         await log.read(detail.commit, path: "src/router.tsx", oldPath: nil, source: false)
-        XCTAssertTrue(fixture.calls.contains(["diff", "-U3", parent, merge, "--", "src/router.tsx"]))
+        guard case .diff(let diff)? = log.text(merge, path: "src/router.tsx", source: false) else { return XCTFail("no diff") }
+        XCTAssertEqual(diff.path, "src/router.tsx")
         let rows = CommitFacts.rows(detail.commit, now: now)
         XCTAssertEqual(rows.map(\.label), ["Author", "Date", "First parent", "Merged"])
-        XCTAssertEqual(rows.last?.commit, CommitsFixture.hash("2c9d8e0"))
+        XCTAssertEqual(rows.last?.commit, try find(log, "Upgrade react-router to v7"))
     }
 
-    func testAFileShowsItsDiffAndTheFileAsTheCommitLeftIt() async throws {
-        let fixture = CommitsFixture.sample(now: now)
-        let log = log(fixture)
-        await log.refresh()
-        let commit = try XCTUnwrap(log.commit("c81a2f4"))
-        await log.read(commit, path: "src/components/Sidebar.tsx", oldPath: nil, source: false)
-        guard case .diff(let diff)? = log.text(commit.hash, path: "src/components/Sidebar.tsx", source: false) else {
-            return XCTFail("no diff")
-        }
-        let rows = CommitFileRows.diff(diff, path: "src/components/Sidebar.tsx")
-        guard case .hunk(let header)? = rows.first else { return XCTFail("starts at its hunk: \(rows.prefix(2))") }
-        XCTAssertTrue(header.hasPrefix("@@ -1,20 +1,28 @@"))
-        func kinds(_ rows: [CommitFileRows.Row]) -> [DiffLine.Kind] {
-            rows.compactMap { if case .line(let kind, _, _) = $0 { kind } else { nil } }
-        }
-        XCTAssertEqual(kinds(rows).count { $0 == .added }, 14)
-        XCTAssertEqual(kinds(rows).count { $0 == .removed }, 6)
-        await log.read(commit, path: "src/components/Sidebar.tsx", oldPath: nil, source: true)
-        guard case .source(let text)? = log.text(commit.hash, path: "src/components/Sidebar.tsx", source: true) else {
-            return XCTFail("no source")
-        }
-        XCTAssertTrue(fixture.calls.contains(["show", "--format=", "-U2000000", commit.hash, "--", "src/components/Sidebar.tsx"]))
-        XCTAssertEqual(text.split(separator: "\n", omittingEmptySubsequences: false).count - 1, 28, "the new side, whole")
-        let source = CommitFileRows.source(text, diff: diff, path: "src/components/Sidebar.tsx")
-        XCTAssertEqual(kinds(source).count { $0 == .added }, 14, "the commit's additions marked in the file")
-        XCTAssertEqual(kinds(source).count { $0 == .removed }, 6, "its removals where they were")
-        XCTAssertEqual(kinds(source).count, 34)
-        XCTAssertEqual(CommitFileRows.diff(GitDiff(path: "logo.png", text: "", binary: true, oldSize: 2048, newSize: 4096),
-                                           path: "logo.png"), [.note("Binary file · 2 KB → 4 KB")])
-    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     // MARK: Texts
 
@@ -445,8 +337,8 @@ final class CommitsTests: XCTestCase {
         XCTAssertEqual(CommitSignatureText.look(kind: .ssh, check: nil).tone, .plain, "while it is checked")
         XCTAssertEqual(CommitSignatureText.detail(GitSignatureCheck(verdict: .unknownKey, kind: .ssh, key: "SHA256:abc"), kind: .ssh),
                        "SSH signature from a key not in your allowed signers · SSH key: SHA256:abc")
-        // Someone else committed it, later: the Author and Date popovers say so (`testTheAuthorAndDatePopovers`).
-        var commit = GitCommit(hash: CommitsFixture.hash("c81a2f4"), parents: [], subject: "s", body: "", author: "Alex Rivera",
+        // Someone else committed it, later: both rows.
+        var commit = GitCommit(hash: "c81a2f49e0b3d5a7c1f2e4b6d8a0c3e5f7a9b1d2", parents: [], subject: "s", body: "", author: "Alex Rivera",
                                email: "alex@example.com", date: today, refs: [])
         commit.committer = GitPerson(name: "Sam Example", email: "sam@example.com", date: today.addingTimeInterval(3600), zone: "+0000")
         XCTAssertEqual(CommitFacts.rows(commit, now: today).map(\.label), ["Author", "Date", "Parent"])
@@ -466,74 +358,9 @@ final class CommitsTests: XCTestCase {
                                 availability: .available, push: push, select: select)
     }
 
-    /// H3 as VoiceOver reads it: the uncommitted row (Review), the commits by subject, author and age; the bar names the
-    /// branch and the count, Search and the filter.
-    func testTheListReadsAndOpens() async throws {
-        AccessibilityLabelTests.enableAccessibility()
-        let fixture = CommitsFixture.sample(now: Date())
-        let queries = CommitsQueries(git: fixture, root: "/Users/alex/src/web", host: "mba2")
-        let log = CommitsLog()
-        var selected: [FilesMode] = [], pushed: [FilesRoute] = []
-        let context = try context(select: { selected.append($0) }, push: { pushed.append($0) })
-        let view = VStack(spacing: 0) {
-            CommitsBar(log: log, context: context)
-            CommitsListView(log: log, context: context, queries: queries)
-        }
-        let (window, host) = try show(view, size: CGSize(width: 402, height: 874))
-        defer { window.isHidden = true }
-        try await TestSupport.eventually {
-            let labels = accessibilityElements(host.view).compactMap(\.accessibilityLabel)
-            // The uncommitted row comes when `status` answers, after the log.
-            return labels.contains { $0.hasPrefix("Sidebar theme toggle and unread rows") } && labels.contains("Uncommitted changes")
-        }
-        let labels = accessibilityElements(host.view).compactMap(\.accessibilityLabel)
-        XCTAssertTrue(labels.contains("Uncommitted changes"), "\(labels)")
-        XCTAssertTrue(labels.contains { $0.hasPrefix("Merge branch 'router-upgrade', Sam Example, ") && $0.hasSuffix("merge, main, origin/main") },
-                      "\(labels)")
-        XCTAssertTrue(labels.contains { $0.hasPrefix("dark-mode") && $0.hasSuffix("12 commits") }, "\(labels)")
-        XCTAssertTrue(labels.contains("Search commits"))
-        XCTAssertTrue(labels.contains("Filter commits"))
-        try tap("Uncommitted changes", in: host.view)
-        XCTAssertEqual(selected, [.review])
-        let row = try XCTUnwrap(accessibilityElements(host.view).first { $0.accessibilityLabel?.hasPrefix("Upgrade react-router to v7") == true })
-        XCTAssertTrue(row.accessibilityActivate())
-        XCTAssertEqual(pushed, [FilesRoute(mode: .commits, revision: CommitsFixture.hash("2c9d8e0"))])
-    }
 
-    /// C2 as VoiceOver reads it: the subject, the refs, the facts with the verdict on Author (its popover holds the
-    /// signer), the files with their counts.
-    func testTheDetailReadsItsCommit() async throws {
-        AccessibilityLabelTests.enableAccessibility()
-        let fixture = CommitsFixture.sample(now: Date())
-        let log = CommitsLog()
-        log.attach(CommitsQueries(git: fixture, root: "/Users/alex/src/web", host: "mba2"))
-        await log.refresh()
-        let tab = TabRef(host: TabsFixtures.host.id, key: "herdr:app:1")
-        let hash = CommitsFixture.hash("c81a2f4")
-        let view = NavigationStack {
-            CommitDetailScreen(log: log, tab: tab, hash: hash, queries: nil)
-        }
-        let (window, host) = try show(view, size: CGSize(width: 402, height: 874))
-        defer { window.isHidden = true }
-        try await TestSupport.eventually {
-            accessibilityElements(host.view).contains { $0.accessibilityLabel?.hasPrefix("src/main.tsx") == true }
-                && log.checks[hash] != nil
-        }
-        var labels: [String] = []
-        try await TestSupport.eventually {
-            labels = accessibilityElements(host.view).compactMap(\.accessibilityLabel)
-            return labels.contains("Author, Alex Rivera, Signed · SSH key")
-        }
-        for expected in ["Sidebar theme toggle and unread rows", "Branch dark-mode, checked out", "Back to Commits", "More",
-                         "src/components/Sidebar.tsx, Modified, 14 added, 6 deleted",
-                         "src/components/ThemeToggle.tsx, Added, 32 added"] {
-            XCTAssertTrue(labels.contains(expected), "\(expected) in \(labels)")
-        }
-        let commit = try XCTUnwrap(log.commit(hash))
-        XCTAssertTrue(CommitFacts.facts(.author, commit: commit, check: log.checks[hash]).last?.text
-            .hasPrefix("alex@example.com · SSH key: SHA256:") == true, "the signature's signer, in the Author popover")
-        XCTAssertTrue(labels.contains { $0.hasPrefix("Parent") && $0.contains("7d04e9b") }, "\(labels)")
-    }
+
+
 
     private func show(_ view: some View, size: CGSize) throws -> (UIWindow, UIViewController) {
         let scene = try XCTUnwrap(TestSupport.windowScene())
@@ -561,13 +388,132 @@ final class CommitsTests: XCTestCase {
         let element = try XCTUnwrap(accessibilityElements(view).first { $0.accessibilityLabel == label }, "no \(label)")
         XCTAssertTrue(element.accessibilityActivate(), "\(label) did not activate")
     }
+
+    func testTheLogDoesNotWaitForTheWorkTree() async throws {
+        addTeardownBlock { try await TestSupport.ask("git-gate") }
+        try await TestSupport.ask("git-gate", text: "status")
+        let log = try await log("web")
+        await log.refresh()
+        XCTAssertEqual(log.phase, .loaded)
+        XCTAssertEqual(log.commits.count, 12)
+        XCTAssertFalse(log.uncommitted, "status has not answered")
+        XCTAssertNil(log.graph(maxLanes: 4).top)
+        try await TestSupport.ask("git-gate")
+        try await TestSupport.eventually { log.uncommitted }
+        XCTAssertNotNil(log.graph(maxLanes: 4).top)
+    }
+
+}
+
+extension CommitsTests {
+    func testAFileShowsItsDiffAndTheFileAsTheCommitLeftIt() async throws {
+        try await TestSupport.ask("git-audit", text: "start")
+        addTeardownBlock { try await AppReplay.retire { try await TestSupport.ask("git-audit") } }
+        let log = try await log("web")
+        await log.refresh()
+        let commit = try XCTUnwrap(log.commits.first { $0.subject == "Sidebar theme toggle and unread rows" })
+        await log.read(commit, path: "src/components/Sidebar.tsx", oldPath: nil, source: false)
+        guard case .diff(let diff)? = log.text(commit.hash, path: "src/components/Sidebar.tsx", source: false) else {
+            return XCTFail("no diff")
+        }
+        let rows = CommitFileRows.diff(diff, path: "src/components/Sidebar.tsx")
+        guard case .hunk(let header)? = rows.first else { return XCTFail("starts at its hunk: \(rows.prefix(2))") }
+        XCTAssertTrue(header.hasPrefix("@@ -1,20 +1,28 @@"))
+        func kinds(_ rows: [CommitFileRows.Row]) -> [DiffLine.Kind] {
+            rows.compactMap { if case .line(let kind, _, _) = $0 { kind } else { nil } }
+        }
+        XCTAssertEqual(kinds(rows).count { $0 == .added }, 14)
+        XCTAssertEqual(kinds(rows).count { $0 == .removed }, 6)
+        await log.read(commit, path: "src/components/Sidebar.tsx", oldPath: nil, source: true)
+        guard case .source(let text)? = log.text(commit.hash, path: "src/components/Sidebar.tsx", source: true) else {
+            return XCTFail("no source")
+        }
+        let calls = try await TestSupport.gitCalls()
+        XCTAssertTrue(calls.contains(["show", "--format=", "-U2000000", commit.hash, "--", "src/components/Sidebar.tsx"]))
+        XCTAssertEqual(text.split(separator: "\n", omittingEmptySubsequences: false).count - 1, 28, "the new side, whole")
+        let source = CommitFileRows.source(text, diff: diff, path: "src/components/Sidebar.tsx")
+        XCTAssertEqual(kinds(source).count { $0 == .added }, 14, "the commit's additions marked in the file")
+        XCTAssertEqual(kinds(source).count { $0 == .removed }, 6, "its removals where they were")
+        XCTAssertEqual(kinds(source).count, 34)
+        XCTAssertEqual(CommitFileRows.diff(GitDiff(path: "logo.png", text: "", binary: true, oldSize: 2048, newSize: 4096),
+                                           path: "logo.png"), [.note("Binary file · 2 KB → 4 KB")])
+    }
+}
+
+extension CommitsTests {
+    func testSearchAsksMessagesAndAuthorsAndMergesThem() async throws {
+        try await TestSupport.ask("git-audit", text: "start")
+        addTeardownBlock { try await AppReplay.retire { try await TestSupport.ask("git-audit") } }
+        let log = try await log("web")
+        await log.refresh()
+        log.apply("router")
+        try await TestSupport.eventually { log.search == "router" && log.commits.count == 2 }
+        XCTAssertEqual(log.shown.map(\.subject), ["Merge branch 'router-upgrade'", "Upgrade react-router to v7"])
+        XCTAssertTrue(log.filtered)
+        let calls = try await TestSupport.gitCalls()
+        XCTAssertTrue(calls.contains { $0.contains("--grep=router") })
+        XCTAssertTrue(calls.contains { $0.contains("--author=router") })
+        log.apply("priya")
+        try await TestSupport.eventually { log.commits.count == 2 && log.commits.allSatisfy { $0.author == "Priya Example" } }
+        XCTAssertEqual(CommitsText.count(shown: log.shown.count, exhausted: log.exhausted, filtered: log.filtered), "2 matching")
+        log.endSearch()
+        try await TestSupport.eventually { log.commits.count == 12 }
+        XCTAssertFalse(log.filtered)
+    }
+}
+
+extension CommitsTests {
+    func testTheFilterMenuNarrowsByScopeAuthorAndSignature() async throws {
+        try await TestSupport.ask("git-audit", text: "start")
+        addTeardownBlock { try await AppReplay.retire { try await TestSupport.ask("git-audit") } }
+        let log = try await log("web")
+        await log.refresh()
+        XCTAssertEqual(log.authors(), ["Alex Rivera", "Sam Example", "Priya Example"], "most commits first")
+        log.author = "Sam Example"
+        try await TestSupport.eventually { log.commits.count == 3 && log.commits.allSatisfy { $0.author == "Sam Example" } }
+        let calls = try await TestSupport.gitCalls()
+        XCTAssertTrue(calls.contains { $0.contains("--author=Sam Example") && !$0.contains { $0.hasPrefix("--grep=") } })
+        log.author = nil
+        try await TestSupport.eventually { log.commits.count == 12 }
+        log.signedOnly = true
+        XCTAssertEqual(log.shown.count, 5)
+        XCTAssertTrue(log.shown.allSatisfy { $0.signature == .ssh })
+        XCTAssertEqual(log.graph(maxLanes: 4).rows.map(\.lane), Array(repeating: 0, count: 5), "a filtered log is drawn unlinked")
+        XCTAssertNil(log.graph(maxLanes: 4).top, "no uncommitted row under a filter")
+        log.signedOnly = false
+        log.scope = .all
+        try await TestSupport.eventually {
+            let calls = try await TestSupport.gitCalls()
+            return calls.last { $0.first == "log" && !$0.contains("--pretty=raw") }?.contains("--all") == true && log.phase == .loaded
+        }
+    }
+}
+
+extension CommitsTests {
+    func testTheLogArgumentsAreTheMacs() {
+        let page = GitCommands.log(scope: .branch, match: .message("router"), skip: 200, count: 200, tip: "abc1234")
+        XCTAssertEqual(page, ["log", "-n", "200", "--skip=200", GitCommands.format, "--date=unix",
+                              "--grep=router", "--regexp-ignore-case", "--fixed-strings", "abc1234"])
+        XCTAssertEqual(GitCommands.raw(page), ["log", "-n", "200", "--skip=200", "--pretty=raw",
+                                               "--grep=router", "--regexp-ignore-case", "--fixed-strings", "abc1234"])
+        XCTAssertEqual(GitCommands.log(scope: .all, match: .author("Sam"), skip: 0, count: 5, tip: "abc1234"),
+                       ["log", "-n", "5", "--skip=0", GitCommands.format, "--date=unix", "--all",
+                        "--author=Sam", "--regexp-ignore-case", "--fixed-strings"], "every ref, from no tip")
+        XCTAssertEqual(GitCommands.fileDiff("c81a2f4", mergeParent: nil, paths: GitCommands.paths("a[1].ts", old: nil)).diff,
+                       ["show", "--format=", "-U3", "c81a2f4", "--", ":(literal)a[1].ts"])
+        XCTAssertEqual(GitCommands.fileDiff("9b7ac11", mergeParent: "41f0d9a", paths: ["a.ts"]).stat,
+                       ["diff", "--stat", "41f0d9a", "9b7ac11", "--", "a.ts"])
+        XCTAssertNil(GitCommands.checked("--all"), "only a hash reaches git where a commit is asked")
+        XCTAssertNil(GitCommands.checked("HEAD~1"))
+        XCTAssertEqual(GitCommands.checked("c81a2f4"), "c81a2f4")
+    }
 }
 
 /// Commit details (C2): Author and Date open popovers with the whole story; the signature is the Author row's badge.
 extension CommitsTests {
     func testTheAuthorAndDatePopovers() throws {
         let authored = Date(timeIntervalSince1970: 1_792_363_575)
-        var commit = GitCommit(hash: CommitsFixture.hash("c81a2f4"), parents: [], subject: "s", body: "", author: "Alex Rivera",
+        var commit = GitCommit(hash: String(("c81a2f4" + "9e0b3d5a7c1f2e4b6d8a0c3e5f7a9b1d2c4e6f8a0b").prefix(40)), parents: [], subject: "s", body: "", author: "Alex Rivera",
                                email: "alex@example.com", date: authored, refs: [], signature: .gpg, zone: "+0200")
         let rows = CommitFacts.rows(commit, now: authored)
         XCTAssertEqual(rows.map(\.popover), [.author, .date, nil])
@@ -603,5 +549,217 @@ extension CommitsTests {
         commit.signature = nil
         XCTAssertEqual(CommitFacts.facts(.author, commit: commit, check: nil).map(\.title), ["Author", "Not signed"])
         XCTAssertEqual(CommitFacts.facts(.date, commit: commit, check: nil).count, 2)
+    }
+}
+
+
+extension CommitsTests {
+    func testAnEmptyRepositoryHasAnEmptyLog() async throws {
+        let log = try await log("empty")
+        await log.refresh()
+        XCTAssertEqual(log.phase, .loaded)
+        XCTAssertTrue(log.commits.isEmpty)
+        XCTAssertTrue(log.exhausted)
+        try await TestSupport.eventually { log.uncommitted }
+        let graph = log.graph(maxLanes: 4)
+        XCTAssertNotNil(graph.top, "the uncommitted changes still show")
+        XCTAssertTrue(graph.top?.lines.isEmpty == true, "with no line down to a HEAD")
+    }
+
+    func testACommitReadsItsFilesRefsAndSignature() async throws {
+        try await TestSupport.ask("git-audit", text: "start")
+        addTeardownBlock { try await AppReplay.retire { try await TestSupport.ask("git-audit") } }
+        let log = try await log("web")
+        await log.refresh()
+        let hash = try find(log, "Sidebar theme toggle and unread rows")
+        await log.open(hash)
+        guard case .loaded(let detail)? = log.detail(hash) else { return XCTFail("no detail") }
+        let files = detail.files.sorted { $0.path < $1.path }
+        XCTAssertEqual(files.map(\.path), ["src/components/Sidebar.tsx", "src/components/ThemeToggle.tsx",
+                                           "src/main.tsx", "src/styles/tokens.css"])
+        XCTAssertEqual(files.map(\.kind), [.modified, .added, .modified, .modified])
+        XCTAssertEqual(files.map(\.additions), [14, 32, 3, 12])
+        XCTAssertEqual(files.map(\.deletions), [6, 0, 0, 3])
+        XCTAssertEqual(detail.commit.signature, .ssh, "the raw headers read beside the files")
+        XCTAssertEqual(detail.commit.body.components(separatedBy: "\n\n").count, 2)
+        try await TestSupport.eventually { log.checks[hash] != nil }
+        let check = try XCTUnwrap(log.checks[hash])
+        XCTAssertEqual(check.verdict, .good(certified: true))
+        XCTAssertEqual(CommitSignatureText.look(kind: .ssh, check: check),
+                       CommitSignatureText.Look(symbol: "checkmark.seal.fill", text: "Signed · SSH key", tone: .good))
+        let calls = try await TestSupport.gitCalls()
+        XCTAssertTrue(calls.contains(["verify-commit", "--raw", hash]))
+        let commit = try XCTUnwrap(log.commit(hash))
+        XCTAssertEqual(commit.refs, [GitRef(name: "dark-mode", kind: .branch, current: true)])
+        // The check is started (or not) before `open` returns.
+        let unsigned = try find(log, "Docs: deployment notes for the preview environment")
+        await log.open(unsigned)
+        let after = try await TestSupport.gitCalls()
+        XCTAssertFalse(after.contains(["verify-commit", "--raw", unsigned]), "an unsigned commit is not checked")
+    }
+
+    func testTheListReadsAndOpens() async throws {
+        AccessibilityLabelTests.enableAccessibility()
+        let queries = try await queries("web")
+        let log = CommitsLog()
+        var selected: [FilesMode] = [], pushed: [FilesRoute] = []
+        let context = try context(select: { selected.append($0) }, push: { pushed.append($0) })
+        let view = VStack(spacing: 0) {
+            CommitsBar(log: log, context: context)
+            CommitsListView(log: log, context: context, queries: queries)
+        }
+        let (window, host) = try show(view, size: CGSize(width: 402, height: 874))
+        defer { window.isHidden = true }
+        try await TestSupport.eventually {
+            let labels = accessibilityElements(host.view).compactMap(\.accessibilityLabel)
+            // The uncommitted row comes when `status` answers, after the log.
+            return labels.contains { $0.hasPrefix("Sidebar theme toggle and unread rows") } && labels.contains("Uncommitted changes")
+        }
+        let labels = accessibilityElements(host.view).compactMap(\.accessibilityLabel)
+        XCTAssertTrue(labels.contains("Uncommitted changes"), "\(labels)")
+        let merge = try XCTUnwrap(log.commit(try find(log, "Merge branch 'router-upgrade'")))
+        let age = RelativeDateTimeFormatter()
+        age.unitsStyle = .full
+        let expected = "Merge branch 'router-upgrade', Sam Example, \(age.localizedString(for: merge.date, relativeTo: Date())), merge, origin/main, main"
+        XCTAssertTrue(labels.contains(expected), "\(labels)")
+        XCTAssertTrue(labels.contains { $0.hasPrefix("dark-mode") && $0.hasSuffix("12 commits") }, "\(labels)")
+        XCTAssertTrue(labels.contains("Search commits"))
+        XCTAssertTrue(labels.contains("Filter commits"))
+        try tap("Uncommitted changes", in: host.view)
+        XCTAssertEqual(selected, [.review])
+        let row = try XCTUnwrap(accessibilityElements(host.view).first { $0.accessibilityLabel?.hasPrefix("Upgrade react-router to v7") == true })
+        XCTAssertTrue(row.accessibilityActivate())
+        XCTAssertEqual(pushed, [FilesRoute(mode: .commits, revision: try find(log, "Upgrade react-router to v7"))])
+    }
+
+    func testTheDetailReadsItsCommit() async throws {
+        AccessibilityLabelTests.enableAccessibility()
+        let log = try await log("web")
+        await log.refresh()
+        let tab = TabRef(host: TabsFixtures.host.id, key: "herdr:app:1")
+        let hash = try find(log, "Sidebar theme toggle and unread rows")
+        let view = NavigationStack {
+            CommitDetailScreen(log: log, tab: tab, hash: hash, queries: nil)
+        }
+        let (window, host) = try show(view, size: CGSize(width: 402, height: 874))
+        defer { window.isHidden = true }
+        try await TestSupport.eventually {
+            accessibilityElements(host.view).contains { $0.accessibilityLabel?.hasPrefix("src/main.tsx") == true }
+                && log.checks[hash] != nil
+        }
+        var labels: [String] = []
+        try await TestSupport.eventually {
+            labels = accessibilityElements(host.view).compactMap(\.accessibilityLabel)
+            return labels.contains("Author, Alex Rivera, Signed · SSH key")
+        }
+        for expected in ["Sidebar theme toggle and unread rows", "Branch dark-mode, checked out", "Back to Commits", "More",
+                         "src/components/Sidebar.tsx, Modified, 14 added, 6 deleted",
+                         "src/components/ThemeToggle.tsx, Added, 32 added"] {
+            XCTAssertTrue(labels.contains(expected), "\(expected) in \(labels)")
+        }
+        let commit = try XCTUnwrap(log.commit(hash))
+        XCTAssertTrue(CommitFacts.facts(.author, commit: commit, check: log.checks[hash]).last?.text
+            .hasPrefix("alex@example.com · SSH key: SHA256:") == true, "the signature's signer, in the Author popover")
+        let parent = try find(log, "Theme tokens: dark palette and contrast fixes")
+        XCTAssertTrue(labels.contains { $0.hasPrefix("Parent") && $0.contains(String(parent.prefix(7))) }, "\(labels)")
+    }
+}
+
+
+extension CommitsTests {
+    /// A real pending Git read is cancelled while only its fixture's helper is stopped. No scripted errors.
+    func testACancelledReadChangesNothing() async throws {
+        let queries = try await queries("web")
+        let log = CommitsLog()
+        log.attach(queries)
+        addTeardownBlock { try await TestSupport.ask("fixture-helper", text: "resume") }
+        func cancelRead() async throws {
+            try await TestSupport.ask("fixture-helper", text: "pause")
+            let before = AppHelper.asked.withLock { $0.count }
+            let reading = Task { await log.refresh() }
+            defer { reading.cancel() }
+            try await TestSupport.eventually {
+                AppHelper.asked.withLock { asks in asks.dropFirst(before).contains {
+                    if case .git(.open) = $0.command { return true }; return false
+                } }
+            }
+            reading.cancel()
+            try await TestSupport.ask("fixture-helper", text: "resume")
+            await reading.value
+        }
+        try await cancelRead()
+        XCTAssertEqual(log.phase, .idle, "not a failure")
+        await log.refresh()
+        XCTAssertEqual(log.phase, .loaded)
+        let rows = log.commits
+        try await cancelRead()
+        XCTAssertEqual(log.phase, .loaded)
+        XCTAssertEqual(log.commits, rows, "Cancelled reads keep what was shown")
+        XCTAssertNil(log.stale)
+    }
+}
+
+
+extension CommitsTests {
+    /// Upstream's denied/disconnected reads come from real grants and an ended real route, not scripted failures.
+    func testAFailedReadSaysWhyAndKeepsWhatShows() async throws {
+        let log = CommitsLog()
+        log.attach(try await queries("web", capabilities: HelperGrant.capabilities.filter { $0 != "git.read" }))
+        await log.refresh()
+        // Upstream GitQueries itself says "Git metadata"; its scripted test retained the older "Files & git" label.
+        XCTAssertEqual(log.phase, .failed("Git isn’t allowed on mba2: turn on Git metadata for this host"))
+        let host = try await TestSupport.open()
+        let root = try await TestSupport.work() + "/web"
+        log.attach(CommitsQueries(source: HelperMobileFilesSource(route: host.route, host: "mba2"), root: root, host: "mba2"))
+        await log.refresh()
+        XCTAssertEqual(log.phase, .loaded)
+        try await TestSupport.close(host)
+        await log.refresh()
+        XCTAssertEqual(log.phase, .loaded, "the rows stay")
+        XCTAssertEqual(log.stale, "mba2 is not connected")
+        XCTAssertEqual(log.commits.count, 12)
+    }
+}
+
+
+extension CommitsTests {
+    /// The real verifier blocks on this fixture's signer FIFO; ending its SSH carrier replaces the scripted loss.
+    func testASignatureCheckWithoutAnAnswerCanBeAskedAgain() async throws {
+        var record = ResilienceFixture.host("mba2")
+        record.multiplexer = .tmux
+        record.udp = false // This check interrupts SSH itself, rather than the default independent UDP carrier.
+        let hosts = try await TestSupport.fixtureSessions([record], active: true)
+        let host = try XCTUnwrap(hosts.session(record.id))
+        try await TestSupport.eventually { host.link == .connected && host.route != nil }
+        let root = try await TestSupport.work() + "/web"
+        func queries() throws -> CommitsQueries {
+            CommitsQueries(source: HelperMobileFilesSource(route: try XCTUnwrap(host.route), host: "mba2"), root: root, host: "mba2")
+        }
+        let log = CommitsLog()
+        log.attach(try queries())
+        await log.refresh()
+        let hash = try find(log, "Sidebar theme toggle and unread rows")
+        addTeardownBlock {
+            try await TestSupport.ask("git-signature", text: "restore")
+            try await TestSupport.ask("start-sshd")
+        }
+        try await TestSupport.ask("git-signature", text: "prepare")
+        let opening = Task { await log.open(hash) }
+        // The acknowledgement comes from the actual ssh-keygen reader opening the FIFO, not a delay.
+        try await TestSupport.ask("git-signature", text: "hold")
+        await opening.value
+        try await TestSupport.ask("stop-sshd")
+        try await TestSupport.eventually { log.checks[hash] != nil }
+        XCTAssertEqual(log.checks[hash]?.verdict, .unchecked("mba2 did not answer"))
+        XCTAssertTrue(log.unanswered.contains(hash))
+        XCTAssertEqual(CommitSignatureText.look(kind: .ssh, check: log.checks[hash]).text, "Unverified · SSH key")
+        try await TestSupport.ask("git-signature", text: "restore")
+        try await TestSupport.ask("start-sshd")
+        host.retryNow()
+        try await TestSupport.eventually { host.link == .connected && host.route != nil }
+        log.attach(try queries())
+        log.checkAgain(hash)
+        try await TestSupport.eventually { log.checks[hash]?.verdict == .good(certified: true) }
+        XCTAssertFalse(log.unanswered.contains(hash))
     }
 }

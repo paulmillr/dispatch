@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchMobile
 
 /// The phone's transcript: the Mac's merge, the thread's rows and the step caption ("5 steps · 1m 26s").
-final class ChatTranscriptTests: XCTestCase {
+final class ChatTranscriptTests: RecordedCase {
     private func records(_ objects: [[String: Any]]) throws -> [HelperChat.Record] {
         try JSONDecoder().decode([HelperChat.Record].self, from: JSONSerialization.data(withJSONObject: objects))
     }

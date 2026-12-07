@@ -43,12 +43,6 @@ final class SpeedTests: XCTestCase {
     }
     setups.append(Setup(engine: .swift, label: "aes128-ctr hmac-sha2-256-etm@openssh.com",
                         configuration: ["Ciphers aes128-ctr", "MACs hmac-sha2-256-etm@openssh.com"]))
-    #if DISPATCH_RUSSH
-    setups.append(Setup(engine: .russh, label: "default (negotiated: see the sshd log line)", configuration: ["LogLevel DEBUG1"]))
-    setups.append(Setup(engine: .russh, label: "chacha20-poly1305@openssh.com",
-                        configuration: ["Ciphers chacha20-poly1305@openssh.com"]))
-    setups.append(Setup(engine: .russh, label: "aes256-gcm@openssh.com", configuration: ["Ciphers aes256-gcm@openssh.com"]))
-    #endif
     setups.append(Setup(engine: .swift, label: "default (negotiated: see the sshd log line)", configuration: ["LogLevel DEBUG1"]))
     return setups
   }

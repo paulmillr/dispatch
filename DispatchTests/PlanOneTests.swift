@@ -4,12 +4,12 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class PlanOneTests: XCTestCase {
+final class PlanOneTests: RecordedCase {
     func testSourcePreviewUsesBoundedTypedTextOperation() async throws {
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
         let child = root.appendingPathComponent("child")
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let file = child.appendingPathComponent("source.swift")
         let document = ToolDocument(path: "source.swift", diff: "", workingDirectory: "child")
         let text = String(repeating: "let value = 42\n", count: 10000)
@@ -39,7 +39,7 @@ final class PlanOneTests: XCTestCase {
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
         let child = root.appendingPathComponent("child")
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         try Data("wrong directory".utf8).write(to: root.appendingPathComponent("file.swift"))
         let file = child.appendingPathComponent("file.swift")
         try Data("correct directory".utf8).write(to: file)
@@ -252,7 +252,7 @@ final class PlanOneTests: XCTestCase {
         XCTAssertFalse(shellPatch.last?.diff.contains("unrelated") == true)
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         try "new\n".write(to: directory.appendingPathComponent("a.swift"), atomically: true, encoding: .utf8)
         let source = try await documents[0].source(in: directory.path)
         XCTAssertEqual(source, "new\n")

@@ -1,3 +1,4 @@
+import DispatchWire
 import Dictation
 import SwiftUI
 import CoreText
@@ -26,7 +27,13 @@ struct SettingsView: View {
     /// Multiplexers whose terminal-started sessions can open as spaces, by the helper's name
     /// (the legacy route's fixed pair until its removal).
     private var multiplexers: [String] {
-        TerminalRuntime.shared.helpers[.local].map { $0.multiplexers.filter(\.external).map(\.name) } ?? ["tmux", "herdr"]
+        Self.multiplexers(local: TerminalRuntime.shared.helpers[.local].map { $0.multiplexers.filter(\.external).map(\.name) })
+    }
+    /// Tmux and herdr always, as in 0.1.9: the switch also decides for the hosts' sessions, whatever this Mac has
+    /// installed. `local`: those this Mac's helper names (nil: no helper yet); another it names comes after.
+    static func multiplexers(local: [String]?) -> [String] {
+        let known = ["tmux", "herdr"]
+        return known + (local ?? []).filter { !known.contains($0) }
     }
     @State private var draft = Preferences()
     @State private var error: String?
@@ -355,11 +362,11 @@ struct SettingsView: View {
     /// Features that are off by default while they prove themselves; on the Extra page, above Troubleshooting.
     private var experimentalSettings: some View {
         settingsGroup("Experimental") {
-            row("Slow connection mode", detail: "keeps typing and Chat responsive while a tab floods · tmux and herdr · new connections",
-                info: "Each helper started after you change this sends at most 256 KB of terminal output before Dispatch confirms it has drawn it, so a tab printing flat out on a slow connection cannot park megabytes in the link ahead of your keystrokes, Ctrl-C or a Chat reply. The printing program pauses briefly on the host while it waits; nothing is lost, and that tab may look choppier on a slow connection. On a fast connection you will notice no difference. Applies to tmux and herdr tabs: on remote hosts at their next login or reconnect, locally after Dispatch restarts.") {
+            row("Slow connection mode", detail: "keeps typing and Chat responsive while a tab floods · applies at once",
+                info: "When a tab prints flat out and its newest screen has not reached Dispatch for longer than a round trip, the printing program pauses until it has, so the connection carries your keystrokes, Ctrl-C and Chat replies instead of more output. Nothing is lost (a tmux tab is redrawn from tmux when it continues), and that tab may look choppier on a slow connection. On a fast connection you will notice no difference. Applies at once to this Mac's tabs and to hosts that run the helper.") {
                 settingToggle("Slow connection mode", isOn: $draft.outputWindow)
                     .accessibilityIdentifier("settings-output-window")
-                    .help("Off: output streams as fast as the connection takes it. On: at most 256 KB in flight per connection.")
+                    .help("Off: programs print as fast as they like and Dispatch shows the newest screen. On: a program waits while its screen is still on the way.")
             }
             row("Model sliders", detail: "Chat's model and effort as two sliders, when an agent's models allow it · Claude and Codex") {
                 settingToggle("Model sliders", isOn: $draft.modelTracks)
@@ -806,13 +813,16 @@ struct SettingsView: View {
         }.task { TerminalRuntime.shared.chat.loadLaunches() }
     }
 
+    /// Settings › Remote helper › Idle UDP session (Preferences.moshServerNetworkTimeout); nil is the helper's own 24 hours.
+    private static let idleUDPSessions: [(title: String, seconds: Int?)] = [("1 hour", 3600), ("8 hours", 28800), ("24 hours", nil), ("7 days", 604800)]
+
     /// The helper Dispatch uploads to SSH hosts for stats, files and remote chat; off, hosts connect over plain SSH.
     /// Without Auto-confirm, a new host asks which features to allow; with it, the helper gets them all.
     private var remoteHelperSettings: some View {
         integrationCard("Remote helper", detail: "uploads to ~/.dispatch",
                         privacy: "On each SSH host the helper can see processes, files you can read, agent transcripts and Git, as features allow.",
                         enabled: $draft.enableHostDetection,
-                        fold: Fold(title: "Options", changed: changed { [$0.autoGrantNewHosts, $0.autoReconnectSSH] },
+                        fold: Fold(title: "Options", changed: changed { [$0.autoGrantNewHosts, $0.autoReconnectSSH, $0.moshServerNetworkTimeout] },
                                    isExpanded: $remoteHelperExpanded)) {
             cardOption("Auto-confirm uploads", detail: "new hosts get every feature without asking", detailBelow: true,
                        privacy: "Skips choosing what the helper may see on a new host.") {
@@ -824,6 +834,15 @@ struct SettingsView: View {
                 settingToggle("Reconnect automatically", isOn: $draft.autoReconnectSSH)
                     .accessibilityIdentifier("settings-ssh-auto-reconnect")
                     .help("For connections with the helper, retrying after sleep or a network change. Hosts that ask for a password, connections you disconnect, and hosts reopened at launch wait for Reconnect.")
+            }
+            cardOption("Idle UDP session", detail: "a host's UDP helper quits when unheard this long · after restart", detailBelow: true) {
+                dropdown("Idle UDP session", selection: Binding(
+                    get: { Self.idleUDPSessions.first { $0.seconds == draft.moshServerNetworkTimeout }?.title ?? "\(draft.moshServerNetworkTimeout ?? 0) seconds" },
+                    set: { title in
+                        if let choice = Self.idleUDPSessions.first(where: { $0.title == title }) { draft.moshServerNetworkTimeout = choice.seconds }
+                    }), choices: Self.idleUDPSessions.map(\.title))
+                    .accessibilityIdentifier("settings-mosh-server-network-timeout")
+                    .help("mosh's MOSH_SERVER_NETWORK_TMOUT: a session left behind (its tab closed or this Mac asleep while the network was down) frees its UDP port after this long. Applies to helpers started after Dispatch restarts.")
             }
         }
             .accessibilityIdentifier("settings-remote-helper")
@@ -1324,7 +1343,7 @@ struct SettingsView: View {
 
     /// An agent in Chat, on every machine: its switch, and how its hooks stand on this Mac (Hosts › This Mac installs
     /// or removes them there, which Set Up… opens).
-    private func agentRow(_ launch: HelperClient.Launch) -> some View {
+    private func agentRow(_ launch: Api.ChatLaunch) -> some View {
         let chat = TerminalRuntime.shared.chat
         let on = chat.enabled && !chat.disabledIntegrations.contains(launch.key)
         let local = chat.localHooksAllowed(launch.key)

@@ -8,7 +8,7 @@ import XCTest
 /// no font file. The test host is the app: its own launch starts the prewarm (`MobileAppDelegate`, at its first
 /// foreground), which each case checks before `prewarm()` waits for it.
 @MainActor
-final class TerminalPrewarmTests: XCTestCase {
+final class TerminalPrewarmTests: RecordedCase {
     /// The app's launch started the prewarm, not this test (which only waits for it to end).
     private func launchStartedThePrewarm() async throws {
         try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "the app's launch never started the prewarm") {

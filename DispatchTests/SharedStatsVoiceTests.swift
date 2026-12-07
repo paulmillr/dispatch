@@ -8,56 +8,6 @@ import XCTest
 
 /// The shared wire, chart, and announcement boundaries, without platform stores or audio/UI lifecycles.
 final class SharedStatsVoiceTests: XCTestCase {
-    private func decode<Value: Decodable>(_ type: Value.Type, _ json: String) throws -> Value {
-        try JSONDecoder().decode(type, from: Data(json.utf8))
-    }
-
-    func testSampleDecodingKeepsPlatformMissingFieldPolicies() throws {
-        let partial = try decode(HostStatsWire.Sample.self, #"{"cpu":null}"#)
-        XCTAssertNil(partial.cpu)
-        XCTAssertNil(partial.memory)
-        XCTAssertEqual(partial.load, [])
-        XCTAssertEqual(try decode(HostStatsWire.Sample.self, #"{"load":null}"#).load, [])
-        // A mobile sample ignores fields that only the Mac consumes, even if they are malformed.
-        XCTAssertEqual(try decode(HostStatsWire.Sample.self, #"{"load":[1],"cores":"unused","uptime":false}"#).load, [1])
-        for json in [#"{"cores":[],"uptime":10}"#, #"{"load":null,"cores":[],"uptime":10}"#,
-                     #"{"load":[],"uptime":10}"#, #"{"load":[],"cores":[]}"#] {
-            XCTAssertThrowsError(try decode(HostStatsWire.CompleteSample.self, json))
-        }
-        XCTAssertThrowsError(try decode(HostStatsWire.Sample.self, #"{"load":"invalid"}"#))
-    }
-
-    func testCompleteSampleProcessesAndDiskWireShapes() throws {
-        let sample = try decode(HostStatsWire.CompleteSample.self,
-            #"{"boot":"fixture","cpu":27,"cores":[20,34],"load":[1,2,3],"memory":[100,40],"swap":[50,10],"received_per_second":12,"sent_per_second":3,"uptime":99}"#)
-        XCTAssertEqual(sample.boot, "fixture")
-        XCTAssertEqual(sample.cpu, 27)
-        XCTAssertEqual(sample.cores, [20, 34])
-        XCTAssertEqual(sample.load, [1, 2, 3])
-        XCTAssertEqual(sample.memory, [100, 40])
-        XCTAssertEqual(sample.swap, [50, 10])
-        XCTAssertEqual(sample.received, 12)
-        XCTAssertEqual(sample.sent, 3)
-        XCTAssertEqual(sample.uptime, 99)
-        let processes = try decode(HostStatsWire.Processes.self,
-            #"[[{"pid":42,"name":"fixture","cpu":null,"rss":null}],true]"#)
-        XCTAssertTrue(processes.partial)
-        XCTAssertEqual(processes.rows.first?.pid, 42)
-        XCTAssertNil(processes.rows.first?.cpu)
-        XCTAssertNil(processes.rows.first?.rss)
-        XCTAssertThrowsError(try decode(HostStatsWire.Processes.self, #"{"rows":[],"partial":false}"#))
-        XCTAssertThrowsError(try decode(HostStatsWire.Processes.self, #"[[]]"#))
-        let disk = #"{"paths":["/fixture"],"total":100,"available":40}"#
-        XCTAssertEqual(try decode(HostStatsWire.Disk.self, disk).available, 40)
-        XCTAssertThrowsError(try decode(HostStatsWire.IdentifiedDisk.self, disk))
-        let identified = try decode(HostStatsWire.IdentifiedDisk.self,
-            #"{"identity":7,"paths":["/fixture"],"total":100,"available":40}"#)
-        XCTAssertEqual(identified.identity, 7)
-        XCTAssertEqual(identified.paths, ["/fixture"])
-        XCTAssertEqual(identified.total, 100)
-        XCTAssertEqual(identified.available, 40)
-    }
-
     private struct Point {
         let date: Date
         let value: Double?

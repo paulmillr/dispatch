@@ -2,7 +2,7 @@ import XCTest
 @testable import DispatchApp
 
 /// Settings › Features › Chat mode › While the agent works: Return queues (⌥⌘⏎ steers) or steers (⌥⌘⏎ queues).
-@MainActor final class ChatSendWhileWorkingTests: XCTestCase {
+@MainActor final class ChatSendWhileWorkingTests: RecordedCase {
     func testTheChoiceRoundTripsAndOlderSettingsQueue() throws {
         let old = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
         XCTAssertEqual(old.chatSendWhileWorking, .queue, "settings saved before the option queue, as before")

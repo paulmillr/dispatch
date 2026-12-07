@@ -7,7 +7,7 @@ import XCTest
 /// every few milliseconds from `selectTab` until the chat has rested, with the viewport's frame, the clip's offset and
 /// the transcript's opacity. Once a chat shows its rows, nothing in it may move.
 @MainActor
-final class ChatTabSwitchMotionTests: XCTestCase {
+final class ChatTabSwitchMotionTests: RecordedCase {
     private struct Shot {
         let time: Double
         let viewport: NSRect
@@ -20,7 +20,7 @@ final class ChatTabSwitchMotionTests: XCTestCase {
 
     func testSwitchingToAChatTabMovesNoText() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         var tabs: [UUID] = []
         for index in 0..<3 {
             if index > 0 { app.workspace.newTab() }

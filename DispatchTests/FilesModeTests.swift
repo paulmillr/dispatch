@@ -5,7 +5,7 @@ import XCTest
 /// A tab's mode (terminal, chat, files) as the strip button, the menus and chat's own switches change it.
 /// Window-less: coordinators only, no views.
 @MainActor
-final class FilesModeTests: XCTestCase {
+final class FilesModeTests: RecordedCase {
     @MainActor private struct Fixture {
         let chat: ChatCoordinator
         let files: FilesCoordinator
@@ -23,7 +23,7 @@ final class FilesModeTests: XCTestCase {
             let session = chat.session(for: id)
             session.helper = HelperChat(terminal: 0); session.sessionID = "files-mode"; session.active = true
         }
-        addTeardownBlock { @MainActor in chat.close(id) }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { chat.close(id) } }
         return Fixture(chat: chat, files: files, id: id)
     }
 
@@ -293,14 +293,14 @@ final class FilesModeTests: XCTestCase {
 
     func testGitTabMenusNeedARepository() throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
-        defer { runtime.workspace = previous }
+        defer { AppReplay.retire { runtime.workspace = previous } }
         let workspace = Workspace()
         var plain = TerminalTab(directory: "/tmp"); plain.machine = .ssh(SSHShell(destination: "nightly"))
         let local = TerminalTab(directory: "/tmp")
         workspace.spaces = [Space(name: "nightly", tab: plain), Space(name: "local", tab: local)]
         runtime.workspace = workspace
         let files = runtime.files
-        defer { files.forget(plain.id); files.forget(local.id); runtime.chat.close(plain.id); runtime.chat.close(local.id) }
+        defer { AppReplay.retire { files.forget(plain.id); files.forget(local.id); runtime.chat.close(plain.id); runtime.chat.close(local.id) } }
         let controller = AppDelegate()
 
         // ⇧⌘U / ⇧⌘L (and ⌃⌘4 / ⌃⌘5) from the terminal: a tab never shown in files has not been resolved, so they may go.
@@ -368,7 +368,7 @@ final class FilesModeTests: XCTestCase {
     func testFilesOffOffersNoFilesAndLeavesTheTabsShowingThem() {
         let fixture = fixture(agent: true), files = fixture.files, id = fixture.id, runtime = TerminalRuntime.shared
         let preferences = runtime.preferences
-        defer { runtime.preferences = preferences }
+        defer { AppReplay.retire { runtime.preferences = preferences } }
         files.switchMode(id, to: .files)
         XCTAssertTrue(files.isShowing(id))
 
@@ -393,7 +393,7 @@ final class FilesModeTests: XCTestCase {
 
     func testGitTabKeysAreBoundAndYieldToAKeysGroup() throws {
         let controller = AppDelegate(), old = (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu)
-        defer { NSApp.mainMenu = old.0; NSApp.windowsMenu = old.1; NSApp.helpMenu = old.2 }
+        defer { AppReplay.retire { NSApp.mainMenu = old.0; NSApp.windowsMenu = old.1; NSApp.helpMenu = old.2 } }
         controller.buildMenus()
         let items = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items) ?? []
         func item(_ action: Selector, tag: Int) throws -> NSMenuItem {
@@ -428,14 +428,14 @@ final class FilesModeTests: XCTestCase {
 
     func testPlainSSHTabCannotShowFilesAndDisablesTheMenu() throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
-        defer { runtime.workspace = previous }
+        defer { AppReplay.retire { runtime.workspace = previous } }
         let workspace = Workspace()
         var plain = TerminalTab(directory: "/tmp"); plain.machine = .ssh(SSHShell(destination: "nightly"))
         let local = TerminalTab(directory: "/tmp")
         workspace.spaces = [Space(name: "nightly", tab: plain), Space(name: "local", tab: local)]
         runtime.workspace = workspace
         let files = runtime.files
-        defer { files.forget(plain.id); files.forget(local.id); runtime.chat.close(plain.id); runtime.chat.close(local.id) }
+        defer { AppReplay.retire { files.forget(plain.id); files.forget(local.id); runtime.chat.close(plain.id); runtime.chat.close(local.id) } }
 
         XCTAssertFalse(files.canShowFiles(plain.id))
         XCTAssertEqual(files.plainSSHHost(plain.id), "nightly")
@@ -458,14 +458,14 @@ final class FilesModeTests: XCTestCase {
 
     func testFocusActiveGivesFilesTheKeyboardWhileItShows() {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
-        defer { runtime.workspace = previous }
+        defer { AppReplay.retire { runtime.workspace = previous } }
         let workspace = Workspace()
         let tab = TerminalTab(directory: "/tmp")
         workspace.spaces = [Space(name: "files", tab: tab)]
         workspace.selectedSpace = workspace.spaces.first?.id
         runtime.workspace = workspace
         let id = tab.id
-        defer { runtime.files.forget(id); runtime.chat.close(id) }
+        defer { AppReplay.retire { runtime.files.forget(id); runtime.chat.close(id) } }
         XCTAssertEqual(workspace.activeTab?.id, id)
         XCTAssertTrue(runtime.terminalTakesKeyboard(id))
         runtime.files.switchMode(id, to: .files)
@@ -619,7 +619,7 @@ final class FilesModeTests: XCTestCase {
         session.logWanted = 600
         session.showLog(scope: .branch, ref: "refs/heads/feat/webhook")
         XCTAssertEqual(session.logRef, "refs/heads/feat/webhook")
-        XCTAssertEqual(session.logWanted, GitLoader.page)
+        XCTAssertEqual(session.logWanted, GitLink.page)
         XCTAssertTrue(session.logFiltered)
         XCTAssertEqual(GitLogFilterText.title(session, short: false), "feat/webhook")
         session.showLog(scope: session.logScope, ref: session.logRef, tagged: true)

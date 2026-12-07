@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class HostSessionStoreTests: XCTestCase {
+final class HostSessionStoreTests: RecordedCase {
     func testResetOneHostClearsSavedTabsAndRecipesAndKeepsOtherHosts() throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
@@ -11,7 +11,7 @@ final class HostSessionStoreTests: XCTestCase {
         let controller = AppDelegate(settings: SettingsStore(file: root.appendingPathComponent("settings.json")), hostSessionStore: store)
         let workspace = controller.workspace; runtime.workspace = workspace
         workspace.onCloseTabs = { runtime.close($0) }
-        defer { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
         workspace.newLocalSpace()
         let local = try XCTUnwrap(workspace.current)
         let host = HostID.authenticated("reset-one"), other = HostID.authenticated("keep-other")
@@ -46,7 +46,7 @@ final class HostSessionStoreTests: XCTestCase {
         let control = root.appendingPathComponent("control")
         try FileManager.default.createDirectory(at: control, withIntermediateDirectories: true)
         let workspace = Workspace(); runtime.workspace = workspace; workspace.newLocalSpace()
-        defer { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
         let request = SSHLaunchRequest(tabID: try XCTUnwrap(workspace.activeSurfaceID), token: "fixture", connectionID: .init(System.uuid()),
             credential: "reset-credential", master: .init(executable: "/usr/bin/true", controlPath: control.appendingPathComponent("master").path,
                 destination: "fixture"), shell: .init(destination: "fixture"))
@@ -55,7 +55,7 @@ final class HostSessionStoreTests: XCTestCase {
         XCTAssertTrue(runtime.hasActiveSSHConnections, "Connecting SSH needs confirmation even before a host row is visible")
         try await runtime.resetSSHState()
         let reply = root.appendingPathComponent(request.connectionID.rawValue.uuidString + ".sshresume")
-        let decision = try JSONDecoder().decode(SSHResumeDecision.self, from: System.read(reply))
+        let decision = try JSONDecoder().decode(SSHResumeDecision.self, from: await System.read(reply))
         XCTAssertEqual(decision.credential, request.credential)
         XCTAssertEqual(decision.exitStatus, 130)
         XCTAssertFalse(FileManager.default.fileExists(atPath: control.path))
@@ -70,7 +70,7 @@ final class HostSessionStoreTests: XCTestCase {
         let controller = AppDelegate(settings: settings, hostSessionStore: store)
         let workspace = controller.workspace
         runtime.workspace = workspace
-        defer { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
         workspace.newLocalSpace()
         let local = try XCTUnwrap(workspace.current)
         settings.values.fontSize = 19
@@ -103,10 +103,10 @@ final class HostSessionStoreTests: XCTestCase {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
         let store = HostSessionStore(url: root.appendingPathComponent("host-session.json"))
-        defer {
+        defer { AppReplay.retire {
             runtime.hosts.stop(); runtime.workspace = previous
             try? FileManager.default.removeItem(at: root)
-        }
+        } }
         let workspace = Workspace(); runtime.workspace = workspace
         workspace.newLocalSpace()
         let local = try XCTUnwrap(workspace.current)
@@ -117,7 +117,7 @@ final class HostSessionStoreTests: XCTestCase {
         // A local multiplexer's pane: a helper terminal of a structured space.
         let localSplit = TerminalTab(directory: "/tmp/local-other")
         var multiplexed = Space(name: "tmux", directory: "/tmp")
-        multiplexed.structure([localSplit], selected: 0)
+        await multiplexed.structure([localSplit], selected: 0)
         workspace.spaces.append(multiplexed)
         var expected: [Space] = []
         for number in 1...2 {
@@ -138,7 +138,7 @@ final class HostSessionStoreTests: XCTestCase {
         workspace.selectedSpace = expected[1].id
         // A tab not shown since its own restore carries its text into the next snapshot.
         runtime.restoredHistory = [localTab.id: "$ make\nok \u{1B}]52;c;x\u{7}\u{9B}2Jdone é\u{A0}\n$ ", expected[0].tabs[0].id: "remote"]
-        defer { runtime.restoredHistory = [:] }
+        defer { AppReplay.retire { runtime.restoredHistory = [:] } }
         try store.save(runtime: runtime, history: true)
         runtime.restoredHistory = [:]
         let contents = try String(contentsOf: store.url, encoding: .utf8)
@@ -154,7 +154,7 @@ final class HostSessionStoreTests: XCTestCase {
         let restored = Workspace(); runtime.workspace = restored
         var attempts = 0
         runtime.hosts.reconnect.attempt = { _ in attempts += 1 }
-        defer { runtime.hosts.reconnect.attempt = nil }
+        defer { AppReplay.retire { runtime.hosts.reconnect.attempt = nil } }
         XCTAssertTrue(store.restore(runtime: runtime))
         try await Task.sleep(for: .milliseconds(30))
         XCTAssertEqual(attempts, 0)
@@ -186,7 +186,7 @@ final class HostSessionStoreTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["host-session.json"])
         runtime.hosts.stop()
         let secondRestore = Workspace(); runtime.workspace = secondRestore
-        defer { _ = secondRestore.spaces }
+        defer { AppReplay.retire { _ = secondRestore.spaces } }
         XCTAssertTrue(store.restore(runtime: runtime))
         XCTAssertEqual(secondRestore.allSurfaceIDs, restored.allSurfaceIDs)
         // Closing all remembered tabs replaces the snapshot, preventing resurrection.
@@ -194,24 +194,24 @@ final class HostSessionStoreTests: XCTestCase {
         try store.save(runtime: runtime)
         runtime.hosts.stop()
         let emptyRestore = Workspace(); runtime.workspace = emptyRestore
-        defer { _ = emptyRestore.spaces }
+        defer { AppReplay.retire { _ = emptyRestore.spaces } }
         XCTAssertFalse(store.restore(runtime: runtime))
         XCTAssertTrue(emptyRestore.spaces.isEmpty)
         try FileManager.default.removeItem(at: store.url)
         XCTAssertFalse(store.restore(runtime: runtime))
     }
 
-    func testRemoteBackendPresentationSurvivesSessionSaveAndRestore() throws {
+    func testRemoteBackendPresentationSurvivesSessionSaveAndRestore() async throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
         let store = HostSessionStore(url: root.appendingPathComponent("host-session.json"))
         let workspace = Workspace(); runtime.workspace = workspace
-        defer { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
         let host = HostID.authenticated("retained-server"), connection = SSHConnectionID()
         let origin = TerminalTab(directory: "/remote")
         var login = Space(name: "Login", tab: origin); login.hostID = host
         var backend = Space(name: "Server", directory: "/remote/project")
-        backend.structure([TerminalTab(directory: "/remote/project")], selected: 0, backend: 2)
+        await backend.structure([TerminalTab(directory: "/remote/project")], selected: 0, backend: 2)
         backend.remote = connection; backend.hostID = host
         workspace.spaces = [login, backend]; workspace.selectedSpace = backend.id
         let surfaces = Set(workspace.allSurfaceIDs)
@@ -316,38 +316,38 @@ final class HostSessionStoreTests: XCTestCase {
         XCTAssertEqual(hosts.record(alice).name, "alice@mini")
     }
 
-    func testRestoredBackendInheritsAuthenticatedEndpointWithoutAFrontend() {
+    func testRestoredBackendInheritsAuthenticatedEndpointWithoutAFrontend() async {
         let workspace = Workspace(), host = HostID.authenticated("restored")
         let connections = [SSHConnectionID(), SSHConnectionID()]
         var expected: [UUID: TerminalHostContext] = [:]
         var helpers: [HelperWorkspace] = []
-        defer { helpers.forEach { $0.stop() } }
+        defer { AppReplay.retire { helpers.forEach { $0.stop() } } }
         for connection in connections {
             var space = Space(name: "Restored", directory: "/remote")
-            space.structure([TerminalTab(directory: "/remote"), TerminalTab(directory: "/inner")], selected: 0, backend: 2)
+            await space.structure([TerminalTab(directory: "/remote"), TerminalTab(directory: "/inner")], selected: 0, backend: 2)
             space.remote = connection; space.hostID = host
             workspace.spaces.append(space)
             let nested = TerminalHostContext(host: .authenticated("inner"), generation: System.uuid(), state: .connected, authenticated: true)
             workspace.hosts.associate(space.tabs[1].id, context: nested)
             expected[space.tabs[1].id] = nested
             expected[space.tabs[0].id] = .init(host: host, generation: connection.rawValue, state: .connected, authenticated: true)
-            helpers.append(HelperWorkspace(workspace: workspace, renderer: nil, endpoint: .remote(connection), host: host))
+            helpers.append(HelperWorkspace(workspace: workspace, endpoint: .remote(connection), host: host))
         }
         var local = Space(name: "Local", directory: "/local")
-        local.structure([TerminalTab(directory: "/local")], selected: 0, backend: 2)
+        await local.structure([TerminalTab(directory: "/local")], selected: 0, backend: 2)
         workspace.spaces.append(local)
-        helpers.append(HelperWorkspace(workspace: workspace, renderer: nil))
+        helpers.append(HelperWorkspace(workspace: workspace))
         for _ in 0..<2 { helpers.forEach { $0.inherit(2) } }
         XCTAssertEqual(workspace.hosts.terminals, expected)
     }
 
-    func testNativeReferencesAndLayoutsSurviveDiskRoundTrip() throws {
+    func testNativeReferencesAndLayoutsSurviveDiskRoundTrip() async throws {
         // Multiplexer sessions as the helper presents them: backends, nodes, containers, presentation.
         var herdr = Space(name: "herdr", directory: "/remote/project")
-        herdr.structure([TerminalTab(directory: "/remote/project")], selected: 0, backend: 2)
+        await herdr.structure([TerminalTab(directory: "/remote/project")], selected: 0, backend: 2)
         herdr.remote = SSHConnectionID()
         var tmux = Space(name: "tmux", directory: "/remote/tmux")
-        tmux.structure([TerminalTab(directory: "/remote/tmux"), TerminalTab(directory: "/remote/other")], selected: 1, name: "Window")
+        await tmux.structure([TerminalTab(directory: "/remote/tmux"), TerminalTab(directory: "/remote/other")], selected: 1, name: "Window")
         tmux.presentation = TabPresentation(windows: tmux.containers.map(\.id), selected: tmux.containers[1].id, preset: .columns)
         let spaces = [herdr, tmux]
         let restored = try JSONDecoder().decode([Space].self, from: JSONEncoder().encode(spaces))
@@ -365,7 +365,7 @@ final class HostSessionStoreTests: XCTestCase {
         settings.values.restoreTerminalOutput = true
         let controller = AppDelegate(settings: settings, hostSessionStore: store)
         runtime.workspace = controller.workspace
-        defer { runtime.workspace = previous; runtime.restoredHistory = [:]; try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { runtime.workspace = previous; runtime.restoredHistory = [:]; try? FileManager.default.removeItem(at: root) } }
         controller.workspace.newLocalSpace()
         let local = try XCTUnwrap(controller.workspace.activeSurfaceID)
         runtime.restoredHistory = [local: "$ make"]
@@ -377,9 +377,12 @@ final class HostSessionStoreTests: XCTestCase {
                                            scope: nil, origin: surface, surfaces: [surface]))
         controller.persistHostSession()
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.terminalHistory.url.path), "Output is never saved mid-session")
-        var finished = false
-        XCTAssertEqual(controller.requestTermination { finished = $0 }, .terminateLater)
-        try await TestSupport.eventually { finished }
+        let finished = await withCheckedContinuation { continuation in
+            let response = controller.requestTermination { continuation.resume(returning: $0) }
+            XCTAssertEqual(response, .terminateLater)
+            if response != .terminateLater { continuation.resume(returning: response == .terminateNow) }
+        }
+        XCTAssertTrue(finished)
         XCTAssertEqual(store.terminalHistory.take(), [local: "$ make"])
         let saved = try Data(contentsOf: store.url)
         let snapshot = try JSONDecoder().decode(HostSessionStore.Snapshot.self, from: saved)
@@ -390,24 +393,107 @@ final class HostSessionStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: store.url), saved)
     }
 
+    func testReconnectRestoredUnshownTabDoesNotRemainConnectingWithoutSSH() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { AppReplay.retire { restoreRuntime() } }
+        let runtime = TerminalRuntime.shared
+        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        let store = HostSessionStore(url: root.appendingPathComponent("host-session.json"))
+        let original = Workspace(); runtime.workspace = original
+        original.newLocalSpace()
+        let tab = try XCTUnwrap(original.activeTab)
+        let recipe = SSHReconnectController.Recipe(connection: SSHConnectionID(), host: .authenticated("unshown-fixture"),
+            shell: .init(destination: "unavailable", options: ["-o", "BatchMode=yes", "-o", "ProxyCommand=/usr/bin/false"]),
+            scope: nil, origin: tab.id, surfaces: [tab.id], restored: true)
+        runtime.hosts.restore(recipe)
+        try store.save(runtime: runtime)
+        runtime.hosts.stop()
+        let workspace = Workspace(); runtime.workspace = workspace
+        workspace.onCloseTabs = { runtime.close($0) }
+        defer { AppReplay.retire {
+            runtime.stop(); runtime.close([tab.id]); runtime.hosts.stop()
+            try? FileManager.default.removeItem(at: root)
+        } }
+        XCTAssertTrue(store.restore(runtime: runtime))
+        XCTAssertNil(runtime.views[tab.id], "A restored background tab has never mounted a view")
+        runtime.start(preferences: Preferences())
+        try await TestSupport.eventually { runtime.helpers[.local] != nil }
+        runtime.hosts.reconnect.reconnect(hostID: recipe.host, sourceSurfaceID: tab.id)
+        try await TestSupport.eventually(diagnostic: "The saved recipe did not enter its actual restored reconnect path") {
+            workspace.hosts.terminals[tab.id]?.generation != recipe.connection.rawValue
+        }
+        try await TestSupport.eventually(diagnostic: "The unshown restored shell neither launched nor left Connecting") {
+            workspace.spaces.flatMap(\.tabs).first(where: { $0.id == tab.id })?.terminal != nil
+                || workspace.hosts.state(recipe.host) != .connecting
+        }
+        XCTAssertNil(runtime.views[tab.id], "Reconnecting a background tab must not require mounting its UI")
+        print("Unshown reconnect launched: terminal=\(String(describing: workspace.liveTab(tab.id)?.terminal)), machine=\(String(describing: workspace.liveTab(tab.id)?.machine)), host=\(workspace.hosts.state(recipe.host)), helperFailure=\(String(describing: runtime.helpers[.local]?.failure))")
+        try await TestSupport.eventually(diagnostic: "Failed SSH without a view left a permanent Connecting host; terminal=\(String(describing: workspace.liveTab(tab.id)?.terminal)), host=\(workspace.hosts.state(recipe.host))") {
+            workspace.hosts.state(recipe.host) == .disconnected
+        }
+        XCTAssertTrue(workspace.allTabIDs.contains(tab.id), "A failed restored login keeps its tab and saved output for retry")
+        XCTAssertNotNil(runtime.hosts.reconnect.state(for: tab.id), "An unsuccessful login retains normal Reconnect")
+    }
+
+    /// A login tab whose space its own connection's helper hosted (the ssh-only route's carrier, a Mac '+') is saved
+    /// with that space still the connection's. After a relaunch its Reconnect logs in again in that tab, not leaving it
+    /// dead ("Could not start the shell"): that helper ended with the connection.
+    func testReconnectRestoredLoginInItsConnectionsSpaceLogsInAgain() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { AppReplay.retire { restoreRuntime() } }
+        let runtime = TerminalRuntime.shared
+        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        let store = HostSessionStore(url: root.appendingPathComponent("host-session.json"))
+        let original = Workspace(); runtime.workspace = original
+        original.newLocalSpace()
+        let tab = try XCTUnwrap(original.activeTab)
+        let recipe = SSHReconnectController.Recipe(connection: SSHConnectionID(), host: .authenticated("carrier-fixture"),
+            shell: .init(destination: "unavailable", options: ["-o", "BatchMode=yes", "-o", "ProxyCommand=/usr/bin/false"]),
+            scope: nil, origin: tab.id, surfaces: [tab.id], restored: true)
+        original.updateLayout { next in
+            for index in next.spaces.indices where next.spaces[index].tabs.contains(where: { $0.id == tab.id }) {
+                next.spaces[index].remote = recipe.connection
+                next.spaces[index].updateTabs { $0.terminal = 4 }
+            }
+        }
+        runtime.hosts.restore(recipe)
+        try store.save(runtime: runtime)
+        runtime.hosts.stop()
+        let workspace = Workspace(); runtime.workspace = workspace
+        workspace.onCloseTabs = { runtime.close($0) }
+        defer { AppReplay.retire {
+            runtime.stop(); runtime.close([tab.id]); runtime.hosts.stop()
+            try? FileManager.default.removeItem(at: root)
+        } }
+        XCTAssertTrue(store.restore(runtime: runtime))
+        runtime.start(preferences: Preferences())
+        try await TestSupport.eventually { runtime.helpers[.local] != nil }
+        runtime.hosts.reconnect.reconnect(hostID: recipe.host, sourceSurfaceID: tab.id)
+        try await TestSupport.eventually(diagnostic: "The login in its connection's space did not log in again") {
+            workspace.hosts.terminals[tab.id]?.generation != recipe.connection.rawValue
+        }
+        let space = try XCTUnwrap(workspace.spaces.first { $0.tabs.contains { $0.id == tab.id } })
+        XCTAssertNil(space.remote, "The ended connection's helper no longer hosts the space")
+    }
+
     func testFailedRestoredShellKeepsTabAndReconnectControl() throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
         let workspace = Workspace(); runtime.workspace = workspace
         workspace.newLocalSpace()
         let tab = try XCTUnwrap(workspace.activeTab)
-        defer { runtime.close([tab.id]); runtime.hosts.stop(); runtime.workspace = previous; runtime.restoredHistory = [:] }
+        defer { AppReplay.retire { runtime.close([tab.id]); runtime.hosts.stop(); runtime.workspace = previous; runtime.restoredHistory = [:] } }
         let recipe = SSHReconnectController.Recipe(connection: SSHConnectionID(), host: .authenticated("fixture"),
             shell: .init(destination: "unavailable"), scope: nil, origin: tab.id, surfaces: [tab.id], restored: true)
         runtime.hosts.restore(recipe)
         runtime.restoredHistory[tab.id] = "$ make"
         // Before it reconnects, the tab shows its saved output with nothing running.
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
-        defer { window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close() } }
         window.isReleasedWhenClosed = false
         runtime.start(preferences: Preferences())
-        defer { runtime.stop() }
+        defer { AppReplay.retire { runtime.stop() } }
         window.contentView = runtime.view(for: tab)
         let preview = try XCTUnwrap(runtime.views[tab.id]?.surface)
         XCTAssertTrue(preview.readHistory().hasPrefix("$ make"))
@@ -440,7 +526,7 @@ final class HostSessionStoreTests: XCTestCase {
         let settings = SettingsStore(file: root.appendingPathComponent("settings.json"))
         let controller = AppDelegate(settings: settings, hostSessionStore: store)
         runtime.workspace = controller.workspace
-        defer { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
         controller.workspace.newLocalSpace()
         let tab = try XCTUnwrap(controller.workspace.activeTab)
         let recipe = SSHReconnectController.Recipe(connection: SSHConnectionID(), host: .authenticated("fixture"),
@@ -471,9 +557,11 @@ final class HostSessionStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.url.path))
         preferences.rememberHosts = false
         try settings.save(preferences)
-        var terminated = false
-        _ = controller.requestTermination { terminated = $0 }
-        try await TestSupport.eventually { terminated }
+        let terminated = await withCheckedContinuation { continuation in
+            let reply = controller.requestTermination { continuation.resume(returning: $0) }
+            if reply != .terminateLater { continuation.resume(returning: reply == .terminateNow) }
+        }
+        XCTAssertTrue(terminated)
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.url.path))
     }
 
@@ -484,7 +572,7 @@ final class HostSessionStoreTests: XCTestCase {
         let controller = AppDelegate(settings: SettingsStore(file: root.appendingPathComponent("settings.json")), hostSessionStore: store)
         let workspace = controller.workspace; runtime.workspace = workspace
         workspace.onCloseTabs = { runtime.close($0) }
-        defer { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
         let host = HostID.authenticated("forget"), other = HostID.authenticated("keep")
         var tabs: [UUID] = []
         for id in [host, host, other] {
@@ -525,10 +613,10 @@ final class HostSessionStoreTests: XCTestCase {
     func testMissingInvalidAndFutureSnapshotsAreIgnored() throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
         let workspace = Workspace(); runtime.workspace = workspace
-        defer { _ = workspace.spaces }
+        defer { AppReplay.retire { _ = workspace.spaces } }
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
         let store = HostSessionStore(url: root.appendingPathComponent("host-session.json"))
-        defer { runtime.workspace = previous; try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
         XCTAssertFalse(store.restore(runtime: runtime))
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try Data("invalid".utf8).write(to: store.url)

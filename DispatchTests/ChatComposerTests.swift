@@ -5,7 +5,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatComposerTests: XCTestCase {
+final class ChatComposerTests: RecordedCase {
     func testWorkingBorderHighlightMovesClockwiseAcrossAllEdges() async throws {
         try DesktopTestSupport.requireUnlocked()
         @MainActor func border() -> some View {
@@ -17,7 +17,7 @@ final class ChatComposerTests: XCTestCase {
         window.isReleasedWhenClosed = false
         let host = NSHostingView(rootView: border())
         window.contentView = host; window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         var native: ChatComposerAnimatedBorder.BorderView?
         try await TestSupport.eventually {
             native = PresentationTestSupport.views(of: ChatComposerAnimatedBorder.BorderView.self, in: host).first
@@ -83,7 +83,7 @@ final class ChatComposerTests: XCTestCase {
         view.moving = true
         XCTAssertTrue(view.bands.allSatisfy { $0.animation(forKey: key) == nil })
         window.contentView = view; window.orderFront(nil)
-        defer { view.stop(); window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { view.stop(); window.orderOut(nil); window.contentView = nil; window.close() } }
         try await TestSupport.eventually { view.bands.first?.animation(forKey: key) != nil }
         let band = try XCTUnwrap(view.bands.first)
         let animation = try XCTUnwrap(band.animation(forKey: key) as? CABasicAnimation)
@@ -151,7 +151,7 @@ final class ChatComposerTests: XCTestCase {
         session.sessionID = System.uuid().uuidString; session.active = true; session.showChat = true; session.busy = true
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 916, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let host = UpdateCountingHost(rootView: AnyView(ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: false)
             .foregroundStyle(Chrome.ink).preferredColorScheme(.dark)))
         window.contentView = host
@@ -182,7 +182,7 @@ final class ChatComposerTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 400),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil; coordinator.stop() }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; coordinator.stop() } }
         NSApp.activate(ignoringOtherApps: true)
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
@@ -231,7 +231,7 @@ final class ChatComposerTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil; coordinator.stop() }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; coordinator.stop() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: false))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
         try await TestSupport.eventually { window.isKeyWindow && window.firstResponder is ChatComposer.ComposerTextView }
@@ -284,7 +284,7 @@ final class ChatComposerTests: XCTestCase {
 
         let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
         other.isReleasedWhenClosed = false
-        defer { other.close() }
+        defer { AppReplay.retire { other.close() } }
         other.makeKeyAndOrderFront(nil)
         try await TestSupport.eventually { !window.isKeyWindow && editor.caretTimer == nil && !editor.caretOn }
         window.makeKeyAndOrderFront(nil)
@@ -301,7 +301,7 @@ final class ChatComposerTests: XCTestCase {
     func testUnreadActivityFollowsMountedTabsAndSpaces() async throws {
         try DesktopTestSupport.requireUnlocked()
         let restore = TestSupport.preserveRuntime()
-        defer { restore() }
+        defer { AppReplay.retire { restore() } }
         let runtime = TerminalRuntime.shared, originalChat = runtime.chat
         let coordinator = ChatCoordinator(enabled: false)
         runtime.chat = coordinator
@@ -317,10 +317,10 @@ final class ChatComposerTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer {
+        defer { AppReplay.retire {
             window.close(); window.contentView = nil
             runtime.stop(); runtime.chat = originalChat
-        }
+        } }
         try await TestSupport.eventually { session.isPresented && session.atBottom }
         workspace.newTab()
         try await TestSupport.eventually { !session.isPresented }
@@ -352,7 +352,7 @@ final class ChatComposerTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let container = NSView(frame: host.frame), placeholder = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 28))
         container.addSubview(placeholder); window.contentView = container
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
@@ -381,7 +381,7 @@ final class ChatComposerTests: XCTestCase {
 
     func testNativePlaceholderMatchesTypedTextAndCompactComposer() async throws {
         let glass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = glass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = glass } }
         // Glyph brightness bounds require the classic uniform background, not reflective glass.
         LiquidGlassStore.shared.enabled = false
         try DesktopTestSupport.requireUnlocked()
@@ -392,7 +392,7 @@ final class ChatComposerTests: XCTestCase {
         session.model = "gpt-6-astra"; session.effort = "high"
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 916, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: true, floatingSwitch: false)
             .foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
@@ -406,7 +406,7 @@ final class ChatComposerTests: XCTestCase {
         // Remove it from both captures rather than treating its pixels as ink.
         let caretColor = editor.insertionPointColor
         editor.insertionPointColor = .clear
-        defer { editor.insertionPointColor = caretColor }
+        defer { AppReplay.retire { editor.insertionPointColor = caretColor } }
         let empty = try await capture("composer-empty")
         let view = try XCTUnwrap(window.contentView), scroll = try XCTUnwrap(editor.enclosingScrollView)
         XCTAssertEqual(scroll.frame.height, 28, accuracy: 1)
@@ -444,7 +444,7 @@ final class ChatComposerTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let previousTheme = ChatThemeStore.shared.current
-        defer { ChatThemeStore.shared.current = previousTheme }
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previousTheme } }
         for font in ChatFont.allCases {
             var preferences = Preferences()
             preferences.chatFont = font
@@ -459,10 +459,18 @@ final class ChatComposerTests: XCTestCase {
             window.makeKeyAndOrderFront(nil)
             try await TestSupport.eventually { window.firstResponder is ChatComposer.ComposerTextView }
             let editor = try XCTUnwrap(window.firstResponder as? ChatComposer.ComposerTextView)
+            // The empty composer opens at 28 pt and gives the difference to its font's line back in an animation of
+            // 0.24 s (ChatView): its last frame (27.0015 for 27) was read where one fixed sleep of 250 ms ended. Settled
+            // is a height that stayed for 250 ms.
             func settled() async throws -> (caret: NSRect, height: CGFloat) {
-                try await Task.sleep(for: .milliseconds(250))
-                return (editor.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil),
-                        try XCTUnwrap(editor.enclosingScrollView).frame.height)
+                let scroll = try XCTUnwrap(editor.enclosingScrollView)
+                var height = scroll.frame.height
+                for _ in 0..<20 {
+                    try await Task.sleep(for: .milliseconds(250))
+                    if scroll.frame.height == height { break }
+                    height = scroll.frame.height
+                }
+                return (editor.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil), scroll.frame.height)
             }
             let empty = try await settled()
             session.draft = "Reply…"
@@ -504,7 +512,7 @@ final class ChatComposerTests: XCTestCase {
     func testRecordedModelEffortLoadsOutsideRecentPageAndHistoryCannotRevertIt() async throws {
         let id = System.uuid().uuidString
         let path = System.temporary.appendingPathComponent("dispatch-effort-\(id).jsonl")
-        defer { try? FileManager.default.removeItem(at: path) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: path) } }
         func line(_ type: String, _ payload: [String: Any]) throws -> Data {
             var bytes = try JSONSerialization.data(withJSONObject: ["type": type, "timestamp": "2000-01-01T00:00:00.000Z", "payload": payload])
             bytes.append(10); return bytes
@@ -518,18 +526,18 @@ final class ChatComposerTests: XCTestCase {
         let coordinator = ChatCoordinator(enabled: false)
         let session = coordinator.session(for: System.uuid())
         session.sessionID = id; session.transcriptPath = path.path
-        coordinator.start(); defer { coordinator.stop() }
+        coordinator.start(); defer { AppReplay.retire { coordinator.stop() } }
         try await TestSupport.eventually(timeout: .seconds(3), diagnostic: "Composer state timed out") { session.effort == "high" }
         XCTAssertEqual(session.model, "gpt-6-astra"); XCTAssertTrue(session.hasEarlier)
-        let writer = try FileHandle(forWritingTo: path)
-        try writer.seekToEnd()
-        try writer.write(contentsOf: line("turn_context", ["turn_id": "next", "model": "gpt-6-astra", "effort": "low"]))
+        func append(_ bytes: Data) async throws {  // recorded (System.act): a replay gives the helper's read of it after it
+            _ = try await System.act("file.append", bytes) { let writer = try FileHandle(forWritingTo: path); try writer.seekToEnd(); try writer.write(contentsOf: bytes); try writer.close(); return true }
+        }
+        try await append(line("turn_context", ["turn_id": "next", "model": "gpt-6-astra", "effort": "low"]))
         try await TestSupport.eventually(timeout: .seconds(3), diagnostic: "Composer state timed out") { session.effort == "low" }
         coordinator.loadEarlier(session)
         try await TestSupport.eventually(timeout: .seconds(3), diagnostic: "Composer state timed out") { !session.loadingEarlier }
         XCTAssertEqual(session.effort, "low"); XCTAssertEqual(session.model, "gpt-6-astra")
-        try writer.write(contentsOf: line("turn_context", ["turn_id": "unknown", "model": "different-model"]))
-        try writer.close()
+        try await append(line("turn_context", ["turn_id": "unknown", "model": "different-model"]))
         try await TestSupport.eventually(timeout: .seconds(3), diagnostic: "Composer state timed out") { session.model == "different-model" }
         XCTAssertNil(session.effort, "Missing effort must clear the previous model's value")
         session.effort = "high"; session.resetConversation(); XCTAssertNil(session.effort)
@@ -540,14 +548,14 @@ extension ChatComposerTests {
     func testComposer4aNarrowWrappingScrollingThemesAndEditorIdentity() async throws {
         try DesktopTestSupport.requireUnlocked()
         let previousTheme = ChatThemeStore.shared.current
-        defer { ChatThemeStore.shared.current = previousTheme }
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previousTheme } }
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid()); session.sessionID = "composer-4a"; session.showChat = true; session.active = true
         for index in 1...8 { session.draft = "Draft \(index)"; session.drafts.keep() }
         session.draft = "Guard on the event id:\n```ts\nconst seen = await redis.set(event.id, true);\nif (seen) return;\n```\nThen add a regression test."
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 650), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; chat.stop() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; chat.stop() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: chat, focused: true, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         try await TestSupport.eventually { window.firstResponder is ChatComposer.ComposerTextView }

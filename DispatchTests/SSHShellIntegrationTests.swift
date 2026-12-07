@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHShellIntegrationTests: XCTestCase {
+final class SSHShellIntegrationTests: RecordedCase {
     func testHostBorderWithoutSSH() async throws {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
@@ -22,12 +22,12 @@ final class SSHShellIntegrationTests: XCTestCase {
         controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.close(Array(workspace.allSurfaceIDs)); runtime.workspace = previousWorkspace }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.close(Array(workspace.allSurfaceIDs)); runtime.workspace = previousWorkspace } }
         // The edge marks the host only where nothing else does: the sidebar hidden, one tab (checked at the end).
         controller.windowState.chooseSidebar(false)
         let x: CGFloat = 940
         let originalGlass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = originalGlass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = originalGlass } }
         for glass in [false] + (LiquidGlassStore.supported ? [true] : []) {
             LiquidGlassStore.shared.enabled = glass
             controller.windowState.chooseSidebar(true)
@@ -87,13 +87,13 @@ final class SSHShellIntegrationTests: XCTestCase {
     }
 
     func testHostTintFollowsSSHAcrossMixedPanesAndReconnect() async throws {
-        let app = try TmuxWalkthrough(liquidGlass: false); defer { app.close() }
+        let app = try await TmuxWalkthrough(liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         // Flat chrome: remote tabs show only the border. Window captures cannot render Liquid Glass, so its tint
         // is covered by SettingsSynchronizationTests.testHostHighlightModesDrawBorderOrTintNotBoth.
         app.controller.settings.values.hideSingleSpace = false
         // The border shows only with the sidebar hidden (the sidebar names the host otherwise).
         app.controller.windowState.chooseSidebar(false)
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let tab = try XCTUnwrap(app.workspace.activeTab)
         try await app.wait { app.runtime.views[tab.id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         var terminal = try XCTUnwrap(app.runtime.views[tab.id])
@@ -102,7 +102,7 @@ final class SSHShellIntegrationTests: XCTestCase {
         let command = "ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ")
         TerminalTestSupport.send(command, to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == tab.id && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, tab.id)
         }
         let connection = try XCTUnwrap(app.runtime.ssh.links.values.first { $0.launch.tabID == tab.id })
         // Keep the echoed SSH command out of the background pixel samples.
@@ -169,7 +169,7 @@ final class SSHShellIntegrationTests: XCTestCase {
         let alias = "ssh " + aliasArguments.map(HerdrLaunch.quote).joined(separator: " ")
         TerminalTestSupport.send(alias, to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == tab.id && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, tab.id)
         }
         XCTAssertEqual(app.runtime.ssh.tint(for: tab), tint, "Aliases and new connection generations share the machine's color")
     }
@@ -190,9 +190,9 @@ final class SSHShellIntegrationTests: XCTestCase {
     }
 
     func testProgramClipboardWritesFollowSettingOnlyOverHelperConnections() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let helper = try await SSHTestServer(); defer { helper.stop() }
-        let plain = try await SSHTestServer(grant: .init(profile: .ordinary)); defer { plain.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let helper = try await SSHTestServer(); defer { await AppReplay.retire { await helper.stop() } }
+        let plain = try await SSHTestServer(grant: .init(profile: .ordinary)); defer { await AppReplay.retire { await plain.stop() } }
         let pasteboard = NSPasteboard.general
         func activeTerminal() async throws -> TerminalView {
             let id = try XCTUnwrap(app.workspace.activeTab?.id)
@@ -204,7 +204,7 @@ final class SSHShellIntegrationTests: XCTestCase {
             // Ordinary SSH runs without a launch request; only the remote shell can answer.
             if helper {
                 try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
-                    app.runtime.ssh.links.values.contains { $0.launch.tabID == terminal.id && $0.shellPID != nil }
+                    TerminalTestSupport.loggedIn(app.runtime, terminal.id)
                 }
             }
             let expected = "REMOTE_READY_ssh_" + (helper ? "yes" : "no")
@@ -248,24 +248,71 @@ final class SSHShellIntegrationTests: XCTestCase {
         pasteboard.clearContents(); pasteboard.setString("untouched", forType: .string)
         TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: remote)
         try await TestSupport.eventually(timeout: .seconds(10)) { app.workspace.spaces.contains { $0.structured && $0.remote != nil && $0.remote == app.runtime.link(of: remote.id)?.launch.connectionID } }
-        _ = try app.server(["set-buffer", "-b", "remote", "tmux-off"])
+        _ = try await app.server(["set-buffer", "-b", "remote", "tmux-off"])
         try await assertRefused("tmux over the helper cannot copy with the setting off")
         app.runtime.preferences.allowClipboardWrites = true
-        _ = try app.server(["set-buffer", "-b", "remote", "tmux-on"])
+        _ = try await app.server(["set-buffer", "-b", "remote", "tmux-on"])
         try await app.wait { pasteboard.string(forType: .string) == "tmux-on" }
     }
 
+    /// An SSH pane's whole history is in the app's own terminal, as a local pane's is: over UDP its host pushes none (its
+    /// view object holds one value), so the app's receiver reads it after the main view (spec mosh.md:47) and gives it to
+    /// the pane as pushed history. Find counts and reaches matches in it, not only on the screen, and scrolling shows it.
+    func testFindAndScrollCoverAnSSHPanesWholeHistory() async throws {
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        let id = try XCTUnwrap(app.workspace.activeTab?.id)
+        try await app.wait { app.runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
+        let terminal = try XCTUnwrap(app.runtime.views[id])
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
+            TerminalTestSupport.loggedIn(app.runtime, id)
+        }
+        TerminalTestSupport.send("printf '\\033[2J\\033[H'; seq 300", to: terminal)
+        // Its oldest rows reach the app's scrollback: the history, not only the screen (290-300).
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
+            // The screen was cleared before seq ran: its first row is the terminal's first line.
+            let text = "\n" + TerminalTestSupport.screen(terminal: terminal)
+            return text.contains("\n300\n") && text.contains("\n1\n2\n3\n") && text.contains("\n129\n")
+        }
+        XCTAssertFalse(TerminalTestSupport.viewport(terminal: terminal).contains("\n129\n"))
+        let search = app.runtime.chat.session(for: id).terminalSearch
+        search.open()
+        search.query = "29"
+        // 29, 129, 229 and 290-299.
+        try await TestSupport.eventually(timeout: .seconds(10)) { search.total == 13 }
+        var reached = false, moves: [String] = []
+        for _ in 0..<13 where !reached {
+            let before = search.selected
+            search.move(1)
+            try await TestSupport.eventually { search.selected != nil && search.selected != before }
+            // A match goes to the view's top row: its line may be the viewport's first.
+            let viewport = TerminalTestSupport.viewport(terminal: terminal)
+            reached = ("\n" + viewport).contains("\n129\n")
+            moves.append("\(search.selected.map(String.init) ?? "nil")/\(search.total.map(String.init) ?? "nil"): \(viewport.split(separator: "\n").prefix(2).joined(separator: ","))")
+        }
+        // Each move's selection, of the total, and the viewport's first two rows.
+        XCTAssertTrue(reached, "Find reaches a match in the history; moves: " + moves.joined(separator: " | "))
+        search.close()
+        // The terminal's first row (Term has no scroll_to_top action; scroll_to_row is what the scrollbar and Find use): the
+        // local shell's rows the login was typed on come first, as in one local terminal, then the history from its start.
+        terminal.performBindingAction("scroll_to_row:0")
+        try await TestSupport.eventually(diagnostic: TerminalTestSupport.viewport(terminal: terminal)) {
+            ("\n" + TerminalTestSupport.viewport(terminal: terminal)).contains("\n1\n2\n3\n4\n5\n")
+        }
+    }
+
     func testTypedSSHAndNewSpaceInstallRemoteIntegrationAndRetainTmuxGateway() async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let source = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[source])
         let command = "ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ")
         TerminalTestSupport.send(command, to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == source && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, source)
         }
         TerminalTestSupport.send("printf 'SSH_READY_%s\\n' \"${DISPATCH_SSH_HELPER:+yes}\"", to: terminal)
         try await app.wait { TerminalTestSupport.screen(terminal: terminal).contains("SSH_READY_yes") }
@@ -276,7 +323,7 @@ final class SSHShellIntegrationTests: XCTestCase {
         try await PresentationTestSupport.chooseNewSpace("New space", in: app.workspace, host: try XCTUnwrap(app.workspace.current?.hostID))
         let newID = try XCTUnwrap(app.workspace.activeTab?.id)
         try await TestSupport.eventually(timeout: .seconds(20)) {
-            app.runtime.ssh.links.values.contains { $0.launch.tabID == newID && $0.shellPID != nil }
+            TerminalTestSupport.loggedIn(app.runtime, newID)
         }
         let fresh = try XCTUnwrap(app.runtime.views[newID])
         XCTAssertEqual(app.runtime.ssh.tint(for: try XCTUnwrap(app.workspace.activeTab)), tint)

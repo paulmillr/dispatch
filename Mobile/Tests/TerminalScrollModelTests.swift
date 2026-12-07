@@ -4,7 +4,7 @@ import XCTest
 
 /// Finger scrolling across the local scrollback and the multiplexer's history: lines split exactly at the
 /// boundaries, the server's share learned from its answers and position reports.
-final class TerminalScrollModelTests: XCTestCase {
+final class TerminalScrollModelTests: RecordedCase {
     typealias Plan = TerminalScrollModel.Plan
     private let primary = TerminalScrollModel.Local(above: 5, below: 0)
 

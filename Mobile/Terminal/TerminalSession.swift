@@ -1,3 +1,5 @@
+import DispatchWire
+import CoreText
 import Foundation
 import Metal
 import QuartzCore
@@ -34,11 +36,15 @@ final class TerminalSession: @unchecked Sendable {
         case endSearch
     }
 
-    /// Frame times on the render thread: building the frame (snapshot, shaping, encoding) and until the GPU finished.
+    /// One frame's stage boundaries; renderer encoding and GPU completion share the final interval.
     struct FrameStats: Sendable {
+        struct Frame: Sendable {
+            var requested: Double, started: Double, drawable: Double, acquired: Double, sampled: Double, built: Double, done: Double
+        }
         var frames = 0
-        var build: [Double] = []
-        var total: [Double] = []
+        var samples: [Frame] = []
+        var build: [Double] { samples.map { ($0.built - $0.started) * 1000 } }
+        var total: [Double] { samples.map { ($0.done - $0.started) * 1000 } }
         var bytesFed = 0
         /// Output batches parsed (fewer than the feed's events when they were coalesced).
         var batches = 0
@@ -56,9 +62,10 @@ final class TerminalSession: @unchecked Sendable {
     /// What frames draw bold text with: bright colours or the cell's own (tests).
     var drawsBoldBright: Bool { look.bold != nil }
     private var state = RenderState()
-    /// When the open search last read the terminal (Ghostty's 24 ms search refresh); a frame request is on its way
-    /// for a refresh the interval held back (under `lock`).
+    /// Copies helper-fed render state while the surface lock is held.
     private var snapshotCoordinator = SurfaceSnapshotCoordinator()
+    private var images = MobileDrawing.Images()
+    private var imageBlobs: [Data: Data] = [:]
     private let host = TerminalSurfaceHost()
 
     private let lock = NSRecursiveLock()
@@ -192,6 +199,19 @@ final class TerminalSession: @unchecked Sendable {
         while demand > 0, handoff == generation, turn.wait(until: deadline) {}
     }
 
+    /// State is presentation data. Drawing does not parse a terminal stream or emit program replies.
+    func draw(_ value: Api.PtyState, blobs: [Data: Data]? = nil) {
+        locked {
+            if let blobs { imageBlobs = blobs }
+            let wanted = Set(value.images.map { Data($0.hash) })
+            imageBlobs = imageBlobs.filter { wanted.contains($0.key) }
+            surface.stream.handler.setMode(Mode("wraparound"), false)
+            MobileDrawing.draw(value, on: surface)
+            images.draw(value.images, blobs: imageBlobs, on: surface)
+        }
+        frames?.request()
+    }
+
     /// Program output (the feed's task): parsed now, replies sent back, a frame requested, the host's work posted.
     func feed(_ data: Data) {
         var replies: [UInt8] = []
@@ -230,7 +250,11 @@ final class TerminalSession: @unchecked Sendable {
         var replies: [UInt8] = []
         let changedGrid = locked { () -> TerminalFeedSize? in
             posted = false
-            SurfaceSessionCore.pump(surface, reply: { replies += $0 })
+            for _ in 0..<2 {
+                surface.drain(reply: { replies += $0 }, event: { _ in })
+                surface.takeMessages(surface.handle)
+            }
+            surface.reportScrollbar()
             guard surface.terminal.grid != grid else { return nil }
             grid = surface.terminal.grid
             return currentSize
@@ -268,12 +292,16 @@ final class TerminalSession: @unchecked Sendable {
     /// A frame into the layer's next drawable (render thread). Only the snapshot of the terminal happens under the
     /// lock; shaping and encoding run after it while output keeps being parsed.
     private func present() {
+        let requested = CACurrentMediaTime()
         drawLock.lock()
         defer { drawLock.unlock() }
         let started = CACurrentMediaTime()
         let size = layer.drawableSize
         guard size.width >= 1, size.height >= 1, let drawable = layer.nextDrawable() else { return }
-        let (preedit, renderSize, post) = demanded { snapshot() }
+        let available = CACurrentMediaTime()
+        let (acquired, content) = demanded { (CACurrentMediaTime(), snapshot()) }
+        let sampled = CACurrentMediaTime()
+        let (preedit, renderSize, post) = content
         // The Mac pumps again when the scrollbar changed, for the scroller it shows: nothing here shows one, and the
         // pump's frame drew every frame that added a line a second time.
         if post { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.pump(urgent: false) } } }
@@ -290,9 +318,9 @@ final class TerminalSession: @unchecked Sendable {
             self?.statsLock.withLock {
                 guard let self else { return }
                 self.stats.frames += 1
-                if self.stats.build.count < 100_000 {
-                    self.stats.build.append((built - started) * 1000)
-                    self.stats.total.append((done - started) * 1000)
+                if self.stats.samples.count < 100_000 {
+                    self.stats.samples.append(.init(requested: requested, started: started, drawable: available,
+                                                    acquired: acquired, sampled: sampled, built: built, done: done))
                 }
             }
         }
@@ -426,13 +454,21 @@ final class TerminalSession: @unchecked Sendable {
     /// The config's colours and options (the Mac's Session.apply).
     private func apply() {
         let c = config
-        SurfaceSessionCore.apply(c, to: surface, look: &look)
+        (look.selectionBackground, look.selectionForeground, look.cursorColor, look.cursorText) = (c.selectionBackground, c.selectionForeground, c.cursorColor, c.cursorText)
         // Search matches in the app's amber (the state amber of the working dot), the selected one brighter, both with
         // dark text: the terminal keeps its dark theme in either appearance.
         (look.searchBackground, look.searchForeground) = (.color(Self.searchMatch), .color(RGB(r: 0, g: 0, b: 0)))
         (look.searchSelectedBackground, look.searchSelectedForeground) = (.color(Self.searchSelected), .color(RGB(r: 0, g: 0, b: 0)))
+        surface.config.optionAsAlt = OptionAsAlt(rawValue: (c.optionAsAlt ?? .false).rawValue) ?? .true
+        surface.config.bindings = Bindings(c.keybinds)
+        surface.config.clipboardRead = HandlerOptions.ClipboardAccess(rawValue: c.clipboardRead.rawValue) ?? .ask
+        surface.stream.handler.options.clipboardWrite = HandlerOptions.ClipboardAccess(rawValue: c.clipboardWrite.rawValue) ?? .ask
         host.writes = c.clipboardWrite == .allow
+        surface.terminal.setKittyGraphicsLimit(c.imageStorageLimitBytes)
+        surface.terminal.changeCursorDefaults(style: c.cursorStyle, blink: c.cursorBlink)
         look.bold = boldIsBright ? .bright : nil
+        let cursor: RGB? = if case .color(let rgb)? = c.cursorColor { rgb } else { nil }
+        surface.terminal.changeDefaults(foreground: c.foreground, background: c.background, cursor: cursor, palette: c.palette)
         state.dirty = .full
     }
 
@@ -476,6 +512,7 @@ final class TerminalSession: @unchecked Sendable {
 
     /// The background colour (the view behind the drawable's edges).
     var background: RGB { locked { config.background } }
+
 }
 
 /// The surface's host: actions become `TerminalSession.Event`s on the main queue. Remote program clipboard reads are

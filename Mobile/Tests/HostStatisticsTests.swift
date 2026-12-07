@@ -44,239 +44,42 @@ final class SteppedSleeper: @unchecked Sendable {
 }
 
 @MainActor
-final class HostStatisticsTests: XCTestCase {
-    private var clock = Date(timeIntervalSinceReferenceDate: 800_000_000)
-    private var frugal: Frugal.Reason?
-
-    /// A store on the test's clock and sleeper, its helper answering as the demo's mba2.
-    private func store(_ sleeper: SteppedSleeper) -> (HostStatistics, ScriptedHelper) {
-        let helper = Self.demoHelper()
+final class HostStatisticsTests: RecordedCase {
+    func testPeakAverageAndSummary() async throws {
+        let sleeper = SteppedSleeper()
         let stats = HostStatistics()
         stats.now = { [unowned self] in self.clock }
         stats.readFrugal = { [unowned self] in self.frugal }
         stats.sleep = { try await sleeper.sleep($0) }
-        return (stats, helper)
+        HostStatsDemo.seed(stats, host: "mba2", home: "/Users/alex", now: clock)
+        let values = stats.history.compactMap(\.cpu)
+        XCTAssertEqual(stats.history.count, 56, "60 bars less the 4-bar gap")
+        XCTAssertEqual(stats.peak(.cpu, at: clock), values.max())
+        XCTAssertEqual(try XCTUnwrap(stats.average(.cpu, at: clock)), values.reduce(0, +) / Double(values.count), accuracy: 0.001)
+        XCTAssertNil(stats.peak(.cpu, at: clock.addingTimeInterval(3600)), "nothing in the last 15 minutes")
+        let bars = stats.bars(.cpu, at: clock)
+        XCTAssertEqual(bars.filter { $0 == nil }.count, 4, "the sleep gap")
+        XCTAssertEqual(bars.last, 34)
+
+        let summary = try XCTUnwrap(stats.summary(at: clock))
+        XCTAssertTrue(summary.stale, "seeded, not live")
+        XCTAssertEqual(summary.cpu, 34)
+        XCTAssertFalse(summary.cpuHigh)
+        XCTAssertFalse(summary.memoryHigh)
+        XCTAssertTrue(summary.diskHigh, "90 % used")
+        XCTAssertEqual(summary.bars, bars)
     }
+
+    private var clock = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private var frugal: Frugal.Reason?
 
     func testCadence() {
         XCTAssertEqual(HostStatistics.cadence(viewing: false, frugal: false), .seconds(15), "one sample per 15 s bar")
-        XCTAssertEqual(HostStatistics.cadence(viewing: true, frugal: false), .seconds(5), "a sheet or popover shows it")
-        XCTAssertEqual(HostTraffic.interval / HostStatistics.viewedInterval, 3, "a viewer's marks take in every tick")
+        XCTAssertEqual(HostStatistics.cadence(viewing: true, frugal: false), .seconds(2), "a sheet or popover shows it")
         XCTAssertEqual(HostStatistics.cadence(viewing: true, frugal: true), .seconds(30), "frugal mode wins")
         XCTAssertEqual(HostStatistics.cadence(viewing: false, frugal: true), .seconds(30))
         XCTAssertGreaterThan(HostStatistics.barHold, 30, "Low Power Mode's bars between samples take the later one")
         XCTAssertLessThan(HostStatistics.barHold, 45, "a missed sample is still a gap")
-    }
-
-    /// Low Power Mode samples every 30 s, so every other bar has no sample of its own: it takes the later one (as the Mac's
-    /// 15 s cadence drifting past a bar does), and the chart has no holes; a minute of nothing is still a gap.
-    func testLowPowerCadenceFillsEveryBar() {
-        let now = Date(timeIntervalSinceReferenceDate: 15 * 1000 + 14)
-        let start = HostStatistics.barStart(0, at: now)
-        // Every 30 s, each landing a little later than the last (the requests' own time).
-        let history = (0..<20).map { index in
-            HostStatistics.Point(date: start.addingTimeInterval(Double(index) * 30 + 1 + Double(index) * 0.2), cpu: Double(index), memory: 50)
-        }
-        let bars = HostStatistics.bars(history, metric: .cpu, at: now)
-        XCTAssertEqual(bars.prefix(39).filter { $0 == nil }.count, 0, "\(bars)")
-        XCTAssertEqual(bars[1], 1, "the bar between two samples takes the later one")
-        let gapped = history.filter { $0.cpu != 10 && $0.cpu != 11 }
-        XCTAssertNil(HostStatistics.bars(gapped, metric: .cpu, at: now)[21], "90 s without a sample is a gap")
-    }
-
-    /// No sample before anything shows the stats: the first on the shared clock's tick at least half a cadence after the
-    /// connection came up (`HostTraffic`), without the process list; a viewer samples now, with it, then on the clock's
-    /// 5 s marks; Low Power Mode every 30 s; the disks at most every 15 s while viewed.
-    func testCadenceSwitchesWithViewersAndLowPowerMode() async throws {
-        let sleeper = SteppedSleeper()
-        let (stats, helper) = store(sleeper)
-        stats.active = true
-        stats.attach(helper.client)
-        XCTAssertFalse(stats.live, "no sample of this connection yet")
-        try await TestSupport.eventually { sleeper.pending == 1 }
-        // The clock is 5 s past a tick: the first at least 7.5 s away is 10 s on.
-        XCTAssertEqual(sleeper.durations, [.seconds(10)], "nothing shows it yet")
-        XCTAssertTrue(helper.requests.isEmpty)
-
-        clock += 10
-        sleeper.step()
-        try await TestSupport.eventually { stats.sample != nil && sleeper.pending == 1 }
-        XCTAssertEqual(Set(helper.methods), ["stats.sample", "stats.disks"], "no process list without a viewer")
-        XCTAssertEqual(helper.requests.count, 2)
-        XCTAssertTrue(stats.live)
-        XCTAssertEqual(sleeper.durations.last, .seconds(15), "the next tick")
-        XCTAssertEqual(stats.sample?.cpu, 34)
-        XCTAssertEqual(stats.sample?.load, 2.71)
-        XCTAssertEqual(stats.sample?.memoryTotal, UInt64(32 * HostStatsDemo.gib))
-        XCTAssertEqual(stats.disk?.free, UInt64(48 * HostStatsDemo.gib))
-        XCTAssertEqual(stats.processes, [])
-
-        // A sheet opens a second later: it samples at once, with the process list, then on the clock's 5 s marks (the
-        // first at least 2.5 s away: 4 s on).
-        clock += 1
-        let token = stats.beginViewing()
-        try await TestSupport.eventually { helper.requests("stats.processes").count == 1 && sleeper.pending == 1 }
-        XCTAssertEqual(helper.requests("stats.sample").count, 2)
-        XCTAssertEqual(stats.top(.cpu).map(\.name), ["node", "cargo", "rust-analyzer"])
-        XCTAssertEqual(stats.top(.memory).map(\.name), ["fixture-helper", "postgres", "rust-analyzer"])
-        XCTAssertEqual(sleeper.durations.last, .seconds(4))
-        clock += 4
-        sleeper.step()
-        try await TestSupport.eventually { helper.requests("stats.sample").count == 3 && sleeper.pending == 1 }
-        XCTAssertEqual(helper.requests("stats.processes").count, 2)
-        XCTAssertEqual(helper.requests("stats.disks").count, 1, "the disks every 15 s only")
-        XCTAssertEqual(sleeper.durations.last, .seconds(5))
-
-        frugal = .lowPower
-        stats.frugalChanged()
-        XCTAssertEqual(stats.frugal, .lowPower)
-        // Frugal: a viewer's samples go on the clock's 30 s ticks (its process list is fresh), the next 25 s on.
-        try await TestSupport.eventually { sleeper.durations.last == .seconds(25) && sleeper.pending == 1 }
-        clock += 25
-        sleeper.step()
-        try await TestSupport.eventually { helper.requests("stats.sample").count == 4 && sleeper.pending == 1 }
-        XCTAssertEqual(helper.requests("stats.processes").count, 3, "with the process list")
-        XCTAssertEqual(helper.requests("stats.disks").count, 2, "15 s since the last disks")
-        XCTAssertEqual(sleeper.durations.last, .seconds(30), "the next 30 s tick")
-
-        frugal = nil
-        stats.frugalChanged()
-        stats.endViewing(token)
-        // On a tick: back on the shared clock, at the first tick at least 7.5 s away.
-        try await TestSupport.eventually { sleeper.durations.last == .seconds(15) && sleeper.pending == 1 }
-        XCTAssertEqual(stats.history.count, 4)
-    }
-
-    /// Only a viewer that shows the process list asks for it: the sheet's small detent and the phone's side do not; a
-    /// viewer that starts showing it (the large detent) gets it at once, and the samples stop asking when it goes.
-    func testOnlyAViewerShowingTheProcessesAsksForThem() async throws {
-        let sleeper = SteppedSleeper()
-        let (stats, helper) = store(sleeper)
-        stats.active = true
-        stats.attach(helper.client)
-        try await TestSupport.eventually { sleeper.pending == 1 }
-        let token = stats.beginViewing(processes: false)
-        try await TestSupport.eventually { helper.requests("stats.sample").count == 1 && sleeper.pending == 1 }
-        XCTAssertEqual(sleeper.durations.last, .seconds(5), "a viewer's samples, on the clock's 5 s marks")
-        clock += 5
-        sleeper.step()
-        try await TestSupport.eventually { helper.requests("stats.sample").count == 2 && sleeper.pending == 1 }
-        XCTAssertTrue(helper.requests("stats.processes").isEmpty, "the small detent shows no process list")
-
-        clock += 0.5
-        stats.showsProcesses(token, true)
-        try await TestSupport.eventually { helper.requests("stats.processes").count == 1 && sleeper.pending == 1 }
-        XCTAssertEqual(helper.requests("stats.sample").count, 3, "at once, with a sample")
-        XCTAssertFalse(stats.processes.isEmpty)
-
-        stats.showsProcesses(token, false)
-        try await TestSupport.eventually { sleeper.pending == 1 && sleeper.durations.last == .milliseconds(4500) }
-        clock += 4.5
-        sleeper.step()
-        try await TestSupport.eventually { helper.requests("stats.sample").count == 4 && sleeper.pending == 1 }
-        XCTAssertEqual(helper.requests("stats.processes").count, 1, "back to the small detent")
-        stats.endViewing(token)
-    }
-
-    /// The background, a dropped link and a plain connection sample nothing; the last sample stays, stale.
-    func testNothingSamplesInTheBackgroundAndTheLastSampleStays() async throws {
-        let sleeper = SteppedSleeper()
-        let (stats, helper) = store(sleeper)
-        stats.attach(helper.client)
-        _ = stats.beginViewing()
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertFalse(stats.live, "not in the foreground")
-        XCTAssertTrue(sleeper.durations.isEmpty)
-        XCTAssertTrue(helper.requests.isEmpty)
-
-        stats.active = true
-        try await TestSupport.eventually { stats.sample != nil }
-        XCTAssertTrue(stats.live)
-        XCTAssertFalse(stats.stale)
-        let sample = stats.sample
-
-        stats.attach(nil)
-        XCTAssertFalse(stats.live)
-        XCTAssertTrue(stats.stale)
-        XCTAssertEqual(stats.sample, sample, "kept, with its time")
-        stats.attach(helper.client)
-        try await TestSupport.eventually { stats.live && helper.requests("stats.sample").count == 2 }
-        stats.active = false
-        XCTAssertTrue(stats.stale)
-        let count = helper.requests.count
-        clock += 30
-        sleeper.step()
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(helper.requests.count, count, "the background samples nothing")
-    }
-
-    /// A connection's first CPU has no interval behind it: the last sample stays, stale, until the next one.
-    func testFirstSampleWithoutCPUKeepsTheLastOne() async throws {
-        let sleeper = SteppedSleeper()
-        let (stats, _) = store(sleeper)
-        let helper = Self.sampleHelper(cpu: 20)
-        stats.active = true
-        _ = stats.beginViewing()
-        stats.attach(helper.client)
-        try await TestSupport.eventually { stats.sample?.cpu == 20 }
-        let other = Self.sampleHelper(cpu: nil)
-        stats.attach(other.client)
-        try await TestSupport.eventually { other.requests("stats.sample").count == 1 && stats.history.count == 2 }
-        XCTAssertEqual(stats.sample?.cpu, 20, "the last sample")
-        XCTAssertFalse(stats.live, "not presented as current")
-        XCTAssertTrue(stats.stale)
-        XCTAssertNil(stats.history.last?.cpu, "the history keeps no made-up value")
-        XCTAssertEqual(stats.processes, [], "failed requests leave the rest as it was")
-        try await TestSupport.eventually { sleeper.pending == 1 }
-        clock += 2
-        sleeper.step()
-        try await TestSupport.eventually { stats.live }
-        XCTAssertNil(stats.sample?.cpu, "the next sample is the connection's own")
-        XCTAssertNil(stats.sample?.memoryPercent)
-    }
-
-    /// A new connection's numbers are stale (the watch and the sheet show them as such) until its first sample.
-    func testANewConnectionIsStaleUntilItsFirstSample() async throws {
-        let sleeper = SteppedSleeper()
-        let (stats, helper) = store(sleeper)
-        stats.active = true
-        HostStatsDemo.seed(stats, host: "mba2", home: "/Users/alex", now: clock)
-        XCTAssertTrue(stats.stale)
-        stats.attach(helper.client)
-        try await TestSupport.eventually { sleeper.pending == 1 }
-        XCTAssertFalse(stats.live)
-        XCTAssertEqual(stats.summary(at: clock)?.stale, true, "hours-old numbers are not current")
-        let other = Self.sampleHelper(cpu: 61)
-        clock += 5
-        sleeper.step()
-        try await TestSupport.eventually { stats.live }
-        XCTAssertEqual(stats.summary(at: clock)?.stale, false)
-        stats.attach(other.client)
-        XCTAssertFalse(stats.live, "another connection: stale again")
-        try await TestSupport.eventually { sleeper.pending == 1 }
-        clock += 5
-        sleeper.step()
-        try await TestSupport.eventually { stats.live }
-        XCTAssertEqual(stats.sample?.cpu, 61)
-    }
-
-    /// A request that never answers is given up after the timeout (and cancelled): sampling goes on.
-    func testAStuckRequestDoesNotStallSampling() async throws {
-        let sleeper = SteppedSleeper()
-        let (stats, _) = store(sleeper)
-        let helper = Self.stuckProcessesHelper()
-        stats.timeout = .milliseconds(100)
-        stats.active = true
-        _ = stats.beginViewing()
-        stats.attach(helper.client)
-        try await TestSupport.eventually { stats.live && sleeper.pending == 1 }
-        XCTAssertEqual(stats.sample?.cpu, 12)
-        let stuck = try XCTUnwrap(helper.requests("stats.processes").first)
-        try await TestSupport.eventually { helper.cancellations.contains(stuck.id) }
-        XCTAssertEqual(helper.requests("stats.disks").count, 1, "the next request went out")
-        clock += 2
-        sleeper.step()
-        try await TestSupport.eventually { helper.requests("stats.sample").count == 2 }
     }
 
     /// 60 bars of 15 s on a wall-clock grid: a bar is the peak of its samples, a bar between two samples at most
@@ -314,28 +117,6 @@ final class HostStatisticsTests: XCTestCase {
                        "the line breaks at the gap")
     }
 
-    func testPeakAverageAndSummary() async throws {
-        let sleeper = SteppedSleeper()
-        let (stats, _) = store(sleeper)
-        HostStatsDemo.seed(stats, host: "mba2", home: "/Users/alex", now: clock)
-        let values = stats.history.compactMap(\.cpu)
-        XCTAssertEqual(stats.history.count, 56, "60 bars less the 4-bar gap")
-        XCTAssertEqual(stats.peak(.cpu, at: clock), values.max())
-        XCTAssertEqual(try XCTUnwrap(stats.average(.cpu, at: clock)), values.reduce(0, +) / Double(values.count), accuracy: 0.001)
-        XCTAssertNil(stats.peak(.cpu, at: clock.addingTimeInterval(3600)), "nothing in the last 15 minutes")
-        let bars = stats.bars(.cpu, at: clock)
-        XCTAssertEqual(bars.filter { $0 == nil }.count, 4, "the sleep gap")
-        XCTAssertEqual(bars.last, 34)
-
-        let summary = try XCTUnwrap(stats.summary(at: clock))
-        XCTAssertTrue(summary.stale, "seeded, not live")
-        XCTAssertEqual(summary.cpu, 34)
-        XCTAssertFalse(summary.cpuHigh)
-        XCTAssertFalse(summary.memoryHigh)
-        XCTAssertTrue(summary.diskHigh, "90 % used")
-        XCTAssertEqual(summary.bars, bars)
-    }
-
     func testFormats() {
         let gib = UInt64(HostStatsDemo.gib)
         XCTAssertEqual(HostStatsFormat.size(11 * gib).value, "11")
@@ -358,74 +139,23 @@ final class HostStatisticsTests: XCTestCase {
         XCTAssertEqual(Sparkline.index(at: 300, width: 590, count: 60), 30)
     }
 
-    /// A helper answering only `stats.sample`: this CPU (nil: none yet), memory with it.
-    /// Answers `stats.sample` with 12 % and never answers `stats.processes`.
-    nonisolated private static func stuckProcessesHelper() -> ScriptedHelper {
-        ScriptedHelper { request in
-            switch request.method {
-            case "stats.sample": .result(["cpu": 12.0, "load": [1.0]] as [String: Any])
-            case "stats.processes": .open
-            default: .error(code: "unavailable", message: "no")
-            }
-        }
-    }
-
-    nonisolated private static func sampleHelper(cpu: Double?) -> ScriptedHelper {
-        ScriptedHelper { request in
-            guard request.method == "stats.sample" else { return .error(code: "unavailable", message: "no") }
-            guard let cpu else { return .result(["cpu": NSNull(), "load": [1.0]] as [String: Any]) }
-            return .result(["cpu": cpu, "load": [1.0], "memory": [UInt64(100), UInt64(50)]] as [String: Any])
-        }
-    }
-
     // MARK: Sessions
-
-    /// A helper answering as the demo's mba2, its handler made outside the main actor (it runs on the transport's thread).
-    nonisolated private static func demoHelper() -> ScriptedHelper {
-        ScriptedHelper { request in
-            HostStatsDemo.answer(request.method, host: "mba2", home: "/Users/alex").map { .result($0) } ?? .open
-        }
-    }
 
     private func registry(_ record: HostRecord, steps: @escaping @Sendable (HostRecord) -> [ScriptedHostSessionDriver.Step])
         -> (HostSessions, ScriptedHostSessionDriver) {
         let driver = ScriptedHostSessionDriver(script: steps)
-        let sessions = HostSessions(store: HostStore(url: nil, hosts: [record]),
+        let sessions = TestSupport.owned(HostSessions(store: HostStore(url: nil, hosts: [record]),
                                     keys: KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none, secureEnclaveAvailable: false),
-                                    knownHosts: KnownHostStore(url: nil), driver: driver, active: true)
+                                    knownHosts: KnownHostStore(url: nil), driver: driver, active: true))
         return (sessions, driver)
-    }
-
-    /// The session hands each helper connection's client to its stats and takes it back when the connection goes; the
-    /// foreground decides whether they sample.
-    func testSessionsDriveTheirStats() async throws {
-        let helper = Self.demoHelper()
-        let client = helper.client
-        let record = HostRecord(name: "mba2", address: "mba2.tail3f.ts.net", user: "alex", auth: .password)
-        let (sessions, _) = registry(record) { _ in
-            [.readyWith(client: { client }, hello: HostFixture.hello(), multiplexers: HostFixture.multiplexers(["tmux"]),
-                        versions: [:], topology: nil), .hold]
-        }
-        let session = try XCTUnwrap(sessions.session(record.id))
-        XCTAssertTrue(session.stats.active, "the registry is in the foreground")
-        try await TestSupport.eventually { session.link.isConnected }
-        XCTAssertFalse(session.stats.live, "the first sample waits for a viewer or a cadence")
-        let token = session.stats.beginViewing()
-        try await TestSupport.eventually { session.stats.live && session.stats.sample != nil }
-        sessions.setActive(false)
-        XCTAssertFalse(session.stats.active)
-        XCTAssertFalse(session.stats.live)
-        XCTAssertTrue(session.stats.stale)
-        session.stats.endViewing(token)
     }
 
     /// Disconnect in the stats keeps the host off through everything that reconnects (the foreground, a network change,
     /// pull to refresh, an edit) until Connect.
     func testDisconnectStaysOffUntilConnect() async throws {
         let record = HostRecord(name: "mba2", address: "mba2.tail3f.ts.net", user: "alex", auth: .password)
-        let (sessions, driver) = registry(record) { _ in
-            [.ready(hello: HostFixture.hello(), multiplexers: HostFixture.multiplexers(["tmux"]), versions: [:], topology: nil), .hold]
-        }
+        let start = AppHelper.asked.withLock { $0.count }
+        let sessions = try await TestSupport.fixtureSessions([record], active: true)
         let session = try XCTUnwrap(sessions.session(record.id))
         try await TestSupport.eventually { session.link.isConnected }
         session.park()
@@ -436,27 +166,34 @@ final class HostStatisticsTests: XCTestCase {
         sessions.setActive(false)
         sessions.setActive(true)
         await sessions.refresh(timeout: .milliseconds(100))
-        var edited = record
-        edited.address = "mba2.local"
+        var edited = sessions.store.hosts[0]
+        edited.address = "localhost"
+        let hostKey = try await TestSupport.fixtureHostKey()
+        sessions.knownHosts.trust(host: edited.address, port: edited.port, algorithm: hostKey.algorithm, key: hostKey.key)
         sessions.update(edited)
         let replacement = try XCTUnwrap(sessions.session(record.id))
         XCTAssertTrue(replacement.parked, "an edit that reconnects keeps it off")
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(replacement.link, .disconnected)
-        XCTAssertEqual(driver.runs(record.id), 1)
+        XCTAssertEqual(AppHelper.asked.withLock { Array($0.dropFirst(start)) }.filter { if case .ssh(.open) = $0.command { true } else { false } }.count, 1)
 
         replacement.connectByUser()
         XCTAssertFalse(replacement.parked)
         try await TestSupport.eventually { replacement.link.isConnected }
-        XCTAssertEqual(driver.runs(record.id), 2)
+        XCTAssertEqual(AppHelper.asked.withLock { Array($0.dropFirst(start)) }.filter { if case .ssh(.open) = $0.command { true } else { false } }.count, 2)
     }
 
     /// New host's verifying connection samples nothing; the session it becomes does.
     func testProbesSampleNothing() async throws {
         let record = HostRecord(name: "mba2", address: "mba2.tail3f.ts.net", user: "alex", auth: .password)
-        let (sessions, _) = registry(record) { _ in [.hold] }
-        let new = HostRecord(name: "studio", address: "studio.local", user: "alex", auth: .password)
+        let fixture = try await TestSupport.fixtureSessions([record])
+        let sessions = TestSupport.owned(HostSessions(store: HostStore(url: nil), keys: fixture.keys, knownHosts: fixture.knownHosts,
+                                                    driver: MobileHostSessionDriver(), active: true))
+        var new = fixture.store.hosts[0]
+        new.name = "studio"
         let probe = sessions.probe(new)
+        probe.connect()
+        try await TestSupport.eventually { probe.link == .connected }
         XCTAssertFalse(probe.stats.active)
         sessions.add(new, probe: probe)
         XCTAssertTrue(sessions.session(new.id) === probe)
@@ -502,5 +239,229 @@ final class HostStatisticsTests: XCTestCase {
         object["colorPicked"] = nil
         let old = try JSONDecoder().decode(HostRecord.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertFalse(old.colorPicked)
+    }
+
+    /// Low Power Mode samples every 30 s, so every other bar has no sample of its own: it takes the later one (as the Mac's
+    /// 15 s cadence drifting past a bar does), and the chart has no holes; a minute of nothing is still a gap.
+    func testLowPowerCadenceFillsEveryBar() {
+        let now = Date(timeIntervalSinceReferenceDate: 15 * 1000 + 14)
+        let start = HostStatistics.barStart(0, at: now)
+        // Every 30 s, each landing a little later than the last (the requests' own time).
+        let history = (0..<20).map { index in
+            HostStatistics.Point(date: start.addingTimeInterval(Double(index) * 30 + 1 + Double(index) * 0.2), cpu: Double(index), memory: 50)
+        }
+        let bars = HostStatistics.bars(history, metric: .cpu, at: now)
+        XCTAssertEqual(bars.prefix(39).filter { $0 == nil }.count, 0, "\(bars)")
+        XCTAssertEqual(bars[1], 1, "the bar between two samples takes the later one")
+        let gapped = history.filter { $0.cpu != 10 && $0.cpu != 11 }
+        XCTAssertNil(HostStatistics.bars(gapped, metric: .cpu, at: now)[21], "90 s without a sample is a gap")
+    }
+}
+
+extension HostStatisticsTests {
+    func testSessionsDriveTheirStats() async throws {
+        let record = ResilienceFixture.host("mba2")
+        let sessions = try await TestSupport.fixtureSessions([record], active: true)
+        let session = try XCTUnwrap(sessions.session(record.id))
+        XCTAssertTrue(session.stats.active, "the registry is in the foreground")
+        try await TestSupport.eventually { session.link.isConnected }
+        XCTAssertFalse(session.stats.live, "the first sample waits for a viewer or a cadence")
+        let token = session.stats.beginViewing()
+        try await TestSupport.eventually { session.stats.live && session.stats.sample != nil }
+        sessions.setActive(false)
+        XCTAssertFalse(session.stats.active)
+        XCTAssertFalse(session.stats.live)
+        XCTAssertTrue(session.stats.stale)
+        session.stats.endViewing(token)
+    }
+
+    func testNothingSamplesInTheBackgroundAndTheLastSampleStays() async throws {
+        let route = try await TestSupport.open().route
+        let sleeper = SteppedSleeper()
+        let stats = HostStatistics()
+        stats.now = { [unowned self] in self.clock }
+        stats.readFrugal = { [unowned self] in self.frugal }
+        stats.sleep = { try await sleeper.sleep($0) }
+        addTeardownBlock { await MainActor.run { stats.attach(nil) } }
+        let requests = { AppHelper.asked.withLock { $0.filter { if case .stats(.get) = $0.command { return $0.route == route }; return false }.count } }
+        stats.attach(route)
+        _ = stats.beginViewing()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(stats.live, "not in the foreground")
+        XCTAssertTrue(sleeper.durations.isEmpty)
+        XCTAssertEqual(requests(), 0)
+        stats.active = true
+        try await TestSupport.eventually { stats.sample != nil }
+        XCTAssertTrue(stats.live)
+        XCTAssertFalse(stats.stale)
+        let sample = stats.sample
+        stats.attach(nil)
+        XCTAssertFalse(stats.live)
+        XCTAssertTrue(stats.stale)
+        XCTAssertEqual(stats.sample, sample, "kept, with its time")
+        stats.attach(route)
+        try await TestSupport.eventually { stats.live && requests() == 2 }
+        stats.active = false
+        XCTAssertTrue(stats.stale)
+        let count = requests()
+        clock += 30
+        sleeper.step()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(requests(), count, "the background samples nothing")
+    }
+
+    /// Only a viewer asks for the helper's faster rate (spec "Stats", mosh.md:218-229): an unviewed host in the
+    /// foreground takes what its helper pushes on its own (upstream : only a viewer asks for the process list).
+    func testAnUnviewedHostReadsPushesWithoutAsking() async throws {
+        let route = try await TestSupport.open().route
+        let sleeper = SteppedSleeper()
+        let stats = HostStatistics()
+        stats.sleep = { try await sleeper.sleep($0) }
+        addTeardownBlock { await MainActor.run { stats.attach(nil) } }
+        let requests = { AppHelper.asked.withLock { $0.filter { if case .stats(.get) = $0.command { return $0.route == route }; return false }.count } }
+        stats.attach(route)
+        stats.active = true
+        // Unviewed, the first read waits for the next tick of the shared clock.
+        try await TestSupport.eventually { sleeper.pending == 1 }
+        sleeper.step()
+        try await TestSupport.eventually { stats.sample != nil }
+        XCTAssertEqual(requests(), 0, "no viewer, no ask")
+        let viewer = stats.beginViewing()
+        try await TestSupport.eventually { requests() == 1 }
+        stats.endViewing(viewer)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(requests(), 1, "a closed view asks no more")
+    }
+
+}
+
+
+extension HostStatisticsTests {
+    /// Real routes replace the scripted connection and CPU literals; the connection's stale boundary is unchanged.
+    func testANewConnectionIsStaleUntilItsFirstSample() async throws {
+        let first = try await TestSupport.open()
+        let stats = HostStatistics()
+        HostStatsDemo.seed(stats, host: "fixture", home: "/Users/alex")
+        addTeardownBlock { @MainActor in stats.attach(nil) }
+        XCTAssertTrue(stats.stale)
+        stats.attach(first.route)
+        XCTAssertFalse(stats.live)
+        XCTAssertEqual(stats.summary(at: System.date())?.stale, true, "Old numbers are not current")
+        stats.active = true
+        let viewer = stats.beginViewing()
+        defer { stats.endViewing(viewer) }
+        try await TestSupport.eventually { stats.live && stats.sample?.cpu != nil }
+        XCTAssertEqual(stats.summary(at: System.date())?.stale, false)
+        let previous = try XCTUnwrap(stats.sample)
+        let second = try await TestSupport.open()
+        stats.attach(second.route)
+        XCTAssertFalse(stats.live, "another connection: stale again")
+        XCTAssertEqual(stats.sample, previous, "Keep the last reading until the new route sends one")
+        try await TestSupport.eventually { stats.live && stats.sample?.date != previous.date }
+        XCTAssertEqual(stats.summary(at: System.date())?.stale, false)
+        XCTAssertNotNil(stats.sample?.cpu)
+    }
+}
+
+
+extension HostStatisticsTests {
+    /// The real helper's first counter read has no CPU interval. Unlike upstream's indefinitely nil scripted
+    /// CPU, its next read measures an actual interval; process rows likewise come from the real worker.
+    func testFirstSampleWithoutCPUKeepsTheLastOne() async throws {
+        Stats.listen()
+        let host = try await TestSupport.open()
+        let first = try await Stats.next(route: host.route)
+        XCTAssertNil(try XCTUnwrap(first.sample).cpu, "The first read has no previous counter")
+        let stats = HostStatistics()
+        HostStatsDemo.seed(stats, host: "fixture", home: "/Users/alex")
+        let previous = try XCTUnwrap(stats.sample)
+        let count = stats.history.count
+        addTeardownBlock { @MainActor in stats.attach(nil) }
+        stats.active = true
+        let viewer = stats.beginViewing()
+        defer { stats.endViewing(viewer) }
+        stats.attach(host.route)
+        try await TestSupport.eventually { stats.history.count > count }
+        XCTAssertEqual(stats.sample, previous, "The last sample stays")
+        XCTAssertFalse(stats.live, "The first counter has not measured an interval")
+        XCTAssertTrue(stats.stale)
+        XCTAssertNil(stats.history.last?.cpu, "No made-up CPU value")
+        let processes = first.processes?.rows.map { HostStatistics.Process(id: $0.pid, name: $0.name, cpu: $0.cpu, memory: $0.rss ?? 0) } ?? []
+        XCTAssertEqual(stats.processes, processes)
+        try await TestSupport.eventually { stats.live && stats.sample?.date != previous.date }
+        let cpu = try XCTUnwrap(stats.sample?.cpu)
+        XCTAssertTrue(cpu.isFinite && (0...100).contains(cpu))
+        XCTAssertEqual(stats.history.last?.cpu, cpu, "The next measured value belongs to this connection")
+    }
+}
+
+
+extension HostStatisticsTests {
+    /// Upstream's testCadenceSwitchesWithViewersAndLowPowerMode through the real helper, which pushes its readings
+    /// (sample, processes, disk) at its own rate: the app's cadence is when it takes the next push. Nothing reads before
+    /// the shared clock's tick at least half a cadence after the connection came up; a viewer reads within 2 s of the last
+    /// read and asks the helper's faster rate; Low Power Mode every 30 s; back unviewed, on the shared clock again.
+    func testCadenceSwitchesWithViewersAndLowPowerMode() async throws {
+        let route = try await TestSupport.open().route
+        let sleeper = SteppedSleeper()
+        let stats = HostStatistics()
+        stats.now = { [unowned self] in self.clock }
+        stats.readFrugal = { [unowned self] in self.frugal }
+        stats.sleep = { try await sleeper.sleep($0) }
+        addTeardownBlock { await MainActor.run { stats.attach(nil) } }
+        let asks = { AppHelper.asked.withLock { $0.filter { if case .stats(.get) = $0.command { return $0.route == route }; return false }.count } }
+        stats.active = true
+        stats.attach(route)
+        XCTAssertFalse(stats.live, "no sample of this connection yet")
+        try await TestSupport.eventually { sleeper.pending == 1 }
+        // The clock is 5 s past a tick: the first at least 7.5 s away is 10 s on.
+        XCTAssertEqual(sleeper.durations, [.seconds(10)], "nothing shows it yet")
+
+        clock += 10
+        sleeper.step()
+        try await TestSupport.eventually(timeout: .seconds(20)) { stats.sample != nil && sleeper.pending == 1 }
+        XCTAssertTrue(stats.live)
+        XCTAssertEqual(sleeper.durations.last, .seconds(15), "the next tick")
+        XCTAssertEqual(asks(), 0, "no viewer, no ask for the faster rate")
+
+        // A sheet opens a second later: the next read within 2 s of the last, and the helper's faster rate asked.
+        clock += 1
+        let token = stats.beginViewing()
+        try await TestSupport.eventually { asks() == 1 && sleeper.pending == 1 }
+        XCTAssertEqual(sleeper.durations.last, .seconds(1), "2 s after the last read")
+        clock += 1
+        sleeper.step()
+        try await TestSupport.eventually(timeout: .seconds(20)) { sleeper.pending == 1 && sleeper.durations.count == 4 }
+        XCTAssertEqual(sleeper.durations.last, .seconds(2))
+
+        frugal = .lowPower
+        stats.frugalChanged()
+        XCTAssertEqual(stats.frugal, .lowPower)
+        try await TestSupport.eventually { sleeper.durations.last == .seconds(30) && sleeper.pending == 1 }
+
+        frugal = nil
+        stats.frugalChanged()
+        stats.endViewing(token)
+        // 2 s past a tick: back on the shared clock, at the first tick at least 7.5 s away.
+        try await TestSupport.eventually { sleeper.durations.last == .seconds(13) && sleeper.pending == 1 }
+        XCTAssertNil(stats.frugal)
+    }
+
+    /// A demo host's stats are live, as in 0.1.9 (its DemoHelper answered stats.sample, stats.processes and stats.disks):
+    /// a read on its route takes its machine's numbers, a newer push each time. Without them the stats sheet and the
+    /// popover of a demo host stayed dimmed (stale), with only the seeded history.
+    func testADemoHostPushesItsMachinesStats() async throws {
+        HostStatsDemo.install()
+        let route = DemoScenario.route(0)
+        let machine = HostStatsDemo.machine(try XCTUnwrap(DemoHelper.host(route: route)).record.name)
+        let reader = Stats.Reader(route: route, topic: .sample)
+        let read = Task { [try await reader.next(), try await reader.next()] }
+        let timeout = Task { try await Task.sleep(for: .seconds(5)); read.cancel() }
+        defer { timeout.cancel() }
+        let pushes = try await read.value
+        XCTAssertEqual(pushes[0].sample?.cpu, machine.cpu)
+        XCTAssertEqual(pushes[0].processes?.rows.map(\.name), machine.processes.map(\.0))
+        XCTAssertEqual(pushes[0].disk?.total, UInt64(machine.diskTotal * HostStatsDemo.gib))
+        XCTAssertGreaterThan(pushes[1].versions[.sample] ?? 0, pushes[0].versions[.sample] ?? 0)
     }
 }

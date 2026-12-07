@@ -1,15 +1,17 @@
 import CryptoKit
+import DispatchWire
 import Foundation
 import Observation
 import os
 
-/// A key's private half as the transport signs with it.
+/// Stored material passed unchanged to the helper; the app never parses or signs it.
 enum KeyMaterial: @unchecked Sendable {
-    case ed25519(Curve25519.Signing.PrivateKey)
-    case secureEnclaveP256(SecureEnclave.P256.Signing.PrivateKey)
+    case ed25519(SecretBytes)
+    case secureEnclaveP256(reference: SecretBytes, publicKey: String)
     /// An imported file the built-in parser could not read the private half of (RSA, ECDSA, encrypted files): the
-    /// transport's parser loads it. Both are wiped when the material goes (`SecretBytes`).
-    case openSSH(file: SecretBytes, passphrase: SecretBytes?)
+    /// transport's parser loads it. Both are wiped when the material goes (`SecretBytes`). `publicKey`: its record's
+    /// `authorized_keys` line (the file's public half).
+    case openSSH(file: SecretBytes, passphrase: SecretBytes?, publicKey: String)
 }
 
 /// The keys and login secrets on this phone (plan 3.6). Key records are in `keys.json`; every secret is in the
@@ -32,17 +34,19 @@ final class KeyStore {
     private(set) var saveError: String?
     /// Keys made, imported or renamed since the last save that reached the disk.
     private(set) var unsaved: Set<UUID> = []
+    var metadataError: String?
+    @ObservationIgnored var pending: (@MainActor () async throws -> Void)?
+    @ObservationIgnored private var hydration: Task<Void, Error>?
     @ObservationIgnored let url: URL?
     @ObservationIgnored let vault: any SecretVault
-    /// Whether a new Secure Enclave key asks Face ID at each signature (`.biometry`; `.none` in tests). Software keys
-    /// are stored without it whatever this says.
+    /// New Secure Enclave signatures ask Face ID; software keys are stored without it.
     @ObservationIgnored let keyProtection: KeyProtection
     @ObservationIgnored let parser: any OpenSSHPrivateKeyParsing
     /// The simulator and some devices have none; New key then offers ED25519 only.
     @ObservationIgnored let secureEnclaveAvailable: Bool
 
     /// `keyProtection` is `.none` in tests: biometry can't be exercised on a simulator (docs/ios.md lists the
-    /// device checks).
+    /// device checks). The parser calls the same typed helper interface used for authentication.
     init(url: URL? = MobileFiles.keys, vault: any SecretVault = KeychainVault(), keyProtection: KeyProtection = .biometry,
          parser: any OpenSSHPrivateKeyParsing = BuiltInOpenSSHKeyParser(),
          secureEnclaveAvailable: Bool = SecureEnclave.isAvailable) {
@@ -58,16 +62,17 @@ final class KeyStore {
 
     /// A new ED25519 key; its seed goes to the Keychain after first unlock, so it signs without a prompt.
     @discardableResult
-    func generateED25519(label: String) throws -> KeyRecord {
-        let key = Curve25519.Signing.PrivateKey()
-        let record = KeyRecord(label: label, kind: .ed25519, blob: SSHKeyEncoding.ed25519Blob(key.publicKey))
+    func generateED25519(label: String) async throws -> KeyRecord {
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: System.seed())
+        let info = try await AppHelper.call(Api.Commands.SshKey.self, .init(source: .material(.init(key: .ed25519(.init(seed: Array(key.rawRepresentation))))), comment: label))
+        let record = KeyRecord(label: label, kind: .ed25519, info: info)
         try vault.set(key.rawRepresentation, for: Self.privateAccount(record.id), protection: .none)
         return add(record)
     }
 
     /// A new P-256 key in the Secure Enclave, used with Face ID; the Keychain keeps the enclave's handle to it.
     @discardableResult
-    func generateSecureEnclaveP256(label: String) throws -> KeyRecord {
+    func generateSecureEnclaveP256(label: String) async throws -> KeyRecord {
         guard secureEnclaveAvailable else { throw OpenSSHKeyError.unsupported("This \(MobileDevice.name) has no Secure Enclave available.") }
         var error: Unmanaged<CFError>?
         var flags: SecAccessControlCreateFlags = [.privateKeyUsage]
@@ -76,7 +81,8 @@ final class KeyStore {
             throw error.map { $0.takeRetainedValue() as Error } ?? SecretVaultError.keychain(errSecParam)
         }
         let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: control)
-        let record = KeyRecord(label: label, kind: .secureEnclaveP256, blob: SSHKeyEncoding.p256Blob(key.publicKey))
+        let info = try await AppHelper.call(Api.Commands.SshKey.self, .init(source: .p256Point(.init(point: Array(key.publicKey.x963Representation))), comment: label))
+        let record = KeyRecord(label: label, kind: .secureEnclaveP256, info: info)
         // The handle is useless off this device's enclave, which enforces Face ID itself.
         try vault.set(key.dataRepresentation, for: Self.privateAccount(record.id), protection: .none)
         return add(record)
@@ -85,32 +91,14 @@ final class KeyStore {
     /// Imports an OpenSSH private key file. Throws `OpenSSHKeyError.passphraseRequired` for an encrypted file without
     /// `passphrase`; ask for it and call again. A key already here stays the same record (its hosts keep it); when it
     /// was imported as a file, this file and passphrase replace the stored ones, so a file rewritten as an error asked
-    /// (`ssh-keygen -p`: other rounds, cipher or format) takes effect by importing it again. Parses on the calling
-    /// (main) actor: for a file known to be cheap (the demo key, tests); Import key uses `importKeyOffMain`.
+    /// (`ssh-keygen -p`: other rounds, cipher or format) takes effect by importing it again. The helper parses
+    /// it (off the main actor); cancelled meanwhile (Import key dismissed), nothing is stored.
     @discardableResult
-    func importKey(_ file: Data, label: String?, passphrase: String? = nil) throws -> KeyRecord {
-        try store(try parser.parse(file, passphrase: passphrase), file: file, label: label, passphrase: passphrase)
-    }
-
-    /// `importKey`, with the parse off the main actor: an encrypted file's passphrase derivation (bcrypt_pbkdf in the
-    /// engine, 16 rounds to tens of milliseconds, the 1024-round maximum seconds) never freezes the UI. The file and
-    /// passphrase go to the parser as they are (the task shares their storage; no copy of the bytes), and the store
-    /// step is `importKey`'s, on the main actor, so the record and Keychain items are the same. Cancelled while the
-    /// parse runs (the sheet was dismissed), it stores nothing and throws `CancellationError` once the parse ended (the
-    /// derivation cannot be interrupted).
-    @discardableResult
-    func importKeyOffMain(_ file: Data, label: String?, passphrase: String? = nil) async throws -> KeyRecord {
-        let parser = parser
-        let parsed = try await Task.detached(priority: .userInitiated) {
-            try parser.parse(file, passphrase: passphrase)
-        }.value
+    func importKey(_ file: Data, label: String?, passphrase: String? = nil) async throws -> KeyRecord {
+        let parsed = try await parser.parse(file, passphrase: passphrase)
+        // Abandoned while the helper parsed (Import key's sheet went away): nothing is stored.
         try Task.checkCancellation()
-        return try store(parsed, file: file, label: label, passphrase: passphrase)
-    }
-
-    /// The store step of an import: a parsed file's record and Keychain items.
-    private func store(_ parsed: ParsedOpenSSHKey, file: Data, label: String?, passphrase: String?) throws -> KeyRecord {
-        if let existing = keys.first(where: { $0.blob == parsed.publicKeyBlob }) {
+        if let existing = keys.first(where: { $0.fingerprint == parsed.info.fingerprint }) {
             guard case .imported = existing.kind else { return existing }
             try vault.set(file, for: Self.privateAccount(existing.id), protection: .none)
             if parsed.encrypted, let passphrase {
@@ -122,18 +110,53 @@ final class KeyStore {
         }
         let label = [label, parsed.comment].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty } ?? Self.defaultLabel(parsed.algorithm)
+        let info = try await AppHelper.call(Api.Commands.SshKey.self, .init(source: .publicBlob(.init(data: Array(parsed.publicKeyBlob))), comment: label))
         let record: KeyRecord
         if let seed = parsed.ed25519Seed {
-            record = KeyRecord(label: label, kind: .ed25519, blob: parsed.publicKeyBlob)
+            record = KeyRecord(label: label, kind: .ed25519, info: info)
             try vault.set(seed, for: Self.privateAccount(record.id), protection: .none)
         } else {
-            record = KeyRecord(label: label, kind: .imported(parsed.algorithm), blob: parsed.publicKeyBlob)
+            record = KeyRecord(label: label, kind: .imported(parsed.algorithm), info: info)
             try vault.set(file, for: Self.privateAccount(record.id), protection: .none)
             if parsed.encrypted, let passphrase {
                 try vault.set(Data(passphrase.utf8), for: Self.passphraseAccount(record.id), protection: .none)
             }
         }
         return add(record)
+    }
+
+    /// Existing sheet actions await metadata before presentation; no partial key rows or startup UI are added.
+    func prepare(_ present: @escaping @MainActor () -> Void) {
+        do {
+            let admitted = try AppReplay.request()
+            Task { @MainActor in
+                defer { AppReplay.complete(admitted) }
+                do { try await hydrate(); present() }
+                catch { metadataError = error.localizedDescription }
+            }
+        } catch { metadataError = error.localizedDescription }
+    }
+
+    /// Resolve old stored public lines before presenting any key list; app launch and local persistence stay direct.
+    func hydrate() async throws {
+        if let hydration { return try await hydration.value }
+        let admitted = try AppReplay.request()
+        let task = Task { @MainActor in
+            defer { AppReplay.complete(admitted) }
+            try await pending?()
+            pending = nil
+            for key in keys {
+                var record = try await key.hydrated()
+                // A key may have been removed or renamed while the helper answered.
+                if let current = keys.firstIndex(where: { $0.id == key.id }) {
+                    record.label = keys[current].label
+                    keys[current] = record
+                }
+            }
+        }
+        hydration = task
+        defer { hydration = nil }
+        try await task.value
     }
 
     func rename(_ id: UUID, to label: String) {
@@ -179,18 +202,17 @@ final class KeyStore {
             }
             switch record.kind {
             case .ed25519:
-                // CryptoKit keeps (and zeroes) its own copy; ours is wiped when `secret` goes.
-                return .ed25519(try Curve25519.Signing.PrivateKey(rawRepresentation: secret.data))
+                return .ed25519(secret)
             case .secureEnclaveP256:
                 // The handle reads unattended, but the enclave would ask Face ID at the first signature, where no
                 // prompt can show: refuse now, as a key behind Face ID does.
                 guard interactive else { throw SecretVaultError.interactionNotAllowed }
-                return .secureEnclaveP256(try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: secret.data))
+                return .secureEnclaveP256(reference: secret, publicKey: record.publicKey)
             case .imported:
                 // The passphrase stays bytes (never a String) until the engine has parsed the file.
                 let passphrase = try vault.secret(for: Self.passphraseAccount(id), reason: reason, interactive: interactive)
                     .map(SecretBytes.init(copying:))
-                return .openSSH(file: secret, passphrase: passphrase)
+                return .openSSH(file: secret, passphrase: passphrase, publicKey: record.publicKey)
             }
         }.value
     }

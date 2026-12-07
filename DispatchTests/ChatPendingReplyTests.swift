@@ -3,7 +3,7 @@ import XCTest
 
 /// The reply placeholder: the empty reply bubble a sent prompt arms (ChatPendingReply).
 @MainActor
-final class ChatPendingReplyTests: XCTestCase {
+final class ChatPendingReplyTests: RecordedCase {
     private func sentSession() -> ChatSession {
         let session = ChatSession(id: System.uuid(), draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         session.active = true

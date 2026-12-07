@@ -24,7 +24,6 @@ extension FilesCoordinator {
 
     /// A diff answering within this keeps the previous one on screen instead of flashing a loading state.
     static let loadingDelay: Duration = .milliseconds(150)
-    nonisolated static let page = 200
     /// A log read the helper refused as busy is asked again after this, up to `logRetries` times before the tick.
     static let logRetryDelay: Duration = .milliseconds(300)
     static let logRetries = 3
@@ -247,7 +246,7 @@ extension FilesCoordinator {
         if !session.signatureChecks.isEmpty { session.signatureChecks = [:] }
         if session.commitFile != nil { session.commitFile = nil }
         if session.commitDiff != nil { session.commitDiff = nil }
-        if session.logWanted != Self.page { session.logWanted = Self.page }
+        if session.logWanted != GitLink.page { session.logWanted = GitLink.page }
         // Another repository's branch names nothing here.
         if session.logRef != nil { session.logRef = nil }
         if !session.gitRefs.isEmpty { session.gitRefs = [] }
@@ -446,7 +445,7 @@ extension FilesCoordinator {
         guard let marks, !marks.isEmpty else { return [:] }
         let root = repository.root
         var out: [String: Stamp] = [:]
-        for (path, state) in session.listings where FilesLoader.path(path, isInside: root) {
+        for (path, state) in session.listings where FilesPath.path(path, isInside: root) {
             let folder = path == root ? "" : String(path.dropFirst(root == "/" ? 1 : root.count + 1))
             for entry in state.entries where entry.isRegularFile && entry.name != ".git" {
                 let relative = folder.isEmpty ? entry.name : folder + "/" + entry.name
@@ -540,7 +539,7 @@ extension FilesCoordinator {
         guard session.showsLog else { return }
         let target = LogTarget(repository: repository, scope: session.logScope, filter: session.logFilter,
                                ref: session.logScope == .branch ? session.logRef : nil, tagged: session.logTagged)
-        let wanted = max(session.logWanted, Self.page)
+        let wanted = max(session.logWanted, GitLink.page)
         if watch.logTask != nil {
             // A different scope or filter replaces the read in flight; more of the same waits for it.
             guard watch.logTarget != target else { return }
@@ -645,10 +644,8 @@ extension FilesCoordinator {
     private nonisolated static func readLog(_ queries: GitQueries, target: LogTarget, base: GitLogPages?, refs: [GitRefRecord],
                                             head: String?, checkRefs: Bool, wanted: Int) async -> Result<LogRead, GitError> {
         do throws(GitError) {
-            // The refs and HEAD side by side: each is a git run (and its filter probe) through the helper's queue.
-            async let refsRead = checkRefs ? Self.attempt { () throws(GitError) in try await queries.refs() } : .success(refs)
-            async let headRead = checkRefs ? Self.attempt { () throws(GitError) in try await queries.head() } : .success(head)
-            let current = try await refsRead.get(), tip = try await headRead.get()
+            // The helper reads both fields together; asking for either separately would repeat that whole read.
+            let (current, tip) = checkRefs ? try await queries.branches() : (refs, head)
             // A branch shown in place of HEAD's pages from its own commit.
             let shown = target.ref.flatMap { ref in current.first { $0.refname == ref }?.hash }
             let refGone = target.ref != nil && shown == nil
@@ -664,12 +661,6 @@ extension FilesCoordinator {
         } catch {
             return .failure(error)
         }
-    }
-
-    /// A read's failure as a value, for an `async let` (whose errors are untyped).
-    private nonisolated static func attempt<T: Sendable>(_ read: @Sendable () async throws(GitError) -> T) async
-        -> Result<T, GitError> {
-        do throws(GitError) { return .success(try await read()) } catch { return .failure(error) }
     }
 
     // MARK: Selections
@@ -791,7 +782,7 @@ extension FilesCoordinator {
     /// Loads a diff into its slot. The previous diff stays until the new one answers; one slower than `loadingDelay`
     /// shows as loading under its new key meanwhile.
     private func load(_ slot: Slot, _ watch: Watch, key: String, input: AnyHashable, fresh: Bool, repository: GitRepository,
-                      source: any FilesSource, _ body: @escaping @Sendable () async throws(GitError) -> GitDiff) {
+                      source: any GitSource, _ body: @escaping @Sendable () async throws(GitError) -> GitDiff) {
         switch slot {
         case .changes: cancel(&watch.changes)
         case .commit: cancel(&watch.commit)

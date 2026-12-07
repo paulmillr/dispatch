@@ -213,7 +213,7 @@ struct PadStrip: View {
                             close: { navigator.actions.close(.tab($0), .close) },
                             menu: pane == nil ? nil : { pillMenu($0) }) {
                     if let space = workspace.space(of: tab) {
-                        PadNewTabButton(navigator: navigator, space: space, connected: workspace.client != nil || workspace.opensShells)
+                        PadNewTabButton(navigator: navigator, space: space, connected: workspace.route != nil || workspace.opensShells)
                     }
                 }
                 // As the Mac's strip: the mode button, then the layout button at the trailing end, the two on one

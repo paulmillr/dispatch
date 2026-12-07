@@ -28,7 +28,7 @@ struct NetworkStreamConnector: StreamConnector {
     for address in addresses {
       do {
         let connection = try await ConnectAttempt.connect(to: .hostPort(host: address, port: nwPort), deadline: deadline)
-        return NetworkByteStream(connection)
+        return NetworkByteStream(connection, peer: Self.text(address))
       } catch {
         // Past the deadline no other address gets a chance; before it (a refusal, a route) the next one does.
         if error == .cancelled || ContinuousClock.now >= deadline { throw error }
@@ -45,6 +45,21 @@ struct NetworkStreamConnector: StreamConnector {
     if let address = IPv4Address(String(text)), text.allSatisfy({ $0.isNumber || $0 == "." }) { return .ipv4(address) }
     if text.contains(":"), let address = IPv6Address(String(text)) { return .ipv6(address) }
     return nil
+  }
+
+  /// An address as text (IPv6 without its zone), else nil.
+  static func text(_ host: NWEndpoint.Host) -> String? {
+    let (family, raw): (Int32, Data)
+    switch host {
+    case .ipv4(let address): (family, raw) = (AF_INET, address.rawValue)
+    case .ipv6(let address): (family, raw) = (AF_INET6, address.rawValue)
+    default: return nil
+    }
+    var out = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+    let written = raw.withUnsafeBytes { bytes in
+      out.withUnsafeMutableBufferPointer { inet_ntop(family, bytes.baseAddress, $0.baseAddress, socklen_t($0.count)) }
+    }
+    return written == nil ? nil : String(cString: out)
   }
 
   /// The error for a failed or waiting connection attempt.
@@ -247,6 +262,8 @@ private final class ConnectAttempt: @unchecked Sendable {
 /// one receive or send), so the stream is unusable afterwards and that call throws `cancelled`.
 final class NetworkByteStream: ByteStream, @unchecked Sendable {
   private let connection: NWConnection
+  /// The address connected to (`ByteStream.peerAddress`).
+  let peerAddress: String?
   // Guarded by `lock`.
   private let lock = NSLock()
   private var closed = false
@@ -255,8 +272,9 @@ final class NetworkByteStream: ByteStream, @unchecked Sendable {
   private var finalState = false
   private var closeWaiters: [CheckedContinuation<Void, Never>] = []
 
-  init(_ connection: NWConnection) {
+  init(_ connection: NWConnection, peer: String? = nil) {
     self.connection = connection
+    peerAddress = peer
     connection.stateUpdateHandler = { [weak self] state in
       if case .cancelled = state { self?.reachedFinalState() }
     }

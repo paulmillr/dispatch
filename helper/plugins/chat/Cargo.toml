@@ -1,0 +1,20 @@
+[package]
+name = "dispatch-protocol-chat"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+
+[lib]
+name = "chat"
+path = "src/lib.rs"
+
+# The generic state machine it is a state of, the record shapes and their encoding, zstd for the history's blocks.
+[dependencies]
+state = { package = "dispatch-protocol-state", path = "../../protocol/state" }
+messages = { package = "dispatch-protocol-messages", path = "../../protocol/messages" }
+zstd = { package = "dispatch-protocol-zstd", path = "../../protocol/zstd" }
+
+[lints.rust]
+unsafe_code = "deny"

@@ -196,9 +196,9 @@ struct SpaceSidebar: View {
         .onPreferenceChange(SpaceBranchNames.self) { branches = $0 }
         .onAppear { workspace.spaceOrder = settings.values.spaceOrder }
         .task(id: controller.windowState.spaceSearchFocusRequest) {
-            print("Sidebar search mounted: controller=\(ObjectIdentifier(controller)), request=\(String(describing: controller.windowState.spaceSearchFocusRequest))")
+            diagnostic("Sidebar search mounted: controller=\(ObjectIdentifier(controller)), request=\(String(describing: controller.windowState.spaceSearchFocusRequest))")
             guard controller.windowState.spaceSearchFocusRequest != nil else { return }
-            print("Sidebar search requested: request=\(String(describing: controller.windowState.spaceSearchFocusRequest)), open=\(searchOpen), focused=\(searchFocused)")
+            diagnostic("Sidebar search requested: request=\(String(describing: controller.windowState.spaceSearchFocusRequest)), open=\(searchOpen), focused=\(searchFocused)")
             // Let the split view reveal the sidebar and mount the field before focusing it.
             await Task.yield()
             guard !Task.isCancelled else { return }
@@ -254,7 +254,7 @@ struct SpaceSidebar: View {
 
     /// The rows' height, for telling which spaces the viewport hides; the glass panel takes its own size from layout.
     private func measureRows(_ height: CGFloat) {
-        print("Sidebar rows: previous=\(rowsHeight), height=\(height), viewport=\(viewportHeight), glass=\(glass), large=\(metrics.large)")
+        diagnostic("Sidebar rows: previous=\(rowsHeight), height=\(height), viewport=\(viewportHeight), glass=\(glass), large=\(metrics.large)")
         rowsHeight = height
     }
 
@@ -295,7 +295,7 @@ struct SpaceSidebar: View {
                 .allowsHitTesting(false)
         }
         .onChange(of: searchFocused) { _, focused in
-            print("Sidebar search focus: focused=\(focused), open=\(searchOpen), empty=\(searchQuery.isEmpty), responder=\(String(describing: controller.window?.firstResponder))")
+            diagnostic("Sidebar search focus: focused=\(focused), open=\(searchOpen), empty=\(searchQuery.isEmpty), responder=\(String(describing: controller.window?.firstResponder))")
             if !focused && searchQuery.isEmpty { controller.windowState.spaceSearchFocusRequest = nil }
         }
     }

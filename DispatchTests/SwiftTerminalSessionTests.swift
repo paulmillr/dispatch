@@ -7,7 +7,42 @@ import XCTest
 
 /// The Swift terminal's session and process lifecycle below Dispatch's views.
 @MainActor
-final class SwiftTerminalSessionTests: XCTestCase {
+final class SwiftTerminalSessionTests: RecordedCase {
+    func testSearchMatchesAreHighlightedUntilTheSearchEnds() throws {
+        let session = try Session(config: SwiftEngine.parse("", dark: true), scale: 1, machine: System.machine.launch)
+        session.setSize(width: 400, height: 120)
+        session.locked { Array("plain text\r\nfind me here\r\n".utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
+        func pixels() -> [UInt8] {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 400, height: 120, mipmapped: false)
+            (descriptor.usage, descriptor.storageMode) = ([.renderTarget, .shaderRead], .shared)
+            let target = session.device.makeTexture(descriptor: descriptor)!
+            guard let commands = session.render(into: target) else { XCTFail("Metal frame was not submitted"); return [] }
+            commands.waitUntilCompleted()
+            var bytes = [UInt8](repeating: 0, count: 400 * 120 * 4)
+            target.getBytes(&bytes, bytesPerRow: 400 * 4, from: MTLRegionMake2D(0, 0, 400, 120), mipmapLevel: 0)
+            return bytes
+        }
+        func action(_ name: String) { _ = session.locked { session.surface.bindingAction(Array(name.utf8)) } }
+        let plain = pixels()
+        action("search:find")
+        let found = pixels()
+        XCTAssertNotEqual(found, plain, "The match is highlighted")
+        XCTAssertFalse(session.locked { session.surface.searchHighlights.changed }, "The frame took the highlights")
+        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 1)
+        action("end_search")
+        XCTAssertEqual(pixels(), plain, "Ending the search draws the rows as before")
+
+        action("search:find")
+        _ = pixels()
+        session.locked { Array("find again\r\n".utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while session.locked({ session.surface.searchHighlights.matches.count }) < 2, Date() < deadline {
+            _ = pixels()
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 2, "New output's match is found by a later frame")
+    }
+
     func testTerminalLinksConfirmNonWebSchemes() {
         XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "https://example.com"))
         XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "/tmp/report.txt"))
@@ -72,20 +107,17 @@ final class SwiftTerminalSessionTests: XCTestCase {
     /// Darwin's POSIX shared-memory descriptors cannot be read with read/pread. Exercise the
     /// page-aligned bounded mmap path with a deliberately unaligned requested range.
     func testKittySharedMemoryReadsOnlyTheRequestedRange() throws {
-        typealias ShmOpen = @convention(c) (UnsafePointer<CChar>, Int32, mode_t) -> Int32
-        let symbol = try XCTUnwrap(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "shm_open"))
-        let open = unsafeBitCast(symbol, to: ShmOpen.self)
         let name = "/dsp-\(getpid())-\(arc4random())"
-        let fd = name.withCString { open($0, O_CREAT | O_EXCL | O_RDWR, 0o600) }
+        let fd = name.withCString { shm_open_mode($0, O_CREAT | O_EXCL | O_RDWR, 0o600) }
         XCTAssertGreaterThanOrEqual(fd, 0)
         guard fd >= 0 else { return }
-        defer { close(fd); shm_unlink(name) }
+        defer { AppReplay.retire { close(fd); shm_unlink(name) } }
         let bytes = Int(sysconf(_SC_PAGESIZE)) * 2
         XCTAssertEqual(ftruncate(fd, off_t(bytes)), 0)
         let map = try XCTUnwrap(mmap(nil, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0))
         XCTAssertNotEqual(map, MAP_FAILED)
         guard map != MAP_FAILED else { return }
-        defer { munmap(map, bytes) }
+        defer { AppReplay.retire { munmap(map, bytes) } }
         let expected: [UInt8] = [0xDE, 0xAD, 0xBE, 0xEF]
         expected.withUnsafeBytes { memcpy(map + Int(sysconf(_SC_PAGESIZE)) + 1, $0.baseAddress!, $0.count) }
 
@@ -240,7 +272,7 @@ final class SwiftTerminalSessionTests: XCTestCase {
         let view = TerminalView(id: System.uuid(), directory: "/tmp"), config = SwiftEngine.parse("", dark: true)
         let backend = try XCTUnwrap(SwiftBackend(config: config, view: view, renderer: NSView(), scale: 1,
                                                  allowHostMedia: false, history: TerminalHistoryStore.replay("old one\nold two")))
-        defer { backend.close() }
+        defer { AppReplay.retire { backend.close() } }
         XCTAssertTrue(backend.readText(.screen).hasPrefix("old one\nold two"))
         XCTAssertEqual(backend.foregroundPID, 0)
         XCTAssertFalse(backend.needsConfirmQuit, "Nothing runs before the process starts")
@@ -437,7 +469,7 @@ final class SwiftTerminalSessionTests: XCTestCase {
         func open() -> [Int32: String] { System.process("descriptors", "pty") {
             Dictionary(uniqueKeysWithValues: (0..<getdtablesize()).compactMap { fd -> (Int32, String)? in
                 var info = stat()
-                return fstat(fd, &info) == 0 ? (fd, "\(info.st_dev):\(info.st_ino):\(info.st_rdev)") : nil
+                return fstat(fd, &info) == 0 ? (fd, "\(info.st_dev):\(info.st_ino):\(info.st_rdev):\(info.st_mode & S_IFMT)") : nil
             })
         } }
         let before = open()
@@ -445,15 +477,20 @@ final class SwiftTerminalSessionTests: XCTestCase {
                                 environment: System.inherited, machine: System.machine.launch, resources: nil, id: 1)
         var pty: Pty? = try Pty(size: winsize(ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0), launch: launch,
                                 onRead: { _, _ in }, onExit: { _ in })
-        let descriptors = open().filter { before[$0.key] != $0.value }
+        // Only what a pty opens: its master (a character device) and its read pipeline's pipes. Another thread's socket
+        // opened meanwhile (st_dev -1), which stays open, is not the pty's and failed this test under load.
+        let kinds: Set<String> = ["\(S_IFCHR)", "\(S_IFIFO)"]
+        let descriptors = open().filter { before[$0.key] != $0.value && kinds.contains(String($0.value.split(separator: ":").last ?? "")) }
         XCTAssertFalse(descriptors.isEmpty)
+        // Writes until the first refusal: the queue is full then (each write is a recorded value, so writing on past it would
+        // only make the recording larger).
         var rejected = 0
-        for _ in 0..<100_000 where pty?.write(Array("0123456789abcde\n".utf8)) == false { rejected += 1 }
+        for _ in 0..<100_000 where pty?.write(Array("0123456789abcde\n".utf8)) == false { rejected += 1; break }
         XCTAssertGreaterThan(rejected, 0, "A child that never reads must exert bounded backpressure")
         pty?.close()
         pty = nil
         func remaining() -> [Int32: String] { let now = open(); return descriptors.filter { now[$0.key] == $0.value } }
-        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "Still open (fd: device:inode:rdev): \(remaining())") {
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "Still open (fd: device:inode:rdev:type): \(remaining())") {
             remaining().isEmpty
         }
     }
@@ -585,7 +622,7 @@ final class SwiftTerminalSessionTests: XCTestCase {
     func testKittyHostMediaCanBeDisabled() throws {
         let url = System.temporary.appendingPathComponent("dispatch-kitty-media-\(System.uuid())")
         try Data([255, 0, 0, 255]).write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
         let request = "\u{1b}_Ga=q,t=f,f=32,s=1,v=1,S=4,i=7;"
             + Data(url.path.utf8).base64EncodedString() + "\u{1b}\\"
 
@@ -704,44 +741,6 @@ final class SwiftTerminalSessionTests: XCTestCase {
         search.free(session.surface.terminal)
     }
 
-    /// The find bar's matches are drawn: a frame lays the open search's highlights on the rows (as the iPhone's
-    /// renderer does), and ending the search draws the rows as before. Output that arrives while the search is open
-    /// is searched again by a later frame, so its match is drawn too.
-    func testSearchMatchesAreHighlightedUntilTheSearchEnds() throws {
-        let session = try Session(config: SwiftEngine.parse("", dark: true), scale: 1, machine: System.machine.launch)
-        session.setSize(width: 400, height: 120)
-        session.locked { Array("plain text\r\nfind me here\r\n".utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
-        func pixels() -> [UInt8] {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 400, height: 120, mipmapped: false)
-            (descriptor.usage, descriptor.storageMode) = ([.renderTarget, .shaderRead], .shared)
-            let target = session.device.makeTexture(descriptor: descriptor)!
-            guard let commands = session.render(into: target) else { XCTFail("Metal frame was not submitted"); return [] }
-            commands.waitUntilCompleted()
-            var bytes = [UInt8](repeating: 0, count: 400 * 120 * 4)
-            target.getBytes(&bytes, bytesPerRow: 400 * 4, from: MTLRegionMake2D(0, 0, 400, 120), mipmapLevel: 0)
-            return bytes
-        }
-        func action(_ name: String) { _ = session.locked { session.surface.bindingAction(Array(name.utf8)) } }
-        let plain = pixels()
-        action("search:find")
-        let found = pixels()
-        XCTAssertNotEqual(found, plain, "The match is highlighted")
-        XCTAssertFalse(session.locked { session.surface.searchHighlights.changed }, "The frame took the highlights")
-        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 1)
-        action("end_search")
-        XCTAssertEqual(pixels(), plain, "Ending the search draws the rows as before")
-
-        action("search:find")
-        _ = pixels()
-        session.locked { Array("find again\r\n".utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
-        let deadline = Date(timeIntervalSinceNow: 2)
-        while session.locked({ session.surface.searchHighlights.matches.count }) < 2, Date() < deadline {
-            _ = pixels()
-            Thread.sleep(forTimeInterval: 0.005)
-        }
-        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 2, "New output's match is found by a later frame")
-    }
-
     /// The reusable AppKit view may approve a local paste, but it must never silently approve a
     /// clipboard read initiated by terminal output.
     func testTerminalViewDoesNotAutomaticallyConfirmProgramClipboardRequests() {
@@ -755,7 +754,7 @@ final class SwiftTerminalSessionTests: XCTestCase {
     func testDisplayChangesAndWakeRelinkTheFrames() throws {
         let backend = try XCTUnwrap(SwiftBackend(config: SwiftEngine.parse("", dark: true), view: TerminalView(id: System.uuid(), directory: "/tmp"),
                                                  renderer: NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100)), scale: 1, allowHostMedia: false))
-        defer { backend.close() }
+        defer { AppReplay.retire { backend.close() } }
         backend.setDisplayID(1)
         backend.setDisplayID(1)
         XCTAssertEqual(backend.session.relinks, 0, "The first display, and the same one again, keep the link")
@@ -775,10 +774,10 @@ final class SwiftTerminalSessionTests: XCTestCase {
         content.addSubview(view)
         window.contentView = content
         window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let scale = window.backingScaleFactor
         let session = try Session(config: SwiftEngine.parse("", dark: true), scale: scale, machine: System.machine.launch)
-        defer { session.close() }
+        defer { AppReplay.retire { session.close() } }
         session.host(in: view)
         session.setSize(width: Int(400 * scale), height: Int(200 * scale))
         func draws() async throws -> Bool {
@@ -854,10 +853,10 @@ final class SwiftTerminalSessionTests: XCTestCase {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         window.contentView = view
         window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let scale = window.backingScaleFactor
         let session = try Session(config: SwiftEngine.parse("", dark: true), scale: scale, machine: System.machine.launch)
-        defer { session.close() }
+        defer { AppReplay.retire { session.close() } }
         session.host(in: view)
         session.setSize(width: Int(400 * scale), height: Int(200 * scale))
         func draws() async throws -> Bool {

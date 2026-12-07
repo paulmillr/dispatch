@@ -187,7 +187,7 @@ struct ChatThreadView: View {
         }
         // Only while the app is in the foreground: a result arriving behind the lock screen is not read. Kept rows shown
         // before the helper named the conversation are seen once it does (their newest record may not change).
-        .onChange(of: session.transcript.lastActivity) { _, _ in if scenePhase == .active { seen() } }
+        .onChange(of: session.transcript.readThrough) { _, _ in if scenePhase == .active { seen() } }
         .onChange(of: session.conversation) { _, _ in if scenePhase == .active { seen() } }
         .onChange(of: session.transcript.revision) { _, _ in
             let rows = session.transcript.rows

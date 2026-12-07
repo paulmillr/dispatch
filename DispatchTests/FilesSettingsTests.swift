@@ -1,7 +1,7 @@
 import XCTest
 @testable import DispatchApp
 
-final class FilesSettingsTests: XCTestCase {
+final class FilesSettingsTests: RecordedCase {
     func testSettingsWithoutFilesFieldsTakeTheDefaults() throws {
         let decoded = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
         XCTAssertTrue(decoded.filesEnabled, "Files is on by default")
@@ -30,7 +30,7 @@ final class FilesSettingsTests: XCTestCase {
 
     @MainActor func testDragAndDropIsOffWithFiles() {
         let runtime = TerminalRuntime.shared, preferences = runtime.preferences
-        defer { runtime.preferences = preferences }
+        defer { AppReplay.retire { runtime.preferences = preferences } }
         runtime.preferences.filesEnabled = true
         runtime.preferences.filesDragAndDrop = true
         XCTAssertTrue(FilesTransferSettings.enabled())

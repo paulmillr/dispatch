@@ -5,7 +5,7 @@ import XCTest
 
 /// The transfer rows as F2b draws them, one hosted window per state, read back through OCR.
 @MainActor
-final class FileTransferPresentationTests: XCTestCase {
+final class FileTransferPresentationTests: RecordedCase {
     func testTransferRowStatesRead() async throws {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()

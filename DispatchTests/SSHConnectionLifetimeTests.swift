@@ -1,14 +1,15 @@
 import AppKit
 import Darwin
+import DispatchWire
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHConnectionStateTests: XCTestCase {
+final class SSHConnectionStateTests: RecordedCase {
     func testRecoveryEndsWhenItsTerminalClosesBeforeTheAppReplies() async throws {
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         for parked in [false, true] {
             var master: Int32 = -1, slave: Int32 = -1
             XCTAssertEqual(openpty(&master, &slave, nil, nil, nil), 0)
@@ -49,7 +50,7 @@ final class SSHConnectionStateTests: XCTestCase {
         let launch = Task<Void, Never> { try? await Task.sleep(for: .seconds(30)) }
         let replacementLaunch = Task<Void, Never> { try? await Task.sleep(for: .seconds(30)) }
         let cleanup = Task<Void, Never> { try? await Task.sleep(for: .seconds(30)) }
-        defer { launch.cancel(); replacementLaunch.cancel(); cleanup.cancel() }
+        defer { AppReplay.retire { launch.cancel(); replacementLaunch.cancel(); cleanup.cancel() } }
         retired.launchTask = launch
         retired.cleanupTask = cleanup
         replacement.launchTask = replacementLaunch
@@ -67,7 +68,7 @@ final class SSHConnectionStateTests: XCTestCase {
 }
 
 @MainActor
-final class SSHConnectionLifetimeTests: XCTestCase {
+final class SSHConnectionLifetimeTests: RecordedCase {
     func testRemoteHerdrSurvivesOriginShellExitUntilLastDetach() async throws {
         try await retainedHerdr(closeOrigin: false)
     }
@@ -81,8 +82,8 @@ final class SSHConnectionLifetimeTests: XCTestCase {
     }
 
     func testOriginShellExitWithoutNativeConsumersReleasesMaster() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let source = try XCTUnwrap(app.workspace.activeTab?.id)
         let connection = try await connect(app, server: server, source: source)
         let terminal = try XCTUnwrap(app.runtime.views[source])
@@ -94,12 +95,12 @@ final class SSHConnectionLifetimeTests: XCTestCase {
     }
 
     private func retainedHerdr(closeOrigin: Bool, reuseOrigin: Bool = false) async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         // The origin shell is exited, closed or reused below (tmux keeps auto-close); only herdr keeps it.
         app.workspace.closeLaunching["herdr"] = false
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { if let api = try? HerdrSocket(path: socket) { try? api.request("server.stop") } }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let source = try XCTUnwrap(app.workspace.activeTab?.id)
         let connection = try await connect(app, server: server, source: source)
         let original = try XCTUnwrap(app.runtime.views[source])
@@ -115,7 +116,8 @@ final class SSHConnectionLifetimeTests: XCTestCase {
         let processFile = server.root.appendingPathComponent("native-pid")
         TerminalTestSupport.send("printf '%s\\n' $$ > " + HerdrLaunch.quote(processFile.path) + "; printf 'NATIVE_%s\\n' BEFORE", to: native)
         try await app.wait { TerminalTestSupport.screen(terminal: native).contains("NATIVE_BEFORE") }
-        let pid = try XCTUnwrap(Int32(try String(decoding: try System.read(processFile), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+        let got = try await System.read(processFile)
+        let pid = try XCTUnwrap(Int32(try String(decoding: got, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
         let process = try XCTUnwrap(AgentProcess.capture(pid))
 
         if closeOrigin {
@@ -138,7 +140,10 @@ final class SSHConnectionLifetimeTests: XCTestCase {
                       "Origin exit and reuse must preserve the retained connection's exact renderer surface")
         XCTAssertEqual(app.runtime.link(of: nativeID)?.launch.connectionID, connection.launch.connectionID)
         XCTAssertNotNil(app.runtime.ssh.links[connection.launch.connectionID])
-        XCTAssertTrue(System.exists(URL(fileURLWithPath: connection.launch.master.controlPath)))
+        let got2: Bool
+        if let master = connection.launch.master { got2 = await System.exists(URL(fileURLWithPath: master.controlPath)) }
+        else { got2 = (try? await AppHelper.call(Api.Commands.SshHost.self, Api.SshHostParams(), route: connection.control.route, epoch: connection.control.epoch)) != nil }
+        XCTAssertTrue(got2)
         XCTAssertEqual(app.workspace.current?.remote, endpoint)
         TerminalTestSupport.send("printf 'NATIVE_%s\\n' AFTER", to: native)
         try await TestSupport.eventually(timeout: .seconds(10), diagnostic: TerminalTestSupport.screen(terminal: native)) {
@@ -164,7 +169,7 @@ final class SSHConnectionLifetimeTests: XCTestCase {
         try await assertReleased(connection, app: app)
         XCTAssertTrue(process.alive, "Releasing the final client must retain native server jobs")
         struct Snapshot: Decodable { let snapshot: HerdrSnapshot }
-        let remaining = try JSONDecoder().decode(Snapshot.self, from: HerdrSocket(path: socket).request("session.snapshot"))
+        let remaining = try await JSONDecoder().decode(Snapshot.self, from: HerdrSocket(path: socket).request("session.snapshot"))
         XCTAssertFalse(remaining.snapshot.workspaces.isEmpty, "Detach must not close the remote workspace")
         if let reused, let tmuxID {
             // Late notices from the retired generation and an old credential
@@ -200,12 +205,16 @@ final class SSHConnectionLifetimeTests: XCTestCase {
         return try XCTUnwrap(app.runtime.link(of: source))
     }
 
+    /// Released: the link gone, and its ssh: the app's own master (its control socket and that socket's folder), or for a
+    /// login typed in the pane (no app master) the pane's SSH as the helper reports it.
     private func assertReleased(_ connection: SSHCoordinator.Link, app: TmuxWalkthrough) async throws {
-        let folder = URL(fileURLWithPath: connection.launch.master.controlPath).deletingLastPathComponent().path
-        try await TestSupport.eventually(timeout: .seconds(15)) {
-            app.runtime.ssh.links[connection.launch.connectionID] == nil &&
-                !System.exists(URL(fileURLWithPath: connection.launch.master.controlPath)) &&
-                !System.exists(URL(fileURLWithPath: folder))
+        let path = connection.launch.master?.controlPath
+        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "link=\(app.runtime.ssh.links[connection.launch.connectionID] != nil)") {
+            guard app.runtime.ssh.links[connection.launch.connectionID] == nil else { return false }
+            guard let path else { return !app.held(connection) }
+            let folder = URL(fileURLWithPath: path).deletingLastPathComponent().path
+            let master = await System.exists(URL(fileURLWithPath: path)), directory = await System.exists(URL(fileURLWithPath: folder))
+            return !master && !directory
         }
     }
 }

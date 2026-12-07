@@ -6,7 +6,7 @@ import XCTest
 /// strings in one fenced block and in each file's heading, escaped so that no name, however crafted, starts a line, a
 /// heading or a fence of its own, or reorders the text around it.
 @MainActor
-final class ReviewPromptTests: XCTestCase {
+final class ReviewPromptTests: RecordedCase {
     private let created = Date(timeIntervalSince1970: 1_760_700_000)
 
     private func comment(_ path: String, _ text: String = "Look here.", quote: [ReviewQuote] = []) -> ReviewComment {

@@ -1,0 +1,5 @@
+module CDispatchHelper [system] {
+    header "dispatch_helper.h"
+    link "dispatch_helper"
+    export *
+}

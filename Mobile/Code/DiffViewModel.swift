@@ -162,13 +162,10 @@ enum WholeFileState: Equatable, Sendable {
 }
 
 extension MobileChatSession {
-    /// A whole file on this conversation's host (`files.text`), through the conversation's helper.
+    /// A whole file on this conversation's host, through its route.
     func fileText(_ path: String) async throws -> String {
-        guard let client else {
-            throw HelperFailure(code: "offline", message: "\(hostName) is not connected.")
-        }
-        let text: String = try await client.connection.request("files.text", params: ["plugin": "files", "path": path])
-        return text
+        guard let route else { throw HelperFailure(code: "offline", message: "\(hostName) is not connected.") }
+        return try await MobileParts.text(path, route: route)
     }
 
     /// A patch step's record in full (`chat.tools`), as a transcript item.

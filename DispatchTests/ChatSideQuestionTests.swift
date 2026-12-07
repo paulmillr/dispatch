@@ -6,7 +6,7 @@ import XCTest
 #endif
 
 @MainActor
-final class ChatSideQuestionTests: XCTestCase {
+final class ChatSideQuestionTests: RecordedCase {
     /// A helper interaction: a choice that also takes text, free text, and a secret.
     private func interaction(blocking: Bool = false) -> [String: Any] {
         ["id": "request", "approval": false, "blocking": blocking, "questions": [
@@ -61,9 +61,9 @@ final class ChatSideQuestionTests: XCTestCase {
         ].map { try json($0) }
         let root = System.temporary.appendingPathComponent("dispatch-question-history-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = try await chat.archived(lines, agent: "codex", session: id, in: root)
         let presentation = ToolPresentation(try XCTUnwrap(session.turns.flatMap(\.items).first { $0.kind == .tool }))
         XCTAssertEqual(presentation.title, "Questions answered")
@@ -117,5 +117,18 @@ final class ChatSideQuestionTests: XCTestCase {
         let request = try ChatSideQuestion.helper(interaction(), session: "side")
         request.type(String(repeating: "λ", count: 9000))
         XCTAssertNil(request.answer(request.question))
+    }
+}
+
+/// The answers as the side question's form gives them, in the encoding these tests compare (options, text, or null to
+/// skip).
+extension HelperChat.Answer: Encodable {
+    public func encode(to encoder: any Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .options(let indices): try value.encode(indices)
+        case .text(let text): try value.encode(text)
+        case .skip: try value.encodeNil()
+        }
     }
 }

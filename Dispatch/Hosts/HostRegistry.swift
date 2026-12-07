@@ -104,7 +104,9 @@ final class HostRegistry {
         if let data = defaults?.data(forKey: "HostRegistry.v1"),
            let saved = try? JSONDecoder().decode([HostRecord].self, from: data) {
             // Local is saved only once the user reorders hosts; until then it stays first.
-            for var record in saved.sorted(by: { $0.order < $1.order }) where record.id == .local || record.order >= 0 {
+            // A login never identified is no host to remember: it had a connection, which a launch has not.
+            for var record in saved.sorted(by: { $0.order < $1.order })
+            where (record.id == .local || record.order >= 0) && !record.id.isProvisional {
                 if record.id == .local { records[.local]?.order = nextOrder; nextOrder += 1; continue }
                 record.order = nextOrder
                 record.name = Self.label(record.name)
@@ -242,8 +244,13 @@ final class HostRegistry {
     }
 
     func remove(_ terminal: UUID, generation: UUID? = nil) {
-        guard generation == nil || terminals[terminal]?.generation == generation else { return }
-        terminals.removeValue(forKey: terminal)
+        guard generation == nil || terminals[terminal]?.generation == generation,
+              let host = terminals.removeValue(forKey: terminal)?.host else { return }
+        // A login that never identified its machine (failed, or no helper) leaves Settings > Hosts with its last connection.
+        if host.isProvisional, records[host] != nil, !terminals.values.contains(where: { $0.host == host }) {
+            records[host] = nil
+            recordsChanged()
+        }
     }
 
     func restore(_ saved: [HostRecord]) {

@@ -443,13 +443,38 @@ final class FakeFilesSource: FilesSource, @unchecked Sendable {
         }
     }
 
-    func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput {
+    func createDirectory(_ path: String) async throws {
+        try await enter("mkdir", path)
+        lock.withLock { _ = makeDirectory(path, modified: System.date()) }
+    }
+
+    func moveItem(_ path: String, to target: String) async throws {
+        try await enter("move", path)
+        try lock.withLock {
+            let (from, name) = split(path), (to, renamed) = split(target)
+            guard let item = node(at: from)?.children[name] else { throw FilesSourceError.notFound(path) }
+            guard let folder = node(at: to), folder.kind == .directory else { throw FilesSourceError.notFound(to) }
+            guard folder.children[renamed] == nil else { throw FilesSourceError.exists(target) }
+            node(at: from)?.children[name] = nil
+            folder.children[renamed] = item
+        }
+    }
+
+    func removeItem(_ path: String) async throws {
+        try await enter("remove", path)
+        try lock.withLock {
+            let (parent, name) = split(path)
+            guard node(at: parent)?.children.removeValue(forKey: FakeName(text: name)) != nil else { throw FilesSourceError.notFound(path) }
+        }
+    }
+
+    func git(_ path: String, args: [String], limit: UInt64, physical: Bool = false) async throws -> GitOutput {
         let key = args.joined(separator: " ")
         lock.withLock {
             ran.append(path + " " + key)
             bounds.append(limit)
         }
-        try await enter("git", path)
+        try await enter("git", path, physical: physical)
         return lock.withLock {
             gitAnswers[normalize(path) + " " + key] ?? gitAnswers[key]
                 ?? GitOutput(status: 128, output: "fatal: not a git repository (or any of the parent directories): .git\n",
@@ -457,9 +482,78 @@ final class FakeFilesSource: FilesSource, @unchecked Sendable {
         }
     }
 
+    // Git is parsed and served by the real helper; this fixture supplies only its physical observations.
+    var route: UInt64? { 0 }
+    func gitRoot(_ path: String) throws -> String {
+        try GitFixture.root(self, path: path) { [weak self] kind, value in
+            guard let self else { throw CancellationError() }
+            return try await self.observe(kind, value)
+        }
+    }
+    private func observe(_ kind: String, _ value: SystemValue) async throws -> SystemValue {
+        guard case .map(let fields) = value, case .string(let root)? = fields["root"], let args = fields["args"] else {
+            throw POSIXError(.EINVAL)
+        }
+        switch kind {
+        case "image":
+            // The fixture supplies Git's collected answers, with no executable image to use as a verifier.
+            return .null
+        case "environment":
+            return .list([.list([.bytes(Data("PATH".utf8)), .bytes(Data("/usr/bin:/bin".utf8))]),
+                          .list([.bytes(Data("HOME".utf8)), .bytes(Data((home ?? "/").utf8))])])
+        case "trusted":
+            guard case .list(let args) = args, case .string(let name)? = args.first else { throw POSIXError(.EINVAL) }
+            return .bytes(Data(("/usr/bin/" + name).utf8))
+        case "metadata", "read":
+            guard case .bytes(let bytes) = args, let path = String(data: bytes, encoding: .utf8) else { throw POSIXError(.EINVAL) }
+            // Native configuration probes name account files too; those are absent unless the fixture supplies them.
+            let marker = GitFixture.prefix + "/"
+            let local: String
+            if path.hasPrefix(marker) {
+                let rest = path.dropFirst(marker.count)
+                local = String(rest.drop { $0 != "/" })
+            } else { local = path }
+            return try lock.withLock {
+                guard let node = resolved(at: local) else { throw POSIXError(.ENOENT) }
+                if kind == "metadata" { return .unsigned(node.kind == .file ? 1 : node.kind == .directory ? 2 : 0) }
+                return node.kind == .file && node.data.count <= 4096 ? .bytes(node.data) : .null
+            }
+        case "collect":
+            guard case .list(let values) = args, values.count == 6, case .list(let raw) = values[1],
+                  case .unsigned(let limit) = values[4] else { throw POSIXError(.EINVAL) }
+            var arguments = try raw.map { value -> String in
+                guard case .bytes(let bytes) = value, let text = String(data: bytes, encoding: .utf8) else { throw POSIXError(.EINVAL) }
+                return text
+            }
+            // Before the subcommand these are helper-owned safety controls, not part of a fixture's Git operation.
+            for _ in 0..<arguments.count {
+                guard let first = arguments.first else { break }
+                if first == "-C" || first == "-c" {
+                    guard arguments.count >= 2 else { throw POSIXError(.EINVAL) }
+                    arguments.removeFirst(2)
+                } else if first == "--no-pager" { arguments.removeFirst() } else { break }
+            }
+            for _ in 0..<arguments.count {
+                guard arguments.count > 1, ["--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty"].contains(arguments[1]) else { break }
+                arguments.remove(at: 1)
+            }
+            let output: GitOutput
+            if arguments.first == "config" {
+                // The fixture has no configured filter programs. Preserve the helper's real configuration policy.
+                let key = arguments.joined(separator: " ")
+                output = lock.withLock { gitAnswers[normalize(root) + " " + key] ?? gitAnswers[key]
+                    ?? GitOutput(status: 1, output: "", truncated: false) }
+            } else { output = try await git(root, args: arguments, limit: limit, physical: true) }
+            let data = Data(output.output.utf8)
+            return .list([.signed(output.status < 0 ? 9 : Int64(output.status) << 8),
+                          .bytes(output.status == 0 ? data : Data()), .bytes(output.status == 0 ? Data() : data), .bool(output.truncated)])
+        default: throw POSIXError(.EINVAL)
+        }
+    }
+
     // MARK: Internals
 
-    private func enter(_ method: String, _ path: String) async throws {
+    private func enter(_ method: String, _ path: String, physical: Bool = false) async throws {
         let keys = ["\(method) \(normalize(path))", "\(method) \(path)", method]
         let (failure, error, hang): (FilesSourceError?, (any Error)?, Bool) = lock.withLock {
             recorded.append("\(method) \(path)")
@@ -470,7 +564,10 @@ final class FakeFilesSource: FilesSource, @unchecked Sendable {
         if let failure { throw failure }
         if let error { throw error }
         if hang { try await Hang().wait() }
-        if let latency { try await System.sleep(for: latency, "fake-files") }
+        if let latency {
+            if physical { try await Task<Never, Never>.sleep(for: latency) }
+            else { try await System.sleep(for: latency, "fake-files") }
+        }
     }
 
     private func allocate() -> UInt64 {
@@ -594,5 +691,42 @@ final class Hang: @unchecked Sendable {
             }
             waiting?.resume(throwing: CancellationError())
         }
+    }
+}
+
+/// A real git repository a test makes under the test's temporary folder, through `System` (recorded: replay runs no git
+/// here, the helper's own git runs are replayed from its capture). Author, committer and dates are fixed, so a commit
+/// made the same way has the same hash in every run.
+struct GitRepo {
+    let root: URL
+    var path: String { root.path }
+
+    static func make(_ name: String = "api") async throws -> GitRepo {
+        let repo = GitRepo(root: System.temporary.appendingPathComponent(System.uuid().uuidString).appendingPathComponent(name))
+        try await System.directory(repo.root)
+        try await repo.git("init", "-q", "-b", "main")
+        return repo
+    }
+
+    /// git in the repository; its standard output. A failing git throws with its status.
+    @discardableResult
+    func git(_ arguments: String..., at date: Int = 1_760_000_000) async throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", path] + arguments
+        let stamp = "\(date) +0000"
+        process.environment = ["HOME": System.home.path, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
+                               "GIT_AUTHOR_NAME": "Sam Example", "GIT_AUTHOR_EMAIL": "sam@example.com", "GIT_AUTHOR_DATE": stamp,
+                               "GIT_COMMITTER_NAME": "Sam Example", "GIT_COMMITTER_EMAIL": "sam@example.com", "GIT_COMMITTER_DATE": stamp]
+        process.standardError = FileHandle.nullDevice
+        let exit = try await System.run(process)
+        guard exit.status == 0 else { throw POSIXError(.EIO) }
+        return String(decoding: exit.output, as: UTF8.self)
+    }
+
+    func write(_ file: String, _ text: String) async throws {
+        let url = root.appendingPathComponent(file)
+        try await System.directory(url.deletingLastPathComponent())
+        try await System.write(Data(text.utf8), to: url)
     }
 }

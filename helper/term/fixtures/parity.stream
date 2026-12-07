@@ -1,0 +1,779 @@
+case prompt cycle
+size 20 5 0 0
+out 20
+]133;A\$ ]133;B\
+out 2
+ls
+out 11
+
+]133;C\
+out 12
+out1
+out2
+
+out 11
+]133;D;0\
+out 20
+]133;A\$ ]133;B\
+case prompt continuation
+size 20 5 0 0
+out 25
+]133;A\> ]133;B\one
+
+out 3
+two
+out 12
+
+]133;C\x
+case prompt input to the end of the line
+size 20 5 0 0
+out 25
+]133;A\$ ]133;I\abc
+
+out 3
+def
+case prompt wraps
+size 8 5 0 0
+out 47
+]133;A\a long prompt: ]133;B\and long input
+case prompt input wraps to the end of the line
+size 8 5 0 0
+out 38
+]133;A\$ ]133;I\input that wraps
+
+out 1
+x
+case prompt kinds
+size 20 6 0 0
+out 16
+]133;P;k=c\c
+
+out 16
+]133;P;k=s\s
+
+out 16
+]133;P;k=r\r
+
+out 16
+]133;A;k=s\a
+
+out 16
+]133;P;k=x\x
+
+out 9
+]133;D\
+case prompt output at the first column
+size 20 5 0 0
+out 24
+]133;A\$ ]133;C\out
+case prompt output past the first column
+size 20 5 0 0
+out 23
+]133;A\$ ]133;C\out
+case clear at a prompt
+size 20 6 0 0
+out 40
+one
+two
+three
+]133;A\$ ]133;B\cmd
+out 7
+[H[2J
+case clear at a prompt with blank rows below
+size 20 6 0 0
+out 31
+one
+]133;A\$ ]133;B\[5;1H
+out 4
+[2J
+case clear after output
+size 20 6 0 0
+out 38
+]133;A\$ ]133;B\ls
+]133;C\out
+
+out 4
+[2J
+case clear at a prompt on the alternate screen
+size 20 6 0 0
+out 31
+[?1049hx
+]133;A\$ ]133;B\
+out 4
+[2J
+case clear at a continuation
+size 20 6 0 0
+out 22
+one
+]133;P;k=s\more
+out 4
+[2J
+case resize at a prompt
+size 20 6 0 0
+out 44
+out
+]133;A\line one
+line two ]133;B\in
+size 30 6 0 0
+case resize at a prompt the shell redraws
+size 20 6 0 0
+out 53
+out
+]133;A;redraw=1\line one
+line two ]133;B\in
+size 30 6 0 0
+case resize at a prompt the shell redraws, narrower
+size 20 6 0 0
+out 53
+out
+]133;A;redraw=1\line one
+line two ]133;B\in
+size 6 6 0 0
+case resize at a prompt the shell does not redraw
+size 20 6 0 0
+out 41
+out
+]133;A;redraw=0\p1
+p2 ]133;B\in
+size 12 6 0 0
+case resize at a prompt redrawing its last line
+size 20 6 0 0
+out 44
+out
+]133;A;redraw=last\p1
+p2 ]133;B\in
+size 30 6 0 0
+case resize during output
+size 20 6 0 0
+out 36
+]133;A\$ ]133;B\ls
+]133;C\out
+size 30 6 0 0
+case resize at a continuation without a start
+size 20 6 0 0
+out 55
+]133;A;redraw=1\]133;D\
+]133;P;k=s\a
+b]133;B\
+size 25 6 0 0
+case resize at a prompt without marks
+size 20 6 0 0
+out 41
+]133;A;redraw=1\]133;D\[2J]133;B\x
+size 25 6 0 0
+case resize during output the shell redraws
+size 20 6 0 0
+out 45
+]133;A;redraw=1\$ ]133;B\ls
+]133;C\out
+size 30 6 0 0
+case command lines
+size 30 5 0 0
+out 164
+]133;C;cmdline=$'echo\ \'hi\'\n'\]133;C;cmdline_url=ls%20-l%2\]133;C;cmdline_url=ls%20-l\]133;C;cmdline='a b'\]133;C;cmdline=x\q\]133;C;aid=1;cmdline=y\
+case command ends
+size 30 5 0 0
+out 74
+]133;D;0\]133;D;-1;err=boom\]133;D;+7\]133;D;abc\]133;D;err=e;3\
+case prompt clicks
+size 30 5 0 0
+out 17
+]133;A;cl=line\
+out 26
+
+]133;A;click_events=1\
+out 31
+
+]133;A;cl=m;click_events=2\
+out 16
+
+]133;A;cl=x\
+out 30
+
+]133;A;cl=v\]133;A;cl=w\
+case prompt sequences that are not
+size 20 5 0 0
+out 78
+ab]133;Ax\]133;L;x\]133;Z\]133;\]133\]133;Lx\c]133;L\d]133;N\e
+case prompt pen through DECSC and DECRC
+size 20 5 0 0
+out 48
+]133;A\7]133;C\8x
+]133;B\7]133;D\8y
+case prompt pen through the alternate screen
+size 20 5 0 0
+out 43
+]133;B\[?1049h]133;C\alt[?1049lback
+
+out 22
+[?47h]133;D\[?47lz
+case prompt marks move with rows
+size 20 6 0 0
+out 52
+]133;A\$ ]133;B\
+]133;A\two
+three
+]133;D\
+out 9
+[2;1H[L
+out 10
+[1;1H[2M
+out 9
+[3;1H[K
+out 9
+[2;1H[J
+case prompt marks scroll into the scrollback
+size 20 3 0 0
+out 40
+]133;A\$ ]133;B\
+
+
+]133;D\x
+
+
+size 20 6 0 0
+case prompt pen through SGR resets and RIS
+size 20 5 0 0
+out 26
+]133;A\[1;31ma[0mb[mc
+out 3
+cd
+case cursor at a prompt elsewhere
+size 20 5 0 0
+out 16
+]133;B\[4;3Hx
+out 24
+]133;C\[1;1H]133;A\
+out 6
+[3;1H
+case conemu prompt
+size 20 5 0 0
+out 11
+ab]9;12\c
+case prompt erase in line keeps the mark
+size 20 4 0 0
+out 24
+]133;A\abc[2K[1K[2X
+case prompt with insert and delete characters
+size 20 4 0 0
+out 38
+]133;A\abc]133;B\def[1;3H[2@[3P
+case mode reports
+size 20 4 0 0
+out 48
+[4$p[4h[4$p[20$p[1$p[12$p[2$p[99$p[13$p
+out 70
+[?117$p[?5522$p[?69$p[?9999$p[?2031$p[?2033$p[?7$p[?1$p[1;2$p
+case input modes
+size 20 4 0 0
+out 29
+[?1007l[?1035l[?5522h[>1s
+out 27
+[?1007$p[?1035$p[?5522$p
+out 29
+[?1007h[?1035h[?5522l[>0s
+out 10
+[?1035lc
+out 9
+[?1035$p
+case cursor reports
+size 20 6 0 0
+out 19
+[3;4H[6n[?6n[5n
+out 26
+[2;5r[?6h[2;3H[6n[?6n
+out 13
+[?6l[6;1;1n
+case size reports
+size 20 6 0 0
+out 53
+[14t[16t[18t[19t[21t[22;0t[23;0t[19;1t[18;0t
+out 20
+[8;10;30t[8;5t[8t
+case device attributes
+size 20 4 0 0
+out 24
+[c[0c[>c[>0c[=c[1c
+case terminfo capabilities
+size 20 4 0 0
+out 10
+P+q544e\
+out 22
+P+q436f;524742;616d\
+out 21
+P+q6b6378;787878;;\
+out 16
+P+q6B6D6F7573\
+out 11
+P+q616d\
+out 6
+P+q\
+case setting reports
+size 20 4 0 0
+out 44
+P$qm\P$qr\P$qs\P$q q\P$qx\P$qmm\
+out 24
+[1;4:3;38;5;100mP$qm\
+case scheme and visibility reports
+size 20 4 0 0
+out 14
+[?996n[?998n
+out 8
+[?2033h
+out 16
+[?2031h[?2033l
+case palette colors
+size 20 4 0 0
+out 55
+]4;1;red\]4;1;?\]4;2;#abc;3;rgb:1/22/333;4;?;3;?\
+out 25
+]4;5;LightGoldenRod;5;?
+out 85
+]4;6; navy blue ;6;?\]4;7;bogus;7;?;8;?\]4;256;red;256;?;9;?\]4;261;red;10;?\
+out 54
+]4;+11;red;11;?\]4;;12;red;12;?\]4;600;red;13;?\
+case dynamic colors
+size 20 4 0 0
+out 24
+]10;?\]11;?\]12;?\
+out 42
+]10;#123;#456;#789;#abc;?\]10;?;?;?;?\
+out 65
+]11;rgbi:0.5/0.25/1.0;?\]12;rgbi:1/0/.6;?\]11;rgbi:2/0/0;?\
+out 36
+]110\]111;\]112;;\]10;?;?;?\
+out 27
+]13;red;?\]113\]19;?\
+case palette resets
+size 20 4 0 0
+out 48
+]4;1;red;2;green;3;blue\]104;1\]4;1;?;2;?\
+out 24
+]104;x;2\]4;2;?;3;?\
+out 31
+]4;5;red\]104;256\]4;5;?\
+out 20
+]104\]4;3;?;5;?\
+out 29
+]4;6;red\]104;;\]4;6;?\
+case special colors
+size 20 4 0 0
+out 49
+]5;0;red\]5;0;?\]105;0\]105\]5;9;red;?\
+case kitty colors
+size 20 4 0 0
+out 68
+]21;foreground=?;background=?;cursor=?;1=?;selection_background=?\
+out 107
+]21;foreground=red;cursor=#00ff00;2=blue;selection_foreground=#fff;3\]21;foreground=?;cursor=?;2=?;3=?\
+out 89
+]21;foreground;cursor=;2= ;=red;x=?;256=?;+4=?;4= ?\]21;foreground=?;cursor=?;2=?;4=?
+case reset forgets the palette
+size 20 4 0 0
+out 39
+]4;1;red\]10;#010203\]11;#040506\
+out 27
+c]4;1;?\]10;?\]11;?\
+case titles
+size 20 4 0 0
+out 306
+]2;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\
+out 1506
+]2;bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\
+out 2052
+]0;cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\
+out 2053
+]2;ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\
+out 2054
+]2;eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\
+out 2055
+]2;fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\
+out 1206
+]2;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\
+out 6
+]2;\
+out 19
+]1;icon\]2;t\
+case working directories
+size 20 4 0 0
+out 21
+]7;file://host/tmp\
+out 17
+]7;/plain/path\
+out 5006
+]7;xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\
+out 15
+]9;9;C:\work\
+out 24
+]1337;CurrentDir=/a/b\
+out 20
+]1337;CurrentDir=\
+out 6
+]7;\
+out 5
+]7\
+case conemu commands
+size 30 4 0 0
+out 201
+]9;1;100\]9;1\]9;10\]9;10;2\]9;10;4\]9;11;note\]9;11\]9;2;box\]9;2\]9;3;tab\]9;3;\]9;5\]9;5x\]9;6;m\]9;7;p\]9;8;e\]9;12\]9;13\]9;0;x\]9;hello\]9;\]9\]9;1x\
+case announcements
+size 30 4 0 0
+out 10
+ab]2;t
+out 115
+]777;notify;Title;Body\]9;a note]52;c;aGVsbG8=\]52;;d29ybGQ=\]52;p;?\[8;10;40t]7;file:///x\]133;D;1\
+out 4
+cx
+case protected cells with DECSCA
+size 12 4 0 0
+out 31
+ab[1"qcd[0"qef[1"q一[2"qgh
+out 9
+[1;1H[K
+out 4
+[?K
+out 28
+[2;1H[1"qij[mkl[1;1H[?J
+out 3
+[J
+case protected cells with SPA
+size 12 4 0 0
+out 18
+abVcdWef
+ghVij
+out 9
+[1;1H[K
+out 10
+[1;2H[3X
+out 10
+[2;1H[2K
+out 4
+[2J
+out 5
+[?2J
+out 14
+[1"q[0"q[2J
+case protection through DECSC, DECSTR and the alternate screen
+size 12 4 0 0
+out 24
+V7Wa8b[!pc[1;1H[K
+out 36
+[2;1HVd[?1049he[?1049lf[2;1H[K
+case protected wide characters and selective erase
+size 8 3 0 0
+out 31
+一[1"q二[0"qx三[1;4H[?1K
+out 11
+[1;3H[?0K
+out 31
+[2;1Habcdefgh[1"qij[2;1H[?J
+case margins print and wrap
+size 12 5 0 0
+out 32
+[?69h[3;8s[1;1Habcdefghijklmn
+out 14
+
+x一二三yz
+out 17
+[5;1HPQRSTUVWXYZ
+out 9
+[?69lend
+case margins and DECSLRM details
+size 12 5 0 0
+out 42
+[3;8sa[?69h[s[1;2Hb[8;3sc[2;99sd[se
+out 52
+[4;9sP$qs\[?6h[1;1Hf[2;3Hg[6n[?6l[2;20H[6n
+case margins and moves
+size 12 5 0 0
+out 55
+[?69h[4;9s[2;6H[20Da[20Cb[2;11H[20Cc[2;2H[20Cd
+out 50
+[3;6He[3;2Hf[?6hg[?6l[4;1H			h[4;11H[2Zi
+out 40
+[5;5H[Gj[?6h[1;1H[3Gk[2dl[2am[en
+case margins scroll
+size 10 6 0 0
+out 88
+0123456789
+1abcdefghi
+2ABCDEFGHI
+3jklmnopqr
+4JKLMNOPQR
+5stuvwxyz![?69h[3;7s[2;5r
+out 7
+[5;4H
+
+out 8
+[2;4HM
+out 2
+S
+out 4
+[2T
+out 9
+[3;3H[L
+out 10
+[3;3H[2M
+out 17
+[3;1H[L[1;1HD
+case margins scroll wide characters
+size 10 4 0 0
+out 54
+一二三四五
+ab一二cd[?69h[2;5s[1;3r[1;3H[L
+out 9
+[1;3H[M
+case margins insert and delete characters
+size 12 4 0 0
+out 48
+abcdefghijkl
+abcdefghijkl[?69h[3;8s[1;4H[2@
+out 10
+[2;4H[2P
+out 10
+[2;1H[3P
+out 10
+[1;10H[@
+out 25
+[3;1Hab一二ef[3;4H[@
+case margins and the scrollback
+size 10 4 0 0
+out 30
+a
+b
+c
+d[?69h[2;9s[4;5H
+
+
+out 14
+[1;1Hx[4;1H
+
+case margins and a prompt
+size 10 4 0 0
+out 44
+[?69h[3;8s[1;5H]133;A\p[2;1H]133;A\q
+case reverse wrap
+size 6 4 0 0
+out 24
+abcdefghij[?45hX
+out 27
+[1;1HY[3;1Hk
+l[4;1HZ
+out 16
+[?45l[2;1HW
+case reverse wrap extended
+size 6 4 0 0
+out 27
+abcdefghij[?1045h[1;1HX
+out 10
+[3;1HY
+out 15
+[2;3r[2;1HZ
+out 13
+[?7l[2;1HV
+case reverse wrap with a pending wrap
+size 6 3 0 0
+out 14
+[?45habcdefX
+out 17
+[2;1Hghijkl[3DY
+case 132 columns
+size 20 4 0 0
+out 9
+abc[?3hx
+out 12
+[?40h[?3hy
+out 11
+[?3$p[18t
+out 11
+[?3lz[18t
+out 12
+[?40l[?3hw
+case drop target replies
+size 20 4 0 0
+out 10
+]72;t=q\
+out 13
+]72;t=q:i=5
+out 53
+]72;t=a:i=3;text/plain text/uri-list\]72;t=r:x=1\
+out 50
+]72;t=r:x=1:y=2\]72;t=r:Y=2:x=1\]72;t=r:o=1\
+out 39
+]72;t=o:x=1\]72;t=o:o=3;text/plain\
+out 29
+]72;t=P:x=-1:i=9\]72;t=p\
+out 50
+]72;t=a:zz=1\]72;x=1\]72;t=m:o=1;text/plain\
+out 24
+]72;t=A\]72;t=r:x=1\
+case drop target chunks
+size 20 4 0 0
+out 27
+]72;t=a:i=4:m=1;text/pla\
+out 27
+]72;t=q:m=0;in\]72;t=q\
+out 28
+]72;t=a:m=1;a\c]72;t=q\
+case clipboard writes
+size 20 4 0 0
+out 69
+]52;c;aGVsbG8=\]52;;d29ybGQ\]52;s;aGk\]52;p;aGl=\]52;0;YWJj
+out 84
+]52;c;\]52;c;a\]52;c;aGVs bG8=\]52;c;aGVsbG8\]52;c;aGVsbG8==\]52;c;!!!!\
+out 80
+]52;cc;aGk=\]52;x\]52;c\]1337;Copy=:aGk=\]1337;Copy=:?\]1337;Copy=:\
+case clipboard reads
+size 20 4 0 0
+out 38
+]52;c;?\]52;p;?]52;;?\]52;s;?\
+case kitty clipboard write
+size 20 4 0 0
+out 25
+]5522;type=write:id=w1\
+out 50
+]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGVsbG8g\
+out 50
+]5522;type=wdata:mime=dGV4dC9wbGFpbg==;d29ybGQ=\
+out 50
+]5522;type=wdata:mime=dGV4dC9odG1s;PGI+eDwvYj4=\
+out 67
+]5522;type=walias:mime=dGV4dC9wbGFpbg==;VVRGOF9TVFJJTkcgU1RSSU5H\
+out 27
+]5522;type=wdata:id=other
+case kitty clipboard write chunks
+size 20 4 0 0
+out 39
+]5522;type=write:loc=primary:id=a b!\
+out 46
+]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGVs\
+out 50
+]5522;type=wdata:mime=dGV4dC9wbGFpbg==;bG8gd29y\
+out 46
+]5522;type=wdata:mime=dGV4dC9wbGFpbg==;bGQ=\
+out 46
+]5522;type=wdata:mime=dGV4dC9wbGFpbg==;IQ==\
+out 19
+]5522;type=wdata\
+case kitty clipboard write errors
+size 20 4 0 0
+out 98
+]5522;type=write\]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGV\]5522;type=wdata:mime=YS9i;aGk=\
+out 70
+]5522;type=write:id=x\]5522;type=wdata:mime=dGV4dC9wbGFpbg==;a!b=\
+out 44
+]5522;type=write\]5522;type=walias;eA==\
+out 52
+]5522;type=write\]5522;type=walias:mime=YS9i;!!\
+out 53
+]5522;type=write\]5522;type=wdata:mime=@@@@;aGk=\
+out 53
+]5522;type=wdata:mime=dA==;aGk=\]5522;type=wdata\
+out 91
+]5522;type=write\]5522;type=wdata:mime=dA==;aGk=\]5522;type=write\]5522;type=wdata\
+out 74
+]5522;type=write\]5522;type=wdata:mime=dA==;aGk=:x\]5522;type=wdata\
+out 64
+]5522;type=bogus\]5522;type=write:noequals\]5522;\]5522\
+case kitty clipboard reads
+size 20 4 0 0
+out 104
+]5522;type=read;dGV4dC9wbGFpbg==\]5522;type=read:loc=primary:id=r1;LiB0ZXh0L3BsYWluIGltYWdlL3BuZw==\
+out 105
+]5522;type=read:name=cHJvZw==:pw=c2VjcmV0;YSBiIGMgZCBlIGY=\]5522;type=read;!!\]5522;type=read;/w==\
+case pointer shapes
+size 20 4 0 0
+out 14
+]22;pointer\
+out 12
+]22;hand1\
+out 12
+]22;bogus\
+out 7
+]22;\
+out 21
+]22;zoom-out\]22\
+out 2
+c
+case progress
+size 20 4 0 0
+out 12
+]9;4;1;50\
+out 9
+]9;4;1\
+out 10
+]9;4;1;\
+out 13
+]9;4;1;150\
+out 11
+]9;4;2;7\
+out 9
+]9;4;2\
+out 11
+]9;4;3;9\
+out 12
+]9;4;4;12\
+out 11
+]9;4;1;x\
+out 11
+]9;4;0;5\
+out 9
+]9;4;5\
+out 13
+]9;4;1;1\c
+case program status
+size 30 4 0 0
+out 19
+]7501;?\]7501;?
+out 88
+]7501;state=working:app=cargo:progress=40:title=QnVpbGQ=:msg=Q29tcGlsaW5nIGEgY3JhdGU=\
+out 109
+]7501;state=blocked:id=deploy:kind=permission:progress=101\]7501;state=done:id=deploy/us-east:app=deploy\
+out 85
+]7501;state=error:id=x/y:kind=auth:progress=5\]7501;state=idle:id=deploy/us-west\
+out 30
+]7501;state=clear:id=deploy\
+out 265
+]7501;state=bogus\]7501;app=a\]7501;state=done:id=a//b\]7501;state=done:id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\]7501;state=done:title=!!\]7501;state=done:msg=Cg==\]7501;state=done:averyveryverylongkey=1\]7501;state=working:title=QQ:id=q:future=1:oops\
+out 105
+]7501; state = blocked : id = w : kind = question : progress = 7 \]7501;state=done:id=z:app=a?:app=b\
+out 11
+]133;A\$ 
+out 20
+]7501;state=clear\
+out 24
+]7501;state=working\c
+case commands cut by CAN and SUB
+size 30 4 0 0
+out 41
+]2;titlex]2;othery]9;note]2;kept\
+case kitty and context commands
+size 30 4 0 0
+out 60
+]66;s=2;big\]99;i=1;hello\]3008;start=abc;type=shell\x
+case soft reset
+size 10 4 0 0
+out 63
+abc[2;3r[?6h[?7l[4h[?1h[?25l[1;31m[5 q]4;1;red\7[!p
+out 30
+[4;1Hx[1;8Habcde8y]4;1;?\
+case soft reset keeps the prompt pen
+size 20 4 0 0
+out 14
+]133;A\[!px
+case alignment test
+size 8 4 0 0
+out 33
+[2;3r[?6h[41;32;1;4m[3;3Hx#8
+out 1
+y
+case status line
+size 20 4 0 0
+out 26
+ab[1$}cd一[0$}ef[2$}gh
+case line feed mode
+size 20 4 0 0
+out 24
+ab[20h
+cdefgh[20l
+ij

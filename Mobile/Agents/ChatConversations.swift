@@ -1,8 +1,9 @@
+import DispatchWire
 import Foundation
 import Observation
 import SwiftUI
 
-/// What a host session gives the conversation list (HostSession: link, client, topology). The integration step builds
+/// What a host session gives the conversation list (HostSession: link, route, tree). The integration step builds
 /// it from `HostSessions`; Chat never sees the transport.
 struct ChatHostSnapshot: Identifiable {
     let id: UUID
@@ -10,16 +11,13 @@ struct ChatHostSnapshot: Identifiable {
     var link: HostLink
     /// Why the host is not connected yet (`HostSession.problem`).
     var problem: String? = nil
-    var client: HelperClient?
-    var topology: HelperTopology?
-    /// The helper features this connection's hello accepted (`HelperSession.Info.features`), e.g. "chat.list".
-    var features: Set<String> = []
+    var route: UInt64?
+    var topology: Mux.Tree?
     /// The topology is the connected helper's (`HostSession.topologyIsLive`); false: last-known rows, shown stale.
     var live = true
 }
 
-/// What the list shows for one conversation before (or without) opening it: from one `chat.list` reply when the hello
-/// accepted that feature, else from `chat.state` and the newest page.
+/// What the list shows for one conversation before (or without) opening it: from the host's chat list.
 struct ChatConversationSummary: Equatable, Sendable {
     var busy = false
     var subagents = 0
@@ -82,46 +80,14 @@ struct ChatConversationSummary: Equatable, Sendable {
 
 /// Summaries for the agent-bound terminals of one host.
 protocol ChatConversationSource: Sendable {
-    func summaries(_ terminals: [UInt64], client: HelperClient) async -> [UInt64: ChatConversationSummary]
+    func summaries(_ terminals: [UInt64], route: UInt64) async -> [UInt64: ChatConversationSummary]
     /// As `summaries`, nil when the request failed (the rows stay as they were, stale, and are asked again).
-    func fetch(_ terminals: [UInt64], client: HelperClient) async -> [UInt64: ChatConversationSummary]?
+    func fetch(_ terminals: [UInt64], route: UInt64) async -> [UInt64: ChatConversationSummary]?
 }
 
 extension ChatConversationSource {
-    func fetch(_ terminals: [UInt64], client: HelperClient) async -> [UInt64: ChatConversationSummary]? {
-        await summaries(terminals, client: client)
-    }
-}
-
-/// The fallback source: per conversation one `chat.state` and one `chat.page` (the newest page), N round trips per
-/// host, for helpers without the `chat.list` feature.
-struct ChatStateProbe: ChatConversationSource {
-    func summaries(_ terminals: [UInt64], client: HelperClient) async -> [UInt64: ChatConversationSummary] {
-        await withTaskGroup(of: (UInt64, ChatConversationSummary?).self) { group in
-            for terminal in terminals {
-                group.addTask { (terminal, await Self.summary(terminal, client: client)) }
-            }
-            var result: [UInt64: ChatConversationSummary] = [:]
-            for await (terminal, summary) in group { if let summary { result[terminal] = summary } }
-            return result
-        }
-    }
-
-    private struct Observed: Decodable, Sendable {
-        let binding: HelperTopology.Binding
-        let state: HelperChat.State
-    }
-
-    static func summary(_ terminal: UInt64, client: HelperClient) async -> ChatConversationSummary? {
-        let input = HelperChat.Input(HelperChat.Route(terminal: terminal, session: nil))
-        guard let observed: Observed = try? await client.connection.request("chat.state", params: input) else { return nil }
-        var summary = ChatConversationSummary(busy: observed.state.busy, subagents: observed.state.agents?.count ?? 0,
-                                              attention: observed.state.attention)
-        summary.title = observed.state.title
-        if let page: HelperChat.Page = try? await client.connection.request("chat.page", params: input) {
-            summary.apply(page.records)
-        }
-        return summary
+    func fetch(_ terminals: [UInt64], route: UInt64) async -> [UInt64: ChatConversationSummary]? {
+        await summaries(terminals, route: route)
     }
 }
 
@@ -150,65 +116,43 @@ extension ChatConversationSummary {
     static let previewSource = 2_000
 }
 
-/// One `chat.list` reply for the whole host (the `chat.list` feature, helper/PROTOCOL.md Features).
+/// The host's chat list (the chat part's list, one state for the whole host).
 struct ChatListOperation: ChatConversationSource {
-    struct Row: Decodable, Sendable {
-        let terminal: UInt64
-        let busy: Bool?
-        let attention: String?
-        /// The newest assistant text, lines kept (at most 280 characters).
-        let preview: String?
-        let time_ms: Int64?
-        /// Absent from helpers before it: nothing known to be open.
-        let waiting: Bool?
-        let title: String?
-        /// The agent's own state word (Claude's registry status: "busy", "idle", "waiting"…).
-        var activity: String? = nil
-        /// Why the state could not be read: `busy`, `attention` and `title` are null then, not idle.
-        var state_error: String? = nil
-        /// When its newest message (or turn end) was written; absent from helpers before it.
-        var reply_ms: Int64? = nil
-        /// Why the transcript could not be read: no preview or time this time, not an empty conversation.
-        var history_error: String? = nil
-        /// The harness ("claude", "codex", "pi").
-        var key: String? = nil
+    static func rows(_ route: UInt64) async -> [Api.ChatRow]? { try? await MobileParts.chats(route) }
 
-        var summary: ChatConversationSummary {
-            // Claude blocked on a prompt in its terminal reports "waiting", which its registry counts as busy: it waits
-            // for the user, whether or not the attention guard has named the prompt yet.
-            let blocked = activity == "waiting"
-            let busy = (busy ?? false) && !blocked
-            // No turn records here: an agent that is not busy has finished its last turn.
-            var summary = ChatConversationSummary(
-                busy: busy, attention: attention, preview: preview.map(ChatConversationSummary.preview),
-                finished: !busy && preview != nil,
-                lastActivity: time_ms.map { Date(timeIntervalSince1970: Double($0) / 1000) },
-                waiting: (waiting ?? false) || (blocked && attention == nil), title: title)
-            summary.reply = reply_ms.map { Date(timeIntervalSince1970: Double($0) / 1000) }
-            summary.stateUnknown = state_error != nil
-            summary.readFailed = history_error != nil
-            summary.harness = key
-            return summary
-        }
-
-        private enum CodingKeys: String, CodingKey {
-            case terminal, busy, attention, preview, time_ms, waiting, title, activity, state_error, reply_ms, history_error, key
-        }
+    func summaries(_ terminals: [UInt64], route: UInt64) async -> [UInt64: ChatConversationSummary] {
+        await fetch(terminals, route: route) ?? [:]
     }
 
-    static func rows(_ client: HelperClient) async -> [Row]? {
-        try? await client.connection.request("chat.list", params: [String: String]())
-    }
-
-    func summaries(_ terminals: [UInt64], client: HelperClient) async -> [UInt64: ChatConversationSummary] {
-        await fetch(terminals, client: client) ?? [:]
-    }
-
-    func fetch(_ terminals: [UInt64], client: HelperClient) async -> [UInt64: ChatConversationSummary]? {
-        guard let rows = await Self.rows(client) else { return nil }
+    func fetch(_ terminals: [UInt64], route: UInt64) async -> [UInt64: ChatConversationSummary]? {
+        guard let rows = await Self.rows(route) else { return nil }
         var result: [UInt64: ChatConversationSummary] = [:]
-        for row in rows where terminals.contains(row.terminal) { result[row.terminal] = row.summary }
+        for row in rows {
+            guard let terminal = row.terminal.map(UInt64.init), terminals.contains(terminal) else { continue }
+            result[terminal] = row.summary
+        }
         return result
+    }
+}
+
+extension Api.ChatRow {
+    /// No turn records here: an agent that is not busy has finished its last turn. The harness reports activity in
+    /// milliseconds since the Unix epoch, as the conversation list kept before the protocol swap.
+    var summary: ChatConversationSummary {
+        // Claude blocked on a prompt in its terminal reports "waiting", which its registry counts as busy: it waits
+        // for the user, whether or not the attention guard has named the prompt yet.
+        let blocked = activity == "waiting"
+        let busy = busy && !blocked
+        var summary = ChatConversationSummary(
+            busy: busy, attention: attention, preview: preview.map(ChatConversationSummary.preview),
+            finished: !busy && preview != nil,
+            lastActivity: timeMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
+            waiting: waiting || (blocked && attention == nil), title: title)
+        summary.reply = replyMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+        summary.stateUnknown = stateError != nil
+        summary.readFailed = historyError != nil
+        summary.harness = harness
+        return summary
     }
 }
 
@@ -337,7 +281,10 @@ struct ChatConversation: Identifiable, Equatable {
     /// The space's node id (New chat opens tabs there).
     var spaceNode: UInt64?
     var cwd: String?
-    var binding: HelperTopology.Binding
+    /// The chat bound in the terminal (the host's chat list id): another agent session there is another chat.
+    var chat: UInt32
+    /// The agent the host sees working there.
+    var agent: Api.MuxAgent?
     var summary: ChatConversationSummary
     var urgency: PaneUrgency
     var muted: Bool
@@ -420,7 +367,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
 @MainActor @Observable final class ChatConversations {
     private(set) var hosts: [UUID: ChatHostSnapshot] = [:] {
         didSet { terminalKeys = hosts.mapValues { host in
-            Dictionary((host.topology?.nodes ?? []).map { ($0.id, $0.key) }, uniquingKeysWith: { first, _ in first })
+            (host.topology?.nodes ?? [:]).mapValues(\.key)
         } }
     }
     private(set) var conversations: [ChatConversation] = [] {
@@ -439,7 +386,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     @ObservationIgnored private var cached: Set<ChatConversationKey> = []
     /// The client whose `chat.list` the host's rows last came from: until a fetch over a new connection answers, the
     /// rows are the previous connection's and show stale (a reconnect does not make old data look live).
-    @ObservationIgnored private var confirmed: [UUID: ObjectIdentifier] = [:]
+    @ObservationIgnored private var confirmed: [UUID: UInt64] = [:]
     /// When each host last answered before this launch (`HostCache`): a conversation first seen now whose newest
     /// message is later is unread (it arrived while the phone was away), not the baseline.
     @ObservationIgnored private var baselines: [UUID: Date] = [:]
@@ -509,7 +456,6 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     let outbox: ChatOutbox
     let drafts: ChatDraftRepository
     @ObservationIgnored let source: any ChatConversationSource
-    @ObservationIgnored let list: any ChatConversationSource
     /// The list's filter (Agents' chips), kept across launches by the composition (`filterChanged`).
     var filter = AgentsFilter.all {
         didSet { if filter != oldValue { filterChanged?(filter) } }
@@ -540,12 +486,9 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     /// At most this often a session's change rebuilds the rows.
     static let rebuildDelay: Duration = .milliseconds(100)
 
-    /// `source` serves helpers without the `chat.list` feature, `list` those with it.
-    init(source: any ChatConversationSource = ChatStateProbe(), list: any ChatConversationSource = ChatListOperation(),
-         presence: (any ChatTerminalPresence)? = nil, markers: ChatMarkers = .shared, outbox: ChatOutbox = .shared,
+    init(source: any ChatConversationSource = ChatListOperation(), presence: (any ChatTerminalPresence)? = nil, markers: ChatMarkers = .shared, outbox: ChatOutbox = .shared,
          drafts: ChatDraftRepository = .shared, transcripts: ChatTranscriptStore = ChatTranscriptStore()) {
         self.source = source
-        self.list = list
         self.presence = presence
         self.markers = markers
         self.outbox = outbox
@@ -586,44 +529,49 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         return ChatConversationKey(host: host, node: node)
     }
 
-    /// A host's link, client or topology changed.
+    /// A host's link, route or tree changed.
     func update(_ host: ChatHostSnapshot) {
         let previous = hosts[host.id]
         hosts[host.id] = host
-        let client = host.link == .connected ? host.client : nil
-        if previous.map({ ($0.link == .connected ? $0.client : nil) !== client }) ?? true {
+        let route = host.link == .connected ? host.route : nil
+        if previous.map({ ($0.link == .connected ? $0.route : nil) != route }) ?? true {
             // A new connection tries the rows given up on the last one.
             gaveUp = gaveUp.filter { $0.host != host.id }
         }
-        // A warm session that would open again (another client, node or binding) is let go instead, and warmed again
+        // A warm session that would open again (another route, node or chat) is let go instead, and warmed again
         // through the queue: one at a time, after the user's thread (`advancePrewarm`).
         for (key, session) in warm where key.host == host.id {
-            let node = host.topology?.nodes.first { $0.key == key.node && $0.kind == .terminal && !$0.detached }
-            if client !== session.client || (host.topology != nil && (node?.id != session.terminal || node?.agent != session.binding)) {
+            let node = host.topology.flatMap { Self.terminal(key.node, in: $0) }
+            let chat = node.flatMap { host.topology?.panes[$0.id]?.chat }
+            if route != session.route || (host.topology != nil && (node?.id != session.terminal || chat != session.chat)) {
                 releaseWarm(key, advancing: false)
             } else {
                 if session.hostName != host.name { session.hostName = host.name }
-                session.update(link: host.link, client: host.client, problem: host.problem, features: host.features)
+                if let topology = host.topology {
+                    session.update(terminal: node?.id, chat: chat, process: node.flatMap { topology.panes[$0.id]?.chatProcess })
+                }
+                session.update(link: host.link, route: host.route, problem: host.problem)
             }
         }
         for (key, session) in sessions where key.host == host.id {
             if session.hostName != host.name { session.hostName = host.name }
             // Node ids change with every helper: the conversation follows its terminal's key.
             if let topology = host.topology {
-                let node = topology.nodes.first { $0.key == key.node && $0.kind == .terminal && !$0.detached }
-                session.update(terminal: node?.id, binding: node?.agent)
+                let node = Self.terminal(key.node, in: topology)
+                let pane = node.flatMap { topology.panes[$0.id] }
+                session.update(terminal: node?.id, chat: pane?.chat, process: pane?.chatProcess)
             }
-            // Without a topology (offline) the last binding stands: the thread stays readable.
-            session.update(link: host.link, client: host.client, problem: host.problem, features: host.features)
+            // Without a tree (offline) the last chat stands: the thread stays readable.
+            session.update(link: host.link, route: host.route, problem: host.problem)
         }
-        if host.client == nil { confirmed[host.id] = nil }
+        if host.route == nil { confirmed[host.id] = nil }
         rebuild()
         // A host reached again (or its agents changed): the list's first rows on it can be warmed now.
         advancePrewarm()
-        let bindings = { (topology: HelperTopology?) -> [String] in
-            topology?.nodes.compactMap { node in node.agent.map { node.key + ":" + $0.session } } ?? []
+        let chats = { (topology: Mux.Tree?) -> [String] in
+            topology?.order.compactMap { node in topology?.panes[node.id]?.chat.map { node.key + ":" + String($0) } } ?? []
         }
-        if host.client != nil, previous?.client !== host.client || bindings(previous?.topology) != bindings(host.topology) {
+        if host.route != nil, previous?.route != host.route || chats(previous?.topology) != chats(host.topology) {
             Task { await refresh(host: host.id) }
         }
     }
@@ -689,33 +637,19 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     /// Every connected host's rows, fetched again: pull to refresh and the app coming to the foreground (`AgentsPoll`).
     func refreshAll() async {
         await withTaskGroup(of: Void.self) { group in
-            for id in hosts.keys where hosts[id]?.client != nil {
+            for id in hosts.keys where hosts[id]?.route != nil {
                 group.addTask { await self.refresh(host: id) }
             }
         }
     }
 
     /// A tick of the foreground poll (`AgentsPoll`): every connected host's rows on a `quiet` tick (every fourth, once a
-    /// minute), and on the other ticks those of hosts the pushes do not cover (`pollsEveryTick`), unless `frugal`.
+    /// minute), none on the other ticks. Every connected host's helper pushes its chat list's changes for every harness
+    /// (`MobileParts.listChanges`, one chat protocol for all harnesses: spec "Chat"), so no host needs the poll on every
+    /// tick (upstream's `pollsEveryTick`: helpers without `agents.activity`, Pi agents); `frugal` changes nothing then.
     func poll(quiet: Bool, frugal: Bool) async {
-        await withTaskGroup(of: Void.self) { group in
-            for id in hosts.keys where hosts[id]?.client != nil && (quiet || (!frugal && pollsEveryTick(id))) {
-                group.addTask { await self.refresh(host: id) }
-            }
-        }
-    }
-
-    /// Whether the host's rows are read on every tick of the poll: its helper sends no activity pushes (it did not accept
-    /// `agents.activity`), or one of its bound agents is Pi, whose transcript the helper does not watch (only its
-    /// published state is pushed). The others need the poll only for what a push may miss (a change of `attention`
-    /// alone), once a minute.
-    func pollsEveryTick(_ id: UUID) -> Bool {
-        guard let host = hosts[id] else { return false }
-        guard host.features.contains("agents.activity") else { return true }
-        return host.topology?.nodes.contains { node in
-            node.kind == .terminal && node.agent != nil && !node.detached
-                && summaries[ChatConversationKey(host: id, node: node.key)]?.harness == "pi"
-        } ?? false
+        guard quiet else { return }
+        await refreshAll()
     }
 
     /// The host's helper said an agent's state changed (its activity push): its rows are fetched again shortly, once
@@ -734,23 +668,23 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     /// runs again when that one ends (the topology may have bound new agents meanwhile). A failed request keeps the
     /// rows as they were, stale.
     func refresh(host id: UUID) async {
-        guard let host = hosts[id], let client = host.client else { return }
+        guard let host = hosts[id], let route = host.route else { return }
         guard !probing.contains(id) else {
             requested.insert(id)
             return
         }
-        let nodes = host.topology?.nodes.filter { $0.kind == .terminal && $0.agent != nil && !$0.detached }
+        let nodes = host.topology.map { Self.agents($0) }?
             .filter { sessions[ChatConversationKey(host: id, node: $0.key)]?.phase != .verified } ?? []
         guard !nodes.isEmpty else {
-            confirmed[id] = ObjectIdentifier(client)
+            confirmed[id] = route
             rebuild()
             return
         }
         probing.insert(id)
-        let fetched = await (host.features.contains("chat.list") ? list : source).fetch(nodes.map(\.id), client: client)
+        let fetched = await source.fetch(nodes.map(\.id), route: route)
         probing.remove(id)
-        if hosts[id]?.client === client, let fetched {
-            confirmed[id] = ObjectIdentifier(client)
+        if hosts[id]?.route == route, let fetched {
+            confirmed[id] = route
             for node in nodes {
                 let key = ChatConversationKey(host: id, node: node.key)
                 guard let summary = fetched[node.id] else { continue }
@@ -791,18 +725,19 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     private func make(_ key: ChatConversationKey) -> MobileChatSession {
         let host = hosts[key.host]
         let session = MobileChatSession(key: key, hostName: host?.name ?? "", presence: presence, drafts: drafts, outbox: outbox)
-        let node = host?.topology?.nodes.first { $0.key == key.node && $0.kind == .terminal }
-        session.update(terminal: node?.id, binding: node?.agent)
+        let node = host?.topology?.order.first { $0.key == key.node && $0.kind == .pane }
+        let pane = node.flatMap { host?.topology?.panes[$0.id] }
+        session.update(terminal: node?.id, chat: pane?.chat, process: pane?.chatProcess)
         if let kept = transcripts.take(key) {
-            let bound = node?.agent?.session ?? ""
-            if kept.conversation == bound {
+            let bound = node.flatMap { host?.topology?.panes[$0.id]?.chat }
+            if let bound, kept.chat == bound {
                 session.seed(kept)
-            } else if bound.isEmpty {
+            } else if bound == nil {
                 // No conversation named now (a new helper's first snapshots, a provisional binding): kept for later.
                 transcripts.keep(kept, for: key)
             }
             // Another conversation's rows never show; they are dropped.
-        } else if let archive, host?.client == nil {
+        } else if let archive, host?.route == nil {
             // Nothing in memory and the host not reached now (offline, or still connecting): the copy saved on the
             // phone, read off the main thread, for a session still waiting for its host (`seed` takes it only before
             // `chat.open`) and the conversation the topology binds. A reached host's history comes at once instead.
@@ -810,8 +745,11 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
             Task { [weak self, weak session] in
                 defer { self?.readingArchive.remove(key) }
                 guard let kept = await archive.load(key), let self, let session, session.transcript.isEmpty else { return }
-                let node = self.hosts[key.host]?.topology?.nodes.first { $0.key == key.node && $0.kind == .terminal }
-                guard kept.conversation == node?.agent?.session else { return }
+                // Ours names a pane's chat, not its conversation (Mux.Tree): the copy needs the pane still bound to a
+                // chat; one of another conversation is dropped when the helper names its own (MobileChatSession.seed).
+                let topology = self.hosts[key.host]?.topology
+                let node = topology?.order.first { $0.key == key.node && $0.kind == .pane }
+                guard let node, topology?.panes[node.id]?.chat != nil else { return }
                 session.seed(kept)
             }
         }
@@ -820,8 +758,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
 
     private func connect(_ session: MobileChatSession) {
         let host = hosts[session.key.host]
-        session.update(link: host?.link ?? .disconnected, client: host?.client, problem: host?.problem,
-                       features: host?.features ?? [])
+        session.update(link: host?.link ?? .disconnected, route: host?.route, problem: host?.problem)
     }
 
     /// A tab is being pushed on Chat (an Agents row, a space's tab, a notification): its session opens in this turn, so
@@ -896,7 +833,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         session.release()
         previews[key] = nil
         if let summary = conversation(key)?.summary { summaries[key] = summary }
-        if hosts[key.host]?.client != nil {
+        if hosts[key.host]?.route != nil {
             cached.insert(key)
             Task { await refresh(host: key.host) }
         }
@@ -979,7 +916,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         guard !warm.values.contains(where: { $0.phase == .opening }),
               !pending.union(onScreen).contains(where: { sessions[$0]?.phase == .opening }) else { return }
         for key in wanted where sessions[key] == nil && warm[key] == nil && !gaveUp.contains(key) {
-            guard let host = hosts[key.host], host.link == .connected, host.client != nil,
+            guard let host = hosts[key.host], host.link == .connected, host.route != nil,
                   conversation(key) != nil, outbox.items(for: key).isEmpty else { continue }
             let session = make(key)
             session.deferTerminal()
@@ -1054,8 +991,8 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
 
     /// The thread is on screen with its newest message: that result is seen.
     func markSeen(_ key: ChatConversationKey) {
-        guard let session = sessions[key], let conversation = session.conversation,
-              let time = session.transcript.lastActivity else { return }
+        guard let session = sessions[key], let chat = session.chat, let time = session.transcript.readThrough else { return }
+        let conversation = Self.conversation(chat)
         let before = markers.seen(host: key.host, conversation: conversation)
         markers.markSeen(host: key.host, conversation: conversation, through: Self.milliseconds(time))
         if markers.seen(host: key.host, conversation: conversation) != before { scheduleRebuild() }
@@ -1063,9 +1000,8 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
 
     /// The row's result is seen without opening it (a row's Mark as Read), through its newest message.
     func markRead(_ key: ChatConversationKey) {
-        guard let row = conversation(key), let latest = row.summary.replied ?? row.summary.lastActivity,
-              let conversation = sessions[key]?.conversation ?? row.binding.session.nilIfEmpty else { return }
-        markers.markSeen(host: key.host, conversation: conversation, through: Self.milliseconds(latest))
+        guard let row = conversation(key), let latest = row.summary.replied ?? row.summary.lastActivity else { return }
+        markers.markSeen(host: key.host, conversation: Self.conversation(row.chat), through: Self.milliseconds(latest))
         rebuild()
     }
 
@@ -1073,9 +1009,8 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     /// record the phone knows of (the row's `lastActivity`) and never back. False: no such row, or nothing to mark.
     @discardableResult
     func markSeen(_ key: ChatConversationKey, through: Date) -> Bool {
-        guard let row = conversation(key), let latest = row.summary.lastActivity,
-              let conversation = sessions[key]?.conversation ?? row.binding.session.nilIfEmpty else { return false }
-        markers.markSeen(host: key.host, conversation: conversation, through: Self.milliseconds(min(through, latest)))
+        guard let row = conversation(key), let latest = row.summary.lastActivity else { return false }
+        markers.markSeen(host: key.host, conversation: Self.conversation(row.chat), through: Self.milliseconds(min(through, latest)))
         rebuild()
         return true
     }
@@ -1120,14 +1055,12 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         let now = System.date()
         for host in hosts.values {
             guard let topology = host.topology else { continue }
-            let nodes = Dictionary(topology.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let live = host.link == .connected && host.live
-                && host.client.map { confirmed[host.id] == ObjectIdentifier($0) } == true
-            for node in topology.nodes where node.kind == .terminal && !node.detached {
-                guard let binding = node.agent else { continue }
+            let live = host.link == .connected && host.live && host.route.map { confirmed[host.id] == $0 } == true
+            for node in Self.agents(topology) {
+                guard let pane = topology.panes[node.id], let chat = pane.chat else { continue }
                 let key = ChatConversationKey(host: host.id, node: node.key)
-                let tab = node.parent.flatMap { nodes[$0] }
-                let space = sequence(first: node, next: { $0.parent.flatMap { nodes[$0] } }).first { $0.kind == .workspace }
+                let tab = node.parent.flatMap { topology.nodes[$0] }
+                let space = sequence(first: node, next: { $0.parent.flatMap { topology.nodes[$0] } }).first { $0.kind == .session }
                 let session = sessions[key]
                 let fetched = summaries[key]
                 var summary = fetched ?? ChatConversationSummary()
@@ -1168,9 +1101,9 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
                         seenIdle.insert(key)
                     }
                 }
-                let conversation = binding.session.isEmpty ? nil : binding.session
+                let conversation = Self.conversation(chat)
                 var unread = false
-                if let conversation, !stale {
+                if !stale {
                     let latest = summary.replied.map(Self.milliseconds)
                     if let seen = markers.seen(host: host.id, conversation: conversation) {
                         if let latest, summary.preview != nil { unread = latest > seen && summary.finished }
@@ -1191,9 +1124,9 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
                 // As the Mac's PaneUrgency: the turn runs. Subagents left running after it ended do not hold back
                 // its unseen result.
                 rows.append(ChatConversation(
-                    key: key, terminal: node.id, hostName: host.name, name: Self.name(tab: tab ?? node, title: summary.title, agent: session?.agentKey ?? TerminalTab.agent(named: [
-                        binding.executable.map { URL(fileURLWithPath: $0).lastPathComponent }, node.name, (tab ?? node).name])), space: space?.name,
-                    spaceNode: space?.id, cwd: node.cwd, binding: binding, summary: summary,
+                    key: key, terminal: node.id, hostName: host.name, name: Self.name(tab: tab ?? node, in: topology, title: summary.title,
+                        agent: session?.agentKey ?? pane.agent?.app ?? TerminalTab.agent(named: [node.name, (tab ?? node).name])),
+                    space: space?.name, spaceNode: space?.id, cwd: pane.cwd, chat: chat, agent: pane.agent, summary: summary,
                     urgency: PaneUrgency(waiting: summary.needsYou, working: summary.busy, unread: unread),
                     muted: markers.muted(host: host.id, node: node.key), unread: unread, stale: stale,
                     since: firstSeen[key] ?? now, workingNote: workingNote, workingSince: workingSince,
@@ -1222,18 +1155,36 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
             }
             // Gone means its agent left the terminal (or the terminal closed), not a detached tab.
             guard let host = hosts[before.key.host], host.link == .connected, host.live,
-                  host.topology?.nodes.contains(where: { $0.key == before.key.node && $0.agent != nil }) == false else { return nil }
+                  let topology = host.topology, !bound(topology).contains(before.key.node) else { return nil }
             return (before, nil)
         }
     }
 
     /// A row's name as the Mac's automatic tab names give it (ContainerTab.displayLabel): a renamed tab's own name, else
-    /// the conversation's title, else the tab's, the agent's (`agent`) for a window named after the launcher. A tab the
-    /// phone's launch named after its agent is not renamed (`TerminalTab.named`).
-    static func name(tab: HelperTopology.Node, title: String?, agent: String? = nil) -> String {
-        guard !TerminalTab.named(tab.name, renamed: tab.renamed == true, agent: agent) else { return tab.name }
+    /// the conversation's title, else the tab's.
+    static func name(tab: Mux.Tree.Node, in topology: Mux.Tree, title: String?, agent: String? = nil) -> String {
+        guard !TerminalTab.named(tab.name, renamed: topology.windows[tab.id]?.renamed == true, agent: agent) else { return tab.name }
         return TerminalTab.conversationLabel(title) ?? TerminalTab.shown(tab.name, agent: agent)
     }
+
+    /// The tree's shown terminals with a chat bound in them, in its order.
+    static func agents(_ topology: Mux.Tree) -> [Mux.Tree.Node] {
+        topology.order.filter { $0.kind == .pane && !$0.detached && topology.panes[$0.id]?.chat != nil }
+    }
+
+    /// The terminals that keep an agent, a detached tab's included: a row gone from `agents` but here is hidden, not
+    /// stopped (its agent goes on working).
+    static func bound(_ topology: Mux.Tree) -> Set<String> {
+        Set(topology.order.filter { $0.kind == .pane && topology.panes[$0.id]?.chat != nil }.map(\.key))
+    }
+
+    /// A shown terminal by its key.
+    static func terminal(_ key: String, in topology: Mux.Tree) -> Mux.Tree.Node? {
+        topology.order.first { $0.key == key && $0.kind == .pane && !$0.detached }
+    }
+
+    /// The seen markers' name for a chat (the host's chat list id).
+    static func conversation(_ chat: UInt32) -> String { "chat:" + String(chat) }
 
     static func milliseconds(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
 }

@@ -1,0 +1,1 @@
+{"name":"example_objects","kind":"message","fields":[{"name":"direct","type":"object"},{"name":"optional","type":"object?"},{"name":"list","type":"[object]"},{"name":"nested","type":"[example_leaf?]"},{"name":"branch","type":"example_branch"},{"name":"children","type":"[example_objects]"},{"name":"fixed","type":"[example_pair]"}]}

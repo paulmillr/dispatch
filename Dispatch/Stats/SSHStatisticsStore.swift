@@ -72,7 +72,8 @@ final class SSHLatency {
                     let start = ContinuousClock.now
                     try await provider.ping()
                     let elapsed = start.duration(to: .now).components
-                    let milliseconds = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+                    // A provider whose link estimates its round trip itself gives it; else the ping's.
+                    let milliseconds = provider.latency ?? Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
                     guard !Task.isCancelled, self?.generation == generation else { return }
                     self?.milliseconds = max(0, milliseconds)
                     self?.date = System.date()
@@ -136,6 +137,8 @@ protocol SSHStatisticsSampling: AnyObject {
     var supportsStatistics: Bool { get }
     var supportsProcesses: Bool { get }
     var supportsLatency: Bool { get }
+    /// The round trip in ms its link estimated itself (pushed, not timed here); none: time `ping`.
+    var latency: Double? { get }
     func ping() async throws
     func processes() async throws -> SSHProcessCounters
     func sample() async throws -> SSHStatisticsCounters
@@ -143,16 +146,20 @@ protocol SSHStatisticsSampling: AnyObject {
     /// Helpers that measure rates themselves (helper) return finished values; nil = raw counters.
     func measuredSample() async throws -> SSHStatisticsSample?
     func measuredProcesses() async throws -> (processes: [HostProcess], partial: Bool)?
+    /// A viewed surface keeps its helper's push rate fast until this task is cancelled.
+    func viewing() async
 }
 
 extension SSHStatisticsSampling {
     var supportsLatency: Bool { false }
+    var latency: Double? { nil }
     func ping() async throws { throw HerdrFailure("SSH latency unavailable.") }
     var hostname: String? { nil }
     var supportsProcesses: Bool { false }
     func processes() async throws -> SSHProcessCounters { throw HerdrFailure("Process statistics unavailable.") }
     func measuredSample() async throws -> SSHStatisticsSample? { nil }
     func measuredProcesses() async throws -> (processes: [HostProcess], partial: Bool)? { nil }
+    func viewing() async {}
 }
 
 @MainActor @Observable
@@ -190,6 +197,9 @@ final class SSHStatisticsStore {
         @ObservationIgnored var metricsTask: Task<Void, Never>?
         @ObservationIgnored var disksTask: Task<Void, Never>?
         @ObservationIgnored var processesTask: Task<Void, Never>?
+        @ObservationIgnored var viewingTask: Task<Void, Never>?
+        @ObservationIgnored var viewingProvider: SSHConnectionID?
+        @ObservationIgnored var retiredViewing: Task<Void, Never>?
         @ObservationIgnored var retiredProcesses: Task<Void, Never>?
         @ObservationIgnored var processRates = SSHProcessRates()
         @ObservationIgnored var retiredMetrics: Task<Void, Never>?
@@ -197,7 +207,7 @@ final class SSHStatisticsStore {
         @ObservationIgnored var generation = System.uuid()
         @ObservationIgnored var rates = SSHStatisticsRates()
         @ObservationIgnored var failed: Set<SSHConnectionID> = []
-        @ObservationIgnored private let historyExpiry = StatisticsHistoryExpiry()
+        @ObservationIgnored fileprivate let historyExpiry = StatisticsHistoryExpiry()
         @ObservationIgnored private let historyRetention: TimeInterval
         init(scope: SSHIntegrationScope, historyRetention: TimeInterval = 3600,
              latencyInterval: Duration = .seconds(2), backgroundLatencyInterval: Duration = .seconds(60)) {
@@ -236,11 +246,20 @@ final class SSHStatisticsStore {
             metricsTask?.cancel(); retiredMetrics = metricsTask ?? retiredMetrics; metricsTask = nil
             disksTask?.cancel(); retiredDisks = disksTask ?? retiredDisks; disksTask = nil
             processesTask?.cancel(); retiredProcesses = processesTask ?? retiredProcesses; processesTask = nil
+            viewingTask?.cancel(); retiredViewing = viewingTask ?? retiredViewing; viewingTask = nil; viewingProvider = nil
             processRates.reset()
             if !preservingRates { rates.reset() }
         }
     }
     private(set) var series: [Key: Series] = [:]
+
+    func close() async {
+        let tasks = series.values.flatMap { entry -> [Task<Void, Never>?] in
+            entry.stop()
+            return [entry.retiredMetrics, entry.retiredDisks, entry.retiredProcesses, entry.retiredViewing, entry.historyExpiry.stop()]
+        }
+        for task in tasks { await task?.value }
+    }
 
     func reset() {
         for value in series.values {
@@ -264,7 +283,7 @@ final class SSHStatisticsStore {
         }
     }
     @ObservationIgnored private let interval: Duration
-    /// The wait between background samples, read before each wait: StatisticsCadence.background unless a test fixes it.
+    /// Read before each wait; the default follows Low Power Mode.
     @ObservationIgnored private let backgroundCadence: @MainActor () -> Duration
     @ObservationIgnored private let diskInterval: Duration
     @ObservationIgnored private let historyRetention: TimeInterval
@@ -272,19 +291,16 @@ final class SSHStatisticsStore {
     @ObservationIgnored private let backgroundLatencyInterval: Duration
     @ObservationIgnored private var sleeping = false
 
-    /// Background sampling (no popover open) only pre-fills the chart, at StatisticsCadence.background (15 s while
-    /// Dispatch is shown, 60 s otherwise and in Low Power Mode). `backgroundInterval` fixes it; `backgroundCadence`
-    /// (tests) is asked before every wait. Latency is measured every `latencyInterval` while a view showing it
-    /// subscribes (the host popover), every `backgroundLatencyInterval` otherwise.
+    /// Presentation reads of pushed values pre-fill the chart at StatisticsCadence.background.
+    /// RouteStatisticsProvider waits for notifications; its viewing() alone sends stats.get
+    /// immediately and every minute while shown (mosh.md:222-234, Helper/Stats.swift).
     init(interval: Duration = .seconds(2), backgroundInterval: Duration? = nil,
          backgroundCadence: (@MainActor () -> Duration)? = nil,
          diskInterval: Duration = .seconds(15), historyRetention: TimeInterval = 3600,
          latencyInterval: Duration = .seconds(2), backgroundLatencyInterval: Duration = .seconds(60),
          observesSystemSleep: Bool = false) {
         self.interval = interval
-        if let backgroundCadence { self.backgroundCadence = backgroundCadence }
-        else if let backgroundInterval { self.backgroundCadence = { backgroundInterval } }
-        else { self.backgroundCadence = { StatisticsCadence.background } }
+        self.backgroundCadence = backgroundCadence ?? { backgroundInterval ?? StatisticsCadence.background }
         self.diskInterval = diskInterval; self.historyRetention = historyRetention
         self.latencyInterval = latencyInterval; self.backgroundLatencyInterval = backgroundLatencyInterval
         // Only the process-lifetime shared store installs workspace observers.
@@ -386,9 +402,15 @@ final class SSHStatisticsStore {
 
     private func start(_ entry: Series, metricsImmediately: Bool) {
         guard !entry.providers.isEmpty else { return }
+        if !entry.subscriptions.isEmpty, let provider = entry.provider(), entry.viewingProvider != provider.id {
+            entry.viewingTask?.cancel()
+            let previous = entry.viewingTask ?? entry.retiredViewing
+            entry.retiredViewing = nil
+            entry.viewingProvider = provider.id
+            entry.viewingTask = Task { await previous?.value; guard !Task.isCancelled else { return }; await provider.viewing() }
+        }
         let generation = entry.generation
-        // The background cadence is read per wait, so an activation, occlusion or Low Power Mode change applies from
-        // the next sample. Opening a stats view restarts this loop (subscribe), sampling at once whatever the wait.
+        // The background cadence is read per wait, so a Low Power Mode change applies from the next sample.
         let foreground = !entry.subscriptions.isEmpty, interval = interval, background = backgroundCadence
         let diskInterval = diskInterval
         if entry.metricsTask == nil {
@@ -398,7 +420,7 @@ final class SSHStatisticsStore {
                 defer { if entry?.generation == generation { entry?.metricsTask = nil } }
                 await retired?.value
                 if !metricsImmediately {
-                    do { try await System.sleep(every: foreground ? interval : background(), "metrics.first") } catch { return }
+                    do { try await System.sleep(for: foreground ? interval : background(), "metrics.first") } catch { return }
                 }
                 while !Task.isCancelled {
                     guard let entry, entry.generation == generation, let provider = entry.provider() else { return }

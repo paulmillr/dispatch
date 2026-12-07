@@ -88,6 +88,11 @@ extension TerminalHostView: @MainActor UIEditMenuInteractionDelegate, @MainActor
     func scrollBy(points: Double, at point: CGPoint) {
         let lines = scroll.lines(points: points, lineHeight: cellSize.height)
         guard lines != 0 else { return }
+        if let feed = feed as? MobilePaneFeed {
+            let cell = cell(at: point)
+            Task { _ = await feed.scroll(.init(lines: lines, column: cell.x, row: cell.y)) }
+            return
+        }
         let local = session.locked {
             TerminalScrollModel.Local(above: session.surface.touchHistoryAbove, below: session.surface.touchHistoryBelow,
                                       programTakesWheel: session.surface.touchWheelGoesToProgram)
@@ -256,6 +261,12 @@ extension TerminalHostView: @MainActor UIEditMenuInteractionDelegate, @MainActor
             return
         }
         if !isFirstResponder { _ = becomeFirstResponder() }
+        if let feed = feed as? MobilePaneFeed {
+            let point = tap.location(in: self), origin = gridOrigin
+            let cell = cell(at: point)
+            feed.click(column: cell.x, row: cell.y, x: Int(Double(point.x - origin.x) * session.scale), y: Int(Double(point.y - origin.y) * session.scale))
+            return
+        }
         guard session.locked({ session.surface.touchMouseReporting }) else { return }
         let point = tap.location(in: self)
         session.locked {

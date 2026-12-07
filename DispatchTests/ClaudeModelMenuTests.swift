@@ -1,7 +1,7 @@
 import XCTest
 @testable import DispatchApp
 
-final class ClaudeModelMenuTests: XCTestCase {
+final class ClaudeModelMenuTests: RecordedCase {
     /// Text typed into Terminal before Chat opened is read back from the plain composer only.
     /// As Claude Code 2.1.321 and Codex 0.167 draw a long draft in a 60-column terminal.
     func testComposerTextJoinsWrappedRows() {

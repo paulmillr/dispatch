@@ -8,7 +8,7 @@ import XCTest
 /// screens as a stack. Renders go to
 /// `DISPATCH_TABS_PNG` (`TEST_RUNNER_DISPATCH_TABS_PNG` through xcodebuild) when it names a folder.
 @MainActor
-final class MobileSplitTests: XCTestCase {
+final class MobileSplitTests: RecordedCase {
     private let host = UUID(uuidString: "00000000-0000-0000-0000-00000000D001")!
     private func tab(_ key: String) -> TabRef { TabRef(host: host, key: key) }
     private func space(_ key: String) -> SpaceRef { SpaceRef(host: host, key: key) }
@@ -246,7 +246,7 @@ final class MobileSplitTests: XCTestCase {
     func testAnIPadRemembersItsTabAndSidebar() throws {
         let suite = "mobile-split-memory-\(UUID().uuidString)"
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { memory.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
         let model = TabsSample.model()
         let shown = TabRef(host: TabsSample.mba2.id, key: "herdr:app:2")
         func launch() -> SpacesNavigator { SpacesNavigator(model: model, memory: memory) }
@@ -299,7 +299,7 @@ final class MobileSplitTests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("The sidebar hides on an iPad") }
         let suite = "mobile-split-launch-\(UUID().uuidString)"
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { memory.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
         let shown = TabRef(host: TabsSample.mba2.id, key: "herdr:app:2")
         memory.set(try JSONEncoder().encode(shown), forKey: SpacesNavigator.shownTabKey)
         memory.set(true, forKey: SpacesNavigator.sidebarHiddenKey)
@@ -310,7 +310,7 @@ final class MobileSplitTests: XCTestCase {
         window.frame = CGRect(origin: .zero, size: size)
         window.rootViewController = UIHostingController(rootView: MobileRoot(composition: app, device: .pad).environment(app.hosts))
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         // One layout pass, no run loop turn: what the first frame shows.
         window.layoutIfNeeded()
         XCTAssertEqual(app.navigator.path, [.tab(shown)])
@@ -341,7 +341,7 @@ final class MobileSplitTests: XCTestCase {
         window.frame = CGRect(origin: .zero, size: size)
         window.rootViewController = UIHostingController(rootView: MobileRoot(composition: app, device: .pad).environment(app.hosts))
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         RunLoop.main.run(until: Date().addingTimeInterval(1))
         XCTAssertFalse(app.navigator.sidebarSliding)
         func views(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(views) }
@@ -372,7 +372,7 @@ final class MobileSplitTests: XCTestCase {
         let ref = try XCTUnwrap(app.tabs.workspaces.flatMap(\.tabs).first { $0.isChat }?.ref)
         app.navigator.path = [.tab(ref)]
         app.navigator.split = true
-        app.navigator.toggleSidebar()
+        app.navigator.sidebarHidden = true
         let shown = try bars(app, size: CGSize(width: 1210, height: 834), png: "ipad-sidebar-hidden", device: .pad)
         XCTAssertEqual(shown.bars, [], "The sidebar's bar is out of the window: \(shown.bars)")
         let column = try XCTUnwrap(shown.columns.first)
@@ -382,12 +382,12 @@ final class MobileSplitTests: XCTestCase {
     }
 
     private func composition(memory: UserDefaults? = nil) -> MobileComposition {
-        let hosts = HostSessions(store: HostStore(url: nil, hosts: []),
+        let hosts = TestSupport.owned(HostSessions(store: HostStore(url: nil, hosts: []),
                                  keys: KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none, secureEnclaveAvailable: false),
-                                 knownHosts: KnownHostStore(url: nil), driver: ScriptedHostSessionDriver(), active: false)
+                                 knownHosts: KnownHostStore(url: nil), driver: ScriptedHostSessionDriver(), active: false))
         return MobileComposition(hosts: hosts, tabs: TabsSample.model(), presences: TerminalPresences(),
                                  markers: ChatMarkers(store: ChatMarkerMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()),
-                                 drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), feedsTabs: false, splitMemory: memory)
+                                 drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), settings: MobileSettings(defaults: TestSupport.defaults()), modelMemory: ChatModelMemory(url: nil), feedsTabs: false, splitMemory: memory)
     }
 
     /// The visible navigation bars' frames in the window, left to right.

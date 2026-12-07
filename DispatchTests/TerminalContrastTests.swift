@@ -5,7 +5,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class TerminalContrastTests: XCTestCase {
+final class TerminalContrastTests: RecordedCase {
     func testContrastPreferencePreservesExistingSchemesAndPersists() throws {
         let legacy = try JSONDecoder().decode(Preferences.self, from: Data(
             #"{"theme":"Dracula","lightTheme":"Ayu Light","appearance":"system"}"#.utf8))
@@ -17,7 +17,7 @@ final class TerminalContrastTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: Data(#"{"improveTextContrast":false}"#.utf8)).textContrast, .lightThemes)
         XCTAssertFalse(TextContrast.never.improves(dark: false))
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file)
         var preferences = legacy
@@ -34,7 +34,7 @@ final class TerminalContrastTests: XCTestCase {
 
     func testCorrectionRedrawsExistingTextAcrossSchemesAndCanBeDisabled() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         guard #available(macOS 14.4, *) else { throw XCTSkip("Composited terminal capture requires macOS 14.4") }
         let runtime = TerminalRuntime.shared
@@ -45,7 +45,7 @@ final class TerminalContrastTests: XCTestCase {
         preferences.lightTheme = "Ayu Light"
         preferences.appTheme = .light
         runtime.start(preferences: preferences)
-        defer { runtime.stop(); SidebarThemeStore.shared.current = original.resolvedSidebarTheme }
+        defer { AppReplay.retire { runtime.stop(); SidebarThemeStore.shared.current = original.resolvedSidebarTheme } }
         XCTAssertNil(runtime.error)
         // Explicit application backgrounds must work independently of the theme.
         // The green row already has enough contrast and should retain its color.
@@ -57,7 +57,7 @@ final class TerminalContrastTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = terminal
         window.makeKeyAndOrderFront(nil)
-        defer { terminal.destroy(); window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { terminal.destroy(); window.orderOut(nil); window.contentView = nil; window.close() } }
         try await TestSupport.eventually { TerminalTestSupport.screen(terminal: terminal).contains("READABLE GREEN TEXT") }
         let surface = try XCTUnwrap(terminal.surface)
         let content = try await SCShareableContent.currentProcess

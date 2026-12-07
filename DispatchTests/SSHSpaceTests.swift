@@ -4,11 +4,168 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHSpaceTests: XCTestCase {
+final class SSHSpaceTests: RecordedCase {
+    /// A host-scoped plain-space action must keep the actual SSH destination, not just the sidebar host label.
+    func testNewPlainSpaceOnRemoteHostRunsOnThatHost() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer()
+        defer { await AppReplay.retire { await server.stop() } }
+        let origin = try XCTUnwrap(app.workspace.activeTab?.id)
+        let login = try await app.login(server, surface: origin)
+        let host = try XCTUnwrap(app.workspace.current?.hostID)
+        XCTAssertNotEqual(host, .local)
+        let previous = app.workspace.selectedSpace
+        _ = try await PresentationTestSupport.capture(app.window, named: "remote-plain-before", in: "new-space-validation")
+        do {
+            // This is the menu's real option action, including its host and native backend.
+            try await PresentationTestSupport.chooseNewSpace(in: app.workspace, host: host)
+            try await app.wait { app.workspace.selectedSpace != previous }
+            let tab = try XCTUnwrap(app.workspace.activeTab)
+            XCTAssertEqual(app.workspace.current?.hostID, host)
+            XCTAssertEqual(tab.machine, .ssh(login.launch.shell),
+                "Workspace.newSpace must not launch a local shell for a remote host; launch=\(String(describing: tab.launchCommand))")
+            XCTAssertEqual(app.runtime.owningMachine(for: tab), .ssh(login.launch.shell))
+            try await app.wait {
+                app.runtime.views[tab.id]?.surface != nil && app.workspace.activeTab?.isConnecting == false
+            }
+            let terminal = try XCTUnwrap(app.runtime.views[tab.id])
+            // The fixture's SSH port proves execution on its server; input echo cannot contain the expanded marker.
+            TerminalTestSupport.send("printf 'NEW_PLAIN_%s_%s\\n' REMOTE \"${SSH_CONNECTION##* }\"", to: terminal)
+            try await TestSupport.eventually(timeout: .seconds(10), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
+                TerminalTestSupport.screen(terminal: terminal).contains("NEW_PLAIN_REMOTE_\(server.port)")
+            }
+            _ = try await PresentationTestSupport.capture(app.window, named: "remote-plain-usable", in: "new-space-validation")
+        } catch {
+            _ = try? await PresentationTestSupport.capture(app.window, named: "remote-plain-failed", in: "new-space-validation")
+            throw error
+        }
+    }
+
+    /// Live: after an explicit Disconnect the host's tmux space stays, offline, on
+    /// its stopped helper; once the host is back on a new login, New tmux space must open a space there, not ask the
+    /// stopped helper (whose create does nothing).
+    func testNewTmuxSpaceOpensAfterDisconnectAndANewLogin() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer()
+        defer { await AppReplay.retire { await server.stop() } }
+        let origin = try XCTUnwrap(app.workspace.activeTab?.id)
+        _ = try await app.login(server, surface: origin)
+        let host = try XCTUnwrap(app.workspace.current?.hostID)
+        // The host menu's New tmux space action (NewSpaceMenu: Workspace.newSpace(on:backend:)).
+        app.workspace.newSpace(on: host, backend: .tmux)
+        try await app.wait { app.workspace.current?.structured == true && app.workspace.current?.hostID == host }
+        app.runtime.hosts.disconnect(host)
+        try await app.wait { !app.runtime.hosts.canDisconnect(host) }
+        app.workspace.newLocalSpace()
+        let again = try XCTUnwrap(app.workspace.activeTab?.id)
+        _ = try await app.login(server, surface: again)
+        try await app.wait { app.workspace.current?.hostID == host }
+        let before = Set(app.workspace.spaces.map(\.id))
+        app.workspace.newSpace(on: host, backend: .tmux)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "spaces: \(app.workspace.spaces.map { ($0.name, $0.hostID, $0.structured) })") {
+            app.workspace.spaces.contains { !before.contains($0.id) && $0.structured && $0.hostID == host }
+        }
+    }
+
+    /// A host-scoped action must use that host's live route even if its selected source has lost its terminal binding.
+    func testNewPlainSpaceOnRemoteHostIgnoresLocalSourceMachine() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer()
+        defer { await AppReplay.retire { await server.stop() } }
+        let origin = try XCTUnwrap(app.workspace.activeTab?.id)
+        let login = try await app.login(server, surface: origin)
+        let host = try XCTUnwrap(app.workspace.current?.hostID)
+        XCTAssertNotEqual(host, .local)
+        // Reproduce the captured state: a remote-labelled selected source whose unbound tab defaults to local.
+        // The real login above leaves an authorized remote helper available for this host.
+        var source = Space(name: "Unbound remote source", directory: app.workspace.defaultDirectory)
+        source.hostID = host
+        app.workspace.addSpace(source)
+        XCTAssertEqual(app.workspace.activeTab?.machine, .local)
+        let previous = app.workspace.selectedSpace
+        do {
+            try await PresentationTestSupport.chooseNewSpace(in: app.workspace, host: host)
+            try await app.wait { app.workspace.selectedSpace != previous }
+            let tab = try XCTUnwrap(app.workspace.activeTab)
+            XCTAssertEqual(app.workspace.current?.hostID, host)
+            XCTAssertEqual(app.runtime.owningMachine(for: tab), .ssh(login.launch.shell),
+                "A remote host's New Space must not inherit a stale local source machine")
+            try await app.wait {
+                app.runtime.views[tab.id]?.surface != nil && app.workspace.activeTab?.isConnecting == false
+            }
+            let terminal = try XCTUnwrap(app.runtime.views[tab.id])
+            TerminalTestSupport.send("printf 'HOST_ROUTE_%s_%s\\n' REMOTE \"${SSH_CONNECTION##* }\"", to: terminal)
+            try await TestSupport.eventually(timeout: .seconds(10), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
+                TerminalTestSupport.screen(terminal: terminal).contains("HOST_ROUTE_REMOTE_\(server.port)")
+            }
+            _ = try await PresentationTestSupport.capture(app.window, named: "host-route-remote", in: "new-space-validation")
+        } catch {
+            _ = try? await PresentationTestSupport.capture(app.window, named: "host-route-failed", in: "new-space-validation")
+            throw error
+        }
+    }
+
+    /// Begin on an imported remote tmux pane, then repeat the host-menu plain action from each new remote native pane.
+    func testNewPlainSpaceFromImportedRemotePaneStaysRemote() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer()
+        defer { await AppReplay.retire { await server.stop() } }
+        let origin = try XCTUnwrap(app.workspace.activeTab?.id)
+        _ = try await app.login(server, surface: origin)
+        try await app.attach(); try await app.ready()
+        let host = try XCTUnwrap(app.workspace.current?.hostID)
+        XCTAssertNotEqual(host, .local)
+        XCTAssertNotNil(app.workspace.current?.backend, "Begin from a helper-imported remote tmux pane")
+        for iteration in 1...3 {
+            let previous = app.workspace.selectedSpace
+            _ = try await PresentationTestSupport.capture(app.window, named: "imported-plain-before-\(iteration)", in: "new-space-validation")
+            do {
+                try await PresentationTestSupport.chooseNewSpace(in: app.workspace, host: host)
+                try await app.wait { app.workspace.selectedSpace != previous }
+                // Native SSH panes have no structured backend; wait until the remote helper owns their surface.
+                try await app.wait {
+                    guard let space = app.workspace.current, space.remote != nil,
+                          let tab = space.activeTab, tab.terminal != nil, !tab.isConnecting else { return false }
+                    return TerminalTestSupport.loggedIn(app.runtime, tab.id)
+                }
+                let tab = try XCTUnwrap(app.workspace.activeTab)
+                XCTAssertEqual(app.workspace.current?.hostID, host)
+                guard case .ssh(let shell) = app.runtime.owningMachine(for: tab) else {
+                    _ = try? await PresentationTestSupport.capture(app.window, named: "imported-plain-local-\(iteration)", in: "new-space-validation")
+                    return XCTFail("Imported remote pane lost its owning SSH host; raw=\(tab.machine), launch=\(String(describing: tab.launchCommand))")
+                }
+                XCTAssertEqual(shell.destination, server.destination)
+                try await app.wait { app.runtime.views[tab.id]?.surface != nil }
+                let terminal = try XCTUnwrap(app.runtime.views[tab.id])
+                let marker = "PLAIN \(iteration) REMOTE PORT \(server.port)"
+                TerminalTestSupport.send("printf 'PLAIN %s REMOTE PORT %s\\n' \(iteration) \"${SSH_CONNECTION##* }\"", to: terminal)
+                try await TestSupport.eventually(timeout: .seconds(10), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
+                    TerminalTestSupport.screen(terminal: terminal).contains(marker)
+                }
+                // Model text may precede a compositor frame: await the actual pixels, not an arbitrary delay.
+                try await TestSupport.eventually(timeout: .seconds(10)) {
+                    let snapshot = try await PresentationTestSupport.capture(app.window,
+                        named: "imported-plain-usable-\(iteration)", in: "new-space-validation", published: true)
+                    return try snapshot.reads([marker])
+                }
+            } catch {
+                _ = try? await PresentationTestSupport.capture(app.window, named: "imported-plain-failed-\(iteration)", in: "new-space-validation")
+                throw error
+            }
+        }
+    }
+
     func testConnectingSpinnerPrecedesAuthenticationAndClearsOnFailure() async throws {
-        let pointer = try parkPointer(); defer { if let pointer { CGWarpMouseCursorPosition(pointer) } }; for tmux in [false, true] {
-            let app = try TmuxWalkthrough(autoClose: true)
-            defer { app.close() }
+        let pointer = try parkPointer(); defer { if let pointer { CGWarpMouseCursorPosition(pointer) } }
+        let iterations = [false, true]
+        for tmux in iterations {
+            try await AppReplay.lifetime(tmux == iterations.last) {
+            let app = try await TmuxWalkthrough(autoClose: true)
+            defer { await AppReplay.retire { await app.close() } }
             app.controller.settings.values.hideSingleSpace = false
             if tmux { try await app.attach(); try await app.ready() }
             let terminalID = try XCTUnwrap(app.workspace.activeSurfaceID)
@@ -23,7 +180,7 @@ final class SSHSpaceTests: XCTestCase {
             address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
             address.sin_family = sa_family_t(AF_INET); address.sin_addr.s_addr = inet_addr("127.0.0.1")
             // The port is the OS's choice: recorded (replay's ssh never connects to it).
-            let port = try System.act("test.listener", "127.0.0.1") {
+            let port = try await System.act("test.listener", "127.0.0.1") {
                 try withUnsafeMutablePointer(to: &address) { pointer in
                     try pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
                         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -67,6 +224,7 @@ final class SSHSpaceTests: XCTestCase {
                     && TerminalTestSupport.screen(terminal: terminal).contains("SSH_SPINNER_FINISHED")
             }
         }
+        }
     }
 
     private func amberPixels(_ bitmap: NSBitmapImageRep) -> Set<Int> {
@@ -87,8 +245,8 @@ final class SSHSpaceTests: XCTestCase {
     /// Mac's topology. A later local topology (a new local space) must not show that login again: neither while it
     /// carries tmux, nor after the last tmux space closes and the gateway ends.
     func testSSHTmuxHandoffLoginNeverReturnsAsASpace() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let login = try XCTUnwrap(app.workspace.activeTab?.id)
         let sidebar = app.sidebarShown()
         _ = try await app.login(server, surface: login)
@@ -115,8 +273,8 @@ final class SSHSpaceTests: XCTestCase {
     /// login on: a later local topology (a new local space) must not show it with its tmux -CC history, and closing
     /// the last tmux space still ends it.
     func testSSHTmuxHandoffLoginStaysHiddenAcrossReconnect() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let login = try XCTUnwrap(app.workspace.activeTab?.id)
         _ = try await app.login(server, surface: login)
         try await app.attach(); try await app.ready()
@@ -148,8 +306,8 @@ final class SSHSpaceTests: XCTestCase {
     /// The hidden SSH login's launcher ends while offline, so recovery logs in through a temporary tab: the login's
     /// leftover shell ends with the replaced helper's gateway instead of returning as a space.
     func testSSHTmuxHandoffLoginEndsWhenRecoveryLogsInElsewhere() async throws {
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let login = try XCTUnwrap(app.workspace.activeTab?.id)
         _ = try await app.login(server, surface: login)
         try await app.attach(); try await app.ready()
@@ -173,17 +331,14 @@ final class SSHSpaceTests: XCTestCase {
     }
 
     func testRemoteTmuxPopupCreatesBackendAndLocalSpaces() async throws {
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         let root = URL(fileURLWithPath: "/tmp/hs-\(System.uuid().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let key = root.appendingPathComponent("key").path
-        let generate = Process()
-        generate.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
-        generate.arguments = ["-q", "-t", "ed25519", "-N", "", "-f", key]
-        XCTAssertEqual(try System.run(generate).status, 0)
-        let port = try System.observe("port.available", root.path) { try availablePort() }
+        try TestSupport.testKey(to: key)
+        let port = try await System.observe("port.available", root.path) { try availablePort() }
         let config = root.appendingPathComponent("sshd_config")
         try """
         ListenAddress 127.0.0.1
@@ -202,8 +357,8 @@ final class SSHSpaceTests: XCTestCase {
         daemon.executableURL = URL(fileURLWithPath: "/usr/sbin/sshd")
         daemon.arguments = ["-D", "-e", "-f", config.path]
         daemon.standardOutput = FileHandle.nullDevice; daemon.standardError = FileHandle.nullDevice
-        let child = try System.Child(daemon)
-        defer { child.stop() }
+        let child = try await System.Child(daemon)
+        defer { await AppReplay.retire { await child.stop() } }
         try await TestSupport.eventually(diagnostic: "Test SSH server did not start") {
             System.process("port.accepting", port) { self.acceptingConnections(port) }
         }

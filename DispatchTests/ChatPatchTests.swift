@@ -3,7 +3,7 @@ import CryptoKit
 @testable import DispatchApp
 
 @MainActor
-final class ChatPatchTests: XCTestCase {
+final class ChatPatchTests: RecordedCase {
     private func record(_ state: String, completed: Bool, id: String = "call", diff: String = "+one") -> HelperChat.Record {
         .init(id: id, turn: "turn", kind: "tool", text: "", title: "apply_patch", output: "", blocks: [],
               completed: completed, exit_code: nil, patch: state, time_ms: nil,
@@ -25,7 +25,7 @@ final class ChatPatchTests: XCTestCase {
 
     func testNotificationsAreScopedAndRequestsAreNotConsumed() {
         let chat = ChatCoordinator(enabled: true)
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let target = chat.session(for: System.uuid()), other = chat.session(for: System.uuid())
         chat.receiveHelper(.records([record("generating", completed: false)]), session: target)
         XCTAssertEqual(target.turns.flatMap(\.items).map(\.id), ["call"])
@@ -54,7 +54,7 @@ final class ChatPatchTests: XCTestCase {
         }
     }
 
-    func testParallelWrappersUseExecutionResultsEvenWhenWrapperOutputIsTruncated() throws {
+    func testParallelWrappersUseExecutionResultsEvenWhenWrapperOutputIsTruncated() async throws {
         let source = #"for(const r of await Promise.allSettled([tools.exec_command({cmd:"echo one"}),tools.exec_command({cmd:"echo two"})]))text(r);"#
         let wrapper = ChatItem(id: "wrapper", kind: .tool, text: source, title: "exec", output: "Warning: truncated output\n{incomplete", completed: true)
         let first = ChatItem(id: "one", kind: .tool, text: "echo one", title: "Shell", output: "one", completed: true)
@@ -67,7 +67,7 @@ final class ChatPatchTests: XCTestCase {
         XCTAssertEqual(ToolOrchestration.sequentialRequests(in: indexed)?.count, 2)
     }
 
-    func testDelayedExecutionsUseProcessIdentityAndReplaceEmptyPolling() throws {
+    func testDelayedExecutionsUseProcessIdentityAndReplaceEmptyPolling() async throws {
         let source = #"text(await tools.exec_command({cmd:"build"}));"#
         let first = ChatItem(id: "first", kind: .tool, text: source, title: "exec", output: #"{"session_id":42,"output":"starting"}"#, completed: true)
         let second = ChatItem(id: "second", kind: .tool, text: source, title: "exec", output: #"{"session_id":43,"output":"starting"}"#, completed: true)
@@ -180,17 +180,18 @@ final class ChatPatchTests: XCTestCase {
                              "--codex", binary, "--state", state.path]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.standardError
-        let child = try System.Child(process)
-        defer { child.stop(); print("Patch fixture: " + state.path) }
+        let child = try await System.Child(process)
+        defer { await AppReplay.retire { await child.stop(); print("Patch fixture: " + state.path) } }
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Patch server did not start") {
-            System.exists(state.appendingPathComponent("ready.json"))
+            await System.exists(state.appendingPathComponent("ready.json"))
         }
-        let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(state.appendingPathComponent("ready.json"))) as? [String: String])
+        let got = try await System.read(state.appendingPathComponent("ready.json"))
+        let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: got) as? [String: String])
         let thread = try XCTUnwrap(metadata["thread"]), socket = try XCTUnwrap(metadata["socket"])
         let runtime = TerminalRuntime.shared, previous = runtime.chat
-        runtime.chat = ChatCoordinator(enabled: true); defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        runtime.chat = ChatCoordinator(enabled: true); defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         // The fixture owns this server independently of either terminal. Its resumed TUIs learn their
         // conversation through the shipping /status command, rather than private-server discovery.
         let launch = CodexTestSupport.command(state: state, binary: binary, resume: thread) + " --dispatch --remote " + HerdrLaunch.quote("unix://" + socket)
@@ -203,7 +204,7 @@ final class ChatPatchTests: XCTestCase {
         try await app.wait { runtime.views[remote].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let remoteView = try XCTUnwrap(runtime.views[remote])
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: remoteView)
-        try await TestSupport.eventually(timeout: .seconds(20)) { runtime.ssh.links.values.contains { $0.launch.tabID == remote && $0.shellPID != nil } }
+        try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(runtime, remote) }
         TerminalTestSupport.send(launch, to: remoteView)
         let sessions = [runtime.chat.session(for: local), runtime.chat.session(for: remote)]
         let diagnostic = {
@@ -223,20 +224,28 @@ final class ChatPatchTests: XCTestCase {
         }
         XCTAssertEqual(sessions[1].helper?.endpoint.connection != nil, true, "The SSH terminal's agent is bound by the host's helper")
         func patches(_ session: ChatSession) -> [ChatPatch] { session.turns.flatMap(\.items).compactMap(\.patch) }
-        try System.write(Data(), to: state.appendingPathComponent("go"))
-        // Every preview the chat shows while Codex is still working.
-        var previews = Set<String>()
+        try await System.write(Data(), to: state.appendingPathComponent("go"))
+        // The previews the chat shows while Codex is still working. Each one is its own wait: a replay gives a wait
+        // what its recorded successful check read, never what a failed poll in between saw.
+        func previews() -> [String] { patches(sessions[0]).filter { $0.state == .generating }.map { $0.documents.first?.diff ?? "" } }
+        var first: String?
         try await TestSupport.eventually(timeout: .seconds(20), interval: .milliseconds(1), diagnostic: "No generating patch arrived") {
-            previews.formUnion(patches(sessions[0]).filter { $0.state == .generating }.map { $0.documents.first?.diff ?? "" })
-            return !previews.isEmpty
+            first = previews().first
+            return first != nil
         }
-        XCTAssertFalse(System.exists(state.appendingPathComponent("done.json")), "Preview must arrive while Codex is working")
+        let got2 = await System.exists(state.appendingPathComponent("done.json"))
+        XCTAssertFalse(got2, "Preview must arrive while Codex is working")
+        var grown = false
         try await TestSupport.eventually(timeout: .seconds(20), interval: .milliseconds(1), diagnostic: "Patch did not finish") {
-            previews.formUnion(patches(sessions[0]).filter { $0.state == .generating }.map { $0.documents.first?.diff ?? "" })
-            return patches(sessions[0]).contains { $0.state == .completed }
+            grown = grown || previews().contains { $0 != first }
+            return grown || patches(sessions[0]).contains { $0.state == .completed }
         }
-        XCTAssertGreaterThan(previews.count, 1, "The preview grows with the streamed patch")
-        XCTAssertEqual(try String(decoding: try System.read(state.appendingPathComponent("work/live-diff.swift")), as: UTF8.self), "let first = 1\nlet second = 2\n")
+        XCTAssertTrue(grown, "The preview grows with the streamed patch")
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Patch did not finish") {
+            patches(sessions[0]).contains { $0.state == .completed }
+        }
+        let got3 = try await System.read(state.appendingPathComponent("work/live-diff.swift"))
+        XCTAssertEqual(try String(decoding: got3, as: UTF8.self), "let first = 1\nlet second = 2\n")
         try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "SSH chat missed the completed patch") {
             patches(sessions[1]).contains { $0.state == .completed }
         }
@@ -250,7 +259,7 @@ final class ChatPatchTests: XCTestCase {
         let restored = try await runtime.chat.archived(rollout, agent: "codex", session: thread)
         XCTAssertEqual(patches(restored).map(\.state), [.completed])
         XCTAssertEqual(patches(restored).first?.documents.first?.diff, patches(sessions[0]).first?.documents.first?.diff)
-        try System.write(Data(), to: state.appendingPathComponent("stop"))
+        try await System.write(Data(), to: state.appendingPathComponent("stop"))
     }
     func testAddedDeletedAndInterruptedPatches() throws {
         let add = try XCTUnwrap(ChatPatch.item(id: "a", changes: [["path": "a.swift", "kind": ["type": "add"], "diff": "one\ntwo\n"]], state: .generating))
@@ -262,7 +271,7 @@ final class ChatPatchTests: XCTestCase {
         XCTAssertEqual(session.turns[0].items[0].patch?.state, .interrupted)
         XCTAssertTrue(session.turns[0].items[0].completed)
     }
-    func testPatchOnlyWrappersFoldIntoMatchingExecutionRows() throws {
+    func testPatchOnlyWrappersFoldIntoMatchingExecutionRows() async throws {
         let input = "*** Begin Patch\n*** Update File: /tmp/file.swift\n@@\n-old\n+new\n*** End Patch"
         let literal = String(decoding: try JSONSerialization.data(withJSONObject: input, options: .fragmentsAllowed), as: UTF8.self)
         let wrapper = ChatItem(id: "wrapper", kind: .tool, text: "text(await tools.apply_patch(\(literal)));", title: "functions.exec")
@@ -302,7 +311,7 @@ final class ChatPatchTests: XCTestCase {
         session.turns = [.init(id: "first", items: [wrapper]), .init(id: "second", items: [patch])]
         XCTAssertEqual(visible().count, 2, "Never merge across turns")
     }
-    func testCommandWrappersAndTheirOutputsAppearOnlyOnce() throws {
+    func testCommandWrappersAndTheirOutputsAppearOnlyOnce() async throws {
         func output(_ values: [String]) throws -> String {
             TranscriptParser.printable([["type": "input_text", "text": "Script completed\nWall time 0.1 seconds\nOutput:\n"]] + values.map { ["type": "input_text", "text": $0] })
         }

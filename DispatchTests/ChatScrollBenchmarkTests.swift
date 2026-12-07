@@ -9,7 +9,7 @@ import XCTest
 /// Opt-in hardware benchmark. The input lives in build/, never in the repository's
 /// fixtures: a personal conversation is copied into an isolated Codex home.
 @MainActor
-final class ChatScrollBenchmarkTests: XCTestCase {
+final class ChatScrollBenchmarkTests: RecordedCase {
     private let directory = CodexTestSupport.root.appendingPathComponent("build/chat-scroll-benchmark")
 
     /// Synthetic local history: 20 user messages, each followed by ten agent
@@ -197,7 +197,7 @@ final class ChatScrollBenchmarkTests: XCTestCase {
         // The harness reads the transcript (chat.page); the app times opening and each earlier page.
         // Configuration, activity and bytes read are the harness's (codex benchmarks); reported as 0.
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let before = rss(), start = CACurrentMediaTime()
         let session = try await coordinator.archived(URL(fileURLWithPath: path), agent: "codex", session: id, timeout: .seconds(120))
         session.showChat = true
@@ -324,8 +324,8 @@ final class ChatScrollBenchmarkTests: XCTestCase {
         let payload = try XCTUnwrap(metadata["payload"] as? [String: Any])
         let conversation = try XCTUnwrap(payload["id"] as? String)
         let hash = SHA256.hash(data: sourceData).map { String(format: "%02x", $0) }.joined()
-        let endpoint = try CodexEndpointFixture(prefix: "dispatch-scroll-", delay: 0.05, hooks: false)
-        defer { endpoint.stop(removeState: true) }
+        let endpoint = try await CodexEndpointFixture(prefix: "dispatch-scroll-", delay: 0.05, hooks: false)
+        defer { await AppReplay.retire { await endpoint.stop(removeState: true) } }
         try await endpoint.start(timeout: .seconds(15))
         let day = String(try XCTUnwrap(payload["timestamp"] as? String).prefix(10))
         _ = try XCTUnwrap(day.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression))
@@ -335,26 +335,26 @@ final class ChatScrollBenchmarkTests: XCTestCase {
         sourceData = Data()
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
         if let width = config.width { app.window.setContentSize(NSSize(width: width, height: 740)) }
         if let screen = NSScreen.screens.max(by: { $0.maximumFramesPerSecond < $1.maximumFramesPerSecond }) {
             app.window.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - app.window.frame.width / 2,
                                              y: screen.visibleFrame.midY - app.window.frame.height / 2))
         }
         let command = CodexTestSupport.command(state: endpoint.state, binary: endpoint.binary, resume: conversation)
-        _ = try app.server(["send-keys", "-t", "%0", command, "Enter"])
+        _ = try await app.server(["send-keys", "-t", "%0", command, "Enter"])
         try await app.attach(); try await app.ready()
         let session = runtime.chat.session(for: try XCTUnwrap(app.workspace.activeSurfaceID))
         // A personal rollout records the original directory. Keep this resume
         // inside the fixture's already-trusted empty working directory.
         try await TestSupport.eventually(timeout: .seconds(15)) {
             if session.sessionID == conversation { return true }
-            return try app.server(["capture-pane", "-p", "-t", "%0"]).contains("Choose working directory to resume this session")
+            return try await app.server(["capture-pane", "-p", "-t", "%0"]).contains("Choose working directory to resume this session")
         }
         if session.sessionID != conversation {
-            _ = try app.server(["send-keys", "-t", "%0", "Down", "Enter"])
+            _ = try await app.server(["send-keys", "-t", "%0", "Down", "Enter"])
         }
         do {
             try await TestSupport.eventually(timeout: .seconds(45)) {
@@ -362,7 +362,7 @@ final class ChatScrollBenchmarkTests: XCTestCase {
             }
         } catch {
             print("SCROLL STARTUP", session.status as Any, session.sessionID as Any, session.process as Any)
-            print(try app.server(["capture-pane", "-p", "-t", "%0"]))
+            await print(try app.server(["capture-pane", "-p", "-t", "%0"]))
             throw error
         }
         runtime.chat.chooseChat(true, session: session)

@@ -9,19 +9,19 @@ import XCTest
 /// three lines naming src/theme.ts): counts newest first, stepping round the ends, the rows and columns the renderer
 /// highlights, a search that follows new output, the capsule's last key and the menu's actions.
 @MainActor
-final class TerminalSearchTests: XCTestCase {
+final class TerminalSearchTests: RecordedCase {
     private var windows: [UIWindow] = []
     private var controllers: [TerminalController] = []
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         for controller in controllers { controller.disappear() }
         for window in windows { window.isHidden = true }
         controllers = []
         windows = []
-    }
+    } }
 
     private func makeController(_ feed: any TerminalFeed, waitFor text: String? = "theme.ts") async throws -> TerminalController {
-        let controller = TerminalController(feed: feed, configuration: TerminalConfiguration())
+        let controller = TerminalController.testing(feed: feed, configuration: TerminalConfiguration())
         // Needles run at once here; `testTypingIsDebounced` checks the pause.
         controller.search.debounce = .zero
         controllers.append(controller)
@@ -32,6 +32,30 @@ final class TerminalSearchTests: XCTestCase {
             try await TestSupport.eventually(diagnostic: view.visibleText()) { view.visibleText().contains(text) }
         }
         return controller
+    }
+
+    private func real(_ terminal: TestSupport.Terminal, feed: (any TerminalFeed)? = nil) async throws -> TerminalController {
+        let controller = try await makeController(feed ?? terminal.feed, waitFor: nil)
+        try await TestSupport.eventually { terminal.sizes.last == controller.hostView.session.currentSize }
+        try await terminal.output(Data("\u{1B}[?1l\u{1B}[?2004l\u{1B}[2J\u{1B}[H".utf8) + terminal.initial)
+        try await TestSupport.eventually { controller.hostView.visibleText().contains("theme.ts") }
+        return controller
+    }
+
+    private func attachments(_ terminal: TestSupport.Terminal) -> [UInt32] {
+        AppHelper.asked.withLock { Array($0.dropFirst(terminal.start)) }.compactMap {
+            guard $0.route == terminal.feed.route, case .pty(.open(let open)) = $0.command,
+                  UInt64(open.pane) == terminal.feed.terminal else { return nil }
+            return open.object
+        }
+    }
+
+    private func detaches(_ terminal: TestSupport.Terminal) -> Int {
+        let objects = Set(attachments(terminal))
+        return AppHelper.asked.withLock { Array($0.dropFirst(terminal.start)) }.filter {
+            guard $0.route == terminal.feed.route, case .pty(.close(let close)) = $0.command else { return false }
+            return objects.contains(close.object)
+        }.count
     }
 
     /// The viewport rows holding `needle`, top to bottom, with the columns it covers.
@@ -52,7 +76,7 @@ final class TerminalSearchTests: XCTestCase {
     /// A new needle counts every match and selects the newest; the arrows step up through older output and round
     /// the ends; the case of the needle does not matter; an empty needle stops the search, a missing one counts none.
     func testCountsAndSteppingRoundTheEnds() async throws {
-        let controller = try await makeController(ScriptedTerminalFeed(output: TerminalFixtures.viteTheme))
+        let controller = try await real(try await TestSupport.fixtureTerminal(TerminalFixtures.viteTheme))
         let search = controller.search
         XCTAssertFalse(search.visible)
         controller.openSearch()
@@ -86,7 +110,8 @@ final class TerminalSearchTests: XCTestCase {
     /// Every match is highlighted where its text is, the selected one apart, and the highlight follows the arrows;
     /// Done takes the highlights away and keeps the needle, which the next opening searches again.
     func testHighlightsFollowTheSelectionAndGoWithDone() async throws {
-        let controller = try await makeController(ScriptedTerminalFeed(output: TerminalFixtures.viteTheme))
+        let terminal = try await TestSupport.fixtureTerminal(TerminalFixtures.viteTheme)
+        let controller = try await real(terminal)
         let view = controller.hostView, search = controller.search
         let expected = rows(of: "theme.ts", in: view)
         XCTAssertEqual(expected.count, 3, view.visibleText())
@@ -115,7 +140,7 @@ final class TerminalSearchTests: XCTestCase {
 
     /// An open search follows the program: output that arrives later is counted at the next frame.
     func testTheCountFollowsNewOutput() async throws {
-        let controller = try await makeController(ScriptedTerminalFeed(output: TerminalFixtures.viteTheme))
+        let controller = try await real(try await TestSupport.fixtureTerminal(TerminalFixtures.viteTheme))
         let view = controller.hostView, search = controller.search
         controller.openSearch()
         search.update("theme.ts")
@@ -133,7 +158,8 @@ final class TerminalSearchTests: XCTestCase {
     /// The capsule's last key: it shows the software keyboard while it is down and hides it while it is up (never
     /// the menu, which has its own "…" key), or folds the capsule on an iPad with a hardware keyboard.
     func testTheKeyboardKeysRole() async throws {
-        let controller = try await makeController(ScriptedTerminalFeed(output: Data()), waitFor: nil)
+        let terminal = try await TestSupport.fixtureTerminal(Data())
+        let controller = try await makeController(terminal.feed, waitFor: nil)
         controller.idiom = .phone
         controller.hardwareKeyboard = HardwareKeyboard(attached: false)
         XCTAssertEqual(controller.keyboardKey, .showKeyboard)
@@ -174,8 +200,9 @@ final class TerminalSearchTests: XCTestCase {
 
     /// The search capsule sits in the key capsule's slot at its height at every text size, so swapping them never
     /// changes the terminal's rows (a resize the server would redraw for).
-    func testTheSearchCapsuleKeepsTheKeyCapsulesHeight() {
-        let controller = TerminalController(feed: ScriptedTerminalFeed(output: Data()), configuration: TerminalConfiguration())
+    func testTheSearchCapsuleKeepsTheKeyCapsulesHeight() async throws {
+        let terminal = try await TestSupport.fixtureTerminal(Data())
+        let controller = TerminalController.testing(feed: terminal.feed, configuration: TerminalConfiguration())
         controllers.append(controller)
         func height(_ view: some View, _ size: DynamicTypeSize) -> CGFloat {
             let host = UIHostingController(rootView: view.environment(\.dynamicTypeSize, size))
@@ -203,8 +230,8 @@ final class TerminalSearchTests: XCTestCase {
     /// Search opens the capsule; Paste sends the pasteboard's text; Select all selects (and offers Copy); Clear screen
     /// empties the screen; none of them sends the program anything else.
     func testTheMenusActions() async throws {
-        let feed = ScriptedTerminalFeed(output: TerminalFixtures.viteTheme)
-        let controller = try await makeController(feed)
+        let terminal = try await TestSupport.fixtureTerminal(TerminalFixtures.viteTheme)
+        let controller = try await real(terminal)
         let view = controller.hostView
         controller.perform(.search)
         XCTAssertTrue(controller.search.visible)
@@ -214,12 +241,13 @@ final class TerminalSearchTests: XCTestCase {
         XCTAssertTrue(view.canPerformAction(#selector(UIResponder.copy(_:)), withSender: nil))
         UIPasteboard.general.string = "echo fictional"
         controller.perform(.paste)
-        try await TestSupport.eventually(diagnostic: String(decoding: feed.record.sent, as: UTF8.self)) {
-            String(decoding: feed.record.sent, as: UTF8.self) == "echo fictional"
+        try await TestSupport.eventually {
+            String(decoding: try await terminal.input(), as: UTF8.self) == "echo fictional"
         }
         controller.perform(.clearScreen)
         try await TestSupport.eventually(diagnostic: view.visibleText()) { !view.visibleText().contains("theme.ts") }
-        XCTAssertEqual(String(decoding: feed.record.sent, as: UTF8.self), "echo fictional", "Nothing else reached the program")
+        let input = try await terminal.input()
+        XCTAssertEqual(String(decoding: input, as: UTF8.self), "echo fictional", "Nothing else reached the program")
     }
 
     /// Reset terminal on a helper's terminal: a new attachment repaints a fully reset terminal from the server (the
@@ -243,8 +271,8 @@ final class TerminalSearchTests: XCTestCase {
     /// Reset terminal waits while Chat sends through the terminal (a reattach would drop the publication the send is
     /// verified against), and a reset starts the server's history position over (herdr reports it again).
     func testResetWaitsForChatAndStartsTheHistoryOver() async throws {
-        let feed = ScriptedTerminalFeed(output: TerminalFixtures.viteTheme)
-        let controller = try await makeController(feed)
+        let terminal = try await TestSupport.fixtureTerminal(TerminalFixtures.viteTheme)
+        let controller = try await real(terminal)
         let presence = controller.presence
         presence.scroll.history(TerminalHistoryPosition(offset: 40, maximum: 400, viewport: 24))
         XCTAssertEqual(presence.scroll.serverOffset, 40)
@@ -252,35 +280,39 @@ final class TerminalSearchTests: XCTestCase {
         presence.chat(conversation, sending: true)
         XCTAssertFalse(controller.canReset)
         controller.perform(.resetTerminal)
-        XCTAssertEqual(feed.record.detaches, 0, "No reset while the agent is sending")
-        XCTAssertEqual(feed.record.attachments.count, 1)
+        let opened = attachments(terminal)
+        XCTAssertFalse(AppHelper.asked.withLock { Array($0.dropFirst(terminal.start)) }.contains {
+            if $0.route == terminal.feed.route, case .pty(.close(let close)) = $0.command { return opened.contains(close.object) }
+            return false
+        }, "No reset while the agent is sending")
+        XCTAssertEqual(self.attachments(terminal).count, 1)
         XCTAssertEqual(presence.scroll.serverOffset, 40)
         presence.chat(conversation, sending: false)
         XCTAssertTrue(controller.canReset)
         controller.perform(.resetTerminal)
-        try await TestSupport.eventually { feed.record.attachments.count == 2 }
+        try await TestSupport.eventually { self.attachments(terminal).count == 2 }
         XCTAssertEqual(presence.scroll.serverOffset, 0, "The history position starts over")
     }
 
     /// Reset terminal on a plain shell: the shell is not detached (that would end it); the emulator alone is reset.
     func testResetKeepsAPlainShellAttached() async throws {
-        let inner = ScriptedTerminalFeed(output: TerminalFixtures.viteTheme)
-        let controller = try await makeController(EndingFeed(inner))
+        let inner = try await TestSupport.fixtureTerminal(TerminalFixtures.viteTheme)
+        let controller = try await real(inner, feed: EndingFeed(inner.feed))
         let view = controller.hostView
         view.session.feed("\u{1B}[?1049hbroken")
         XCTAssertTrue(view.session.isAlternate)
         controller.perform(.resetTerminal)
         XCTAssertFalse(view.session.isAlternate)
         XCTAssertFalse(view.visibleText().contains("theme.ts"), "The history is erased too")
-        XCTAssertEqual(inner.record.detaches, 0)
-        XCTAssertEqual(inner.record.attachments.count, 1)
+        XCTAssertEqual(detaches(inner), 0)
+        XCTAssertEqual(attachments(inner).count, 1)
         XCTAssertTrue(controller.presence.attached)
     }
 
     /// The menu bar's Find commands reach the terminal's search: Find… opens it, Find Next and Find Previous step it
     /// (opening it first).
     func testFindCommandsReachTheSearch() async throws {
-        let controller = try await makeController(ScriptedTerminalFeed(output: TerminalFixtures.viteTheme))
+        let controller = try await real(try await TestSupport.fixtureTerminal(TerminalFixtures.viteTheme))
         let view = controller.hostView
         XCTAssertTrue(view.canPerformAction(#selector(UIResponder.find(_:)), withSender: nil))
         XCTAssertTrue(view.canPerformAction(#selector(UIResponder.findNext(_:)), withSender: nil))
@@ -301,7 +333,18 @@ final class TerminalSearchTests: XCTestCase {
 
     /// Opening the search lets the capsule's Ctrl and Alt go: a latch must not modify a key typed after the search.
     func testOpeningTheSearchReleasesTheLatches() async throws {
-        let controller = try await makeController(ScriptedTerminalFeed(output: Data()), waitFor: nil)
+        let shells = try await TestSupport.shell()
+        let made = try await shells.newTab()
+        let tab = try XCTUnwrap(made)
+        let presence = try XCTUnwrap(shells.presences.presence(shells.presenceKey(tab.id)))
+        let controller = TerminalController.testing(presence: presence)
+        controller.search.debounce = .zero
+        controllers.append(controller)
+        windows.append(TerminalTestWindow.show(controller.hostView, size: CGSize(width: 402, height: 600)))
+        controller.appear()
+        try await TestSupport.eventually { presence.attached }
+        let bytes = Data("\u{1B}[2J\u{1B}[H".utf8)
+        presence.feed.send(Data("printf '%s' '\(bytes.base64EncodedString())' | base64 -D\n".utf8))
         controller.tap(.ctrl)
         controller.tap(.alt)
         controller.tap(.alt)
@@ -358,10 +401,10 @@ final class TerminalSearchTests: XCTestCase {
     }
 }
 
-/// A plain shell's feed for the reset rule: a scripted feed whose detach would end the program.
+/// The reset rule of a feed whose detach ends its program, forwarding every event and command of the actual feed.
 private final class EndingFeed: TerminalFeed {
-    let inner: ScriptedTerminalFeed
-    init(_ inner: ScriptedTerminalFeed) { self.inner = inner }
+    let inner: any TerminalFeed
+    init(_ inner: any TerminalFeed) { self.inner = inner }
     var endsOnDetach: Bool { true }
     var scrollback: TerminalScrollback { .client }
     func attach(_ size: TerminalFeedSize) -> AsyncStream<TerminalFeedEvent> { inner.attach(size) }

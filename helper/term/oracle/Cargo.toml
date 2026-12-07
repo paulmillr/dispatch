@@ -1,0 +1,12 @@
+[package]
+name = "dispatch-protocol-term-oracle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Compares term screens against an independent retained reference on recorded streams.
+# The reference owns its parser, screen state and Unicode widths; it never calls the terminal under comparison.
+[dependencies]
+dispatch-protocol-term = { path = ".." }
+
+[workspace]

@@ -88,12 +88,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         self.settings = settings
         self.hostSessionStore = hostSessionStore
         super.init()
-        HelperSession.outputWindow = settings.values.outputWindow
+        // Settings › Experimental › Slow connection mode: the helper hears it once it is on (AppHelper.Settings).
+        let window = settings.values.outputWindow, timeout = settings.values.moshServerNetworkTimeout
+        AppHelper.set { $0.outputWindow = window; $0.moshServerNetworkTimeout = timeout }
         ChatModelPicker.tracksEnabled = settings.values.modelTracks
         settings.onSave = { [weak self] preferences in
             self?.updater.setAutomaticUpdates(preferences.automaticUpdates == true)
             ChatViewportTrace.shared.setEnabled(preferences.enableDiagnostics)
-            HelperSession.outputWindow = preferences.outputWindow
+            let window = preferences.outputWindow, timeout = preferences.moshServerNetworkTimeout
+            AppHelper.set { $0.outputWindow = window; $0.moshServerNetworkTimeout = timeout }
             ChatModelPicker.tracksEnabled = preferences.modelTracks
             self?.applyKeyGroups(preferences.keyGroups)
             if !preferences.rememberHosts { self?.persistHostSession() }
@@ -312,7 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // alive until private SSH masters and their mailbox paths are released.
         window?.orderOut(nil); window?.contentView = nil
         settingsWindow?.close()
-        let cleanup = TerminalRuntime.shared.stop()
+        let cleanup = TerminalRuntime.shared.stop(final: true)
         // Quit waits for the cleanup, not forever: a release that never finishes must not keep the
         // app open in AppKit's terminate loop (a test host stayed there).
         let (finished, finish) = AsyncStream<Void>.makeStream()
@@ -351,7 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         saveHostSession()
         attention.stop()
         HostStats.shared.stop()
-        TerminalRuntime.shared.stop()
+        TerminalRuntime.shared.stop(final: true)
         if !resetOnQuit { ReviewRepository.flushShared() }
         ChatAttachmentPreview.shared.removeAll()
         FilesClipboardFolder.removeAll()
@@ -505,7 +508,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 closeServerTab(helper, node: terminal, name: workspace.liveTab(id)?.label ?? tab.label, terminals: tab.surfaceIDs)
                 return
             }
-            workspace.closeTab(id, policy: .prompt)
+            // A parked helper launcher is the login, not running work (mosh.md:365-367,510-524). Match
+            // runningPrograms: only skip the helper's busy check when every surface is waiting for reconnect.
+            let parked = tab.surfaceIDs.allSatisfy { TerminalRuntime.shared.hosts.reconnect.state(for: $0) != nil }
+            workspace.closeTab(id, policy: parked ? nil : .prompt)
             return
         }
         detachTab(id)
@@ -936,4 +942,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         default: return true
         }
     }
+}
+
+/// A diagnostic line on stdout, in a debug build only: a release build prints none.
+func diagnostic(_ items: Any...) {
+    #if DEBUG
+    print(items.map { "\($0)" }.joined(separator: " "))
+    #endif
 }

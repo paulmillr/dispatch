@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class PiChatIntegrationTests: XCTestCase {
+final class PiChatIntegrationTests: RecordedCase {
     func testTmuxPiChatTransport() async throws { try await transport("tmux") }
     func testHerdrPiChatTransport() async throws { try await transport("herdr") }
 
@@ -20,9 +20,9 @@ final class PiChatIntegrationTests: XCTestCase {
         fixture.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py").path,
                              "serve", "--state", state.path, "--delay", "0.025"]
         fixture.standardOutput = FileHandle.nullDevice; fixture.standardError = FileHandle.nullDevice
-        let child = try System.Child(fixture)
-        defer { child.stop() }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire { await child.stop() } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         let home = System.home.appendingPathComponent(".pi/agent")
         try fm.createDirectory(at: home.appendingPathComponent("extensions"), withIntermediateDirectories: true,
                                attributes: [.posixPermissions: 0o700])
@@ -33,8 +33,9 @@ final class PiChatIntegrationTests: XCTestCase {
         let chat = runtime.chat
         defer { chat.setHelperIntegration("pi", enabled: false) }
         try await TestSupport.integrations(["pi"], enabled: true, chat: chat)
-        XCTAssertTrue(System.exists(home.appendingPathComponent("extensions/dispatch-chat.js")))
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let installed = await System.exists(home.appendingPathComponent("extensions/dispatch-chat.js"))
+        XCTAssertTrue(installed)
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         // Each Pi in a tab of its own, `prefix` before the fixture; returns its process id once it shows its editor.
         func start(_ prefix: [String]) async throws -> UInt64 {
             let id = try XCTUnwrap(app.workspace.activeSurfaceID)
@@ -56,9 +57,10 @@ final class PiChatIntegrationTests: XCTestCase {
         app.workspace.newTab()
         let inside = try await start([])
         let record = { (pid: UInt64) in home.appendingPathComponent("dispatch/sessions/\(pid).json") }
-        try await TestSupport.eventually(timeout: .seconds(20)) { System.exists(record(inside)) }
+        try await TestSupport.eventually(timeout: .seconds(20)) { await System.exists(record(inside)) }
         // The record and the socket are made together, after the check.
-        XCTAssertFalse(System.exists(record(outside)), "Pi outside a Dispatch terminal registers nothing")
+        let registered = await System.exists(record(outside))
+        XCTAssertFalse(registered, "Pi outside a Dispatch terminal registers nothing")
     }
 
     func testManagedExtensionReloadNativeDialogAndRevocation() async throws {
@@ -70,12 +72,12 @@ final class PiChatIntegrationTests: XCTestCase {
         fixture.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py").path,
                              "serve", "--state", state.path, "--delay", "0.025"]
         fixture.standardOutput = FileHandle.nullDevice; fixture.standardError = FileHandle.nullDevice
-        let child = try System.Child(fixture)
-        defer {
-            child.stop()
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
             print("Pi local managed extension fixture: " + state.path)
-        }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         // The helper installs into its own Pi agent directory (the test home's); the fixture's Pi uses it too.
         let home = System.home.appendingPathComponent(".pi/agent"), script = home.appendingPathComponent("extensions/dispatch-chat.js")
         let extensions = home.appendingPathComponent("extensions")
@@ -87,18 +89,18 @@ final class PiChatIntegrationTests: XCTestCase {
         try Data("{\"quietStartup\":true,\"editorPaddingX\":2}\n".utf8).write(to: settings)
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
+        defer { AppReplay.retire { runtime.chat = previous } }
         let chat = runtime.chat
-        defer { chat.setHelperIntegration("pi", enabled: false) }
+        defer { AppReplay.retire { chat.setHelperIntegration("pi", enabled: false) } }
         try await TestSupport.integrations(["pi"], enabled: false, chat: chat)
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
-        defer { print("Pi setup final: \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") }
+        defer { AppReplay.retire { print("Pi setup final: \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") } }
         session.manualViewChoice = true
-        TerminalTestSupport.send(["python3", CodexTestSupport.root.appendingPathComponent("scripts/pi_fixture.py").path,
-            "--state", state.path, "--pi", pi, "--integration", "--home", home.path].map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send(TerminalTestSupport.command(["python3", CodexTestSupport.root.appendingPathComponent("scripts/pi_fixture.py").path,
+            "--state", state.path, "--pi", pi, "--integration", "--home", home.path]), to: terminal)
         // pi_fixture execs Pi: the terminal's foreground process is the native Pi.
         func nativeProcess() -> AgentProcess? {
             guard terminal.foregroundPID > 1, terminal.foregroundPID <= UInt64(Int32.max) else { return nil }
@@ -107,11 +109,13 @@ final class PiChatIntegrationTests: XCTestCase {
         try await TestSupport.eventually(timeout: .seconds(20)) { nativeProcess() != nil && terminal.agentMenuScreen.contains("dispatch-fixture") }
         let process = try XCTUnwrap(nativeProcess())
         XCTAssertFalse(session.active)
-        XCTAssertFalse(System.exists(script))
+        let got = await System.exists(script)
+        XCTAssertFalse(got)
         let models = home.appendingPathComponent("models.json")
-        let savedModels = try System.read(models), savedSettings = try System.read(settings)
+        let savedModels = try await System.read(models), savedSettings = try await System.read(settings)
         try await TestSupport.integrations(["pi"], enabled: true, chat: runtime.chat)
-        XCTAssertNil(runtime.chat.error); XCTAssertTrue(System.exists(script))
+        let got2 = await System.exists(script)
+        XCTAssertNil(runtime.chat.error); XCTAssertTrue(got2)
         XCTAssertFalse(session.active, "Installing on disk must wait for the native process to reload")
         TerminalTestSupport.send("/reload", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Pi reload: \(session.status ?? "none")\n\(terminal.agentMenuScreen)") {
@@ -125,7 +129,7 @@ final class PiChatIntegrationTests: XCTestCase {
             !session.busy && session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.completed && $0.text == "Local Claude fixture reply: managed local Pi ready" }
         }
         let turns = session.turns.map(\.id)
-        let requests = try System.read(state.appendingPathComponent("requests.jsonl"))
+        let requests = try await System.read(state.appendingPathComponent("requests.jsonl"))
         session.draft = "preserve native dialog draft λ"
         TerminalTestSupport.send("/dispatch-test-question", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(10)) {
@@ -144,32 +148,39 @@ final class PiChatIntegrationTests: XCTestCase {
         session.draft = "preserve disabled Pi draft 🥧"
         runtime.chat.setHelperIntegration("pi", enabled: false)
         XCTAssertFalse(session.active)
-        try await TestSupport.eventually { runtime.chat.hookStatus("pi") == .off && !System.exists(script) }
+        try await TestSupport.eventually {
+            let exists = await System.exists(script)
+            return runtime.chat.hookStatus("pi") == .off && !exists
+        }
         runtime.chat.submit(session)
         XCTAssertEqual(session.draft, "preserve disabled Pi draft 🥧")
         XCTAssertNotNil(session.submissionFailure)
         XCTAssertTrue(process.alive)
         let registration = home.appendingPathComponent("dispatch/sessions/\(process.pid).json")
         TerminalTestSupport.send("/reload", to: terminal)
-        try await TestSupport.eventually(timeout: .seconds(10)) { !System.exists(registration) }
+        try await TestSupport.eventually(timeout: .seconds(10)) { !(await System.exists(registration)) }
         XCTAssertFalse(session.active)
         XCTAssertEqual(nativeProcess(), process)
         XCTAssertEqual(session.turns.map(\.id), turns)
-        XCTAssertEqual(try System.read(models), savedModels)
-        XCTAssertEqual(try System.read(settings), savedSettings)
-        XCTAssertEqual(try System.read(other), otherBytes)
-        XCTAssertEqual(try System.read(state.appendingPathComponent("requests.jsonl")), requests)
+        let got4 = try await System.read(models)
+        XCTAssertEqual(got4, savedModels)
+        let got5 = try await System.read(settings)
+        XCTAssertEqual(got5, savedSettings)
+        let got6 = try await System.read(other)
+        XCTAssertEqual(got6, otherBytes)
+        let got7 = try await System.read(state.appendingPathComponent("requests.jsonl"))
+        XCTAssertEqual(got7, requests)
         TerminalTestSupport.send("/quit", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(10)) { !process.alive }
     }
 
     func testNativeDiscoveryStreamingQueueStopModelAndSessionLifecycle() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         let phaseTimings = WalkthroughTimings(test: name, agent: "pi", transport: "local")
         phaseTimings.begin("endpoint_startup")
         var passed = false
-        defer { phaseTimings.save(passed: passed && testRun?.failureCount == 0) }
+        defer { AppReplay.retire { phaseTimings.save(passed: passed && testRun?.failureCount == 0) } }
         try DesktopTestSupport.requireUnlocked()
         let fm = FileManager.default
         let pi = try XCTUnwrap([TestSupport.tool("pi")].first { fm.isExecutableFile(atPath: $0) },
@@ -179,12 +190,12 @@ final class PiChatIntegrationTests: XCTestCase {
         fixture.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py").path,
                              "serve", "--state", state.path, "--delay", "0.04"]
         fixture.standardOutput = FileHandle.nullDevice; fixture.standardError = FileHandle.nullDevice
-        let child = try System.Child(fixture)
-        defer {
-            child.stop()
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
             print("Pi Chat fixture: " + state.path)
-        }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         phaseTimings.begin("runtime_setup")
         let runtime = TerminalRuntime.shared, controller = AppDelegate(), previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
@@ -196,11 +207,11 @@ final class PiChatIntegrationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-        defer { runtime.chat = previousChat }
+        defer { AppReplay.retire { runtime.chat = previousChat } }
         func finish() async {
             phaseTimings.begin("teardown")
             window.close(); window.contentView = nil
-            await runtime.stop().value
+            await AppReplay.retire { await runtime.stop().value }
         }
 
         do {
@@ -211,7 +222,7 @@ final class PiChatIntegrationTests: XCTestCase {
                 session.manualViewChoice = true
                 var args = ["python3", CodexTestSupport.root.appendingPathComponent("scripts/pi_fixture.py").path,
                             "--state", state.path, "--pi", pi,
-                            "--extension", CodexTestSupport.root.appendingPathComponent("helper/harnesses/pi/resources/bridge.js").path]
+                            "--extension", CodexTestSupport.root.appendingPathComponent("helper/bin/src/parts/chat/pi.js").path]
                 if let resume { args += ["--session", resume] }
                 TerminalTestSupport.send(args.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
                 try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Pi discovery: \(session.status ?? "none")\n\(terminal.agentMenuScreen)") {
@@ -228,7 +239,8 @@ final class PiChatIntegrationTests: XCTestCase {
             let originalPath = try XCTUnwrap(session.transcriptPath)
             XCTAssertEqual(session.agentID, "pi")
             XCTAssertTrue(session.turns.isEmpty)
-            XCTAssertFalse(System.exists(URL(fileURLWithPath: originalPath)), "Pi must attach before its first assistant turn creates the transcript")
+            let got8 = await System.exists(URL(fileURLWithPath: originalPath))
+            XCTAssertFalse(got8, "Pi must attach before its first assistant turn creates the transcript")
             runtime.chat.chooseChat(true, session: session)
 
             terminal.insertText("native draft", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -346,18 +358,18 @@ final class PiChatIntegrationTests: XCTestCase {
         fixture.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py").path,
                              "serve", "--state", state.path, "--delay", "0.025"]
         fixture.standardOutput = FileHandle.nullDevice; fixture.standardError = FileHandle.nullDevice
-        let child = try System.Child(fixture)
-        defer {
-            child.stop()
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
             print("Pi \(backend) fixture: " + state.path)
-        }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let socket = state.appendingPathComponent("herdr.sock").path
-        defer { if backend == "herdr" { _ = try? HerdrSocket(path: socket).request("server.stop") } }
+        defer { await AppReplay.retire { if backend == "herdr" { _ = try? await HerdrSocket(path: socket).request("server.stop") } } }
         if backend == "tmux" {
             try await app.attach(); try await app.ready()
         } else {
@@ -371,10 +383,10 @@ final class PiChatIntegrationTests: XCTestCase {
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
-        defer { print("Pi \(backend) final: \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") }
+        defer { AppReplay.retire { print("Pi \(backend) final: \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") } }
         session.manualViewChoice = true
         TerminalTestSupport.send(["python3", CodexTestSupport.root.appendingPathComponent("scripts/pi_fixture.py").path,
-            "--state", state.path, "--pi", pi, "--extension", CodexTestSupport.root.appendingPathComponent("helper/harnesses/pi/resources/bridge.js").path]
+            "--state", state.path, "--pi", pi, "--extension", CodexTestSupport.root.appendingPathComponent("helper/bin/src/parts/chat/pi.js").path]
             .map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             session.active && session.agentID == "pi" && !session.loadingHistory && !session.busy && session.sessionID != nil

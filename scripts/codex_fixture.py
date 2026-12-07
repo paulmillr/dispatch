@@ -22,13 +22,18 @@ ROOT = Path(__file__).resolve().parent.parent
 EVENTS = ['PermissionRequest', 'SubagentStart', 'SubagentStop']
 
 
-def prepare(state, port):
+def directory(state):
     state = Path(state).resolve()
     marker = state / '.dispatch-codex-fixture'
     if state.exists() and any(state.iterdir()) and not marker.exists():
         raise SystemExit(f'Refusing to overwrite a non-fixture directory: {state}')
     state.mkdir(parents=True, exist_ok=True)
     marker.touch()
+    return state
+
+
+def prepare(state, port):
+    state = directory(state)
     home = state / 'codex-home'
     work = state / 'work'
     home.mkdir(exist_ok=True)
@@ -98,8 +103,11 @@ printf '%s' "$input" | /bin/sh {shlex.quote(str(ROOT / 'Dispatch/Resources/codex
         event: [{'hooks': [{'type': 'command', 'command': command,
                             'timeout': 60 if event == 'PermissionRequest' else 3}]}]
         for event in EVENTS}}, indent=2))
-    write_json(state / 'endpoint.json', {'port': port, 'home': str(home), 'work': str(work)})
     return home, work
+
+
+def ready(state, port, home, work):
+    write_json(state / 'endpoint.json', {'port': port, 'home': str(home), 'work': str(work)})
 
 
 def environment(home):
@@ -133,7 +141,7 @@ class FixtureServer(ThreadingHTTPServer):
     daemon_threads = False
 
     def __init__(self, state, port=0, delay=0.04):
-        self.state = Path(state)
+        self.state = directory(state)
         self.delay = delay
         self.lock = threading.Lock()
         self.requests = []
@@ -406,6 +414,7 @@ def main():
     parser.add_argument('mode', choices=['serve', 'launch', 'routing', 'sessions', 'app-server'])
     parser.add_argument('--state', type=Path, default=Path('/tmp/dispatch-codex-demo'))
     parser.add_argument('--hook-driver', action='store_true', help='Accept one synthetic hook from a real child of this fixture TUI')
+    parser.add_argument('--helper', type=Path, help='Shipping Dispatch helper for the synthetic native hook sender')
     parser.add_argument('--no-hooks', action='store_true', help='Test process/transcript discovery without installing fixture hooks')
     parser.add_argument('--remote', help='Existing app-server endpoint, or listener for app-server mode')
     parser.add_argument('--no-daemon', action='store_true', help='Keep the native conversation and rollout descriptors in the TUI process')
@@ -429,12 +438,11 @@ def main():
         return
     if args.mode == 'serve':
         signal.signal(signal.SIGTERM, interrupt_fixture)
-        # Validate directory ownership before creating request logs.
-        prepare(args.state, 1)
         server = FixtureServer(args.state, args.port, args.delay)
         home, work = prepare(args.state, server.server_port)
         if args.no_hooks:
             (home / 'hooks.json').unlink()
+        ready(args.state, server.server_port, home, work)
         print(f'Local Codex endpoint: http://127.0.0.1:{server.server_port}/v1', flush=True)
         print(f'In a Dispatch terminal: python3 {Path(__file__).resolve()} launch --state {args.state}', flush=True)
         print('Stop with Ctrl-C. Requests and hook events stay in the fixture directory.', flush=True)
@@ -449,8 +457,9 @@ def main():
                 stop(home, args.codex)
     else:
         if args.mode == 'routing':
-            prepare(args.state, 1)
-            (args.state / 'codex-home/hooks.json').unlink()
+            home, work = prepare(args.state, 1)
+            (home / 'hooks.json').unlink()
+            ready(args.state, 1, home, work)
         metadata = json.loads((args.state / 'endpoint.json').read_text())
         if not args.codex:
             parser.error('Install Codex CLI first, or pass --codex /path/to/codex')
@@ -484,7 +493,7 @@ def main():
                     request = mailbox / 'request.json'
                     while os.getppid() == owner:
                         if request.exists():
-                            helper = env.get('DISPATCH_HELPER_EXECUTABLE') or env.get('DISPATCH_SSH_HELPER')
+                            helper = args.helper
                             if not helper:
                                 raise RuntimeError('Fixture hook requires a Dispatch helper')
                             child = subprocess.Popen([helper, 'hook', 'codex'], env=env,

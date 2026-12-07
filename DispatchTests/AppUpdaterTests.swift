@@ -6,7 +6,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class AppUpdaterTests: XCTestCase {
+final class AppUpdaterTests: RecordedCase {
     private let cask = #"""
     cask "dispatch" do
       version "0.2.0"
@@ -40,7 +40,7 @@ final class AppUpdaterTests: XCTestCase {
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()), defaults: nil)
         for agents in [true, false] {
             let directory = System.temporary.appendingPathComponent("update-onboarding-" + System.uuid().uuidString)
-            defer { try? System.remove(directory) }
+            defer { try? await System.remove(directory) }
             let settings = SettingsStore(file: directory.appendingPathComponent("settings.json"))
             let sheet = LocalAgentsConsent.Sheet(chat: chat, settings: settings, agents: agents)
             defer { sheet.close() }
@@ -78,9 +78,9 @@ final class AppUpdaterTests: XCTestCase {
 
     /// The setup sheet shows once per Mac: not after it was shown (answered or skipped, by this build or another reading
     /// the same settings), not once updates are answered, and never over settings that could not be read.
-    func testSetupSheetShowsOncePerMac() throws {
+    func testSetupSheetShowsOncePerMac() async throws {
         let directory = System.temporary.appendingPathComponent("update-once-" + System.uuid().uuidString)
-        defer { try? System.remove(directory) }
+        defer { try? await System.remove(directory) }
         let file = directory.appendingPathComponent("settings.json")
         let settings = SettingsStore(file: file)
         XCTAssertTrue(LocalAgentsConsent.shouldAsk(settings), "A fresh install asks")
@@ -97,21 +97,22 @@ final class AppUpdaterTests: XCTestCase {
         let broken = directory.appendingPathComponent("broken.json")
         try PrivateFile.write(Data("{".utf8), to: broken)
         XCTAssertFalse(LocalAgentsConsent.shouldAsk(SettingsStore(file: broken)), "Unreadable settings are never saved over")
-        XCTAssertEqual(try System.read(broken), Data("{".utf8))
+        let kept = try await System.read(broken)
+        XCTAssertEqual(kept, Data("{".utf8))
     }
 
     /// Settings › Troubleshooting › Reset deletes Dispatch's data (settings with the setup sheet's record, spaces,
     /// drafts…), its diagnostics and this build's defaults; the dictation models, your color schemes and another
     /// build's defaults stay.
-    func testResetDeletesDataButDictationModels() throws {
+    func testResetDeletesDataButDictationModels() async throws {
         let root = System.temporary.appendingPathComponent("reset-" + System.uuid().uuidString)
-        defer { try? System.remove(root) }
+        defer { try? await System.remove(root) }
         let support = root.appendingPathComponent("Dispatch"), home = root.appendingPathComponent("home")
-        for name in ["Local", "Whisper", "Parakeet"] { try System.directory(support.appendingPathComponent(name)) }
+        for name in ["Local", "Whisper", "Parakeet"] { try await System.directory(support.appendingPathComponent(name)) }
         for name in ["Local/settings.json", "host-session.json", "drafts.json", "Whisper/ggml-base.bin", "Parakeet/model.bin"] {
-            try System.write(Data("x".utf8), to: support.appendingPathComponent(name))
+            try await System.write(Data("x".utf8), to: support.appendingPathComponent(name))
         }
-        let targets = DispatchRemoval.resetTargets(support: support, home: home)
+        let targets = await DispatchRemoval.resetTargets(support: support, home: home)
         XCTAssertEqual(targets.map(\.path), ["Local", "drafts.json", "host-session.json"].map { support.appendingPathComponent($0).path }
             + [home.appendingPathComponent("Library/Logs/Dispatch/Diagnostics").path])
         XCTAssertFalse(targets.contains(CustomThemes.directory), "Your color schemes are kept")
@@ -121,8 +122,10 @@ final class AppUpdaterTests: XCTestCase {
         defaults.set("yes", forKey: LocalAgentsConsent.key)
         other.set("yes", forKey: LocalAgentsConsent.key)
         // The scratch folder's entries only: the real color schemes and logs are never touched here.
-        XCTAssertEqual(DispatchRemoval.resetData(targets: Array(targets.prefix(3)), defaults: defaults, domain: suite), [])
-        XCTAssertEqual(try System.list(support).sorted(), ["Parakeet", "Whisper"])
+        let problems = await DispatchRemoval.resetData(targets: Array(targets.prefix(3)), defaults: defaults, domain: suite)
+        XCTAssertEqual(problems, [])
+        let left = try await System.list(support)
+        XCTAssertEqual(left.sorted(), ["Parakeet", "Whisper"])
         XCTAssertNil(defaults.string(forKey: LocalAgentsConsent.key), "This build's defaults are gone")
         XCTAssertEqual(other.string(forKey: LocalAgentsConsent.key), "yes", "Another build's stay")
         XCTAssertTrue(LocalAgentsConsent.shouldAsk(SettingsStore(file: support.appendingPathComponent("Local/settings.json"))),
@@ -131,7 +134,7 @@ final class AppUpdaterTests: XCTestCase {
 
     func testSettingsShowUpdateControls() async throws {
         let directory = System.temporary.appendingPathComponent("update-settings-" + System.uuid().uuidString)
-        defer { try? System.remove(directory) }
+        defer { try? await System.remove(directory) }
         let updater = AppUpdater(operations: operations(try UpdateRelease(cask: cask)), defaults: nil)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -283,15 +286,16 @@ final class AppUpdaterTests: XCTestCase {
     /// download in progress, and other files stay.
     func testSweepRemovesOldLeftoverUpdateFolders() async throws {
         let parent = System.temporary.appendingPathComponent("update-sweep-" + System.uuid().uuidString)
-        defer { try? System.remove(parent) }
+        defer { try? await System.remove(parent) }
         let old = parent.appendingPathComponent(".Dispatch-update-old"), young = parent.appendingPathComponent(".Dispatch-update-young")
         let file = parent.appendingPathComponent(".Dispatch-update-file"), other = parent.appendingPathComponent("Other.app")
-        for directory in [old, young, other] { try System.directory(directory.appendingPathComponent("Dispatch.app")) }
-        try System.write(Data("x".utf8), to: file)
+        for directory in [old, young, other] { try await System.directory(directory.appendingPathComponent("Dispatch.app")) }
+        try await System.write(Data("x".utf8), to: file)
         let past = System.date().addingTimeInterval(-UpdateInstaller.leftoverAge - 60)
         for url in [old, file, other] { try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: url.path) }
         await UpdateInstaller().sweep(in: parent)
-        XCTAssertEqual(try System.list(parent).sorted(), [".Dispatch-update-file", ".Dispatch-update-young", "Other.app"])
+        let left = try await System.list(parent)
+        XCTAssertEqual(left.sorted(), [".Dispatch-update-file", ".Dispatch-update-young", "Other.app"])
     }
 
     func testSigningAccountTransitionRequiresExplicitTrustedPair() throws {
@@ -368,7 +372,7 @@ final class AppUpdaterTests: XCTestCase {
         XCTAssertEqual(updater.status, "Downloading Dispatch 0.2.0… 21 MB of 62 MB")
 
         let directory = System.temporary.appendingPathComponent("update-progress-" + System.uuid().uuidString)
-        defer { try? System.remove(directory) }
+        defer { try? await System.remove(directory) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close(); window.contentView = nil }
@@ -467,37 +471,42 @@ final class AppUpdaterTests: XCTestCase {
         await newer.stop()
     }
 
-    func testAtomicReplacementAndRollbackKeepWholeBundles() throws {
+    func testAtomicReplacementAndRollbackKeepWholeBundles() async throws {
         let directory = System.temporary.appendingPathComponent("update-fixture-" + System.uuid().uuidString)
-        try System.directory(directory)
-        defer { try? System.remove(directory) }
+        try await System.directory(directory)
+        defer { try? await System.remove(directory) }
         let old = directory.appendingPathComponent("Dispatch.app"), new = directory.appendingPathComponent("New.app")
         for (app, contents) in [(old, "original"), (new, "updated")] {
-            try System.directory(app)
-            try System.write(Data(contents.utf8), to: app.appendingPathComponent("version"))
+            try await System.directory(app)
+            try await System.write(Data(contents.utf8), to: app.appendingPathComponent("version"))
         }
-        try System.updateExchange(old, new)
-        XCTAssertEqual(try System.read(old.appendingPathComponent("version")), Data("updated".utf8))
-        XCTAssertEqual(try System.read(new.appendingPathComponent("version")), Data("original".utf8))
-        try System.updateExchange(old, new)
-        XCTAssertEqual(try System.read(old.appendingPathComponent("version")), Data("original".utf8))
-        XCTAssertThrowsError(try System.updateExchange(old, directory.appendingPathComponent("missing")))
-        XCTAssertEqual(try System.read(old.appendingPathComponent("version")), Data("original".utf8))
+        try await System.updateExchange(old, new)
+        let observed1 = try await System.read(old.appendingPathComponent("version"))
+        XCTAssertEqual(observed1, Data("updated".utf8))
+        let observed2 = try await System.read(new.appendingPathComponent("version"))
+        XCTAssertEqual(observed2, Data("original".utf8))
+        try await System.updateExchange(old, new)
+        let observed3 = try await System.read(old.appendingPathComponent("version"))
+        XCTAssertEqual(observed3, Data("original".utf8))
+        do { try await System.updateExchange(old, directory.appendingPathComponent("missing")); XCTFail("Expected the update operation to fail") } catch {}
+        let observed4 = try await System.read(old.appendingPathComponent("version"))
+        XCTAssertEqual(observed4, Data("original".utf8))
     }
 
-    func testChecksumAndUnsignedBundleAreRejected() throws {
+    func testChecksumAndUnsignedBundleAreRejected() async throws {
         let directory = System.temporary.appendingPathComponent("update-fixture-" + System.uuid().uuidString)
-        try System.directory(directory)
-        defer { try? System.remove(directory) }
+        try await System.directory(directory)
+        defer { try? await System.remove(directory) }
         let file = directory.appendingPathComponent("digest")
-        try System.write(Data("abc".utf8), to: file)
-        XCTAssertEqual(try System.updateDigest(file), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        try await System.write(Data("abc".utf8), to: file)
+        let observed5 = try await System.updateDigest(file)
+        XCTAssertEqual(observed5, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         let contents = directory.appendingPathComponent("Dispatch.app/Contents")
-        try System.directory(contents)
+        try await System.directory(contents)
         let info = ["CFBundleIdentifier": "yachts.dispatch.pilot.app", "CFBundleShortVersionString": "0.2.0", "LSMinimumSystemVersion": "14.0"]
-        try System.write(PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0), to: contents.appendingPathComponent("Info.plist"))
+        try await System.write(PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0), to: contents.appendingPathComponent("Info.plist"))
         let prepared = UpdateInstaller.Prepared(context: context, release: try UpdateRelease(cask: cask), directory: directory)
-        XCTAssertThrowsError(try System.updateValidate(prepared))
+        do { try await System.updateValidate(prepared); XCTFail("Expected the update operation to fail") } catch {}
     }
 
     // MARK: Release notes

@@ -5,7 +5,7 @@ import XCTest
 /// The test host is the app itself (same bundle identifier): whatever its stores persist lands in
 /// the user's own defaults. While testing, the app's stores must persist nothing there.
 @MainActor
-final class AppDefaultsTests: XCTestCase {
+final class AppDefaultsTests: RecordedCase {
     func testStateTracksMainAndVisibleWindowGeometry() {
         for style: NSWindow.StyleMask in [.titled, .borderless, .resizable] {
             for visible in [false, true] {

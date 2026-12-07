@@ -74,7 +74,7 @@ struct FilesDragPayload: Equatable, Sendable {
     private let coordinator: @MainActor () -> FilesCoordinator
     private let localSource: @MainActor () -> (any FilesSource)?
     private let enabled: @MainActor () -> Bool
-    private let stage: @Sendable ([String]) throws -> FilesDropStaging
+    private let stage: @Sendable ([String]) async throws -> FilesDropStaging
     /// The account's home, under which `ProtectedFolders` lie.
     private let home: String
     /// The promises of the drag being started, by tab: every row dragged together arrives as one copy.
@@ -87,7 +87,7 @@ struct FilesDragPayload: Equatable, Sendable {
          coordinator: @escaping @MainActor () -> FilesCoordinator = { TerminalRuntime.shared.files },
          localSource: @escaping @MainActor () -> (any FilesSource)? = { FilesSources.local() },
          enabled: @escaping @MainActor () -> Bool = FilesTransferSettings.enabled,
-         stage: @escaping @Sendable ([String]) throws -> FilesDropStaging = FilesDropStaging.make,
+         stage: @escaping @Sendable ([String]) async throws -> FilesDropStaging = FilesDropStaging.make,
          home: String = System.home.path) {
         self.engine = engine
         self.coordinator = coordinator
@@ -193,11 +193,11 @@ struct FilesDragPayload: Equatable, Sendable {
     /// then copied as `copyIn` copies them (refused, silently, where a drop would have been).
     @discardableResult
     func copyIn(dropped files: [String], into directory: String, in session: FilesSession) -> Bool {
-        guard !files.isEmpty else { return false }
+        guard !files.isEmpty, FilesWork.accepting else { return false }
         if let target = session.source, target.readOnly { refuse(session, target); return false }
-        Task { @MainActor [weak self, weak session] in
+        FilesWork.start { [weak self, weak session] in
             let paths = await Task.detached { Self.resolve(files) }.value
-            guard let self, let session else { return }
+            guard !Task.isCancelled, let self, let session else { return }
             await self.copyInDropped(paths, into: directory, in: session)
         }
         return true
@@ -237,7 +237,7 @@ struct FilesDragPayload: Equatable, Sendable {
         let stage = self.stage
         let staged: FilesDropStaging
         do {
-            staged = try await Task.detached { try stage(denied) }.value
+            staged = try await stage(denied)
         } catch {
             // The app may not read them either: the copy goes as asked and fails with the setting's message.
             copyIn(paths, into: directory, in: session)
@@ -247,9 +247,9 @@ struct FilesDragPayload: Equatable, Sendable {
         guard copyIn(items, into: directory, in: session, finished: { transfer in
             switch transfer.stage {
             case .failed(_, true): break  // Retry reads the staged copies again; the next drop sweeps them.
-            default: staged.remove()
+            default: FilesWork.start(cancellable: false) { await staged.remove() }
             }
-        }) else { return staged.remove() }
+        }) else { return await staged.remove() }
     }
 
     /// Copies files of this Mac into `directory` of the tab's host (a Finder drop, ⌘V). Refused, as a drop would
@@ -257,7 +257,7 @@ struct FilesDragPayload: Equatable, Sendable {
     @discardableResult
     func copyIn(_ paths: [String], into directory: String, in session: FilesSession,
                 finished: (@MainActor (FileTransfer) -> Void)? = nil) -> Bool {
-        guard !paths.isEmpty, let target = session.source, let local = localSource() else { return false }
+        guard !paths.isEmpty, FilesWork.accepting, let target = session.source, let local = localSource() else { return false }
         if target.readOnly { refuse(session, target); return false }
         if target.endpoint.isLocal, paths.contains(where: { Self.contains($0, directory) }) { return false }
         engine.copy(items: paths, from: local, to: target, directory: directory, in: session,
@@ -357,11 +357,17 @@ struct FilesDragPayload: Equatable, Sendable {
     }
 
     func request(_ path: String, into url: URL, completion: @escaping ((any Error)?) -> Void) {
+        guard FilesWork.accepting else { return completion(CancellationError()) }
         pending.append(Request(path: path, url: url, completion: completion))
         guard !gathering else { return }
         gathering = true
-        Task { @MainActor in
-            try? await System.sleep(for: .milliseconds(50), "files.promise.gather")
+        FilesWork.start {
+            do { try await System.sleep(for: .milliseconds(50), "files.promise.gather"); try Task.checkCancellation() }
+            catch {
+                let requests = self.pending; self.pending = []; self.gathering = false
+                for request in requests { request.completion(error) }
+                return
+            }
             self.fetch()
         }
     }
@@ -387,33 +393,42 @@ struct FilesDragPayload: Equatable, Sendable {
         for group in groups { fetch(group, session: session, local: local) }
     }
 
+    /// Through this Mac's helper (`local`): the folder in the temporary folder, each copy's move, the folder's removal.
     private func fetch(_ requests: [Request], session: FilesSession, local: any FilesSource) {
-        let folder = System.temporary.appendingPathComponent("dispatch-promise-" + System.uuid().uuidString)
-        do {
-            try System.directory(folder)
-        } catch {
-            for request in requests { request.completion(error) }
-            return
-        }
+        let folder = System.temporary.appendingPathComponent("dispatch-promise-" + System.uuid().uuidString).path
         let destination = requests[0].url.deletingLastPathComponent().lastPathComponent
-        engine.copy(items: requests.map(\.path), from: source, to: local, directory: folder.path, in: session,
-                    kind: .copyOut, label: destination, retryable: false) { transfer in
-            for request in requests {
-                guard transfer.stage == .done else {
-                    let message = if case .failed(let message, _) = transfer.stage { message } else { "Cancelled" }
-                    request.completion(FilesPromiseError(message: message))
-                    continue
+        FilesWork.start(cancellable: false) {
+            do {
+                try await local.createDirectory(folder)
+            } catch {
+                for request in requests { request.completion(error) }
+                return
+            }
+            self.engine.copy(items: requests.map(\.path), from: self.source, to: local, directory: folder, in: session,
+                             kind: .copyOut, label: destination, retryable: false) { transfer in
+                let failure: String? = switch transfer.stage {
+                case .done: nil
+                case .failed(let message, _): message
+                default: "Cancelled"
                 }
-                let staged = folder.appendingPathComponent((request.path as NSString).lastPathComponent)
-                // The destination named a free URL; a move never replaces what is there.
-                do {
-                    try System.move(staged, to: request.url)
-                    request.completion(nil)
-                } catch {
-                    request.completion(error)
+                FilesWork.start(cancellable: false) {
+                    for request in requests {
+                        if let failure {
+                            request.completion(FilesPromiseError(message: failure))
+                            continue
+                        }
+                        let staged = (folder as NSString).appendingPathComponent((request.path as NSString).lastPathComponent)
+                        // The destination named a free URL; a move never replaces what is there.
+                        do {
+                            try await local.moveItem(staged, to: request.url.path)
+                            request.completion(nil)
+                        } catch {
+                            request.completion(error)
+                        }
+                    }
+                    try? await local.removeItem(folder)
                 }
             }
-            try? System.remove(folder)
         }
     }
 }
@@ -428,17 +443,17 @@ struct FilesDropStaging: Sendable {
     /// Each dropped path → its copy.
     let paths: [String: String]
 
-    func remove() {
-        try? System.remove(folder)
+    func remove() async {
+        try? await System.remove(folder)
         Self.live.withLock { _ = $0.remove(folder.path) }
     }
 
     private static let live = OSAllocatedUnfairLock(initialState: Set<String>())
 
-    static func make(_ items: [String]) throws -> FilesDropStaging {
-        sweep()
+    static func make(_ items: [String]) async throws -> FilesDropStaging {
+        await sweep()
         let folder = System.temporary.appendingPathComponent(prefix + System.uuid().uuidString)
-        try System.directory(folder)
+        try await System.directory(folder)
         live.withLock { _ = $0.insert(folder.path) }
         let staging = FilesDropStaging(folder: folder, paths: [:])
         do {
@@ -449,25 +464,25 @@ struct FilesDropStaging: Sendable {
                 var parent = folder
                 if !taken.insert(name).inserted {
                     parent = folder.appendingPathComponent(String(index))
-                    try System.directory(parent)
+                    try await System.directory(parent)
                 }
                 let copy = parent.appendingPathComponent(name)
-                try System.copy(URL(fileURLWithPath: item), to: copy)
+                try await System.copy(URL(fileURLWithPath: item), to: copy)
                 paths[item] = copy.path
             }
             return FilesDropStaging(folder: folder, paths: paths)
         } catch {
-            staging.remove()
+            await staging.remove()
             throw error
         }
     }
 
     /// Staging folders no copy uses any more (a failed copy dismissed without a retry, a quit mid-copy).
-    private static func sweep() {
+    private static func sweep() async {
         let live = live.withLock { $0 }
-        for name in (try? System.list(System.temporary)) ?? [] where name.hasPrefix(prefix) {
+        for name in (try? await System.list(System.temporary)) ?? [] where name.hasPrefix(prefix) {
             let path = System.temporary.appendingPathComponent(name).path
-            if !live.contains(path) { try? System.remove(URL(fileURLWithPath: path)) }
+            if !live.contains(path) { try? await System.remove(URL(fileURLWithPath: path)) }
         }
     }
 }
@@ -582,20 +597,22 @@ extension FilesDragController {
         let replacements = replacements ?? Array(repeating: nil, count: destinations.count)
         guard replacements.count == destinations.count else { return }
         let folder = System.temporary.appendingPathComponent("dispatch-download-" + System.uuid().uuidString)
-        do { try System.directory(folder) } catch { done(error); return }
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch { done(error); return }
         let label = destinations[0].deletingLastPathComponent().lastPathComponent
         engine.copy(items: paths, from: source, to: local, directory: folder.path, in: session, kind: .copyOut,
                     label: label, retryable: false) { transfer in
-            defer { try? System.remove(folder) }
-            guard transfer.stage == .done else { return done(nil) }
-            do {
-                for ((path, destination), replacement) in zip(zip(paths, destinations), replacements) {
-                    let staged = folder.appendingPathComponent((path as NSString).lastPathComponent)
-                    if let replacement { try System.replace(staged, at: destination, replacing: replacement) }
-                    else { try System.move(staged, to: destination) }
-                }
-                done(nil)
-            } catch { done(error) }
+            guard transfer.stage == .done else { try? FileManager.default.removeItem(at: folder); return done(nil) }
+            Task { @MainActor in
+                defer { try? FileManager.default.removeItem(at: folder) }
+                do {
+                    for ((path, destination), replacement) in zip(zip(paths, destinations), replacements) {
+                        let staged = folder.appendingPathComponent((path as NSString).lastPathComponent)
+                        if let replacement { try await System.replace(staged, at: destination, replacing: replacement) }
+                        else { try await System.move(staged, to: destination) }
+                    }
+                    done(nil)
+                } catch { done(error) }
+            }
         }
     }
 
@@ -625,7 +642,7 @@ enum FilesClipboardFolder {
         let name = [String(owner.pid), String(owner.startedSeconds), String(owner.startedMicroseconds), System.uuid().uuidString]
             .joined(separator: "-")
         let folder = System.temporary.appendingPathComponent(prefix + name)
-        try System.directory(folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         current = folder
         return folder
     }
@@ -650,7 +667,7 @@ enum FilesClipboardFolder {
             ownership?.cancel()
             ownership = nil
         }
-        try? System.remove(folder)
+        try? FileManager.default.removeItem(at: folder)
     }
 
     /// Normal quit removes the backing copy for any file URLs this app put on the clipboard.
@@ -662,7 +679,7 @@ enum FilesClipboardFolder {
     /// own even when pids have been recycled; folders from older name formats are stale too. Replay performs no sweep.
     @MainActor static func sweep() {
         guard !AppReplay.replaying else { return }
-        for name in (try? System.list(System.temporary)) ?? [] where name.hasPrefix(prefix) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: System.temporary.path)) ?? [] where name.hasPrefix(prefix) {
             let suffix = name.dropFirst(prefix.count)
             let parts = suffix.split(separator: "-", maxSplits: 3, omittingEmptySubsequences: false)
             let pid = parts.count == 4 ? Int32(parts[0]) : nil
@@ -671,7 +688,7 @@ enum FilesClipboardFolder {
             let identifier = parts.count == 4 ? UUID(uuidString: String(parts[3])) : nil
             let process = pid.flatMap(AgentProcess.capture)
             let live = identifier != nil && process?.startedSeconds == seconds && process?.startedMicroseconds == microseconds
-            if !live { try? System.remove(System.temporary.appendingPathComponent(name)) }
+            if !live { try? FileManager.default.removeItem(at: System.temporary.appendingPathComponent(name)) }
         }
     }
 

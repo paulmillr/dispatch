@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import DispatchApp
 
-@MainActor final class ComposerEditingTests: XCTestCase {
+@MainActor final class ComposerEditingTests: RecordedCase {
     private var window: NSWindow!
     private var delegate: ChatComposer.Coordinator!
     private var session: ChatSession!
@@ -27,7 +27,7 @@ import XCTest
                          context: nil, characters: value, charactersIgnoringModifiers: ignoringModifiers ?? value, isARepeat: repeating, keyCode: code)!
     }
     func testDoubleControlDExitsOnlyWithTwoRecentPressesInAnEmptyComposer() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor()
         var exits = 0
         text.exitChat = { exits += 1 }
@@ -46,7 +46,7 @@ import XCTest
     }
 
     func testDoubleControlDResetsWhenTypingOrChangingFocusAndPreservesForwardDelete() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor()
         var exits = 0
         text.exitChat = { exits += 1 }
@@ -70,7 +70,7 @@ import XCTest
     }
 
     func testEscapeLeavesEditorWithoutStoppingOrLosingDraft() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("a\nb")
         var interrupts = 0, exits = 0
         text.interrupt = { _ in interrupts += 1; return true }
@@ -99,7 +99,7 @@ import XCTest
     }
 
     func testComposerCommandShortcutsAndSidebarDoNotConflict() async throws {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("Keep this draft")
         var submitted = 0, help = 0
         text.submit = { submitted += 1 }
@@ -107,7 +107,7 @@ import XCTest
         let controller = AppDelegate()
         controller.window = window; controller.workspace.newLocalSpace()
         let previousMenu = NSApp.mainMenu
-        defer { NSApp.mainMenu = previousMenu }
+        defer { AppReplay.retire { NSApp.mainMenu = previousMenu } }
         controller.buildMenus()
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
         try await TestSupport.eventually { NSApp.keyWindow === self.window }
@@ -129,7 +129,7 @@ import XCTest
     }
 
     func testQueueShortcutsFollowSelectionAndRespectDisabledActions() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor()
         let selected = ChatQueuedMessage(text: "selected", process: nil)
         let hovered = ChatQueuedMessage(text: "hovered", process: nil)
@@ -161,7 +161,7 @@ import XCTest
     }
 
     func testQueueHoverLeavesComposerKeysAlone() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor()
         let queued = ChatQueuedMessage(text: "queued", process: nil)
         session.queuedMessages = [queued]
@@ -205,7 +205,7 @@ import XCTest
     }
 
     func testQueueSelectionDoesNotCaptureDraftNavigationOrSending() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("first\nsecond\nthird")
         let queued = ChatQueuedMessage(text: "queued", process: nil)
         session.queuedMessages = [queued]
@@ -234,7 +234,7 @@ import XCTest
     }
 
     func testBackspaceNeverDiscardsHoveredOrSelectedQueueRows() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("code\nline")
         let queued = ChatQueuedMessage(text: "queued", process: nil)
         session.queuedMessages = [queued]
@@ -308,7 +308,7 @@ import XCTest
     }
 
     func testReturnKeypadAndStickyMultiline() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("compact")
         var submits = 0
         text.submit = { submits += 1 }
@@ -326,7 +326,7 @@ import XCTest
         session.drafts.keep(); XCTAssertFalse(session.drafts.current.multiline)
     }
     func testTabIndentsSelectionAndNeverQueues() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("a\n  b\nlast")
         var submits = 0; text.submit = { submits += 1 }
         text.setSelectedRange(NSRange(location: 0, length: 6))
@@ -339,7 +339,7 @@ import XCTest
         XCTAssertEqual(submits, 0)
     }
     func testMultilineSlashBangAndOptionCharactersUseTextEditing() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor()
         session.drafts.edit(multiline: true)
         var picked = 0, submitted = 0
@@ -362,14 +362,14 @@ import XCTest
         XCTAssertEqual(picked, 1, "Compact mode retains the model shortcut")
     }
     func testCommandArrowsMoveAndSelectTextThroughApplicationMenus() async throws {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("first\nsecond\nthird")
         let controller = AppDelegate(), workspace = controller.workspace
         controller.window = window
         workspace.newSpace(); workspace.newTab(); workspace.newSpace(); workspace.newTab()
         let tab = workspace.activeTab?.id, space = workspace.selectedSpace
         let previousMenu = NSApp.mainMenu
-        defer { NSApp.mainMenu = previousMenu }
+        defer { AppReplay.retire { NSApp.mainMenu = previousMenu } }
         controller.buildMenus()
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
         try await TestSupport.eventually { NSApp.keyWindow === self.window }
@@ -390,14 +390,14 @@ import XCTest
         }
     }
     func testMultilineEditorShortcutsTakePrecedenceOverApplicationMenus() async throws {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("first\nsecond")
         let controller = AppDelegate(), workspace = controller.workspace
         controller.window = window
         workspace.newSpace(); workspace.newTab(); workspace.newSpace(); workspace.newTab()
         let tab = workspace.activeTab?.id, space = workspace.selectedSpace
         let previousMenu = NSApp.mainMenu
-        defer { NSApp.mainMenu = previousMenu }
+        defer { AppReplay.retire { NSApp.mainMenu = previousMenu } }
         controller.buildMenus()
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
         try await TestSupport.eventually { NSApp.keyWindow === self.window }
@@ -420,7 +420,7 @@ import XCTest
     }
 
     func testPasteAndMarkedTextDoNotCompleteBracketsOrSubmit() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("```swift\n")
         text.insertText("({\n[", replacementRange: text.selectedRange())
         XCTAssertEqual(text.string, "```swift\n({\n[")
@@ -436,7 +436,7 @@ import XCTest
         XCTAssertTrue(text.automaticPairs.isEmpty)
     }
     func testBracketsSurroundUnicodeSkipCloserDeleteAndUndo() throws {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("```swift\nλ😀\n```")
         text.setSelectedRange(NSRange(location: 9, length: 3))
         XCTAssertTrue(text.completeBracket("{"))
@@ -462,7 +462,7 @@ import XCTest
         XCTAssertTrue(text.completeBracket("]"), "Redo restores automatic closer tracking: \(text.automaticPairs), selection \(text.selectedRange())")
     }
     func testSaveShortcutKeepsDraftAndOpensFreshBuffer() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("first\nsecond")
         let draft = session.drafts.current, generation = session.drafts.editorGeneration
         text.keyDown(with: key(1, "s", .command))
@@ -477,7 +477,7 @@ import XCTest
         XCTAssertTrue(session.drafts.current.isEmpty)
     }
     func testOptionArrowsMoveInTextWithoutSwitchingDrafts() {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("saved")
         session.drafts.keep()
         text.selectAll(nil)
@@ -493,7 +493,7 @@ import XCTest
         }
     }
     func testChatFontScalingKeepsComposerCodeAtSelectedSize() throws {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("Prose\n```swift\nlet x = 12\n```\nMore prose")
         var preferences = Preferences()
         preferences.fontSize = 14
@@ -530,7 +530,7 @@ import XCTest
         XCTAssertEqual(tokens.map(\.range), [NSRange(location: 0, length: 5), NSRange(location: 10, length: 2)])
         XCTAssertTrue(SyntaxHighlight.tokens(String(repeating: "const x = 1;", count: 6000), language: "js").isEmpty)
         XCTAssertTrue(SyntaxHighlight.tokens("let x = 1", language: "unrecognized").isEmpty)
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor("```swift\nlet x = 12\n```")
         text.highlight()
         let selected = text.selectedRange(), content = text.string
@@ -544,14 +544,14 @@ import XCTest
     /// ⌘V and drops read the pasteboard in one place (ComposerTextView.readSelection): image data and Finder's files
     /// become attachments, a files view's rows type their quoted host paths, and text pastes as text.
     func testPasteOfImageDataOrFilesAttachesAndTextStaysText() throws {
-        defer { close() }
+        defer { AppReplay.retire { close() } }
         let text = editor()
         var attached: [[ChatAttachmentSource]] = [], chosen = 0
         text.canAttach = { true }
         text.attach = { attached.append($0) }
         text.chooseAttachments = { _ in chosen += 1 }
         let board = NSPasteboard(name: .init("dispatch-test-" + System.uuid().uuidString))
-        defer { board.releaseGlobally() }
+        defer { AppReplay.retire { board.releaseGlobally() } }
         let png = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
                                                  hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?
             .representation(using: .png, properties: [:]))

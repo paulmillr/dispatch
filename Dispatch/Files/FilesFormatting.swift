@@ -186,6 +186,11 @@ struct FilesCrumb: Hashable, Sendable {
 
 /// Absolute paths on the source host, which is not necessarily this Mac: plain string work, never `FileManager`.
 enum FilesPath {
+    /// `path` is `root` or below it.
+    nonisolated static func path(_ path: String, isInside root: String) -> Bool {
+        path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
+    }
+
     /// `path` without a trailing slash; "/" stays "/".
     static func normalized(_ path: String) -> String {
         var path = path

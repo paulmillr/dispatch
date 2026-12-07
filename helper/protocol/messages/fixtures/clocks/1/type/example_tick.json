@@ -1,0 +1,1 @@
+{"name":"example_tick","kind":"struct","fields":[{"name":"when","type":"i32","clock":true},{"name":"count","type":"u16"}]}

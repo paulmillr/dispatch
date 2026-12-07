@@ -383,7 +383,15 @@ def self_test(workloads, mib, runs, seed, check):
         os.execv(sys.executable, [sys.executable, __file__, '--child', str(write), '--mib', str(mib), '--runs', str(runs),
                                   '--seed', str(seed), '--workloads', ','.join(workloads)] + (['--turns'] if check else ['--no-ask']))
     os.close(write)
-    seen, pending, errors = {}, bytearray(), []
+    seen, pending, errors, report, reporting = {}, bytearray(), [], bytearray(), True
+
+    def take_report():
+        """The child's report as it comes: it writes it before it ends, and a pipe holds only so much (on macOS
+        less than a report at times), so waiting for its end first would leave it blocked on the write for good."""
+        nonlocal reporting
+        chunk = os.read(read, 1 << 16)
+        report.extend(chunk)
+        reporting = bool(chunk)
 
     def verify(line):
         line = re.sub(rb'\x1b\[[0-9;?]*[A-Za-z]', b'', line.replace(b'\r', b''))
@@ -398,8 +406,14 @@ def self_test(workloads, mib, runs, seed, check):
             seen[key] = int(tag.group(3))
 
     if not check:
-        subprocess.run(['dd', 'bs=1048576', 'of=/dev/null'], stdin=master, capture_output=True)
+        dd = subprocess.Popen(['dd', 'bs=1048576', 'of=/dev/null'], stdin=master, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        while reporting:
+            take_report()
+        dd.wait()
     while check:
+        if reporting and read in select.select([master, read], [], [])[0]:
+            take_report()
+            continue
         try:
             data = os.read(master, 1 << 20)
         except OSError:
@@ -423,8 +437,10 @@ def self_test(workloads, mib, runs, seed, check):
                 verify(line)
             pending = bytearray(rest)
     status = os.waitpid(pid, 0)[1]
-    with os.fdopen(read) as f:
-        report = json.loads(f.read() or '{}')
+    while reporting:
+        take_report()
+    os.close(read)
+    report = json.loads(report or b'{}')
     for r in report.get('results', []):
         for stream, count in r['lines'].items():
             if check and seen.get((r['workload'], stream)) != count:

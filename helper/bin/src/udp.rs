@@ -1,0 +1,744 @@
+//! Our UDP protocol as the link (spec "helper interfaces": udp.open's server; "with udp protocol: connect via ssh,
+//! start helper, then connect to it via udp protocol"): `Way` (AES-128-OCB datagrams, acks, loss detection, the
+//! viewer followed when it roams) carrying the link's envelopes in two lanes, so that what the spec lets go is let go:
+//!
+//! - **Ordered**: calls, cancels and results (keys and commands), "like input works in mosh (append only list, strict
+//!   order)": `Stream` frames (one per route/part/object, kind `ORDERED`) of the envelopes' bytes (surface.rs's framing), sent
+//!   again until acked; small ones twice under loss (the conn's copies).
+//! - **Once**: notifications (pty and mux state, files, the rest: "notifications can be stale, we don't
+//!   resent/retransmit those"; a part whose state must arrive sends it again itself): each alone in one `Stream` frame
+//!   (kind `ONCE`), never sent again. One that does not fit a datagram is an error that ends the link (a part's bug:
+//!   the spec's datagram is never fragments).
+//! - **Resend**: once-notifications with a lifetime (spec mosh.md:33-34: a clipboard copy, a desktop notification
+//!   "we resend those, but ... time limit"): each alone in one `Stream` frame (kind `RESEND`, its offset the lanes' own
+//!   number, its data the lowest number still unacknowledged then the envelope), sent again when lost until its
+//!   lifetime ends; the receiving lanes take each number once. A reader skips a lane kind it does not know (mosh.md:341).
+//!
+//! What waits goes by class (surface.rs `Queue`), preserving enqueue order within each object. A missing packet for
+//! one object never stops another; each datagram is filled the ordered streams first, then
+//! the once lane's envelopes the highest class first. Small envelopes share a datagram (the conn packs them).
+//!
+//! Screens (spec mosh.md: send only the latest state, never stale ones) go within the window of what the path
+//! delivers (flight.rs `when`, pace.rs), and a pane's next screen is made only once its last one went, and, once it
+//! made `BURST` within half a round trip, after that (`busy`, as mosh paces its frames), but for the screens a
+//! keystroke causes (`PASSES`): a flood never queues screens here or at the path's bottleneck, so a keystroke's echo
+//! is the next screen, not one behind a backlog, and never waits for the flood's next turn.
+use crate::surface::{Class, Link, Queue};
+use messages::api::{Call as _, Envelope, EnvelopeNotify, Notify, PtyUpdate, commands, notify};
+use std::io;
+use std::net::{SocketAddr, UdpSocket};
+use std::os::fd::RawFd;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use crate::udp::conn::{Candidate, Item, class};
+use crate::udp::frame::Frame;
+use crate::udp::stream::{Incoming, Outgoing};
+use crate::udp::way::Way;
+
+/// The lanes' established kinds among UDP `Stream` frames.
+const ORDERED: u8 = 4;
+const ONCE: u8 = 5;
+const RESEND: u8 = 6;
+
+/// A server no viewer reached ends after one minute, as mosh does.
+const LONELY: u64 = 60_000;
+/// A server whose viewer was not heard this long (ms; its heartbeat is every 3 s, 6 in Low Power Mode) is not viewed:
+/// its helper samples nothing and lets go of the terminals its views held (`Timing::attended`) until it is heard again.
+pub const UNATTENDED: u64 = 20_000;
+/// Spec "Server over server": a disconnected session expires after 24 h without authenticated traffic.
+const IDLE: u64 = 24 * 60 * 60 * 1000;
+/// How long (ms) a server's cleanup may take once it took its viewer's bye: a retired pane's program's grace, then its
+/// next check (native RETIREMENT + REAP).
+pub(crate) const CLEANUP: u64 = 800;
+
+/// The conn's class of what waits: files paced, screens within the window, the rest at once (flight.rs `when`).
+fn priority(class: Class) -> u8 {
+    match class { Class::Files => class::FILES, Class::State => class::PANES, _ => class::INPUT }
+}
+
+/// A pane's state piece (pty.root, pty.chunk, pty.hashes): its route, its object, whether it starts a screen (a root).
+fn piece(envelope: &Envelope) -> Option<(u64, u32, bool)> {
+    let Envelope::Notify(n) = envelope else { return None };
+    if n.part != commands::PtyOpen::PART { return None }
+    match Notify::read(n.part, n.notify, &n.data)? {
+        Notify::Pty(notify::Pty::Root(r)) => Some((n.route, r.object, true)),
+        Notify::Pty(notify::Pty::Chunk(c)) => Some((n.route, c.object, false)),
+        Notify::Pty(notify::Pty::Hashes(h)) => Some((n.route, h.object, false)),
+        _ => None,
+    }
+}
+
+/// The whole-state stream a pane asks about before it makes a screen (surface.rs `open`): its object's on `route`.
+fn screen(route: u64, object: u32) -> crate::surface::Stream {
+    let notify = Notify::Pty(notify::Pty::State(PtyUpdate { object, ..Default::default() }));
+    let (part, id) = notify.id();
+    crate::surface::stream(&Envelope::Notify(EnvelopeNotify { route, part, notify: id, data: notify.encoded() }))
+        .expect("a pane's state is a whole state")
+}
+
+/// Screens a pane makes within `interval` before the next waits: a flood's go a few each interval, each the newest.
+const BURST: usize = 4;
+/// Screens that go at once, past `BURST`, after a keystroke came within `interval`: its echo, or an Enter's newline, the
+/// command's output and the next prompt (each may be its own screen, as they happen). Measured on a 600 ms path:
+/// without them the output of a command typed at a person's pace waited for the flood's next turn, about 80 ms.
+const PASSES: usize = 3;
+/// Echo-off input shares a 20 ms clock with cover packets, including a bounded idle tail.
+const PASSWORD_TICK: u64 = 20;
+const PASSWORD_TAIL: u64 = 400;
+
+/// The span `BURST` screens of a pane share (mosh's frame interval: half the smoothed round trip, 20 to 250 ms; before
+/// a round trip is measured, the configured one).
+fn interval(srtt: Option<f64>) -> u64 {
+    ((srtt.unwrap_or(crate::udp::conn::CONFIG.srtt as f64) / 2.0) as u64).clamp(20, 250)
+}
+
+type Scope = (u64, u16, Option<u32>);
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Ending { #[default] Open, Ready, Pending, Done }
+
+#[derive(Default)]
+struct Sending {
+    bytes: Outgoing,
+    /// End offset and priority of each envelope still unacknowledged.
+    classes: VecDeque<(u64, Class)>,
+}
+
+/// The lanes over one way, without the socket: envelopes in, datagrams out, and back.
+pub struct Lanes {
+    way: Way,
+    out: Vec<Sending>,
+    scopes: BTreeMap<Scope, u16>,
+    inc: BTreeMap<u16, (Incoming, Vec<u8>)>,
+    /// Calls made by us and by the peer, kept until their result, so cancels/results inherit the object's order.
+    calls: [BTreeMap<(u64, u64), Scope>; 2],
+    /// Equal-priority streams take turns.
+    turn: usize,
+    /// Notifications until a datagram takes them.
+    queue: Queue,
+    /// When each pane's last screens started (their roots given to go), by route and object, the oldest first (`busy`).
+    screens: BTreeMap<(u64, u32), VecDeque<u64>>,
+    /// When a keystroke last came, and how many screens past `BURST` may still go for it (`PASSES`).
+    input: Option<u64>,
+    passes: usize,
+    password: bool,
+    cover_until: Option<u64>,
+    cover_tick: u64,
+    /// Once-notifications sent and not acknowledged, by number: each one, its deadline and whether it was lost (to go
+    /// again); the next number; the numbers the other side's took (above its lowest unacknowledged one).
+    again: BTreeMap<u64, (Envelope, u64, bool)>,
+    number: u64,
+    taken: (u64, std::collections::BTreeSet<u64>),
+    /// A viewer's first datagram is still to go: the server learns where the viewer is from it.
+    hello: bool,
+    viewer: bool,
+    ending: Ending,
+    /// The other side said bye or acknowledged ours.
+    pub ended: bool,
+    /// The other side said bye (its own close, not only the acknowledgement of ours): a server says it after its cleanup.
+    heard_bye: bool,
+    restart: bool,
+    timing: crate::timing::Timing,
+}
+
+impl Lanes {
+    pub fn new(way: Way, viewer: bool) -> Lanes {
+        Lanes {
+            way,
+            out: Vec::new(),
+            scopes: BTreeMap::new(),
+            inc: BTreeMap::new(),
+            calls: Default::default(),
+            turn: 0,
+            queue: Queue::default(),
+            screens: BTreeMap::new(),
+            input: None,
+            passes: 0,
+            password: false,
+            cover_until: None,
+            cover_tick: 0,
+            again: BTreeMap::new(),
+            number: 1,
+            taken: (0, Default::default()),
+            hello: viewer,
+            viewer,
+            ending: Ending::Open,
+            ended: false,
+            heard_bye: false,
+            restart: false,
+            timing: Default::default(),
+        }
+    }
+
+    pub fn password(&mut self, enabled: bool) { self.password = enabled; }
+
+    fn protected(&self, now: u64) -> bool {
+        self.viewer && self.ending == Ending::Open && self.cover_until.is_some_and(|until| now <= until)
+    }
+
+    pub fn heard(&self) -> Option<u64> {
+        self.way.heard()
+    }
+
+    pub fn rto(&self) -> Option<u64> { self.way.conn()?.report().rto.map(u64::from) }
+    pub fn timing(&mut self, timing: &crate::timing::Timing) { self.timing = timing.clone(); self.way.background(timing.factor()); }
+
+    fn pending(&self) -> usize { self.out.iter().map(|out| out.bytes.pending()).sum() }
+
+    fn scope(&mut self, envelope: &Envelope, sending: bool) -> Scope {
+        let direction = usize::from(!sending);
+        match envelope {
+            Envelope::Call(c) => {
+                let scope = (c.route, c.part, messages::api::Command::object(c.part, c.command, &c.params));
+                self.calls[direction].insert((c.route, c.call), scope);
+                scope
+            }
+            Envelope::Cancel(c) => self.calls[direction].get(&(c.route, c.call)).copied().unwrap_or((c.route, 0, None)),
+            Envelope::Result(r) => self.calls[1 - direction].remove(&(r.route, r.call)).unwrap_or((r.route, 0, None)),
+            _ => (crate::surface::route(envelope).unwrap_or(0), 0, None),
+        }
+    }
+
+    pub fn budget(&self, now: u64, class: Class) -> usize {
+        if self.way.when(priority(class)).is_none_or(|at| at > now) { return 0; }
+        let budget = self.way.budget();
+        // Reserve the actual lane-frame encoding overhead at the maximum payload length.
+        let mut frame = Vec::new();
+        Frame::Stream(frame::Stream { object: 0, kind: ONCE, offset: 0, data: vec![0; budget] }).encode(&mut frame);
+        let room = budget.saturating_sub(frame.len() - budget);
+        let ordered = self.pending();
+        self.queue.budget(class, room.saturating_sub(ordered))
+    }
+
+    fn interval(&self) -> u64 { interval(self.way.conn().and_then(|c| c.srtt())) }
+
+    /// Screens a keystroke's passes still let go at once (`PASSES`), at `now`.
+    fn passes(&self, now: u64, wait: u64) -> usize {
+        if self.input.is_some_and(|at| now < at + wait) { self.passes } else { 0 }
+    }
+
+    /// Whether `pane` made `BURST` screens within the last `wait`.
+    fn full(&self, pane: &(u64, u32), now: u64, wait: u64) -> bool {
+        self.screens.get(pane).is_some_and(|made| made.iter().filter(|at| now < **at + wait).count() >= BURST)
+    }
+
+    /// The panes whose next screen would wait (surface.rs `open`): one whose last screen has pieces still to go, or
+    /// that made `BURST` within the last `interval` and no keystroke's pass is left.
+    pub fn busy(&self) -> BTreeSet<crate::surface::Stream> {
+        let (now, wait) = (self.queue.now, self.interval());
+        let waiting = self.queue.iter(Class::State).filter_map(|(_, envelope)| piece(envelope)).map(|(route, object, _)| (route, object));
+        let held = self.passes(now, wait) == 0;
+        let full = self.screens.keys().filter(|pane| held && self.full(pane, now, wait)).copied();
+        waiting.chain(full).map(|(route, object)| screen(route, object)).collect()
+    }
+
+    /// When a pane that made `BURST` screens within `wait` may make the next: when the oldest of them is `wait` old.
+    fn opens(&self, now: u64, wait: u64) -> Option<u64> {
+        self.screens.values().filter_map(|made| {
+            let recent: Vec<u64> = made.iter().copied().filter(|at| now < at + wait).collect();
+            (recent.len() >= BURST).then(|| recent[recent.len() - BURST] + wait)
+        }).min()
+    }
+
+    /// An envelope to send.
+    pub fn push(&mut self, envelope: Envelope) {
+        if self.viewer && self.password && Class::of(&envelope) == Class::Keys {
+            let now = self.queue.now;
+            if !self.protected(now) { self.cover_tick = (now / PASSWORD_TICK + 1) * PASSWORD_TICK; }
+            self.cover_until = Some(now.saturating_add(PASSWORD_TAIL));
+        }
+        if matches!(&envelope, Envelope::Notify(_)) && Class::of(&envelope) >= Class::Notifications {
+            if let Some((route, object, true)) = piece(&envelope) {
+                let (now, wait) = (self.queue.now, self.interval());
+                // Past the burst only on a keystroke's pass: it takes one.
+                if self.full(&(route, object), now, wait) && self.passes(now, wait) > 0 { self.passes -= 1; }
+                self.screens.entry((route, object)).or_default().push_back(now);
+            }
+            self.queue.push(envelope);
+            return;
+        }
+        let scope = self.scope(&envelope, true);
+        let object = *self.scopes.entry(scope).or_insert_with(|| {
+            let id = u16::try_from(self.out.len()).expect("ordered stream numbers exhausted");
+            self.out.push(Sending::default());
+            id
+        });
+        let out = &mut self.out[usize::from(object)];
+        let mut bytes = Vec::new();
+        messages::wire::sized(&mut bytes, |out| envelope.write(out));
+        let start = out.classes.back().map_or(out.bytes.floor(), |(end, _)| *end);
+        out.classes.push_back((start + bytes.len() as u64, Class::of(&envelope)));
+        out.bytes.push(&bytes);
+    }
+
+    fn settle(&mut self, items: Vec<Item>, delivered: bool) {
+        for item in items {
+            if item == Item::Bye {
+                if delivered {
+                    self.ending = Ending::Done;
+                    self.ended = true;
+                } else if self.ending == Ending::Pending { self.ending = Ending::Ready; }
+            } else if let Item::Again(number) = item {
+                if delivered { self.again.remove(&number); } else if let Some(again) = self.again.get_mut(&number) { again.2 = true; }
+            } else if let Item::Stream { object, start, end, .. } = item {
+                let out = &mut self.out[usize::from(object)];
+                if delivered {
+                    out.bytes.acked(start, end);
+                    for _ in 0..out.classes.len() {
+                        if out.classes.front().is_none_or(|(end, _)| *end > out.bytes.floor()) { break; }
+                        out.classes.pop_front();
+                    }
+                } else { out.bytes.lost(start, end) }
+            }
+        }
+    }
+
+    /// A datagram that came: the envelopes it completes (none from what does not authenticate).
+    pub fn open(&mut self, now: u64, datagram: &[u8]) -> io::Result<(Vec<Envelope>, bool)> {
+        let Ok(arrived) = self.way.open(now, datagram) else { return Ok((Vec::new(), false)) };
+        if arrived.restart {
+            self.out.clear();
+            self.scopes.clear();
+            self.inc.clear();
+            self.calls.iter_mut().for_each(BTreeMap::clear);
+            self.queue = Queue::default();
+            self.screens.clear();
+            (self.input, self.passes) = (None, 0);
+            (self.again, self.taken) = (BTreeMap::new(), (0, Default::default()));
+            self.turn = 0;
+            self.ended = false;
+            self.ending = Ending::Open;
+            self.restart = true;
+        }
+        let mut envelopes = Vec::new();
+        for frame in arrived.opened.frames {
+            match frame {
+                Frame::Stream(s) if s.kind == ORDERED => {
+                    let (inc, buffer) = self.inc.entry(s.object).or_insert_with(|| (Incoming::new(crate::udp::WINDOW), Vec::new()));
+                    buffer.extend(inc.receive(s.offset, &s.data));
+                    envelopes.extend(crate::surface::envelopes(buffer)?);
+                }
+                // A broken one is a datagram's loss, not the link's.
+                Frame::Stream(s) if s.object == 0 && s.kind == ONCE => envelopes.extend(Envelope::decode(&s.data)),
+                // Each number once: one at or above the sender's lowest unacknowledged number not taken yet.
+                Frame::Stream(s) if s.object == 0 && s.kind == RESEND => {
+                    let mut c = messages::wire::Cursor::new(&s.data);
+                    let Some(floor) = c.varint() else { continue };
+                    let (lowest, taken) = &mut self.taken;
+                    *lowest = (*lowest).max(floor);
+                    taken.retain(|n| *n >= *lowest);
+                    if s.offset >= *lowest && taken.insert(s.offset) { envelopes.extend(Envelope::decode(c.rest())); }
+                }
+                Frame::Bye(_) => { self.ended = true; self.heard_bye = true; }
+                _ => {}
+            }
+        }
+        self.settle(arrived.opened.delivered, true);
+        self.settle(arrived.opened.lost, false);
+        for envelope in &envelopes { self.scope(envelope, false); }
+        // A keystroke: the screens it causes go at once (`PASSES`).
+        if envelopes.iter().any(|envelope| Class::of(envelope) == Class::Keys) { (self.input, self.passes) = (Some(now), PASSES); }
+        Ok((envelopes, arrived.opened.fresh))
+    }
+
+    /// When `datagrams` next has something to do.
+    pub fn deadline(&self, now: u64) -> Option<u64> {
+        if self.ending == Ending::Done { return None; }
+        let class = match self.ending {
+            Ending::Ready => Some(class::CONTROL),
+            Ending::Open if self.hello || self.pending() > 0 || self.again.values().any(|again| again.2) => Some(class::INPUT),
+            Ending::Open => self.queue.iter(Class::Notifications).next().map(|(class, _)| priority(class)),
+            _ => None,
+        };
+        let send = class.and_then(|class| self.way.when(class)).map(|at| at.max(now));
+        // A producer may be waiting for bulk budget with nothing queued in the link yet.
+        let bulk = self.way.when(class::FILES).filter(|at| *at > now);
+        // A pane may make its next screen then.
+        let wait = self.interval();
+        let screen = self.opens(now, wait);
+        let due = [self.way.deadline(), send, bulk, screen].into_iter().flatten().min();
+        if self.protected(now) { Some(self.cover_tick.max(now)) } else { due }
+    }
+
+    /// The datagrams due now; an error naming a once-lane envelope no datagram holds.
+    pub fn datagrams(&mut self, now: u64) -> io::Result<Vec<Vec<u8>>> {
+        if self.ending == Ending::Done { return Ok(Vec::new()); }
+        let mut cover = self.protected(now);
+        if cover {
+            if now < self.cover_tick { return Ok(Vec::new()); }
+            self.cover_tick = (now / PASSWORD_TICK + 1) * PASSWORD_TICK;
+        }
+        if self.way.conn().is_some_and(|c| c.discovery()) { self.way.background(self.timing.factor()) }
+        let lost = self.way.expire(now);
+        self.settle(lost, false);
+        // Past their lifetime: dropped, waiting or sent and lost (spec mosh.md:34: better skip than late).
+        self.queue.now = now;
+        self.queue.expire();
+        let wait = self.interval();
+        self.screens.retain(|_, made| {
+            made.retain(|at| *at + wait > now);
+            !made.is_empty()
+        });
+        let before = self.again.len();
+        self.again.retain(|_, (_, deadline, _)| *deadline >= now);
+        self.queue.expired += (before - self.again.len()) as u64;
+        let mut datagrams = self.way.copies(now);
+        let budget = self.way.budget();
+        for _ in 0..256 {
+            let mut candidates = Vec::new();
+            if self.ending == Ending::Ready {
+                candidates.push(Candidate::new(Frame::Bye(frame::Bye { reason:u8::from(self.viewer) }),Some(Item::Bye),class::CONTROL));
+            }
+            if self.ending == Ending::Open && (self.hello || cover) {
+                candidates.push(Candidate::new(Frame::Ping(frame::Ping {}), None, class::CONTROL));
+            }
+            let open = self.ending == Ending::Open && self.way.when(class::INPUT).is_some_and(|at| at <= now);
+            if open {
+                let mut streams = Vec::new();
+                for (object, out) in self.out.iter().enumerate() {
+                    for (offset, data) in out.bytes.ranges(budget / 2, budget, out.bytes.floor() + crate::udp::WINDOW) {
+                        let class = out.classes.iter().find(|(end, _)| *end > offset).expect("pending bytes have an envelope").1;
+                        streams.push((class, (object + self.out.len() - self.turn) % self.out.len(), object as u16, offset, data));
+                    }
+                }
+                streams.sort_by_key(|(class, turn, _, offset, _)| (*class, *turn, *offset));
+                for (_, _, object, offset, data) in streams {
+                    let item = Item::Stream { object, kind: ORDERED, start: offset, end: offset + data.len() as u64 };
+                    candidates.push(Candidate::new(Frame::Stream(frame::Stream { object, kind: ORDERED, offset, data }), Some(item), class::INPUT));
+                }
+            }
+            let ordered = candidates.len();
+            let covered = cover;
+            // A resent one: its number, the lowest unacknowledged (the receiver forgets below it), the envelope.
+            let floor = self.again.keys().next().copied().unwrap_or(self.number);
+            let resend = |number: u64, envelope: &Envelope, class: Class| {
+                let (mut data, mut frame) = (Vec::new(), Vec::new());
+                messages::wire::varint(&mut data, floor.min(number));
+                envelope.write(&mut data);
+                Frame::Stream(frame::Stream { object: 0, kind: RESEND, offset: number, data }).encode(&mut frame);
+                Candidate { frame, item: Some(Item::Again(number)), eliciting: true, class: priority(class) }
+            };
+            let lost: Vec<u64> = self.again.iter().filter(|(_, (_, _, lost))| open && *lost).map(|(number, _)| *number).collect();
+            candidates.extend(lost.iter().map(|number| resend(*number, &self.again[number].0, Class::Notifications)));
+            let resent = candidates.len();
+            let once = self.ending == Ending::Open && self.queue.iter(Class::Notifications).next().is_some_and(|(c, _)| self.way.when(priority(c)).is_some_and(|at| at <= now));
+            // The once lane's, the highest class first, as many as could fill the datagram; one with a lifetime resends.
+            let (mut room, mut number) = (budget, self.number);
+            for (class, envelope, deadline) in self.queue.waiting(Class::Notifications) {
+                if !open || room == 0 || self.way.when(priority(class)).is_none_or(|at| at > now) {
+                    break;
+                }
+                let candidate = if deadline.is_some() {
+                    number += 1;
+                    resend(number - 1, envelope, class)
+                } else {
+                    let (mut data, mut frame) = (Vec::new(), Vec::new());
+                    envelope.write(&mut data);
+                    Frame::Stream(frame::Stream { object: 0, kind: ONCE, offset: 0, data }).encode(&mut frame);
+                    Candidate { frame, item: Some(Item::Once), eliciting: true, class: priority(class) }
+                };
+                room = room.saturating_sub(candidate.frame.len());
+                candidates.push(candidate);
+            }
+            let sent = self.way.send(now, &candidates);
+            let n = sent.as_ref().map_or(0, |(_, n)| *n);
+            if n > 0 && self.ending == Ending::Ready { self.ending = Ending::Pending; }
+            self.hello &= n == 0;
+            if covered && n > 0 { cover = false; }
+            for candidate in &candidates[..n.min(ordered)] {
+                if let Some(Item::Stream { object, start, end, .. }) = candidate.item {
+                    self.out[usize::from(object)].bytes.sent(start, end);
+                    self.turn = (usize::from(object) + 1) % self.out.len();
+                }
+            }
+            for number in &lost[..n.clamp(ordered, resent) - ordered] { if let Some(again) = self.again.get_mut(number) { again.2 = false; } }
+            for _ in resent.max(ordered)..n.max(resent) {
+                let Some((envelope, _, deadline)) = self.queue.next(Class::Notifications, Class::Files) else { break };
+                if let Some(deadline) = deadline { self.again.insert(self.number, (envelope, deadline, false)); self.number += 1; }
+            }
+            let went = sent.is_some();
+            datagrams.extend(sent.map(|(datagram, _)| datagram));
+            if self.ending != Ending::Open { break; }
+            match (n, went) {
+                (0, true) => {} // only acks went: the next datagram has the room they took
+                // Nothing could go, a once-lane envelope first: too large for one datagram.
+                (0, false) if once && ordered == 0 && let Some(Envelope::Notify(n)) = self.queue.pop(Class::Notifications, Class::Files) => {
+                    let why = format!("notify {} of part {} does not fit one datagram", n.notify, n.part);
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+                }
+                (0, false) => break,
+                _ => {}
+            }
+        }
+        Ok(datagrams)
+    }
+
+    /// Start closing. Further datagrams/deadlines retry a lost close until its ACK or the owner's drain ends.
+    pub fn bye(&mut self, now: u64) -> Option<Vec<u8>> {
+        if self.ending != Ending::Open { return None; }
+        self.ending = Ending::Ready;
+        self.way.end();
+        self.datagrams(now).expect("close contains no application notification").pop()
+    }
+}
+
+/// A stream's recorded streams: the datagrams, the envelopes in them, and the calls it took over unanswered.
+#[cfg(feature = "capture")]
+pub const STREAMS: [(&str, captures::Kind); 3] = [("datagrams", captures::Kind::DATAGRAMS), ("link", captures::Kind::FRAMES), (CARRIED, captures::Kind::RECORDS)];
+
+/// The calls a stream answers that went out before it carried its link (`Stream::carried`), so its link stream
+/// reads alone: each one's number and what it asked.
+#[cfg(feature = "capture")]
+pub const CARRIED: &str = "link.carried";
+
+/// The lanes on a UDP socket.
+pub struct Stream {
+    link: crate::udp::socket::Link,
+    lanes: Lanes,
+    buf: Vec<u8>,
+    server: bool,
+    /// How long (ms) a server lives on unheard once heard: udp.open's network_timeout, else `IDLE`.
+    idle: u64,
+    #[cfg(feature = "capture")]
+    capture: crate::surface::Recording,
+}
+
+impl Stream {
+    /// A viewer's, to the server at `peer` speaking `way`.
+    pub fn viewer(socket: UdpSocket, peer: SocketAddr, way: Way) -> io::Result<Stream> {
+        Stream::new(crate::udp::socket::Link::udp(socket, Some(peer))?, way, false)
+    }
+
+    /// A server's: it answers whoever first speaks its key, and follows them.
+    pub fn server(socket: UdpSocket, way: Way) -> io::Result<Stream> {
+        Stream::new(crate::udp::socket::Link::udp(socket, None)?, way, true)
+    }
+
+    /// The stream a recording kept as `section` of `tape`, speaking `way` (a server's when `server`, else to `peer`).
+    #[cfg(feature = "capture")]
+    pub fn replayed(tape: &crate::tape::Tape, section: &str, way: Way, server: bool, peer: Option<SocketAddr>,inputs:&crate::io::Inputs) -> io::Result<Stream> {
+        Stream::new(crate::udp::socket::Link::replayed(tape, section, true, peer,inputs)?, way, server)
+    }
+
+    pub(crate) fn new(link: crate::udp::socket::Link, mut way: Way, server: bool) -> io::Result<Stream> {
+        way.discover(65_507); // Maximum IPv4 UDP payload, also safe as a ceiling for IPv6; DF constrains the path.
+        Ok(Stream { link, lanes: Lanes::new(way, !server), buf: vec![0; 1 << 16], server, idle: IDLE,
+            #[cfg(feature = "capture")]
+            capture: Default::default(),
+        })
+    }
+
+    /// Recorded on `capture` (surface.rs `Recording`, opened with `STREAMS`): its datagrams as they went and came, with
+    /// their peers, and the envelopes in them (as they came, and as they were given to go).
+    #[cfg(feature = "capture")]
+    pub fn recorded(mut self, capture: crate::surface::Recording) -> Stream {
+        self.capture = capture;
+        self
+    }
+
+    /// It carries a link whose `calls` (on route 0: their number, part and command) went out on another carrier and
+    /// are still unanswered: their answers come here, the recording keeps what each asked.
+    pub fn carried(&mut self, _calls: &[(u64, u16, u16)]) {
+        #[cfg(feature = "capture")]
+        for &(call, part, command) in _calls {
+            let args = crate::value::list(vec![crate::value::unsigned(0), crate::value::unsigned(call), crate::value::unsigned(part.into()), crate::value::unsigned(command.into())]).encoded();
+            self.capture.record(CARRIED, "call", args, Vec::new());
+        }
+    }
+
+    /// Its reads and writes kept on a recording reactor's `tape` as `section` (a host's UDP link: relay.rs `Trying`).
+    pub fn record(&mut self, tape: &crate::tape::Tape, section: &str,inputs:&crate::io::Inputs)->io::Result<()> {
+        self.link.taped(tape, section,inputs)
+    }
+
+    pub fn heard(&self) -> Option<u64> {
+        self.lanes.heard()
+    }
+
+    /// Spec mosh.md:368-369: a disconnected session ends after `seconds` (udp.open's network_timeout, the app's
+    /// MOSH_SERVER_NETWORK_TMOUT) without authenticated traffic; none or 0 keeps 24 h.
+    pub fn network_timeout(&mut self, seconds: Option<u32>) {
+        self.idle = seconds.filter(|&s| s > 0).map_or(IDLE, |s| u64::from(s) * 1000);
+    }
+
+    fn expires(&self) -> Option<u64> {
+        self.server.then(|| self.heard().map_or(LONELY, |at| at.saturating_add(self.idle)))
+    }
+
+    fn flush(&mut self, now: u64) -> io::Result<()> {
+        if self.server { self.lanes.timing.set_attended(self.heard().is_none_or(|at| now.saturating_sub(at) < UNATTENDED)); }
+        let datagrams = self.lanes.datagrams(now)?;
+        self.sent(&datagrams);
+        self.link.send(datagrams)
+    }
+
+    /// Datagrams going to the peer, recorded (none go before there is one).
+    fn sent(&mut self, _datagrams: &[Vec<u8>]) {
+        #[cfg(feature = "capture")]
+        if let Some(peer) = self.link.peer() {
+            _datagrams.iter().for_each(|datagram| self.capture.datagram("datagrams", false, datagram, peer));
+        }
+    }
+}
+
+/// Envelopes as the link's frames: each sized.
+#[cfg(feature = "capture")]
+fn frames(envelopes: &[Envelope]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    envelopes.iter().for_each(|envelope| messages::wire::sized(&mut bytes, |out| envelope.write(out)));
+    bytes
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let _=self.link.close();
+        #[cfg(feature = "capture")]
+        self.capture.close();
+    }
+}
+
+impl Link for Stream {
+    fn taped(&mut self,tape:&crate::tape::Tape,inputs:&crate::io::Inputs)->io::Result<()>{self.link.taped(tape,"link",inputs)}
+    fn restarted(&mut self) -> bool { std::mem::take(&mut self.lanes.restart) }
+    fn rto(&self) -> Option<u64> { self.lanes.rto() }
+    fn report(&self) -> Option<messages::api::LocalLink> {
+        let mut report = self.lanes.way.conn()?.report();
+        let bytes = self.lanes.pending();
+        report.queue = (self.lanes.queue.len() + bytes.div_ceil(self.lanes.way.budget())) as u32;
+        let mut queued = Vec::new();
+        for (_, e) in self.lanes.queue.iter(Class::Keys) { messages::wire::sized(&mut queued, |out| e.write(out)); }
+        report.queue_bytes = (bytes + queued.len()) as u64;
+        report.expired = self.lanes.queue.expired;
+        let traffic = self.link.traffic().expect("a UDP stream has a UDP socket");
+        report.sent = traffic.sent;
+        report.sent_bytes = traffic.sent_bytes;
+        report.received = traffic.received;
+        report.received_bytes = traffic.received_bytes;
+        Some(report)
+    }
+
+    fn password(&mut self, enabled: bool) { self.lanes.password(enabled) }
+    fn timing(&mut self, timing: &crate::timing::Timing) { self.lanes.timing(timing) }
+
+    fn budget(&self, now: u64, class: Class) -> usize {
+        self.lanes.budget(now, class)
+    }
+
+    fn busy(&self) -> BTreeSet<crate::surface::Stream> { self.lanes.busy() }
+
+    fn descriptors(&self)->Vec<(crate::io::Descriptor,bool,bool)>{self.link.descriptors()}
+
+    fn deadline(&self, now: u64) -> Option<u64> {
+        [self.lanes.deadline(now), self.expires()].into_iter().flatten().min()
+    }
+
+    /// The envelopes that came; None once the other side said bye (or, a server, no viewer came in time).
+    fn receive(&mut self, now: u64, ready: &[(bool, bool)]) -> io::Result<Option<Vec<Envelope>>> {
+        let mut got = Vec::new();
+        if ready.first().is_some_and(|r| r.0) {
+            let before = self.link.peer();
+            let (lanes, mut failed) = (&mut self.lanes, None);
+            #[cfg(feature = "capture")]
+            let capture = &mut self.capture;
+            self.link.receive(&mut self.buf, &mut |datagram, _from| {
+                let epoch = lanes.way.conn().map(|c|c.epoch());
+                #[cfg(feature = "capture")]
+                if let Some(from) = _from { capture.datagram("datagrams", true, datagram, from); }
+                match lanes.open(now, datagram) {
+                    Ok((envelopes, fresh)) => {
+                        if epoch.is_some() && epoch != lanes.way.conn().map(|c|c.epoch()) { got.clear(); }
+                        got.extend(envelopes);
+                        fresh
+                    }
+                    Err(error) => (failed = Some(error), false).1,
+                }
+            })?;
+            if before.is_some() && before != self.link.peer() { self.lanes.way.reset(now) }
+            if let Some(error) = failed {
+                return Err(error);
+            }
+            #[cfg(feature = "capture")]
+            if !got.is_empty() { self.capture.frames("link", true, &frames(&got)); }
+        }
+        if self.lanes.ended {
+            // A server answers its viewer's bye only once its session is cleaned up (`end`, user 19264): the viewer's close
+            // returns then.
+            if self.server {
+                // Its viewer learns its bye was taken (the acknowledgement) and waits for that cleanup.
+                if self.lanes.heard_bye { self.flush(now)?; }
+            } else if let Some(bye) = self.lanes.bye(now) {
+                self.sent(std::slice::from_ref(&bye));
+                self.link.send(vec![bye])?;
+            }
+            return Ok(None);
+        }
+        if self.expires().is_some_and(|at| now >= at) {
+            return Ok(None);
+        }
+        self.flush(now)?;
+        Ok(Some(got))
+    }
+
+    fn send(&mut self, now: u64, envelopes: Vec<Envelope>) -> io::Result<()> {
+        #[cfg(feature = "capture")]
+        if !envelopes.is_empty() { self.capture.frames("link", false, &frames(&envelopes)); }
+        self.lanes.queue.now = now;
+        envelopes.into_iter().for_each(|envelope| self.lanes.push(envelope));
+        self.flush(now)
+    }
+
+    fn end(&mut self, now: u64) {
+        // A server whose viewer said bye answers now, after its owner's cleanup.
+        if self.server && self.lanes.heard_bye && let Some(bye) = self.lanes.bye(now) {
+            self.sent(std::slice::from_ref(&bye));
+            let _ = self.link.send(vec![bye]);
+        }
+        if !self.lanes.ended && self.link.peer().is_some() {
+            let start = std::time::Instant::now();
+            // RFC9000 section10.2: three PTO intervals, or earlier once the peer closed/acknowledged our close.
+            let until = now.saturating_add(self.lanes.way.conn().map_or(0,|c|c.timeout().saturating_mul(3)));
+            if let Some(bye) = self.lanes.bye(now) {
+                self.sent(std::slice::from_ref(&bye));
+                let _ = self.link.send(vec![bye]);
+            }
+            // Its waits and clock are the link's: a replay's are the recording's.
+            for _ in 0.. {
+                let Ok(elapsed) = self.link.elapsed(start) else { break };
+                let current = now.saturating_add(elapsed);
+                // A viewer waits for its server's own bye (its cleanup done), not only the acknowledgement of its close.
+                let done = if self.server { self.lanes.ended } else { self.lanes.heard_bye };
+                // Its close taken (acknowledged), a viewer waits out its server's cleanup too; a lost one keeps 3 PTO.
+                let until = if self.lanes.ended && !self.server { until.saturating_add(CLEANUP) } else { until };
+                if done || current >= until { break; }
+                let due = self.deadline(current).unwrap_or(until).min(until);
+                let Ok(ready) = self.link.wait(Some(due.saturating_sub(current))) else { break };
+                let Ok(elapsed) = self.link.elapsed(start) else { break };
+                let received = self.receive(now.saturating_add(elapsed),&ready);
+                if received.is_err() || self.server && !matches!(received, Ok(Some(_))) { break; }
+            }
+        }
+        #[cfg(feature = "capture")]
+        self.capture.close();
+    }
+}
+
+#[cfg(test)]
+#[path = "udp.test.rs"]
+mod tests;
+
+pub mod conn;
+mod flight;
+pub mod frame;
+pub mod key;
+pub mod pace;
+mod set;
+mod stream;
+pub(crate) use stream::Ranges;
+pub mod way;
+mod wire;
+pub mod socket;
+pub mod bind;
+
+const WINDOW: u64 = 1 << 20;
+
+#[cfg(test)]
+mod fixture;

@@ -5,7 +5,7 @@ import XCTest
 /// These tests run on the dedicated unlocked macOS VM and operate the actual
 /// AppKit sheet. The first also launches two real terminal SSH wrappers.
 @MainActor
-final class SSHConsentIntegrationTests: XCTestCase {
+final class SSHConsentIntegrationTests: RecordedCase {
     private func descendants(_ view: NSView) -> [NSView] {
         [view] + view.subviews.flatMap(descendants)
     }
@@ -65,10 +65,10 @@ final class SSHConsentIntegrationTests: XCTestCase {
     }
 
     private func checkConcurrentFirstUse(cancel: Bool) async throws {
-        let app = try TmuxWalkthrough(); defer { dismiss(app.window); app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { dismiss(app.window); await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let spy = server.root.appendingPathComponent("ssh-spy"), invocations = server.root.appendingPathComponent("ssh-started")
-        try System.write(Data(("#!/bin/sh\nif [ \"$1\" != -G ]; then printf '%s\\n' started >> " + HerdrLaunch.quote(invocations.path) +
+        try await System.write(Data(("#!/bin/sh\nif [ \"$1\" != -G ]; then printf '%s\\n' started >> " + HerdrLaunch.quote(invocations.path) +
              "; fi\nexec /usr/bin/ssh \"$@\"\n").utf8), to: spy, permissions: 0o700)
         let previous = app.runtime.ssh.presentIntegrationConsent
         var scopes: [SSHIntegrationScope] = []
@@ -77,7 +77,7 @@ final class SSHConsentIntegrationTests: XCTestCase {
             XCTAssertTrue(window === app.window, "The actual launcher must attach consent to its terminal window")
             return await SSHIntegrationConsent.present(scope, window: window)
         }
-        defer { app.runtime.ssh.presentIntegrationConsent = previous }
+        defer { AppReplay.retire { app.runtime.ssh.presentIntegrationConsent = previous } }
         let firstID = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[firstID].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let first = try XCTUnwrap(app.runtime.views[firstID])
@@ -86,7 +86,7 @@ final class SSHConsentIntegrationTests: XCTestCase {
         try await app.wait { app.runtime.views[secondID].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let second = try XCTUnwrap(app.runtime.views[secondID])
         let hooks = System.machine.home.appendingPathComponent(".codex/hooks.json")
-        let hooksBefore = try? System.read(hooks)
+        let hooksBefore = try? await System.read(hooks)
         let cacheBefore = try cacheSnapshot()
         let command = "DISPATCH_SSH_EXECUTABLE=" + HerdrLaunch.quote(spy.path) + " ssh -tt " +
             (server.options + [server.destination, "printf 'CONSENT_%s\\n' ORDINARY; exit 23"]).map(HerdrLaunch.quote).joined(separator: " ")
@@ -106,10 +106,12 @@ final class SSHConsentIntegrationTests: XCTestCase {
             .first { $0.stringValue.hasPrefix("Connect to ") })
         XCTAssertEqual(heading.stringValue, "Connect to \(try XCTUnwrap(scopes.first).account)@127.0.0.1", "the account the grant is for")
         XCTAssertEqual(scopes.count, 1)
-        XCTAssertFalse(System.exists(invocations), "Only ssh -G may run before a choice")
+        let got = await System.exists(invocations)
+        XCTAssertFalse(got, "Only ssh -G may run before a choice")
         XCTAssertTrue(app.runtime.ssh.links.isEmpty)
         XCTAssertEqual(try cacheSnapshot(), cacheBefore, "No helper upload before consent")
-        XCTAssertTrue((try? System.read(hooks)) == hooksBefore, "No hook mutation before consent")
+        let got4 = try? await System.read(hooks)
+        XCTAssertTrue((got4) == hooksBefore, "No hook mutation before consent")
         let scope = try XCTUnwrap(scopes.first)
         XCTAssertNil(app.runtime.ssh.permissions.remembered(scope))
         if cancel { try key("\u{1b}", code: 53, in: app.window) }
@@ -123,34 +125,36 @@ final class SSHConsentIntegrationTests: XCTestCase {
         XCTAssertEqual(scopes.count, 1)
         if cancel {
             XCTAssertNil(app.runtime.ssh.permissions.remembered(scope), "Cancel must not persist a choice")
-            XCTAssertFalse(System.exists(invocations), "Cancel must never start SSH")
+            let got2 = await System.exists(invocations)
+            XCTAssertFalse(got2, "Cancel must never start SSH")
             for terminal in [first, second] {
                 XCTAssertFalse(TerminalTestSupport.screen(terminal: terminal).contains("CONSENT_ORDINARY"))
             }
         } else {
             XCTAssertEqual(app.runtime.ssh.permissions.remembered(scope)?.profile, .ordinary)
-            XCTAssertEqual(try String(decoding: try System.read(invocations), as: UTF8.self).split(separator: "\n").count, 2,
+            let got3 = try await System.read(invocations)
+            XCTAssertEqual(try String(decoding: got3, as: UTF8.self).split(separator: "\n").count, 2,
                            "Don't install runs each ordinary SSH command once, without a helper connection")
         }
         XCTAssertTrue(app.runtime.ssh.links.isEmpty)
         XCTAssertEqual(try cacheSnapshot(), cacheBefore)
-        XCTAssertTrue((try? System.read(hooks)) == hooksBefore)
+        let got5 = try? await System.read(hooks)
+        XCTAssertTrue((got5) == hooksBefore)
     }
 
     /// Consent for an ssh typed in a local terminal waits for this Mac's helper's terminal creations (its tab may not
     /// have its terminal yet), never for an SSH host's: a creation on a silent link held every local ssh.
     func testLocalSSHConsentDoesNotWaitForAnSSHHostsTerminalCreation() async throws {
-        let app = try TmuxWalkthrough(server: false); defer { dismiss(app.window); app.close() }
+        let app = try await TmuxWalkthrough(server: false); defer { await AppReplay.retire { dismiss(app.window); await app.close() } }
         let previous = app.runtime.ssh.presentIntegrationConsent
         var scopes: [SSHIntegrationScope] = []
         app.runtime.ssh.presentIntegrationConsent = { scope, _ in scopes.append(scope); return nil }
-        defer { app.runtime.ssh.presentIntegrationConsent = previous }
-        // An SSH host's helper whose link never answers, creating a terminal.
-        let incoming = Pipe(), outgoing = Pipe(), link = SSHConnectionID()
-        let silent = HelperConnection(read: incoming.fileHandleForReading, write: outgoing.fileHandleForWriting)
-        await HelperApp.shared.borrow(silent, for: link)
-        defer { silent.close(); Task { await HelperApp.shared.forget(link) } }
-        app.runtime.connect(link, terminal: 1, tab: System.uuid(), granted: [], host: .authenticated("silent"))
+        defer { AppReplay.retire { app.runtime.ssh.presentIntegrationConsent = previous } }
+        // An SSH host's workspace creating a terminal on a route no host answers for.
+        let link = SSHConnectionID()
+        AppHelper.routes.withLock { $0[link] = UInt64(UInt32.max) }
+        defer { AppReplay.retire { _ = AppHelper.routes.withLock { $0.removeValue(forKey: link) } } }
+        app.runtime.connect(link, tab: System.uuid(), granted: [], host: .authenticated("silent"))
         try XCTUnwrap(app.runtime.helpers[.remote(link)]).prepare(TerminalTab(directory: "/remote"))
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
@@ -164,7 +168,7 @@ final class SSHConsentIntegrationTests: XCTestCase {
     }
 
     func testRememberedChoiceAndChangedConfigurationUseTheNativeSheet() async throws {
-        let app = try TmuxWalkthrough(); defer { dismiss(app.window); app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { dismiss(app.window); await app.close() } }
         let store = SSHIntegrationPermissions(defaults: nil)
         let target = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "fixture", configuration: "user alice\nhostname fixture\n"))
         let changed = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "fixture", configuration: "user alice\nhostname fixture\nidentityfile changed\n"))
@@ -173,7 +177,7 @@ final class SSHConsentIntegrationTests: XCTestCase {
             presentations += 1; return await SSHIntegrationConsent.present(scope, window: app.window)
         }
         let first = Task { await store.choose(target, present: present) }
-        defer { first.cancel() }
+        defer { AppReplay.retire { first.cancel() } }
         try await TestSupport.eventually { app.window.attachedSheet != nil }
         try controls(app.window)
         try click("Upload the Dispatch helper", in: app.window)
@@ -186,7 +190,7 @@ final class SSHConsentIntegrationTests: XCTestCase {
         XCTAssertEqual(presentations, 1)
         try await TestSupport.eventually { app.window.attachedSheet == nil }
         let next = Task { await store.choose(changed, present: present) }
-        defer { next.cancel() }
+        defer { AppReplay.retire { next.cancel() } }
         try await TestSupport.eventually { app.window.attachedSheet != nil }
         XCTAssertEqual(presentations, 2)
         try controls(app.window)
@@ -198,11 +202,11 @@ final class SSHConsentIntegrationTests: XCTestCase {
     }
 
     func testCapabilityUpgradeRequiresAnotherExplicitNativeChoice() async throws {
-        let app = try TmuxWalkthrough(); defer { dismiss(app.window); app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { dismiss(app.window); await app.close() } }
         let target = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "fixture", configuration: "user alice\nhostname fixture\n"))
         let suite = "dispatch-consent-test-" + System.uuid().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: suite) } }
         let full = SSHIntegrationGrant(profile: .full)
         let entry = SSHIntegrationPermissions.Entry(scope: target, grant: full)
         var stored = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(entry)) as? [String: Any])
@@ -213,7 +217,7 @@ final class SSHConsentIntegrationTests: XCTestCase {
         let store = SSHIntegrationPermissions(defaults: defaults)
         XCTAssertNil(store.remembered(target))
         let choice = Task { await store.choose(target, present: { await SSHIntegrationConsent.present($0, window: app.window) }) }
-        defer { choice.cancel() }
+        defer { AppReplay.retire { choice.cancel() } }
         try await TestSupport.eventually { app.window.attachedSheet != nil }
         let choices = try controls(app.window)
         for title in ["Stats", "Files", "Codex", "Claude", "Pi"] {
@@ -231,7 +235,7 @@ final class SSHConsentIntegrationTests: XCTestCase {
     }
 
     func testLongDestinationAndSettingsCancellation() async throws {
-        let app = try TmuxWalkthrough(); defer { dismiss(app.window); app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { dismiss(app.window); await app.close() } }
         let target = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh",
             destination: String(repeating: "long-host-name-", count: 12), configuration: "user alice\nhostname fixture\n"))
         let current = SSHIntegrationGrant(profile: .full, hooks: true)
@@ -246,7 +250,7 @@ final class SSHConsentIntegrationTests: XCTestCase {
     }
 
     func testCancelledPresenterClosesItsSheetWithoutAGrant() async throws {
-        let app = try TmuxWalkthrough(); defer { dismiss(app.window); app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { dismiss(app.window); await app.close() } }
         let target = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "fixture", configuration: "user alice\n"))
         let choice = Task { await SSHIntegrationConsent.present(target, window: app.window) }
         try await TestSupport.eventually { app.window.attachedSheet != nil }
@@ -257,7 +261,7 @@ final class SSHConsentIntegrationTests: XCTestCase {
     }
 
     func testPresenterCancellationWinsOverQueuedReconnectActivation() async throws {
-        let app = try TmuxWalkthrough(); defer { dismiss(app.window); app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { dismiss(app.window); await app.close() } }
         let target = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "fixture", configuration: "user alice\n"))
         var reads = 0, reconnects = 0
         let choice = Task {
@@ -267,7 +271,7 @@ final class SSHConsentIntegrationTests: XCTestCase {
                     return .init(grants: [.init(profile: .statistics)])
                 })
         }
-        defer { choice.cancel() }
+        defer { AppReplay.retire { choice.cancel() } }
         try await TestSupport.eventually { app.window.attachedSheet != nil && reads > 0 }
         let buttons = try controls(app.window)
         let reconnect = try XCTUnwrap(buttons.first { $0.title == "Save & reconnect" })

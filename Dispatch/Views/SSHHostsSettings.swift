@@ -1,4 +1,5 @@
 import Dictation
+import DispatchWire
 import SwiftUI
 
 /// Hosts: this Mac's agent hooks and each known remote machine, with one line per
@@ -26,7 +27,7 @@ struct SSHHostsSettings: View {
     }
     @State private var removal: Removal?
     /// This Mac's agent whose hooks wait for the Install confirmation.
-    @State private var installing: HelperClient.Launch?
+    @State private var installing: Api.ChatLaunch?
     /// The login each expanded multi-login host is editing.
     @State private var account: [String: String] = [:]
     /// Choices kept while they still match what is saved, so switching the
@@ -216,6 +217,7 @@ struct SSHHostsSettings: View {
         case .stats: "stats"
         case .files: "files"
         case .filesWrite: "copy-in"
+        case .udp: "udp"
         case .agent(let agent): agent.rawValue
         }
     }
@@ -286,7 +288,7 @@ struct SSHHostsSettings: View {
             }.help("Cached on the host in ~/.dispatch")
             Group {
                 separator
-                ForEach([SSHIntegrationDraft.Choice.stats, .files, .filesWrite], id: \.self) { choice in
+                ForEach([SSHIntegrationDraft.Choice.stats, .files, .filesWrite, .udp], id: \.self) { choice in
                     // Copy files in sits under Files and needs it.
                     let nested = choice == .filesWrite
                     option(choice.title, detail: choice.detail, indented: true, nested: nested) {
@@ -524,7 +526,7 @@ struct SSHHostsSettings: View {
         }
     }
 
-    private func localEditor(_ launches: [HelperClient.Launch]) -> some View {
+    private func localEditor(_ launches: [Api.ChatLaunch]) -> some View {
         let chat = TerminalRuntime.shared.chat
         return VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
@@ -574,7 +576,7 @@ struct SSHHostsSettings: View {
     /// One agent on one line: its name, how its hooks stand here, and the one action that changes that: Install (asking
     /// first, naming the file), Try Again after a failure, or Remove; the CLI's own install command when this Mac lacks
     /// it, and a spinner while the login shell is asked. An agent off in Chat mode is off everywhere: nothing to do here.
-    private func localAgentRow(_ launch: HelperClient.Launch) -> some View {
+    private func localAgentRow(_ launch: Api.ChatLaunch) -> some View {
         let chat = TerminalRuntime.shared.chat
         let inChat = chat.enabled && !chat.disabledIntegrations.contains(launch.key)
         let installed = chat.localHooksAllowed(launch.key) && chat.hookStatus(launch.key) != .off
@@ -624,7 +626,7 @@ struct SSHHostsSettings: View {
     }
 
     /// The closed row's line: how many agents are ready, which need a step, and which are off here.
-    private func localSummary(_ launches: [HelperClient.Launch]) -> Text {
+    private func localSummary(_ launches: [Api.ChatLaunch]) -> Text {
         let chat = TerminalRuntime.shared.chat
         guard chat.enabled else { return Text("Chat mode is off").foregroundColor(SettingsControlStyle.detail) }
         let inChat = launches.filter { !chat.disabledIntegrations.contains($0.key) }
@@ -651,7 +653,7 @@ struct SSHHostsSettings: View {
     }
 
     /// How an agent's hooks stand on this Mac, from the local helper's installation facts.
-    private func localStatus(_ launch: HelperClient.Launch) -> String {
+    private func localStatus(_ launch: Api.ChatLaunch) -> String {
         let chat = TerminalRuntime.shared.chat, install = chat.helperInstalls[launch.key]
         if !chat.enabled || chat.disabledIntegrations.contains(launch.key) { return "off in Features › Chat mode" }
         if chat.localHooks[launch.key] == false { return "off on this Mac" }

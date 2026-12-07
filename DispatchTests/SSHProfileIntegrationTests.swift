@@ -3,15 +3,15 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHProfileIntegrationTests: XCTestCase {
+final class SSHProfileIntegrationTests: RecordedCase {
     func testExplicitTmuxControlModeWithOrdinarySSH() async throws { try await controlMode(.ordinary) }
     func testExplicitTmuxControlModeWithStatisticsOnly() async throws { try await controlMode(.statistics) }
     func testExplicitTmuxControlModeWithFullIntegration() async throws { try await controlMode(.full) }
 
     private func controlMode(_ profile: SSHIntegrationProfile) async throws {
         let grant = SSHIntegrationGrant(profile: profile)
-        let app = try TmuxWalkthrough(); defer { app.close() }
-        let server = try await SSHTestServer(grant: grant); defer { server.stop() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: grant); defer { await AppReplay.retire { await server.stop() } }
         let origin = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[origin])

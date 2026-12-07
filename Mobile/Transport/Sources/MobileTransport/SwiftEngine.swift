@@ -24,8 +24,18 @@ struct SwiftEngine: EngineBackend {
     _ options: EngineConnectOptions, events: any EngineSessionEvents,
     connected: @escaping @Sendable (Result<any EngineSession, SSHTransportError>) -> Void
   ) {
+    connecting(options, events: events, connected: connected)
+  }
+
+  /// `connect` as its task (ours, not upstream's): the linked helper's `cancel_connect` cancels it
+  /// (HelperSSHEngine.swift), as the seam's facades withdraw theirs.
+  @discardableResult
+  func connecting(
+    _ options: EngineConnectOptions, events: any EngineSessionEvents,
+    connected: @escaping @Sendable (Result<any EngineSession, SSHTransportError>) -> Void
+  ) -> Task<Void, Never> {
     let connector = connector, engineOptions = Self.options(options)
-    Task.detached {
+    return Task.detached {
       let session: any SSHSession
       do throws(SSHError) {
         session = try await connector.connect(engineOptions) { key in await Self.trust(key, events: events) }
@@ -86,6 +96,8 @@ final class SwiftEngineSession: EngineSession, Sendable {
   }
 
   deinit { close() }
+
+  var peerAddress: String? { session.peerAddress }
 
   /// DISCONNECT by application; returns at once, `disconnected(.channelClosed)` follows (once only: the facade's
   /// `close` is idempotent and `ended()` decided once).

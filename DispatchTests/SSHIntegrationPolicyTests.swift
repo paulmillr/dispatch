@@ -1,12 +1,32 @@
 import XCTest
+import DispatchWire
 @testable import DispatchApp
 
-final class SSHIntegrationPolicyTests: XCTestCase {
+final class SSHIntegrationPolicyTests: RecordedCase {
+    func testFullGrantUsesTheRegistryAndUDPOptOutKeepsEveryOtherFeature() {
+        let full = SSHIntegrationGrant(profile: .full, hooks: true)
+        let selected = SSHIntegrationGrant(helperEnabled: true, features: Set(SSHIntegrationFeature.allCases))
+        let without = SSHIntegrationGrant(helperEnabled: true, features: selected.selectedFeatures.subtracting([.udp]))
+        let all = Set(Api.PermissionCapabilityNames.all)
+        XCTAssertEqual([full.capabilities, selected.capabilities, without.capabilities],
+                       [all, all, all.subtracting([Api.PermissionCapabilityNames.udp])])
+    }
+
+    func testOlderFeatureChoicesGainOnlyUDPAndExplicitUDPOptOutPersists() throws {
+        let off = SSHIntegrationGrant(helperEnabled: true, features: [.statistics, .files])
+        let data = try JSONEncoder().encode(off)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        old["revision"] = 1
+        let migrated = try JSONDecoder().decode(SSHIntegrationGrant.self, from: JSONSerialization.data(withJSONObject: old))
+        let saved = try JSONDecoder().decode(SSHIntegrationGrant.self, from: data)
+        XCTAssertEqual([migrated, saved],
+                       [.init(helperEnabled: true, features: [.statistics, .files, .udp]), off])
+    }
     @MainActor
     func testAgentSetupChoicesPersistBothAnswersWithoutTreatingAbsenceAsRefusal() async throws {
         let name = "SSHAgentSetupTests." + System.uuid().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: name) } }
         let store = SSHIntegrationPermissions(defaults: defaults), target = scope()
         let grant = SSHIntegrationGrant(profile: .full, hooks: true)
         store.save(grant, for: target)
@@ -170,7 +190,7 @@ final class SSHIntegrationPolicyTests: XCTestCase {
     func testNativeSSHClonesReusePersistedConsentWithoutDuplicatingForwarding() async throws {
         let suite = "SSHCloneConsentTests." + System.uuid().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: suite) } }
         for forwarding in [[], ["-L", "19001:localhost:22", "-R", "19002:localhost:22", "-D", "19003"]] {
             let original = try XCTUnwrap(SSHInvocation.parse(
                 ["-F", "/dev/null", "-l", "dispatch-test"] + forwarding + ["example.invalid"], isTerminal: true))
@@ -211,18 +231,18 @@ final class SSHIntegrationPolicyTests: XCTestCase {
         }
     }
 
-    func testConfigurationReplayDoesNotLaunchSSH() throws {
+    func testConfigurationReplayDoesNotLaunchSSH() async throws {
         let configuration = "hostname example.invalid\nuser dispatch-test\n"
-        let bytes = try AppReplay.query(kind: "fixture.ssh.configuration", input: .null) {
+        let bytes = try await AppReplay.call("fixture.ssh.configuration", AppReplay.Nothing()) {
             let directory = System.home.appendingPathComponent("ssh-configuration-" + System.uuid().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let executable = directory.appendingPathComponent("ssh")
             try Data(("#!/bin/sh\nprintf '%s\\n' 'hostname example.invalid' 'user dispatch-test'\n").utf8).write(to: executable)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-            return .string(directory.path)
+            return directory.path
         }
-        let directory = URL(fileURLWithPath: try AppReplay.decode(String.self, bytes))
-        defer { if !AppReplay.replaying { try? FileManager.default.removeItem(at: directory) } }
+        let directory = URL(fileURLWithPath: bytes)
+        defer { AppReplay.retire { if !AppReplay.replaying { try? FileManager.default.removeItem(at: directory) } } }
         let executable = directory.appendingPathComponent("ssh")
         if AppReplay.replaying { XCTAssertFalse(FileManager.default.fileExists(atPath: executable.path)) }
         let invocation = try XCTUnwrap(SSHInvocation.parse(["example.invalid"], isTerminal: true))
@@ -402,6 +422,23 @@ final class SSHIntegrationPolicyTests: XCTestCase {
         XCTAssertFalse(store.unsupported(target), "a changed choice tries the helper again")
     }
 
+    /// A pane login whose host has no helper for its platform is remembered from its end (ssh.ended) even when the end
+    /// comes before any tree shows the pane's ssh: its ssh.connecting named the login (a run
+    /// ended at 504 ms, the pane's ssh first in a tree at 746 ms).
+    @MainActor
+    func testAPaneLoginEndedBeforeItsTreeIsRememberedAsUnsupported() throws {
+        let ssh = TerminalRuntime.shared.ssh, id = System.uuid().uuidString
+        let login = Api.SshDestination(executable: "/usr/bin/ssh", destination: "admin@unsupported-" + id, account: "admin",
+                                       configurationFingerprint: id)
+        let target = SSHIntegrationScope(executable: login.executable, destination: login.destination, configurationFingerprint: id, account: "admin")
+        ssh.permissions.save(SSHIntegrationGrant(profile: .full, hooks: true), for: target)
+        defer { ssh.permissions.reset(target) }
+        let route = UInt64.random(in: 1_000_000...2_000_000)
+        ssh.connecting(route: route, scope: login)
+        ssh.ended(route: route, why: SSHSetupFailure.unsupportedPlatform)
+        XCTAssertTrue(ssh.permissions.unsupported(target), "its next login goes plain without asking")
+    }
+
     /// A login that stops waiting (its consent timed out) leaves the shared prompt; the last one to leave closes it, and
     /// nothing is saved.
     @MainActor
@@ -435,7 +472,7 @@ final class SSHIntegrationPolicyTests: XCTestCase {
     func testPersistenceIsSeparateFromHostRegistry() {
         let name = "SSHIntegrationPolicyTests." + System.uuid().uuidString
         let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: name) } }
         let store = SSHIntegrationPermissions(defaults: defaults)
         store.save(.init(profile: .full), for: scope())
         XCTAssertEqual(SSHIntegrationPermissions(defaults: defaults).remembered(scope())?.profile, .full)
@@ -446,7 +483,7 @@ final class SSHIntegrationPolicyTests: XCTestCase {
     func testResetForgetsOnlyTheSelectedScopeAndPublishesRevocation() throws {
         let name = "SSHResetTests." + System.uuid().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: name) } }
         let store = SSHIntegrationPermissions(defaults: defaults), target = scope(), other = scope(user: "bob")
         store.save(.init(profile: .full, hooks: true), for: target)
         store.save(.init(profile: .statistics), for: other)
@@ -483,7 +520,7 @@ final class SSHIntegrationPolicyTests: XCTestCase {
     func testResetAllClearsEveryHostAndAccountPersistsAndRevokesLiveGrants() throws {
         let name = "SSHResetAllTests." + System.uuid().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: name) } }
         let store = SSHIntegrationPermissions(defaults: defaults)
         let scopes = [scope(), scope(user: "bob"), scope(destination: "archive"), scope(suffix: "identityfile /other/key\n")]
         for (index, target) in scopes.enumerated() {

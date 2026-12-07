@@ -160,7 +160,7 @@ import Foundation
     var logFilter = ""
     /// How many commits the Commits tab wants loaded (200 a page): the view raises it near the end of the list,
     /// the git data layer fills `log` up to it.
-    var logWanted = GitLoader.page
+    var logWanted = GitLink.page
     /// The Commits filter (`GitLogFilterMenu`): which history shows and whether only tagged commits do. Another choice
     /// starts the log again from one page.
     func showLog(scope: GitLogScope, ref: String? = nil, tagged: Bool? = nil) {
@@ -169,7 +169,7 @@ import Foundation
         logScope = scope
         logRef = ref
         logTagged = tagged
-        logWanted = GitLoader.page
+        logWanted = GitLink.page
     }
 
     /// The log shows something other than the checked-out branch's whole history.

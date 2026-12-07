@@ -5,7 +5,7 @@ import XCTest
 @testable import DispatchMobile
 #endif
 
-@MainActor final class ChatDraftTests: XCTestCase {
+@MainActor final class ChatDraftTests: RecordedCase {
     private func collection(_ store: ChatDraftMemoryStore = ChatDraftMemoryStore()) -> ChatDraftCollection {
         ChatDraftCollection(repository: ChatDraftRepository(store: store))
     }
@@ -256,7 +256,7 @@ import XCTest
     #if canImport(AppKit)
     func testAtomicJSONRoundTripAndRestartNeverQueuesSnapshots() throws {
         let url = System.temporary.appendingPathComponent(System.uuid().uuidString).appendingPathComponent("drafts.json")
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } }
         let store = ChatDraftFileStore(url: url)
         let drafts = ChatDraftCollection(repository: ChatDraftRepository(store: store))
         drafts.bind(host: "local", agent: "codex", conversation: "same")
@@ -464,7 +464,7 @@ extension ChatDraftTests {
 
     func testUnreadableStoreIsNotOverwrittenByAnEmptyCollection() throws {
         let url = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
         let malformed = Data("existing damaged recovery".utf8); try malformed.write(to: url)
         let repository = ChatDraftRepository(store: ChatDraftFileStore(url: url))
         let current = ChatDraftCollection(repository: repository)

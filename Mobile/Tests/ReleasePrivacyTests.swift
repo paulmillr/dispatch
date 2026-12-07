@@ -4,17 +4,17 @@ import XCTest
 /// docs/security.md (Dispatch for iPhone): every file the app keeps is owner-only and out of device backups, so a
 /// backup restored onto another phone brings no host, key, trusted host key, cache or activity along.
 @MainActor
-final class ReleasePrivacyTests: XCTestCase {
+final class ReleasePrivacyTests: RecordedCase {
     private var directory: URL!
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("privacy-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         try? FileManager.default.removeItem(at: directory)
-    }
+    } }
 
     private func assertPrivate(_ url: URL, file: StaticString = #filePath, line: UInt = #line) throws {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)

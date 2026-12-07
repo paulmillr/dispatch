@@ -38,14 +38,10 @@ extension SpacesNavigator {
         guard canSplitPane(axis), let ref = splitPath.tab, let tab = model.tab(ref), let space = model.space(tab.space),
               let workspace = model.workspace(ref.host), workspace.canAddTab(to: space) else { return }
         let pane = panes.focused
-        if space.kind == .plainShell {
-            do { split(pane, axis, showing: try model.newShell(on: ref.host).ref) } catch {
-                actions.failure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            }
-            return
-        }
         Task {
             do {
+                // Ours makes a plain host's shell asynchronously (MobileTabs.newShell).
+                if space.kind == .plainShell { return split(pane, axis, showing: try await model.newShell(on: ref.host).ref) }
                 let new = try await workspace.newTab(in: space, cwd: tab.cwd)
                 model.visited(new.space)
                 model.segments[new.ref] = .terminal

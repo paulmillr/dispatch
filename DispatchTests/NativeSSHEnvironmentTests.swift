@@ -2,13 +2,13 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class NativeSSHEnvironmentTests: XCTestCase {
+final class NativeSSHEnvironmentTests: RecordedCase {
     func testNativeZshRetainsUserStartupAndWrapsSSH() async throws {
         let root = URL(fileURLWithPath: "/tmp/native-ssh-\(System.uuid())")
         let first = root.appendingPathComponent("home"), second = root.appendingPathComponent("user-config")
         try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         try "ZDOTDIR=$DISPATCH_TEST_CONFIG\n".write(to: first.appendingPathComponent(".zshenv"), atomically: true, encoding: .utf8)
         try "export DISPATCH_TEST_PROFILE=profile\n".write(to: second.appendingPathComponent(".zprofile"), atomically: true, encoding: .utf8)
         try "export DISPATCH_TEST_RC=rc\n".write(to: second.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
@@ -28,7 +28,7 @@ final class NativeSSHEnvironmentTests: XCTestCase {
     func testNativeZshKeepsHistoryInTheUsersFolder() async throws {
         let root = URL(fileURLWithPath: "/tmp/native-history-\(System.uuid())"), home = root.appendingPathComponent("home")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         try NativeSSHEnvironment.install(in: root)
         var environment = System.inherited
         environment.merge(NativeSSHEnvironment.variables(directory: root, inheriting: ["ZDOTDIR": home.path]), uniquingKeysWith: { _, new in new })
@@ -50,7 +50,7 @@ final class NativeSSHEnvironmentTests: XCTestCase {
     func testCommandWrappersPreserveArgumentsInShimsAndInteractiveFunctions() async throws {
         let root = URL(fileURLWithPath: "/tmp/wrappers-\(System.uuid())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let executable = root.appendingPathComponent("capture ' arguments")
         try "#!/bin/sh\nprintf '%s\\000' \"$@\"\n".write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
@@ -88,7 +88,7 @@ final class NativeSSHEnvironmentTests: XCTestCase {
     func testNativeBashRetainsExportedUserFunctionsThroughTmux() async throws {
         let root = URL(fileURLWithPath: "/tmp/exported-functions-\(System.uuid())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         // A fake tmux observes exactly the environment a new server receives.
         let tmux = root.appendingPathComponent("tmux")
         try "#!/bin/bash\nssh; codex\n".write(to: tmux, atomically: true, encoding: .utf8)
@@ -107,7 +107,7 @@ final class NativeSSHEnvironmentTests: XCTestCase {
 
     func testExecutableLookupHonorsPATHAndSkipsCurrentAndRetiredShims() throws {
         let root = URL(fileURLWithPath: "/tmp/executable-lookup-\(System.uuid())")
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         for name in ["current/bin", "retired/bin", "user/bin", "last/bin"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
@@ -127,7 +127,7 @@ final class NativeSSHEnvironmentTests: XCTestCase {
     }
 
     func testNativeTerminalLeavesSudoUnwrapped() async throws {
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(app.runtime.views[id])
@@ -139,7 +139,7 @@ final class NativeSSHEnvironmentTests: XCTestCase {
     func testSSHLauncherUsesPATHAndRetainsExplicitExecutable() async throws {
         let root = URL(fileURLWithPath: "/tmp/ssh-path-\(System.uuid())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let ssh = root.appendingPathComponent("ssh"), override = root.appendingPathComponent("other-ssh")
         try "#!/bin/sh\nprintf '%s\\000' \"$@\"\n".write(to: ssh, atomically: true, encoding: .utf8)
         try "#!/bin/sh\nprintf override\n".write(to: override, atomically: true, encoding: .utf8)

@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import DispatchApp
 
-@MainActor final class ChatSideComposerTests: XCTestCase {
+@MainActor final class ChatSideComposerTests: RecordedCase {
     private func mount(_ side: ChatSideConversation, close: @escaping () -> Void = {}) async throws
         -> (NSWindow, ChatSideComposer.SideTextView) {
         try DesktopTestSupport.requireUnlocked()
@@ -39,7 +39,7 @@ import XCTest
         let side = ChatSideConversation(mode: .side, parentID: "parent", agentID: "codex", model: "fixture")
         side.ready = true
         let (window, editor) = try await mount(side)
-        defer { window.contentView = nil; window.close(); side.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close(); side.close() } }
         try await checkCaret(editor, in: window)
         try await TestSupport.eventually { !editor.caretOn }
         try await TestSupport.eventually { editor.caretOn }
@@ -77,13 +77,13 @@ import XCTest
         side.ready = true; side.draft = "first\nsecond"
         var closes = 0, sends = 0
         let (window, editor) = try await mount(side, close: { closes += 1 })
-        defer { window.contentView = nil; window.close(); side.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close(); side.close() } }
         let controller = AppDelegate()
         controller.window = window
         controller.workspace.newSpace(); controller.workspace.newTab()
         let tab = controller.workspace.activeTab?.id
         let previousMenu = NSApp.mainMenu
-        defer { NSApp.mainMenu = previousMenu }
+        defer { AppReplay.retire { NSApp.mainMenu = previousMenu } }
         controller.buildMenus()
         editor.submit = { sends += 1 }; editor.sendNow = { sends += 1 }
         func key(_ code: UInt16, _ value: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
@@ -126,7 +126,7 @@ import XCTest
         let side = ChatSideConversation(mode: .btw, parentID: "parent", agentID: "codex", model: "fixture")
         side.ready = true
         let (window, editor) = try await mount(side)
-        defer { window.contentView = nil; window.close(); side.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close(); side.close() } }
         let value = String(repeating: "code line\n", count: 40)
         editor.insertText(value, replacementRange: editor.selectedRange())
         let selection = NSRange(location: 12, length: 4)

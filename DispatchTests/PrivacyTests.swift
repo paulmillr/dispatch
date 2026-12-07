@@ -6,7 +6,7 @@ import XCTest
 
 /// What Dispatch keeps from other apps, the lock screen and other people: keystrokes, banners, a program's clipboard
 /// writes and its own files.
-@MainActor final class PrivacyTests: XCTestCase {
+@MainActor final class PrivacyTests: RecordedCase {
     /// Off by default, so other apps keep their Option-only hotkeys; a choice already saved stays. On, engaged only
     /// while Dispatch is the active app, and released when either ends.
     func testSecureKeyboardEntryFollowsTheSettingAndTheActiveApp() throws {
@@ -16,7 +16,7 @@ import XCTest
         XCTAssertTrue(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(on)).secureKeyboardEntry)
 
         let (enabled, active) = (SecureKeyboardEntry.enabled, SecureKeyboardEntry.active)
-        defer { (SecureKeyboardEntry.enabled, SecureKeyboardEntry.active) = (enabled, active) }
+        defer { AppReplay.retire { (SecureKeyboardEntry.enabled, SecureKeyboardEntry.active) = (enabled, active) } }
         (SecureKeyboardEntry.enabled, SecureKeyboardEntry.active) = (false, false)
         SecureKeyboardEntry.enabled = true
         XCTAssertFalse(SecureKeyboardEntry.engaged, "Another app is active")
@@ -71,10 +71,6 @@ import XCTest
         modes.c_lflag &= ~tcflag_t(ECHO)
         XCTAssertEqual(tcsetattr(slave, TCSANOW, &modes), 0)
         XCTAssertTrue(Pty.passwordInput(master))
-        var device = stat()
-        XCTAssertEqual(fstat(slave, &device), 0)
-        XCTAssertTrue(System.passwordPrompt(device: UInt32(bitPattern: device.st_rdev)), "A helper's terminal, by its tty")
-        XCTAssertFalse(System.passwordPrompt(device: UInt32.max))
         modes.c_lflag &= ~tcflag_t(ICANON)
         XCTAssertEqual(tcsetattr(slave, TCSANOW, &modes), 0)
         XCTAssertFalse(Pty.passwordInput(master), "Raw mode: a full-screen program")
@@ -92,7 +88,7 @@ import XCTest
     /// A program's clipboard write is the text, marked concealed for clipboard managers.
     func testProgramClipboardWritesAreConcealed() throws {
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("dispatch-test-" + System.uuid().uuidString))
-        defer { pasteboard.releaseGlobally() }
+        defer { AppReplay.retire { pasteboard.releaseGlobally() } }
         TerminalClipboard.concealed("hunter2", on: pasteboard)
         XCTAssertEqual(pasteboard.string(forType: .string), "hunter2")
         XCTAssertTrue(pasteboard.types?.contains(TerminalClipboard.concealedType) == true)
@@ -101,7 +97,7 @@ import XCTest
     /// Settings name the starting folder and shell: written owner-only, and an older readable file is narrowed on load.
     func testSettingsFileIsOwnerOnly() throws {
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let file = root.appendingPathComponent("settings.json")
         func mode() throws -> Int? { (try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber)?.intValue }
         try SettingsStore(file: file).save(Preferences())

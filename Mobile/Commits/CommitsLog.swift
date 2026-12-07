@@ -254,9 +254,7 @@ final class CommitsLog {
                                          base: GitLogPages?, refs: [GitRefRecord], head: String?, wanted: Int,
                                          checkRefs: Bool) async -> Result<Read, CommitsError> {
         do throws(CommitsError) {
-            async let refsRead = checkRefs ? attempt { () throws(CommitsError) in try await queries.refs() } : .success(refs)
-            async let headRead = checkRefs ? attempt { () throws(CommitsError) in try await queries.head() } : .success(head)
-            let current = try await refsRead.get(), tip = try await headRead.get()
+            let (current, tip) = checkRefs ? try await queries.branches() : (refs, head)
             let moved = current != refs || tip != head
             var pages: GitLogPages
             if let base, !moved {
@@ -273,11 +271,6 @@ final class CommitsLog {
         } catch {
             return .failure(error)
         }
-    }
-
-    private nonisolated static func attempt<T: Sendable>(_ read: @Sendable () async throws(CommitsError) -> T) async
-        -> Result<T, CommitsError> {
-        do throws(CommitsError) { return .success(try await read()) } catch { return .failure(error) }
     }
 
     // MARK: A commit

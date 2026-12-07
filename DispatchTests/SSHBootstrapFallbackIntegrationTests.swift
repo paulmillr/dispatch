@@ -3,14 +3,14 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHBootstrapFallbackIntegrationTests: XCTestCase {
+final class SSHBootstrapFallbackIntegrationTests: RecordedCase {
     func testUnsupportedPlatformPreservesShellTmuxAndCommandStatus() async throws { try await fallback("probe") }
     func testFailedUploadPreservesShellTmuxAndCommandStatus() async throws { try await fallback("upload") }
     func testInvalidGreetingPreservesShellTmuxAndCommandStatus() async throws { try await fallback("greeting") }
 
     private func fallback(_ stage: String) async throws {
-        let app = try TmuxWalkthrough(autoClose: false); defer { app.close() }
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let app = try await TmuxWalkthrough(autoClose: false); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let executable = server.root.appendingPathComponent("ssh-fixture")
         let reached = server.root.appendingPathComponent("failure-reached")
         // Only the app's no-dial auxiliary channel fails. Authentication and
@@ -24,21 +24,21 @@ final class SSHBootstrapFallbackIntegrationTests: XCTestCase {
         done
         if test "$auxiliary" = yes; then
           case \(HerdrLaunch.quote(stage)) in
-            probe) case "$command" in *DISPATCH_PLATFORM*) printf reached > \(HerdrLaunch.quote(reached.path)); printf 'DISPATCH_PLATFORM=Unknown:mips\\n' >&2; exit 3;; esac ;;
+            probe) case "$command" in *DISPATCH_PLATFORM*) printf reached > \(HerdrLaunch.quote(reached.path)); printf 'DISPATCH_PLATFORM=Unknown:mips\\n'; exit 0;; esac ;;
             upload)
               case "$command" in
                 *'cat >'*) printf reached > \(HerdrLaunch.quote(reached.path)); exit 1 ;;
-                *'exec ./dispatch-helper'*) printf 'DISPATCH_PLATFORM=%s:%s\\n' "$(uname -s)" "$(uname -m)" >&2; exit 3 ;;
+                *'safe_file dispatch-helper && test -x dispatch-helper'*) exit 1 ;;
               esac ;;
-            greeting) case "$command" in *'dispatch-helper --remote --capabilities'*) printf reached > \(HerdrLaunch.quote(reached.path)); printf invalid-greeting; exit 0;; esac ;;
+            greeting) case "$command" in *DISPATCH_START*) printf reached > \(HerdrLaunch.quote(reached.path)); printf invalid-greeting; exit 0;; esac ;;
           esac
         fi
         exec /usr/bin/ssh "$@"
         """
-        // Force the real bootstrap's launch to find no cached helper even on a warm VM (what its script says then).
+        // Force the real bootstrap's cache probe to miss even on a warm VM.
         // Otherwise an already verified helper skips upload and this fixture
         // would exercise a successful connection instead of upload fallback.
-        try System.write(Data(script.utf8), to: executable, permissions: 0o700)
+        try await System.write(Data(script.utf8), to: executable, permissions: 0o700)
         let source = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[source])
@@ -52,7 +52,8 @@ final class SSHBootstrapFallbackIntegrationTests: XCTestCase {
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.screen(terminal: terminal).contains("FALLBACK_STATUS_23")
         }
-        XCTAssertEqual(String(decoding: try System.read(reached), as: UTF8.self), "reached")
+        let got = try await System.read(reached)
+        XCTAssertEqual(String(decoding: got, as: UTF8.self), "reached")
         XCTAssertTrue(TerminalTestSupport.screen(terminal: terminal).contains("FALLBACK_COMMAND_OK"))
         try await app.wait { app.runtime.ssh.machine(for: source) == nil }
         XCTAssertTrue(app.runtime.ssh.links.isEmpty)

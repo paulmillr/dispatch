@@ -6,10 +6,10 @@ import XCTest
 /// relative paths, SendEnv and agent forwarding. Everything here resolves with `ssh -G` (nothing connects) against
 /// fictional hosts; the loopback cases are in `SSHConfigurationIntegrationTests`.
 @MainActor
-final class SSHConfigurationTests: XCTestCase {
+final class SSHConfigurationTests: RecordedCase {
     /// Configuration files in a fresh folder (replay answers the recorded folder; its `ssh -G` answers are recorded too).
-    private func folder(_ files: [String: String]) throws -> URL {
-        let path = try TestSupport.fixture("ssh.configuration.folder", input: files.keys.sorted()) { () -> String in
+    private func folder(_ files: [String: String]) async throws -> URL {
+        let path = try await TestSupport.fixture("ssh.configuration.folder", input: files.keys.sorted()) { () -> String in
             let directory = System.temporary.appendingPathComponent("ssh-config-" + System.uuid().uuidString.prefix(8))
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             for (name, text) in files { try Data(text.utf8).write(to: directory.appendingPathComponent(name)) }
@@ -75,7 +75,7 @@ final class SSHConfigurationTests: XCTestCase {
     /// The login: consent resolves the typed invocation, then the master Dispatch generates (its command, `-tt`) is
     /// resolved again; another host or account keeps the helper off. The reconnect: its `-f -N` master, silent or not.
     func testCommandDependentMatchRulesAreCheckedOnTheGeneratedLoginAndReconnect() async throws {
-        let directory = try folder(["session-type": Self.sessionType, "command": Self.command,
+        let directory = try await folder(["session-type": Self.sessionType, "command": Self.command,
                                     "transport-only": Self.transportOnly, "plain": Self.plain, "forking": Self.forking])
         let session = String(repeating: "c", count: 24)
         func login(_ name: String, command: String? = nil) throws -> (refusal: String?, approved: String) {
@@ -139,10 +139,8 @@ final class SSHConfigurationTests: XCTestCase {
         XCTAssertEqual(SSHResolvedConnection.differences(approved: approved, actual: detached, ignoring: SSHResolvedConnection.silentReconnect), [])
     }
 
-    /// `ssh -F ./config host` typed in a folder: the reconnect's configuration check and login run from that folder, as
-    /// does a clone; a connection without one keeps the old behaviour and so fails the check.
     func testRelativeConfigurationPathsResolveFromTheFolderSSHWasTypedIn() async throws {
-        let directory = try folder(["config": "Host fixture\n  HostName fixture.example.invalid\n  User sam\n  IdentityFile ../key\n"])
+        let directory = try await folder(["config": "Host fixture\n  HostName fixture.example.invalid\n  User sam\n  IdentityFile ../key\n"])
         let shell = SSHShell(destination: "fixture", options: ["-F", "./config"], directory: directory.path)
         let invocation = SSHInvocation(options: shell.options, destination: shell.destination, command: nil, forcedTTY: false)
         let approved = try XCTUnwrap(SSHLauncherCommand.resolvedConfiguration(invocation, executable: shell.executable, directory: directory.path))
@@ -157,7 +155,8 @@ final class SSHConfigurationTests: XCTestCase {
         catch { XCTAssertTrue(error.localizedDescription.contains("configuration changed"), error.localizedDescription) }
 
         XCTAssertNil(SSHShell(destination: "fixture", directory: "relative/folder").directory, "Only an absolute folder is kept")
-        XCTAssertEqual(TerminalMachine.ssh(shell).sshDirectory, directory.path)
+        let sshDirectory = await TerminalMachine.ssh(shell).sshDirectory
+        XCTAssertEqual(sshDirectory, directory.path)
         XCTAssertTrue(shell.command().contains(HerdrLaunch.quote("DISPATCH_SSH_DIRECTORY=" + directory.path)), shell.command())
         XCTAssertFalse(homeless.command().contains("DISPATCH_SSH_DIRECTORY"), "A clone without a folder runs as before")
         // Saved connections from before the folder decode; new ones keep it.
@@ -220,7 +219,7 @@ final class SSHConfigurationTests: XCTestCase {
         let bytes = try? JSONEncoder().encode(request)
         let journal = bytes.map(SSHLaunchRequest.recorded) ?? Data()
         XCTAssertFalse(String(decoding: journal, as: UTF8.self).contains("a value"), "The journal never holds a value")
-        XCTAssertEqual(try? JSONDecoder().decode(SSHLaunchRequest.self, from: journal).master.environment?["SAMPLE_SENT"], "*******")
+        XCTAssertEqual(try? JSONDecoder().decode(SSHLaunchRequest.self, from: journal).master?.environment?["SAMPLE_SENT"], "*******")
         let ordinary = try? JSONEncoder().encode(SSHLaunchRequest(tabID: System.uuid(), token: "token", connectionID: SSHConnectionID(),
                                                                   credential: "credential", master: plain, shell: SSHShell(destination: "fixture")))
         XCTAssertEqual(ordinary.map(SSHLaunchRequest.recorded), ordinary, "A request without session variables is recorded as it is")

@@ -1,12 +1,13 @@
+import DispatchWire
 import Foundation
 
 /// The one "~" rule for paths on a host (Spaces rows, a tab's subtitle, Terminal's subtitle, Chat's intro):
 /// a path inside the account's home shows from "~". The homes are what the helper reports: the login environment's
-/// `HOME` when it exposes it (`hello.account.login_home`, which differs from the password database's home when a host
-/// or a fixture sets HOME), and the account's home (`hello.account.home`). Of the two, the longer match wins, so a
-/// HOME inside the account's home still shortens to "~". Never guessed from `/Users/<name>` or `/home/<name>`.
+/// `HOME` when known (it differs from the password database's home when a host or a fixture sets HOME), and the
+/// account's home (ssh.open's `account.home`). Of the two, the longer match wins, so a HOME inside the account's home
+/// still shortens to "~". Never guessed from `/Users/<name>` or `/home/<name>`.
 struct HomePath: Equatable, Sendable {
-    /// `hello.account.home`.
+    /// The account's home (`Api.SshAccount.home`).
     var account: String?
     /// The login environment's HOME, when the helper reports it.
     var login: String?
@@ -16,9 +17,9 @@ struct HomePath: Equatable, Sendable {
         self.login = login
     }
 
-    /// The hello's homes.
-    init(_ hello: HelperSession.Info?) {
-        self.init(account: hello?.account?.home, login: hello?.account?.login_home)
+    /// The opened host's home.
+    init(_ machine: Api.SshHost?) {
+        self.init(account: machine?.account?.home)
     }
 
     /// The home a typed "~" means: the login environment's, as the shell expands it, else the account's.

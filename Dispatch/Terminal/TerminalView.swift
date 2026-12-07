@@ -11,29 +11,26 @@ final class TerminalView: NSView {
     let presentation: Presentation
     let id: UUID
     let directory: String
-    /// A standalone view's own process; workspace terminals run in the helper.
+    /// An explicit command, executed by its helper-owned pane.
     let launchCommand: String?
-    private let helper: HelperRenderer?
+    /// A helper-owned standalone terminal; the view borrows its PTY and never launches or kills its process.
+    let target: (pane: UInt16, epoch: UInt64)?
     let machine: TerminalMachine
     /// Whether terminal output may name files or shared memory on this Mac.
     let allowHostMedia: Bool
     var onProcessExit: (() -> Void)?
-    /// A workspace terminal's tty on this Mac (a terminal on another machine has none here); nil outer: a standalone view.
-    private var helperDevice: UInt32?? {
-        guard launchCommand == nil, let workspace = TerminalRuntime.shared.workspace,
-              let helper = workspace.helper(containing: id),
-              let terminal = workspace.spaces.flatMap(\.tabs).first(where: { $0.id == id })?.terminal else { return nil }
-        guard helper.endpoint == .local, let tty = helper.node(terminal)?.tty else { return .some(nil) }
-        return UInt32(exactly: tty)
+    var foregroundPIDOverride: UInt64? {
+        guard launchCommand == nil, TerminalRuntime.shared.workspace?.helper(containing: id) != nil else { return nil }
+        let pid = (surface as? PaneBackend)?.foregroundPID ?? 0
+        return pid == 0 ? nil : pid
     }
-    var foregroundPIDOverride: UInt64? { helperDevice.map { $0.flatMap(AgentProcess.foregroundGroup(device:)) ?? 0 } }
-    /// The programs besides its shell on this terminal's tty (`AgentProcess.jobs`); nil when this Mac cannot see its tty
-    /// (a standalone view, a terminal on another machine).
-    var jobs: [String]? { helperDevice?.flatMap(AgentProcess.jobs(device:)) }
-    /// The program here is reading a password, as far as this Mac can tell.
-    private var atPasswordPrompt: Bool {
-        guard let device = helperDevice else { return surface?.passwordInput ?? false }
-        return device.map(System.passwordPrompt(device:)) ?? false
+    /// The programs besides its shell on this terminal's tty, as its helper reads them; nil for a standalone view.
+    var jobs: [String]? {
+        guard launchCommand == nil, TerminalRuntime.shared.workspace?.helper(containing: id) != nil else { return nil }
+        return (surface as? PaneBackend)?.jobs
+    }
+    /// The program here is reading a password: the pane's state from its helper (`passwordInput`).
+    private var atPasswordPrompt: Bool { surface?.passwordInput ?? false
     }
     /// The grid a multiplexer server keeps for this pane; while set, the view renders exactly that grid
     /// (another client may make it smaller) and reports the cells it could show to `reportAvailable`.
@@ -46,14 +43,10 @@ final class TerminalView: NSView {
     private(set) var surface: (any TerminalBackend)?
     /// `surface` shows restored output with no process yet: a restored SSH tab before it reconnects.
     private var previewing = false
-    /// `onScreen` as last told to the tab's helper.
-    private var reportedOnScreen = false
     private var destroyed = false
     var herdrScrollAccumulator = HerdrScrollAccumulator()
     let scrollbar = TerminalScrollbar()
     var history: TerminalHistory?
-    /// Coalesces screen publication across output batches (`screenChanged`).
-    let screenPublication = OSAllocatedUnfairLock(initialState: ScreenPublication())
     private var tracking: NSTrackingArea?
     private var rendererView: NSView?
     /// The pointer over the terminal (`setPointer`): the I-beam, a link's pointing hand, or a program's choice.
@@ -69,7 +62,74 @@ final class TerminalView: NSView {
     /// have edited the line. Chat adopts what was typed into an agent's prompt before it opened.
     var typeahead: String? = ""
     var inputSuspensions = 0 {
-        didSet { updateFocus() }
+        didSet {
+            if inputSuspensions == 0 { releaseHeldKeys() }
+            updateFocus()
+        }
+    }
+    /// Keys typed while input is suspended (a herdr launcher during its release round trip), in order: input is an
+    /// append-only list in strict order (mosh.md), so none is dropped. When input resumes they go to `heldTarget` (the
+    /// terminal the suspension handed the typing to: the released herdr space's pane), else to this terminal; what is
+    /// typed here after that hand-off follows it while this view stays shown.
+    var heldKeys: [TerminalKey] = []
+    var heldTarget: TerminalView?
+    /// A herdr launch typed here: herdr drops input that comes before its client is ready, so keys typed after the
+    /// command are held (inputSuspensions) until herdr's release takes them to its pane (HelperWorkspace.release), the
+    /// helper sees a client it will not release, the command ends, or the time runs out (5 s for a client to show, 30 s
+    /// more for its release); then they are typed in order (mosh.md: nothing typed is dropped).
+    private var herdrLaunchHold: Task<Void, Never>?
+
+    func holdForHerdrLaunch() {
+        // With herdr spaces off no release comes: herdr keeps the terminal and gets typing as typed.
+        guard herdrLaunchHold == nil, TerminalRuntime.shared.preferences.spaces[on: "herdr"] else { return }
+        inputSuspensions += 1
+        holdHerdrLaunch(for: 5)
+    }
+
+    /// herdr's client showed and its release follows: the hold waits for it.
+    func awaitHerdrRelease() {
+        guard herdrLaunchHold != nil else { return }
+        holdHerdrLaunch(for: 30)
+    }
+
+    private func holdHerdrLaunch(for seconds: Int) {
+        herdrLaunchHold?.cancel()
+        herdrLaunchHold = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { self?.endHerdrLaunchHold() }
+        }
+    }
+
+    func endHerdrLaunchHold() {
+        guard let hold = herdrLaunchHold else { return }
+        herdrLaunchHold = nil
+        hold.cancel()
+        inputSuspensions -= 1
+    }
+
+    /// Keys given to this terminal before it has a pane to send them to (a herdr space's view made by the hand-off).
+    private var pendingKeys: [TerminalKey] = []
+
+    private func releaseHeldKeys() {
+        let keys = heldKeys
+        heldKeys = []
+        if let target = heldTarget, target !== self { target.take(keys); return }
+        heldTarget = nil
+        guard let surface else { return }
+        for key in keys { _ = surface.key(key) }
+    }
+
+    /// Keys handed over from another terminal: sent now, or once this view's pane exists.
+    func take(_ keys: [TerminalKey]) {
+        guard !keys.isEmpty else { return }
+        guard let surface, !previewing, pendingKeys.isEmpty else { pendingKeys += keys; return }
+        for key in keys { _ = surface.key(key) }
+    }
+
+    private func sendPendingKeys() {
+        let keys = pendingKeys
+        pendingKeys = []
+        if let surface { for key in keys { _ = surface.key(key) } }
     }
     var isPresented = true {
         didSet {
@@ -80,12 +140,12 @@ final class TerminalView: NSView {
         }
     }
 
-    init(id: UUID, directory: String, launchCommand: String? = nil, machine: TerminalMachine = .local, presentation: Presentation = .workspace, allowHostMedia: Bool? = nil, helper: HelperRenderer? = nil) {
+    init(id: UUID, directory: String, launchCommand: String? = nil, machine: TerminalMachine = .local, presentation: Presentation = .workspace, allowHostMedia: Bool? = nil, target: (pane: UInt16, epoch: UInt64)? = nil) {
         self.presentation = presentation
+        self.target = target
         self.id = id
         self.directory = directory
         self.launchCommand = launchCommand
-        self.helper = helper
         self.machine = machine
         self.allowHostMedia = allowHostMedia ?? (machine == .local)
         super.init(frame: .zero)
@@ -119,8 +179,6 @@ final class TerminalView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        // Replay: off screen this view gets no layout, so its pty cannot reach a recorded size meanwhile (no-op live).
-        System.terminal(id)?.ticket.offscreen(window == nil)
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
         if let window {
@@ -173,31 +231,24 @@ final class TerminalView: NSView {
             return
         }
         renderer.frame = bounds
-        // A nil command selects the user's login shell; the engine manages
-        // the PTY and the child process.
-        let command: String?, workingDirectory: String
-        let variables: [String]
-        if let helper {
-            command = helper.command
-            variables = helper.environment(id: id)
-            workingDirectory = System.home.path
-        } else {
-            // A standalone view runs its own command (nil = the login shell).
-            variables = System.testing ? ["HOME", System.home.path, "GHOSTTY_ZSH_ZDOTDIR", "/var/empty", "DISPATCH_TESTING", "1"] : []
-            // Native tests must not source the user's shell plugins/update checks.
-            command = launchCommand ?? (System.testing ? "/bin/zsh" : nil)
-            workingDirectory = directory
+        // A workspace tab draws its helper pane's state (pty.*).
+        if let pane = PaneBackend.make(view: self, renderer: renderer, scale: window.backingScaleFactor) {
+            if previewing { surface?.close() }
+            previewing = false
+            TerminalRuntime.shared.restoredHistory.removeValue(forKey: id)
+            surface = pane
+            sendPendingKeys()
+            (window as? MainWindow)?.typeWaiting(into: self)
+            updateVisibility()
+            updateGeometry()
+            updateFocus()
+            return
         }
-        // Kitty file and shared-memory transports name resources on this Mac. Remote output must
-        // not be able to probe, read or unlink them; direct inline image data remains available.
-        let saved = TerminalRuntime.shared.restoredHistory.removeValue(forKey: id)
-        let preview = previewing ? surface : nil
-        previewing = false
-        surface = engine.surface(view: self, renderer: renderer, scale: window.backingScaleFactor, command: command,
-                                 environment: variables, directory: workingDirectory, allowHostMedia: allowHostMedia,
-                                 history: preview == nil ? saved.map(TerminalHistoryStore.replay) : nil, preview: preview)
-        if surface == nil {
-            preview?.close()
+        // A missing helper owner cannot start a second, uncaptured terminal transport.
+        if surface == nil || previewing {
+            surface?.close()
+            surface = nil
+            previewing = false
             let label = NSTextField(wrappingLabelWithString: "Could not start the shell. Close this tab and try again.")
             label.frame = bounds.insetBy(dx: 20, dy: 20)
             label.autoresizingMask = [.width, .height]
@@ -213,7 +264,6 @@ final class TerminalView: NSView {
         destroyed = true
         SecureKeyboardEntry.blur(self)
         history?.setActive(false)
-        helper?.revoke(id)
         surface?.close()
         surface = nil
         rendererView?.removeFromSuperview(); rendererView = nil
@@ -223,7 +273,6 @@ final class TerminalView: NSView {
 
     func didExit() {
         guard !destroyed else { return }
-        helper?.revoke(id)
         if let onProcessExit { onProcessExit(); return }
         // A restored SSH shell that failed to log in again offers its retry instead of closing.
         if TerminalRuntime.shared.hosts.reconnect.restoredShellExited(id) { return }
@@ -256,17 +305,12 @@ final class TerminalView: NSView {
     @objc private func screensDidWake(_ notification: Notification) { surface?.relink() }
 
     /// The terminal is on screen: presented (its tab shown in its pane, Terminal rather than Chat or Files) in a window
-    /// that is at least partly visible. Off screen the engine does not render, and a chat tab's helper may hold its
-    /// output (`HelperWorkspace.reconsider`).
+    /// that is at least partly visible. Off screen the engine does not render.
     var onScreen: Bool { isPresented && window?.occlusionState.contains(.visible) == true }
 
     private func updateVisibility() {
         let shown = onScreen
         history?.setActive(shown)
-        if shown != reportedOnScreen {
-            reportedOnScreen = shown
-            TerminalRuntime.shared.workspace?.helper(containing: id)?.reconsider(id)
-        }
         guard let surface else { return }
         // Chat keeps the view mounted. Pause rendering while hidden, but leave
         // terminal IO running so the same session is current when revealed. A view out of its window is a tab or
@@ -278,6 +322,9 @@ final class TerminalView: NSView {
         // Popover dismissal can restore a responder before SwiftUI unmounts its
         // old space. The workspace is authoritative during that short interval.
         guard acceptsFirstResponder, super.becomeFirstResponder() else { return false }
+        // Focused again, a launcher types into its own terminal; the pane it handed its typing to has the keyboard now.
+        heldTarget = nil
+        if let window = window as? MainWindow, window.handingOff?.heldTarget === self || window.handingOff === self { window.handingOff = nil }
         updateFocus()
         select()
         return true
@@ -294,10 +341,12 @@ final class TerminalView: NSView {
         return super.resignFirstResponder()
     }
 
-    var availableSize: CGSize? {
-        guard let surface, let window, bounds.width > 0, bounds.height > 0 else { return nil }
-        let grid = surface.grid
-        guard grid.cellWidth > 0, grid.cellHeight > 0 else { return nil }
+    var availableSize: CGSize? { surface.flatMap { available($0.grid) } }
+
+    /// The cells this view can show at a grid's cell size: also a backend's that is not the view's surface yet (a
+    /// helper pane opens while the view makes it, before `surface` is set).
+    func available(_ grid: TerminalGrid) -> CGSize? {
+        guard let window, bounds.width > 0, bounds.height > 0, grid.cellWidth > 0, grid.cellHeight > 0 else { return nil }
         let size = convertToBacking(bounds).size, scale = window.backingScaleFactor
         return CGSize(width: (size.width - 20 * scale) / Double(grid.cellWidth),
                       height: (size.height - 16 * scale) / Double(grid.cellHeight))
@@ -349,20 +398,6 @@ final class TerminalView: NSView {
     func updateScrollback(_ state: TerminalScrollState) {
         guard !destroyed, history == nil else { return }
         scrollbar.update(state)
-    }
-
-    func updateHistory(_ metrics: HelperClient.History) {
-        guard !destroyed else { return }
-        if history == nil {
-            history = TerminalHistory(seek: { [weak self] offset in
-                guard let self, let owner = TerminalRuntime.shared.workspace?.helper(containing: id) else {
-                    throw CancellationError()
-                }
-                try await owner.seek(id, offset: offset)
-            }, changed: { [weak self] in self?.scrollbar.update($0) })
-        }
-        history?.update(metrics.state)
-        updateVisibility()
     }
 
     private func scrollToRow(_ row: UInt64) {

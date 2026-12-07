@@ -43,6 +43,7 @@ struct SpacesHostViews {
     var newHost: @MainActor (_ done: @escaping (UUID?) -> Void) -> AnyView
     /// Edit host (`HostSessions.editHostSheet`).
     var edit: @MainActor (UUID) -> AnyView
+    var prepareNewHost: @MainActor (@escaping @MainActor () -> Void) -> Void = { $0() }
     /// The switcher's host row (P3): "34% cpu · 34% mem · 18 ms" from the host's stats, nil before any.
     var statsLine: @MainActor (UUID) -> String? = { _ in nil }
 }

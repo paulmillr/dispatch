@@ -2,8 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Import key (M8a): an OpenSSH private key from Files or pasted, with a passphrase prompt for encrypted files. The
-/// file is parsed off the main actor (`KeyStore.importKeyOffMain`: an encrypted file's derivation takes from tens of
-/// milliseconds to seconds), with Import shown as progress and the form disabled meanwhile. Cancel (or the sheet going
+/// file is parsed by the helper (`KeyStore.importKey`, off the main actor: an encrypted file's derivation takes from
+/// tens of milliseconds to seconds), with Import shown as progress and the form disabled meanwhile. Cancel (or the sheet going
 /// away otherwise) abandons it: the parse runs to its end and nothing is stored.
 struct ImportKeySheet: View {
     let imported: (KeyRecord) -> Void
@@ -111,7 +111,7 @@ struct ImportKeySheet: View {
         importing = Task {
             defer { importing = nil }
             do {
-                let key = try await keys.importKeyOffMain(contents, label: label, passphrase: passphrase)
+                let key = try await keys.importKey(contents, label: label, passphrase: passphrase)
                 self.passphrase = ""
                 imported(key)
                 dismiss()
@@ -173,13 +173,24 @@ struct CreateKeySheet: View {
 
     private func create() {
         let label = label.trimmingCharacters(in: .whitespaces)
-        do {
-            let key = enclave ? try sessions.keys.generateSecureEnclaveP256(label: label)
-                              : try sessions.keys.generateED25519(label: label)
-            created(key)
-            dismiss()
-        } catch {
-            failure = error.localizedDescription
+        Task { @MainActor in
+            do {
+                let key = enclave ? try await sessions.keys.generateSecureEnclaveP256(label: label)
+                                  : try await sessions.keys.generateED25519(label: label)
+                created(key)
+                dismiss()
+            } catch {
+                failure = error.localizedDescription
+            }
         }
+    }
+}
+
+extension View {
+    /// Every key presentation shares the same metadata failure, without presenting an incomplete sheet.
+    func keyMetadata(_ keys: KeyStore) -> some View {
+        alert("Couldn’t read key information", isPresented: Binding(get: { keys.metadataError != nil }, set: { if !$0 { keys.metadataError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(keys.metadataError ?? "") }
     }
 }

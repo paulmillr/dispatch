@@ -31,7 +31,9 @@ struct StatStripCard: View {
             }
             .padding(.vertical, 12)
             // The timeline steps the grid every 15 s while nothing comes in; each sample redraws the chart at its own
-            // time, so the newest bar follows the 5 s samples (a tick older than the sample left it out).
+            // time, so the newest bar follows the 2 s samples (a tick older than the sample left it out).
+            // The timeline's own date (upstream): a view's body runs whenever SwiftUI draws it, so a recorded clock read
+            // there is read at no fixed place (a replay read one while a later case without any date ran).
             TimelineView(.periodic(from: .now, by: HostStatistics.barSpan)) { context in
                 chart(at: Self.chartDate(context.date, stats: stats))
             }

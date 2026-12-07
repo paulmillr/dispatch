@@ -6,18 +6,18 @@ import os
 
 /// Transcript availability as the app shows it, through archived chats (helper chat.page).
 @MainActor
-final class TranscriptSnapshotTests: XCTestCase {
+final class TranscriptSnapshotTests: RecordedCase {
     private var chat: ChatCoordinator!
     private var root: URL!
-    override func setUp() async throws {
-        root = System.temporary.appendingPathComponent("dispatch-snapshot-" + System.uuid().uuidString)
+    override func setUpCase() async throws {
+        root = System.temporary.appendingPathComponent("dispatch-snapshot-" + System.uuid(#fileID, "setUp()").uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
     }
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         chat.stop(); chat = nil
         try? FileManager.default.removeItem(at: root)
-    }
+    } }
     /// A conversation whose transcript file is at `path` (which may not exist), opened as the app opens it.
     private func open(_ path: URL, agent: String, session id: String) -> ChatSession {
         let session = chat.session(for: System.uuid())
@@ -66,17 +66,17 @@ final class TranscriptSnapshotTests: XCTestCase {
 
     func testEmptyTranscriptIsPendingOnlyBeforeFirstHistory() async throws {
         let id = System.uuid().uuidString, path = root.appendingPathComponent("empty.jsonl")
-        try Data().write(to: path)
+        try await System.write(Data(), to: path)
         let empty = open(path, agent: "codex", session: id)
         try await TestSupport.eventually { empty.helper != nil }
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(empty.status, "Waiting for transcript metadata.")
         XCTAssertTrue(empty.loadingHistory)
-        try (try JSONSerialization.data(withJSONObject: ["type": "session_meta", "payload": ["id": id, "cli_version": "0.154.0"]]) + Data([10])).write(to: path)
+        try await System.write(try JSONSerialization.data(withJSONObject: ["type": "session_meta", "payload": ["id": id, "cli_version": "0.154.0"]]) + Data([10]), to: path)
         let created = open(path, agent: "codex", session: id)
         try await TestSupport.eventually { created.helper != nil && !created.loadingHistory }
         XCTAssertNil(created.status)
-        try FileManager.default.removeItem(at: path)
+        try await System.remove(path)
         let removed = open(path, agent: "codex", session: id)
         try await TestSupport.eventually(diagnostic: "a removed transcript must report its failure") { removed.status != nil }
     }

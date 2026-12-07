@@ -1,0 +1,322 @@
+case a wide character at the last column wraps and leaves a spacer
+size 10 3 0 0
+out 13
+abcdefghi漢x
+text 9
+abcdefghi
+text 4
+漢x
+text 0
+
+cursor 3 1
+case a wide character after a pending wrap
+size 10 3 0 0
+out 14
+abcdefghij漢x
+text 10
+abcdefghij
+text 4
+漢x
+text 0
+
+cursor 3 1
+case a wide character at the last column with autowrap off is not printed
+size 10 3 0 0
+out 23
+[?7labcdefghi漢x[?7h
+text 10
+abcdefghix
+text 0
+
+text 0
+
+cursor 9 0
+case a wide character at the last column in insert mode
+size 10 3 0 0
+out 26
+abcdefgh[1;9H[4h漢[4lx
+text 11
+abcdefgh漢
+text 1
+x
+text 0
+
+cursor 1 1
+case overwriting the left half of a wide character
+size 10 3 0 0
+out 15
+漢字ab[1;3Hx
+text 7
+漢x ab
+text 0
+
+text 0
+
+cursor 3 0
+case overwriting the right half of a wide character
+size 10 3 0 0
+out 15
+漢字ab[1;4Hx
+text 7
+漢 xab
+text 0
+
+text 0
+
+cursor 4 0
+case a wide character over a wide character shifted by one
+size 10 3 0 0
+out 17
+漢字ab[1;2H字
+text 7
+ 字 ab
+text 0
+
+text 0
+
+cursor 3 0
+case inserting blanks at the right half of a wide character
+size 10 3 0 0
+out 21
+ab漢字cd[1;4H[2@x
+text 11
+ab x  字cd
+text 0
+
+text 0
+
+cursor 4 0
+case inserting blanks pushes a wide character past the edge
+size 10 3 0 0
+out 20
+abcdefgh漢[1;2H[@
+text 9
+a bcdefgh
+text 0
+
+text 0
+
+cursor 1 0
+case deleting characters from the left half of a wide character
+size 10 3 0 0
+out 19
+ab漢字cd[1;3H[P
+text 8
+ab 字cd
+text 0
+
+text 0
+
+cursor 2 0
+case deleting characters from the right half of a wide character
+size 10 3 0 0
+out 19
+ab漢字cd[1;4H[P
+text 8
+ab 字cd
+text 0
+
+text 0
+
+cursor 3 0
+case erasing characters from the right half of a wide character
+size 10 3 0 0
+out 19
+ab漢字cd[1;4H[X
+text 9
+ab  字cd
+text 0
+
+text 0
+
+cursor 3 0
+case erasing to the end from the right half of a wide character
+size 10 3 0 0
+out 19
+ab漢字cd[1;6H[K
+text 5
+ab漢
+text 0
+
+text 0
+
+cursor 5 0
+case erasing to the start up to the left half of a wide character
+size 10 3 0 0
+out 20
+ab漢字cd[1;5H[1K
+text 8
+      cd
+text 0
+
+text 0
+
+cursor 4 0
+case a ZWJ family is one wide cell
+size 12 3 0 0
+out 20
+x👨‍👩‍👧y
+text 20
+x👨‍👩‍👧y
+text 0
+
+text 0
+
+cursor 4 0
+case flag pairs are one wide cell each
+size 12 3 0 0
+out 17
+🇫🇷🇩🇪x
+text 17
+🇫🇷🇩🇪x
+text 0
+
+text 0
+
+cursor 5 0
+case a skin tone modifier joins its base
+size 12 3 0 0
+out 9
+👍🏽x
+text 9
+👍🏽x
+text 0
+
+text 0
+
+cursor 3 0
+case VS16 makes a narrow emoji wide
+size 12 3 0 0
+out 11
+❤️x❤x
+text 11
+❤️x❤x
+text 0
+
+text 0
+
+cursor 5 0
+case VS15 makes a wide emoji narrow
+size 12 3 0 0
+out 8
+😀︎x
+text 5
+😀x
+text 0
+
+text 0
+
+cursor 3 0
+case combining marks join the character before
+size 12 3 0 0
+out 9
+é̂x́y
+text 9
+é̂x́y
+text 0
+
+text 0
+
+cursor 3 0
+case VS16 at the last column moves the cluster to the next row
+size 10 3 0 0
+out 16
+abcdefghi❤️x
+text 9
+abcdefghi
+text 7
+❤️x
+text 0
+
+cursor 3 1
+case a ZWJ sequence cut across two writes
+size 12 3 0 0
+out 8
+a👨‍
+out 5
+👩b
+text 13
+a👨‍👩b
+text 0
+
+text 0
+
+cursor 4 0
+case grapheme clustering off: a ZWJ family is three wide cells
+size 12 3 0 0
+out 35
+[?2027l👨‍👩‍👧y[?2027h
+text 19
+👨‍👩‍👧y
+text 0
+
+text 0
+
+cursor 7 0
+case Hangul syllables and jamo
+size 12 3 0 0
+out 13
+가각x
+text 13
+가각x
+text 0
+
+text 0
+
+cursor 5 0
+case narrower: wide characters rewrap with spacers
+size 10 3 0 0
+out 19
+a漢字かなカナ
+size 5 3 0 0
+text 7
+a漢字
+text 6
+かな
+text 6
+カナ
+cursor 4 2
+case wider: spacers go when lines join
+size 5 4 0 0
+out 16
+a漢字かなカ
+size 12 4 0 0
+text 16
+a漢字かなカ
+text 0
+
+text 0
+
+text 0
+
+cursor 11 0
+case narrower: clusters rewrap whole
+size 10 3 0 0
+out 34
+ab👨‍👩‍👧cdefgh🇫🇷
+size 7 3 0 0
+text 23
+ab👨‍👩‍👧cde
+text 11
+fgh🇫🇷
+text 0
+
+cursor 5 1
+case insert and delete lines move rows of wide characters
+size 10 5 0 0
+out 50
+漢字
+かな
+カナ
+ab[2;4r[2;1H[L[3;1H[M
+text 6
+漢字
+text 0
+
+text 6
+カナ
+text 0
+
+text 0
+
+cursor 0 2

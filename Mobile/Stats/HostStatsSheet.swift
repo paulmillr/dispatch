@@ -128,10 +128,9 @@ struct HostStatsSheet: View {
                         NavigationStack { content(session) }
                     }
                 }
-                // The process list shows only upright at the large detent: the small detent and the phone's side ask
-                // for none.
-                .hostStatsViewing(session.stats, processes: verticalSizeClass != .compact && large)
+                .hostStatsViewing(session.stats)
                 // Remove host in Edit host closes this sheet too (the session goes: the branch below).
+                .keyMetadata(sessions.keys)
                 .sheet(isPresented: $editing) {
                     NewHostSheet(editing: session.host).tint(.dispatchPink)
                 }
@@ -185,7 +184,7 @@ struct HostStatsSheet: View {
                     .accessibilityLabel("Close")
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { editing = true } label: { Image(systemName: "pencil") }
+                Button { sessions.keys.prepare { editing = true } } label: { Image(systemName: "pencil") }
                     .accessibilityLabel("Edit")
             }
             if let newSpace, newSpace.offered(hostID) {
@@ -465,30 +464,14 @@ extension HostSessions {
 }
 
 extension View {
-    /// Asks `stats` for 5 s samples while this view is on screen (`HostStatistics.beginViewing`), with the process list
-    /// while `processes` (what the view shows now). Keyed by the store, so an edit that replaces the host's session (and
-    /// its stats) moves the request to the new one.
-    func hostStatsViewing(_ stats: HostStatistics, processes: Bool = true) -> some View {
-        modifier(HostStatsViewing(stats: stats, processes: processes))
-    }
-}
-
-private struct HostStatsViewing: ViewModifier {
-    let stats: HostStatistics
-    let processes: Bool
-    @State private var token: UUID?
-
-    func body(content: Content) -> some View {
-        content
-            .task(id: ObjectIdentifier(stats)) {
-                let token = stats.beginViewing(processes: processes)
-                self.token = token
-                while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
-                stats.endViewing(token)
-            }
-            .onChange(of: processes) { _, shows in
-                if let token { stats.showsProcesses(token, shows) }
-            }
+    /// Asks `stats` for 2 s samples while this view is on screen (`HostStatistics.beginViewing`). Keyed by the store, so
+    /// an edit that replaces the host's session (and its stats) moves the request to the new one.
+    func hostStatsViewing(_ stats: HostStatistics) -> some View {
+        task(id: ObjectIdentifier(stats)) {
+            let token = stats.beginViewing()
+            while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+            stats.endViewing(token)
+        }
     }
 }
 
@@ -571,7 +554,7 @@ struct HostStatsPopoverContent: View {
                             HostStatsIdentity(session: session, line: HostStatsPresentation(session: session).line,
                                               live: session.link.isConnected)
                             Spacer()
-                            Button { editing = true } label: {
+                            Button { sessions.keys.prepare { editing = true } } label: {
                                 Image(systemName: "pencil").font(.subheadline.weight(.semibold)).foregroundStyle(Color.dispatchPink)
                                     .frame(width: 34, height: 34)
                             }
@@ -604,7 +587,8 @@ struct HostStatsPopoverContent: View {
             .frame(width: Self.width)
             .frame(minHeight: 480, idealHeight: 628)
             .tint(.dispatchPink)
-            .hostStatsViewing(session.stats, processes: true)
+            .hostStatsViewing(session.stats)
+            .keyMetadata(sessions.keys)
             .sheet(isPresented: $editing) { NewHostSheet(editing: session.host).tint(.dispatchPink) }
         }
     }

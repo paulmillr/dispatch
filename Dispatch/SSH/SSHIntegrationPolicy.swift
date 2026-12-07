@@ -1,6 +1,9 @@
 import Foundation
 import CryptoKit
 import Observation
+import DispatchWire
+
+private typealias Capability = Api.PermissionCapabilityNames
 
 enum SSHIntegrationProfile: String, Codable, CaseIterable, Sendable {
     case ordinary, statistics, full
@@ -33,6 +36,11 @@ struct SSHIntegrationScope: Hashable, Codable, Sendable {
     let configurationFingerprint: String
     let account: String
 
+    /// As a helper observed it (ssh_destination): its fingerprint of the same resolved configuration lines.
+    init(executable: String, destination: String, configurationFingerprint: String, account: String) {
+        (self.executable, self.destination, self.configurationFingerprint, self.account) = (executable, destination, configurationFingerprint, account)
+    }
+
     init?(executable: String, destination: String, configuration: String) {
         guard executable.hasPrefix("/"), !destination.isEmpty,
               configuration.utf8.count <= 1_048_576 else { return nil }
@@ -62,10 +70,11 @@ struct SSHIntegrationScope: Hashable, Codable, Sendable {
     }
 }
 
-/// Independently selected helper features. The shared catalog carries their permissions; presentation stays here.
-typealias SSHIntegrationFeature = HelperCapabilities.Feature
+/// Independently selected helper features. Shared transport methods remain internal.
+enum SSHIntegrationFeature: String, Codable, CaseIterable, Sendable {
+    /// `files` lists, reads and copies out; `filesWrite` adds writing into the account's files (copy in, drop, paste).
+    case statistics, files, filesWrite, chat, hooks, git, tmux, herdr, udp
 
-extension SSHIntegrationFeature {
     var title: String {
         switch self {
         case .statistics: "Stats"
@@ -76,6 +85,7 @@ extension SSHIntegrationFeature {
         case .git: "Git metadata"
         case .tmux: "tmux control mode"
         case .herdr: "herdr socket"
+        case .udp: "UDP transport"
         }
     }
     var detail: String {
@@ -88,12 +98,26 @@ extension SSHIntegrationFeature {
         case .git: "branch · status"
         case .tmux: "sessions → tabs"
         case .herdr: "follow sessions"
+        case .udp: "off keeps all allowed features over SSH"
+        }
+    }
+    var capabilities: Set<String> {
+        switch self {
+        case .statistics: [Capability.statsSample, Capability.statsPing, Capability.statsProcesses]
+        case .files: [Capability.fileRead, Capability.fileText]
+        case .filesWrite: [Capability.fileRead, Capability.fileText, Capability.fileWrite]
+        case .git: [Capability.fileRead, Capability.fileText, Capability.gitRead]
+        case .chat: [Capability.agentInspect, Capability.agentVersion, Capability.agentSubmit, Capability.agentEvents, Capability.agentQueue, Capability.agentSide, Capability.backendRegister, Capability.fileRead, Capability.fileText]
+        case .hooks: [Capability.hooksConfigure, Capability.agentPi, Capability.agentPiConfigure, Capability.backendRegister]
+        case .tmux: [Capability.tmuxPane, Capability.backendRegister]
+        case .herdr: [Capability.herdrStart, Capability.herdrRpc, Capability.herdrTerminal, Capability.backendRegister]
+        case .udp: [Capability.udp]
         }
     }
 }
 
 struct SSHIntegrationGrant: Codable, Equatable, Sendable {
-    static let currentRevision = 1
+    static let currentRevision = 2
     let profile: SSHIntegrationProfile
     let hooks: Bool
     let revision: Int
@@ -109,11 +133,19 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
 
     static func capabilities(_ profile: SSHIntegrationProfile, hooks: Bool) -> Set<String> {
         guard profile != .ordinary else { return [] }
-        return profile == .full ? HelperCapabilities.full(hooks: hooks) : HelperCapabilities.statistics
+        var values: Set<String> = [Capability.hostIdentity, Capability.statsSample, Capability.statsPing, Capability.statsProcesses, Capability.shellLifecycle, Capability.cancel, Capability.events, Capability.inputWindow, Capability.udp]
+        if profile == .full {
+            values = Set(Capability.all)
+            if !hooks {
+                let others = SSHIntegrationFeature.allCases.filter { $0 != .hooks }.reduce(into: Set<String>()) { $0.formUnion($1.capabilities) }
+                values.subtract(SSHIntegrationFeature.hooks.capabilities.subtracting(others))
+            }
+        }
+        return values
     }
 
     init(helperEnabled: Bool, features: Set<SSHIntegrationFeature>) {
-        let profile: SSHIntegrationProfile = !helperEnabled ? .ordinary : features.isSubset(of: [.statistics]) ? .statistics : .full
+        let profile: SSHIntegrationProfile = !helperEnabled ? .ordinary : features.isSubset(of: [.statistics, .udp]) ? .statistics : .full
         self.profile = profile
         self.hooks = helperEnabled && features.contains(.hooks)
         revision = Self.currentRevision
@@ -125,21 +157,23 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
         if let features { return features }
         switch profile {
         case .ordinary: return []
-        case .statistics: return [.statistics]
+        case .statistics: return [.statistics, .udp]
         case .full: return Set(SSHIntegrationFeature.allCases).subtracting(hooks ? [] : [.hooks])
         }
     }
 
     var shortLabel: String {
         if profile == .ordinary { return "no helper" }
-        if selectedFeatures == [.statistics] { return "stats only" }
+        if selectedFeatures.subtracting([.udp]) == [.statistics] { return "stats only" }
         if selectedFeatures == Set(SSHIntegrationFeature.allCases) { return "all features" }
         return "\(selectedFeatures.count) features"
     }
 
     private static func selectedCapabilities(profile: SSHIntegrationProfile, features: Set<SSHIntegrationFeature>) -> Set<String> {
         guard profile != .ordinary else { return [] }
-        return HelperCapabilities.selected(features)
+        return features.reduce(into: Set([Capability.hostIdentity, Capability.shellLifecycle, Capability.cancel, Capability.events, Capability.inputWindow])) {
+            $0.formUnion($1.capabilities)
+        }
     }
 
     var isCurrent: Bool {
@@ -157,16 +191,22 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         profile = try values.decode(SSHIntegrationProfile.self, forKey: .profile)
         hooks = try values.decode(Bool.self, forKey: .hooks)
-        revision = try values.decode(Int.self, forKey: .revision)
+        let stored = try values.decode(Int.self, forKey: .revision)
+        revision = stored == 1 ? Self.currentRevision : stored
         var features = try values.decodeIfPresent(Set<SSHIntegrationFeature>.self, forKey: .features)
         var capabilities = try values.decode(Set<String>.self, forKey: .capabilities)
         // Files granted writing before copying in was its own feature: keep what the user allowed.
-        if features?.contains(.files) == true, capabilities.contains("file.write") { features?.insert(.filesWrite) }
+        if features?.contains(.files) == true, capabilities.contains(Capability.fileWrite) { features?.insert(.filesWrite) }
+        // UDP previously had no opt-out. Preserve its default without changing any existing feature decision.
+        if stored == 1, profile != .ordinary {
+            capabilities.insert(Capability.udp)
+            if features != nil { features?.insert(.udp) }
+        }
         self.features = features
         // A latency echo is part of the existing statistics profile. Preserve
         // remembered choices from before its addition without widening profiles.
-        if revision == Self.currentRevision, profile != .ordinary, capabilities.contains("stats.sample") {
-            capabilities.insert("stats.ping")
+        if revision == Self.currentRevision, profile != .ordinary, capabilities.contains(Capability.statsSample) {
+            capabilities.insert(Capability.statsPing)
         }
         self.capabilities = capabilities
     }
@@ -214,13 +254,14 @@ struct SSHIntegrationSelection: Equatable, Sendable {
 struct SSHIntegrationDraft: Equatable {
     enum Choice: Hashable {
         /// `filesWrite` belongs to `files`: it shows under it and needs it.
-        case stats, files, filesWrite, agent(SSHHookAgent)
-        static let all: [Choice] = [.stats, .files, .filesWrite] + SSHHookAgent.allCases.map { .agent($0) }
+        case stats, files, filesWrite, udp, agent(SSHHookAgent)
+        static let all: [Choice] = [.stats, .files, .filesWrite] + SSHHookAgent.allCases.map { .agent($0) } + [.udp]
         var title: String {
             switch self {
             case .stats: "Stats"
             case .files: "Files"
             case .filesWrite: "Copy files in"
+            case .udp: "UDP transport"
             case .agent(.codex): "Codex"
             case .agent(.claude): "Claude"
             case .agent(.pi): "Pi"
@@ -231,6 +272,7 @@ struct SSHIntegrationDraft: Equatable {
             case .stats: "cpu · mem · disk · processes"
             case .files: "list, read and copy out as you"
             case .filesWrite: "drop and paste into this host"
+            case .udp: "off keeps all allowed features over SSH"
             case .agent: "chat hooks · attention"
             }
         }
@@ -249,6 +291,7 @@ struct SSHIntegrationDraft: Equatable {
             case .stats: features.contains(.statistics)
             case .files: features.contains(.files)
             case .filesWrite: features.contains(.files) && features.contains(.filesWrite)
+            case .udp: features.contains(.udp)
             // Unanswered agents follow the grant's hook permission (on for new hosts).
             case .agent(let agent): agents[agent] ?? (current?.hooks ?? true)
             }
@@ -262,6 +305,7 @@ struct SSHIntegrationDraft: Equatable {
         if checked.contains(.stats) { features.insert(.statistics) }
         if checked.contains(.files) { features.formUnion([.files, .git]) }
         if checked.contains(.files), checked.contains(.filesWrite) { features.insert(.filesWrite) }
+        if checked.contains(.udp) { features.insert(.udp) }
         if SSHHookAgent.allCases.contains(where: { checked.contains(.agent($0)) }) { features.insert(.hooks) }
         return features
     }
@@ -393,14 +437,24 @@ final class SSHIntegrationPermissions {
         onChange?(scope, .init(profile: .ordinary))
     }
 
+    func cancelChoices() -> Task<Void, Never> {
+        let choices = pending.values.map(\.task)
+        let hooks = pendingHooks.values.flatMap { $0.values.map(\.task) }
+        pending.removeAll()
+        pendingHooks.removeAll()
+        for task in choices { task.cancel() }
+        for task in hooks { task.cancel() }
+        return Task {
+            for task in choices { _ = await task.value }
+            for task in hooks { _ = await task.value }
+        }
+    }
+
     /// Clear all saved scopes, including disconnected hosts, and invalidate
     /// outstanding choices before publishing live permission reductions.
     func resetAll() {
         let scopes = entries.values.map(\.scope)
-        let choices = Array(pending.values)
-        pending.removeAll()
-        for choice in choices { choice.task.cancel() }
-        for scope in scopes { cancelHooks(scope) }
+        _ = cancelChoices()
         entries.removeAll()
         persist()
         for scope in scopes { onChange?(scope, .init(profile: .ordinary)) }

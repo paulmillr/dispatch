@@ -6,7 +6,7 @@ import XCTest
 /// The preview pane on screen (F2a, F2d): each kind's header and body read as the design shows them, and wrap
 /// changes the rows' geometry. Desktop cases: they open windows and read pixels.
 @MainActor
-final class FilePreviewPresentationTests: XCTestCase {
+final class FilePreviewPresentationTests: RecordedCase {
     private let home = "/Users/ivan"
     private var base: String { home + "/src/api" }
 
@@ -105,8 +105,8 @@ final class FilePreviewPresentationTests: XCTestCase {
         try PresentationTestSupport.assertText("actual size", in: snapshot)
         let image = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("file-preview-image", in: window).first)
         XCTAssertLessThan(image.height, 512, "Fit never shows a large image at full size")
-
-        try click("file-preview-actual-size", in: window)
+        // An OCR read that misses outlasts the wait (it retries every variant), so first wait cheaply for the label.
+        try click("file-preview-actual-size", in: window); try await TestSupport.eventually { PresentationTestSupport.accessibilityLabels("file-preview-image-scale", in: window).contains { $0.contains("100%") } }
         try await TestSupport.eventually {
             let snapshot = try await PresentationTestSupport.capture(window, published: true)
             return try snapshot.reads(["100%"])
@@ -168,7 +168,7 @@ final class FilePreviewPresentationTests: XCTestCase {
             return viewer.map { $0.styleMask.contains(.fullScreen) } ?? false
         }
         let shown = try XCTUnwrap(viewer)
-        addTeardownBlock { @MainActor in shown.close() }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { shown.close() } }
         XCTAssertFalse(PresentationTestSupport.accessibilityFrames("file-image-full-screen", in: shown).isEmpty)
         _ = try await PresentationTestSupport.capture(shown, named: "file-image-full-screen", in: "files-audit")
         shown.cancelOperation(nil)
@@ -179,8 +179,11 @@ final class FilePreviewPresentationTests: XCTestCase {
         let (window, session) = try host(FakeFilesSource.mockupAPI(), preview: base + "/src")
         try await TestSupport.eventually { if case .folder(.some) = session.preview?.kind { return true }; return false }
         // The model has the summary before the window draws it: wait for the frame that shows it, not "counting…".
+        // Resolve the drawn summary before the single OCR assertion capture: a miss tries every OCR variant.
+        try await TestSupport.eventually { !PresentationTestSupport.accessibilityFrames("file-preview-folder-items", in: window).isEmpty }
+        let content = try XCTUnwrap(window.contentView)
         try await TestSupport.eventually {
-            try await PresentationTestSupport.capture(window, published: true).reads(["on disk"])
+            try PresentationTestSupport.renderedText(content).contains { $0.contains("on disk") }
         }
         let snapshot = try await PresentationTestSupport.capture(window, named: "file-preview-folder", in: "files-audit")
         // OCR reads the middle dot as "•", "-" or nothing.
@@ -530,10 +533,10 @@ final class FilePreviewPresentationTests: XCTestCase {
         NSApp.activate(ignoringOtherApps: true)
         // A teardown block, not tearDown(): blocks run first, before the shared state check that reports a window
         // still showing.
-        addTeardownBlock { @MainActor in
+        addTeardownBlock { @MainActor in try await AppReplay.retire {
             window.close()
             window.contentView = nil
-        }
+        } }
         return (window, session)
     }
 

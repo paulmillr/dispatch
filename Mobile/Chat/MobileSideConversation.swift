@@ -1,11 +1,12 @@
+import DispatchWire
 import Foundation
 import Observation
 
 /// A side conversation (C3), `/btw` (read-only) or `/side` (full permissions): a fork of the main conversation the
-/// helper starts with the first question (`chat.side {question, read_only}`, PROTOCOL.md), read and driven as a chat of
-/// its own on the same terminal under the fork's session (`chat.open`, `chat.send`), and ended with `chat.side.close`,
-/// which ends the fork's process. Its replies never enter the main thread; "Bring into main thread" quotes the last one
-/// into the main composer. It belongs to the main conversation's connection: a lost link or a new helper ends it.
+/// helper starts with the first question (chat.side {question, read_only}), a chat of its own followed through the chat
+/// part (`ChatLink` on the fork's chat id), and ended with chat.side.close on the main chat, which ends the fork's
+/// process. Its replies never enter the main thread; "Bring into main thread" quotes the last one into the main
+/// composer. It belongs to the main conversation's connection: a lost link or a new helper ends it.
 @MainActor @Observable
 final class MobileSideConversation: Identifiable {
     let id = UUID()
@@ -16,7 +17,7 @@ final class MobileSideConversation: Identifiable {
     /// Questions sent and not yet in the fork's transcript, in order.
     private(set) var pending: [ChatItem] = []
     private(set) var busy = false
-    /// The fork's session once the helper started it.
+    /// The fork's chat (as a session name: the main conversation's open forks) once the helper started it.
     private(set) var session: String?
     private(set) var ended = false
     /// A permission request of the fork (a /side's edit or command): answered here; a /btw's is always refused.
@@ -26,10 +27,10 @@ final class MobileSideConversation: Identifiable {
     var draft = ""
 
     @ObservationIgnored private weak var parent: MobileChatSession?
-    @ObservationIgnored private let client: HelperClient
-    @ObservationIgnored private let terminal: UInt64
-    @ObservationIgnored private let parentSession: String?
-    @ObservationIgnored private var observation: UInt64?
+    /// The main chat, which starts and closes the fork.
+    @ObservationIgnored private let main: ChatLink
+    /// The fork's chat, once started.
+    @ObservationIgnored private var fork: ChatLink?
     /// False once the link went: ending sends nothing.
     @ObservationIgnored private var connected = true
     /// The helper started a fork with this session (the main conversation remembers it until it is closed).
@@ -46,14 +47,12 @@ final class MobileSideConversation: Identifiable {
     /// The newest answer, for "Bring into main thread" and Copy.
     var lastAnswer: String? { transcript.lastAgentItem?.text }
 
-    /// Nil when the main conversation cannot take a side question now (no live, verified binding).
+    /// Nil when the main conversation cannot take a side question now (no live, verified chat).
     init?(mode: ChatSideMode, parent: MobileChatSession) {
-        guard parent.phase == .verified, let client = parent.client, let terminal = parent.terminal else { return nil }
+        guard parent.phase == .verified, let main = parent.part else { return nil }
         self.mode = mode
         self.parent = parent
-        self.client = client
-        self.terminal = terminal
-        parentSession = parent.conversation
+        self.main = main
     }
 
     /// Starts the fork with the first question.
@@ -64,34 +63,38 @@ final class MobileSideConversation: Identifiable {
         busy = true
         failure = nil
         appendPending(question)
-        var input = HelperChat.Input(HelperChat.Route(terminal: terminal, session: parentSession))
-        input.question = question
-        input.read_only = mode.readOnly
-        let connection = client.connection, terminal = terminal
-        let forked = self.forked
+        let main = main, forked = self.forked, readOnly = mode.readOnly
         // The fork is never abandoned mid-start: `end()` does not cancel this request, and a fork that answers after
         // the user ended the side conversation (or after this object is gone) is closed at once.
         Task { [weak self] in
-            let binding: HelperTopology.Binding
+            let chat: UInt32
             do {
-                binding = try await connection.request("chat.side", params: input)
+                chat = try await main.side(question: question, readOnly: readOnly)
             } catch {
                 guard let self, !self.ended else { return }
                 self.failure = error.localizedDescription
                 self.busy = false
                 return
             }
-            forked(binding.session)
+            let session = String(chat)
+            forked(session)
             guard let self, !self.ended else {
-                if self?.connected ?? true {
-                    Self.close(connection, terminal: terminal, session: binding.session, closed: self?.closed)
-                }
+                if self?.connected ?? true { Self.close(main, session: session, closed: self?.closed) }
                 return
             }
-            self.session = binding.session
-            do {
-                try await self.open(connection, session: binding.session)
-            } catch {
+            self.session = session
+            let fork = ChatLink(route: main.route, pane: nil, chat: chat)
+            fork.receive = { [weak self] event in self?.receive(event) }
+            fork.failed = { [weak self] error in
+                guard let self, !self.ended else { return }
+                self.failure = error.localizedDescription
+                self.busy = false
+            }
+            self.fork = fork
+            #if DEBUG
+            if let demo = DemoHelper.chat(route: main.route, terminal: UInt64(chat)) { return fork.show(demo: demo.value, records: demo.records) }
+            #endif
+            do { try await fork.open() } catch {
                 guard !self.ended else { return }
                 self.failure = error.localizedDescription
                 self.busy = false
@@ -99,47 +102,25 @@ final class MobileSideConversation: Identifiable {
         }
     }
 
-    private func open(_ connection: HelperConnection, session: String) async throws {
-        struct Open: Encodable { let terminal: UInt64; let session: String }
-        let id = try await connection.subscribe(
-            "chat.open", params: Open(terminal: terminal, session: session),
-            notify: { [weak self] method, value in
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.notify(method, value) } }
-            },
-            ended: { [weak self] result in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        guard let self, !self.ended else { return }
-                        if case .failure(let error) = result, !(error is CancellationError) {
-                            self.failure = error.localizedDescription
-                        }
-                        self.busy = false
-                    }
-                }
-            })
-        if ended { connection.cancel(id) } else { observation = id }
-    }
-
-    /// One notification of the fork's subscription (testable: the helper's shapes).
-    func notify(_ method: String, _ value: HelperBinary.Value) {
+    /// One event of the fork's chat.
+    func receive(_ event: HelperChat.Event) {
         guard !ended else { return }
-        do {
-            guard let notification = try HelperChat.Notification.decode(method, from: value),
-                  notification.matches(.init(terminal: terminal, session: session)) else { return }
-            switch notification {
-            case .history(let history):
-                if !history.history_pending { apply(history.records, historical: true) }
-                if let state = history.state { busy = state.busy } else if !history.history_pending, transcript.openTurn == nil,
-                                                                         !history.records.isEmpty { busy = false }
-            case .records(let records):
-                if records.replace == true { transcript.clear() }
-                apply(records.records, historical: records.replace == true)
-            case .state(let status): busy = status.state.busy
-            case .interaction(let opened): receive(opened.interaction)
-            case .exit: failure = "The agent exited."; busy = false
-            case .queue, .archive: return
-            }
-        } catch { failure = error.localizedDescription }
+        switch event {
+        case .history(let history):
+            if !history.history_pending { apply(history.records, historical: true) }
+            if let state = history.state { busy = state.busy } else if !history.history_pending, transcript.openTurn == nil,
+                                                                     !history.records.isEmpty { busy = false }
+        case .records(let records): apply(records, historical: false)
+        case .page(let page), .replacement(let page), .archive(let page):
+            transcript.clear()
+            apply(page.records, historical: true)
+        case .state(let state): busy = state.busy
+        case .interaction(let interaction): receive(interaction)
+        case .queue: break
+        case .exit:
+            failure = "The agent exited."
+            busy = false
+        }
     }
 
     /// The fork's records; a user record takes its question's pending bubble (ChatSideConversation's rule).
@@ -186,15 +167,11 @@ final class MobileSideConversation: Identifiable {
         appendPending(text)
         busy = true
         failure = nil
-        var input = HelperChat.Input(HelperChat.Route(terminal: terminal, session: session))
-        input.text = text
-        input.mode = "prompt"
-        input.command = false
-        let connection = client.connection
+        let fork = self.fork
         Task {
             do {
-                let sent: HelperChat.Sent = try await connection.request("chat.send", params: input)
-                try sent.confirmed()
+                guard let fork else { throw HelperFailure(code: "unavailable", message: "The side conversation has not started yet.") }
+                try await fork.send(text, mode: .prompt, attachments: nil, session: nil).confirmed()
             } catch {
                 guard !self.ended else { return }
                 // Not retried: the question comes back to the composer.
@@ -208,39 +185,35 @@ final class MobileSideConversation: Identifiable {
 
     /// Answers the fork's permission request; a read-only side only ever refuses (option 1).
     func answer(allow: Bool) {
-        guard let permission, let session,
-              let input = permission.interaction.answerInput(route: .init(terminal: terminal, session: session),
-                                                             response: .option(allow && !readOnly ? 0 : 1)) else { return }
+        guard let permission, let fork, let question = permission.interaction.questions.first else { return }
+        let answers: [String: HelperChat.Answer] = [question.id: .options([allow && !readOnly ? 0 : 1])]
         self.permission = nil
-        let connection = client.connection
         Task {
             do {
-                let sent: HelperChat.Sent = try await connection.request("interactions.answer", params: input)
-                try sent.confirmed()
+                try await fork.answer(permission.interaction.id, answers: answers, session: nil).confirmed()
             } catch { if !self.ended { self.failure = error.localizedDescription } }
         }
     }
 
-    /// Ends the fork: the subscription, then its process (`chat.side.close` on the fork's session; a fork still
-    /// starting is closed when the helper answers). `connected` false: the link is gone, so nothing is sent; the main
-    /// conversation asks the next helper to close it (`MobileChatSession.closeOrphanedSides`).
+    /// Ends the fork: its chat, then its process (chat.side.close on the main chat; a fork still starting is closed
+    /// when the helper answers). `connected` false: the link is gone, so nothing is sent; the main conversation asks
+    /// the next helper to close it (`MobileChatSession.closeOrphanedSides`).
     func end(connected: Bool = true) {
         guard !ended else { return }
         ended = true
         self.connected = connected
         busy = false
-        if let observation, connected { client.connection.cancel(observation) }
-        observation = nil
-        if let session, connected { Self.close(client.connection, terminal: terminal, session: session, closed: closed) }
+        fork?.close()
+        fork = nil
+        if let session, connected { Self.close(main, session: session, closed: closed) }
     }
 
-    /// `chat.side.close` for `session`; `closed` hears that the helper closed it.
-    static func close(_ connection: HelperConnection, terminal: UInt64, session: String,
-                      closed: (@MainActor (String) -> Void)? = nil) {
-        let input = HelperChat.Input(HelperChat.Route(terminal: terminal, session: session))
+    /// chat.side.close on `main`; `closed` hears that the helper closed the fork named `session`.
+    static func close(_ main: ChatLink, session: String, closed: (@MainActor (String) -> Void)? = nil) {
+        guard let chat = UInt32(session) else { return }
         Task { @MainActor in
             do {
-                let _: HelperClient.Empty? = try await connection.request("chat.side.close", params: input)
+                try await main.closeSide(chat: chat)
                 closed?(session)
             } catch {}
         }

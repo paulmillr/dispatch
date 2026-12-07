@@ -3,7 +3,7 @@ import XCTest
 
 /// One "~" rule for Spaces, Terminal's subtitle and Chat's intro: the helper's homes, never a guess.
 @MainActor
-final class HomePathTests: XCTestCase {
+final class HomePathTests: RecordedCase {
     func testTheRule() {
         let homes = HomePath(account: "/Users/alex")
         XCTAssertEqual(homes.abbreviate("/Users/alex/src/app"), "~/src/app")
@@ -31,15 +31,12 @@ final class HomePathTests: XCTestCase {
         XCTAssertEqual(homes.abbreviate("/private/tmp/dt/h/work"), "~/work", "macOS reports /tmp as /private/tmp")
         XCTAssertEqual(HomePath(account: "/private/var/u").abbreviate("/var/u/x"), "~/x")
         XCTAssertEqual(homes.abbreviate("/private/tmpx"), "/private/tmpx")
-        let hello = ResilienceFixture.hello(home: "/Users/alex", loginHome: "/tmp/dt/h")
-        XCTAssertEqual(HomePath(hello), homes, "read from hello.account")
-        XCTAssertEqual(HomePath(ResilienceFixture.hello()).login, nil, "absent while the login HOME is the account's")
+        XCTAssertEqual(HomePath(ResilienceFixture.machine()), HomePath(account: "/Users/alex"), "read from the opened host's account")
     }
 
     /// Spaces (TabsHost), Terminal's subtitle and Chat's intro say the same.
     func testEveryPlaceUsesTheSameRule() {
-        let hello = ResilienceFixture.hello(home: "/Users/alex", loginHome: "/tmp/dt/h")
-        let homes = HomePath(hello)
+        let homes = HomePath(account: "/Users/alex", login: "/tmp/dt/h")
         let host = TabsHost(id: UUID(), name: "studio", tint: .blue, home: "/Users/alex", loginHome: "/tmp/dt/h")
         for path in ["/tmp/dt/h/src", "/Users/alex/notes", "/Users/alexandra", "/srv"] {
             let expected = homes.abbreviate(path)

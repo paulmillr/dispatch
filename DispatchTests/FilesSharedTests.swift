@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 import ImageIO
 import XCTest
@@ -9,74 +10,34 @@ import XCTest
 
 /// Shared Files byte and wire contracts, independent of a helper process or a preview's platform UI.
 final class FilesSharedTests: XCTestCase {
-    func testTimestampNumericFormsAndReadRevisionRoundTrip() throws {
-        let decoder = JSONDecoder()
-        for (json, expected) in [
-            (#""170141183460469231731687303715884105727""#, "170141183460469231731687303715884105727"),
-            ("-9223372036854775808", "-9223372036854775808"),
-            ("18446744073709551615", "18446744073709551615"),
-            ("0", "0")
-        ] {
-            let stamp = try decoder.decode(FilesWire.Stamp.self, from: Data(json.utf8))
-            XCTAssertEqual(stamp.text, expected)
-            XCTAssertEqual(try JSONEncoder().encode(stamp), Data(("\"" + expected + "\"").utf8))
-        }
-
-        let revision = FileRevision(kind: .file, size: .max, device: .max, inode: .max - 1,
-                                    modifiedNs: "170141183460469231731687303715884105727", changedNs: "-1")
-        let request = FilesWire.Read(path: "/work/source", offset: .max - 2, length: 8192, revision: revision)
-        let encoded = try JSONEncoder().encode(request)
-        struct Request: Decodable {
-            let path: String
-            let offset: UInt64
-            let length: UInt64?
-            let revision: FilesWire.Metadata?
-        }
-        let decoded = try decoder.decode(Request.self, from: encoded)
-        XCTAssertEqual(decoded.path, "/work/source")
-        XCTAssertEqual(decoded.offset, .max - 2)
-        XCTAssertEqual(decoded.length, 8192)
-        XCTAssertEqual(decoded.revision?.model, revision)
-        let toEnd = try JSONEncoder().encode(FilesWire.Read(path: "/work/source", offset: 0, length: nil, revision: nil))
-        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: toEnd) as? [String: Any])
-        XCTAssertNil(fields["length"], "Only the Mac permits an absent read length")
-        XCTAssertNil(fields["revision"])
+    func testTypedReadKeepsUnsignedNumbersAndSignedStamps() throws {
+        let revision = Api.FilesRevision(kind: .file, size: .max, device: .max - 1, inode: .max - 2,
+                                         modifiedNs: .max, changedNs: .min)
+        let request = Api.FilesReadParams(object: .max, path: Array("/work/source".utf8), offset: .max - 3,
+                                         length: 8192, revision: revision)
+        let bytes = WireWriter.encode { request.write(&$0) }
+        let decoded = try XCTUnwrap(Api.FilesReadParams.decode(bytes))
+        XCTAssertEqual(decoded, request)
+        XCTAssertEqual(decoded.revision?.modifiedNs, Int64.max)
+        XCTAssertEqual(decoded.revision?.changedNs, Int64.min)
+        let toEnd = Api.FilesReadParams(path: Array("/work/source".utf8))
+        let empty = try XCTUnwrap(Api.FilesReadParams.decode(WireWriter.encode { toEnd.write(&$0) }))
+        XCTAssertNil(empty.length)
+        XCTAssertNil(empty.revision)
     }
 
-    func testListingsRetainUnsignedIdentitiesAndAllowOlderMissingFields() throws {
-        let json = #"{"path":"/work","device":18446744073709551615,"inode":42,"truncated":false,"entries":[{"name":"link","kind":"symlink","size":7,"modified_ns":-1,"target":"file","device":5,"inode":18446744073709551614}]}"#
-        let listing = try JSONDecoder().decode(FilesWire.Listing.self, from: Data(json.utf8)).model
-        XCTAssertEqual(listing.identity, FileIdentity(device: .max, inode: 42))
-        XCTAssertEqual(listing.entries.first?.identity, FileIdentity(device: 5, inode: .max - 1))
-        XCTAssertEqual(listing.entries.first?.targetKind, .file)
-        let older = #"{"path":"/work","truncated":true,"entries":[{"name":"future","kind":"new_kind","size":0,"modified_ns":"0"}]}"#
-        let missing = try JSONDecoder().decode(FilesWire.Listing.self, from: Data(older.utf8)).model
+    func testTypedListingsRetainUnsignedIdentitiesAndMissingFields() throws {
+        let entry = Api.FilesEntry(name: Array("link".utf8), kind: .symlink, size: 7, modified: -1,
+                                   target: .file, identity: .init(device: 5, inode: .max - 1))
+        let listing = Api.FilesListing(entries: [entry], identity: .init(device: .max, inode: 42))
+        let decoded = try XCTUnwrap(Api.FilesListing.decode(WireWriter.encode { listing.write(&$0) }))
+        XCTAssertEqual(decoded, listing)
+        XCTAssertEqual(decoded.identity?.device, .max)
+        XCTAssertEqual(decoded.entries.first?.identity?.inode, .max - 1)
+        XCTAssertEqual(decoded.entries.first?.target, .file)
+        let missing = try XCTUnwrap(Api.FilesEntry.decode([]))
         XCTAssertNil(missing.identity)
-        XCTAssertNil(missing.entries.first?.identity)
-        XCTAssertEqual(missing.entries.first?.kind, .other)
-    }
-
-    func testBinaryWireKeepsUnsignedNumbersAndStringStamps() throws {
-        let revision = FileRevision(kind: .file, size: .max, device: .max - 1, inode: .max - 2,
-                                    modifiedNs: "170141183460469231731687303715884105727", changedNs: "-1")
-        let request = FilesWire.Read(path: "/work/source", offset: .max - 3, length: 8192, revision: revision)
-        let encoded = try HelperBinary.value(encoding: request)
-        guard case .object(let fields) = encoded, case .object(let metadata)? = fields["revision"] else {
-            return XCTFail("A read carries its revision metadata")
-        }
-        XCTAssertEqual(fields["offset"], .unsigned(.max - 3))
-        XCTAssertEqual(fields["length"], .unsigned(8192))
-        XCTAssertEqual(metadata["device"], .unsigned(.max - 1))
-        XCTAssertEqual(metadata["inode"], .unsigned(.max - 2))
-        XCTAssertEqual(metadata["size"], .unsigned(.max))
-        XCTAssertEqual(metadata["modified_ns"], .string(revision.modifiedNs))
-        for (value, expected) in [(HelperBinary.Value.signed(.min), String(Int64.min)),
-                                  (.unsigned(.max), String(UInt64.max)), (.string(revision.modifiedNs), revision.modifiedNs)] {
-            let bytes = try HelperBinary.encode(value)
-            let decoded = try HelperBinary.decode(bytes)
-            XCTAssertEqual(try HelperBinary.decode(FilesWire.Stamp.self, from: decoded).text, expected)
-        }
-        XCTAssertEqual(try HelperBinary.decode(FilesWire.Metadata.self, from: .object(metadata)).model, revision)
+        XCTAssertNil(missing.target)
     }
 
     func testUTF8AcceptsOnlyWellFormedIncompleteSuffixes() {
@@ -132,6 +93,13 @@ final class FilesSharedTests: XCTestCase {
         let closed = FilesSourceFailure(code: "invalid_response", message: "")
         XCTAssertEqual(closed.error(path: "/work", context: desktop), .other(code: "disconnected", message: "This Mac’s helper is unavailable"))
         XCTAssertEqual(closed.error(path: "/work", context: mobile), .offline("test-host"))
+        // A helper's "offline" is a remote host's connection gone, on either platform; this Mac's own helper is never
+        // offline (it runs beside the app), so a local source reports the helper's error instead.
+        let offline = FilesSourceFailure(code: "offline", message: "")
+        XCTAssertEqual(offline.error(path: "/work", context: mobile), .offline("test-host"))
+        XCTAssertEqual(offline.error(path: "/work", context: .desktop(host: "test-host")), .offline("test-host"))
+        XCTAssertEqual(offline.error(path: "/work", context: desktop),
+                       .other(code: "offline", message: "This Mac’s helper failed (offline)"))
         let limit = FilesSourceFailure(code: "limit", message: "read is too large")
         XCTAssertEqual(limit.error(path: "/work", context: mobile), .limit("read is too large"))
         let future = FilesSourceFailure(code: "future_code", message: "specific detail")

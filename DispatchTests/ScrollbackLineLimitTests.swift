@@ -19,6 +19,24 @@ final class ScrollbackLineLimitTests: XCTestCase {
         XCTAssertEqual(SwiftEngine.parse("scrollback-limit-lines = 7", dark: true).scrollbackLimitBytes, 50_000_000, "the byte limit stays")
     }
 
+    /// Helper-backed panes keep the same limits as the renderer config, including unlimited and returning to default.
+    func testHelperSettingsCarryBothScrollbackLimits() {
+        let cell = (width: 8, height: 16)
+        var config = SwiftEngine.parse("scrollback-limit-bytes = 5000000\nscrollback-limit-lines = 1000", dark: true)
+        var limits = PaneBackend.settings(config, object: 1, cell: cell).scrollbackLimits
+        XCTAssertEqual(limits?.bytes, 5_000_000)
+        XCTAssertEqual(limits?.lines, 1000)
+        config.scrollbackLimitBytes = nil
+        config.scrollbackLimitLines = nil
+        limits = PaneBackend.settings(config, object: 1, cell: cell).scrollbackLimits
+        XCTAssertNotNil(limits, "An explicit unlimited setting must replace the helper's earlier limit")
+        XCTAssertNil(limits?.bytes)
+        XCTAssertNil(limits?.lines)
+        limits = PaneBackend.settings(SwiftEngine.parse("", dark: true), object: 1, cell: cell).scrollbackLimits
+        XCTAssertEqual(limits?.bytes, 50_000_000)
+        XCTAssertNil(limits?.lines)
+    }
+
     /// The lines of history a new terminal with `config` keeps after 20,000 numbered lines, and its screen's rows.
     private func kept(_ config: String) throws -> (lines: [Substring], rows: Int) {
         let session = try Session(config: SwiftEngine.parse(config, dark: true), scale: 1, machine: System.machine.launch)

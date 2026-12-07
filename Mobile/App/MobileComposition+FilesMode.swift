@@ -17,8 +17,8 @@ extension MobileComposition {
             if sample { return FilesSample.shared }
             #endif
             guard let session = hosts?.session(id), session.host.files, !session.plainSSH, session.link.isConnected,
-                  let client = session.client else { return nil }
-            return HelperMobileFilesSource(client: client, host: session.host.name)
+                  let route = session.route else { return nil }
+            return HelperMobileFilesSource(route: route, host: session.host.name)
         }
         browsers.alive = { [weak tabs] in Set(tabs?.workspaces.flatMap { $0.tabs.map(\.ref) } ?? []) }
         slot.body = { context in
@@ -91,12 +91,12 @@ extension MobileComposition {
     /// tab's Files screen is still the one shown and the caller was not cancelled (the screen left: nothing more is typed
     /// or shown). Returns why it did nothing (or how the send went, never retried), nil when it typed.
     func filesOpenInTerminal(_ tab: MobileTab, folder: String) -> (() async -> String?)? {
-        guard FilesAsk.typable(folder), tab.atShell, let session = hosts.session(tab.ref.host), session.client != nil,
+        guard FilesAsk.typable(folder), tab.atShell, let session = hosts.session(tab.ref.host), session.route != nil,
               TerminalScrollback(multiplexer: session.following) != .server else { return nil }
         let ref = tab.ref, navigator = navigator, tabs = tabs, hosts = hosts, presences = presences
         return {
             guard let tab = tabs.tab(ref), let pane = tab.activePane, let session = hosts.session(ref.host),
-                  let client = session.client, session.topologyIsLive else {
+                  let route = session.route, session.topologyIsLive else {
                 return "The tab is not connected."
             }
             // This tab's Files screen still shown, the same pane, still a shell without an agent, on the same
@@ -104,19 +104,19 @@ extension MobileComposition {
             let shown = { if case .files(let shown, _)? = navigator.path.last { shown == ref } else { false } }
             let ready = {
                 guard shown(), let tab = tabs.tab(ref), let now = tab.activePane, now.key == pane.key, now.id == pane.id,
-                      hosts.session(ref.host)?.client === client else { return false }
-                return FilesAsk.ready(program: tab.program, agent: now.agent != nil, alternate: false)
+                      hosts.session(ref.host)?.route == route else { return false }
+                return FilesAsk.ready(program: tab.program, agent: now.chat != nil, alternate: false)
             }
             guard ready() else { return FilesTerminalTyping.busy }
             let key = TerminalPresences.Key(host: ref.host, node: pane.key)
-            let presence = presences.current(key, pane: pane, session: session, client: client)
-            presences.retain(key, showing: true)
-            let terminal = pane.id
+            let presence = presences.current(key, pane: pane, session: session, route: route)
+            presences.retain(key)
+            guard let feed = presence.feed as? MobilePaneFeed else { return "The tab is not connected." }
             let failure = await FilesTerminalTyping.type(folder, into: presence, ready: ready, send: { bytes in
-                try await client.input(HelperClient.Output(terminal: terminal, bytes: bytes))
+                try await feed.sendConfirmed(bytes)
             })
             guard failure == nil, !Task.isCancelled, shown() else {
-                presences.release(key, showing: true)
+                presences.release(key)
                 return failure
             }
             TabSegment.requestSwitch(ref, to: .terminal)
@@ -124,7 +124,7 @@ extension MobileComposition {
             // The Terminal segment about to show takes the attachment over; this use lets go once it has.
             Task {
                 try? await Task.sleep(for: Self.openInTerminalHandover)
-                presences.release(key, showing: true)
+                presences.release(key)
             }
             return nil
         }

@@ -1,11 +1,17 @@
 import CryptoKit
+import DispatchWire
 import XCTest
 @testable import DispatchMobile
 
 /// Key encodings against OpenSSH's own output: the vectors below were made with `ssh-keygen` (OpenSSH 10) and its
 /// `ssh-keygen -l` fingerprints, plus RFC 8032's first Ed25519 test vector.
 @MainActor
-final class KeyStoreTests: XCTestCase {
+final class KeyStoreTests: RecordedCase {
+    private func thrown<T>(_ operation: @MainActor () async throws -> T) async -> Error? {
+        do { _ = try await operation(); return nil }
+        catch { return error }
+    }
+
     static let ed25519File = """
     -----BEGIN OPENSSH PRIVATE KEY-----
     b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
@@ -59,39 +65,44 @@ final class KeyStoreTests: XCTestCase {
         KeyStore(url: nil, vault: vault, keyProtection: .none, secureEnclaveAvailable: false)
     }
 
-    func testFingerprintsMatchSSHKeygen() throws {
+    func testFingerprintsMatchSSHKeygen() async throws {
         for (line, fingerprint, type) in [(Self.ed25519Public, Self.ed25519Fingerprint, "ED25519"),
                                           (Self.rsaPublic, Self.rsaFingerprint, "RSA 3072"),
                                           (Self.p256Public, Self.p256Fingerprint, "ECDSA P-256")] {
-            let blob = try XCTUnwrap(SSHKeyEncoding.blob(authorizedKey: line))
-            XCTAssertEqual(SSHKeyEncoding.fingerprint(blob), fingerprint)
-            XCTAssertFalse(SSHKeyEncoding.fingerprint(blob).hasSuffix("="), "OpenSSH drops the base64 padding")
-            XCTAssertEqual(SSHKeyEncoding.typeLabel(blob), type)
+            let info = try await AppHelper.call(Api.Commands.SshKey.self, .init(source: .publicLine(.init(line: line))))
+            XCTAssertEqual(info.fingerprint, fingerprint)
+            XCTAssertFalse(info.fingerprint.hasSuffix("="), "OpenSSH drops the base64 padding")
+            XCTAssertEqual(info.typeLabel, type)
         }
-        XCTAssertNil(SSHKeyEncoding.blob(authorizedKey: "ssh-rsa " + Self.ed25519Public.split(separator: " ")[1]),
-                     "The named algorithm must be the blob's")
+        let invalid = try? await AppHelper.call(Api.Commands.SshKey.self,
+                                                .init(source: .publicLine(.init(line: "ssh-rsa " + Self.ed25519Public.split(separator: " ")[1]))))
+        XCTAssertNil(invalid, "The named algorithm must be the blob's")
     }
 
     /// RFC 8032 7.1 test 1: the seed derives the public key, and the blob is OpenSSH's `ssh-ed25519` form.
-    func testEd25519EncodingFromTheRFCVector() throws {
+    func testEd25519EncodingFromTheRFCVector() async throws {
         let key = try Curve25519.Signing.PrivateKey(rawRepresentation: hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
         XCTAssertEqual(key.publicKey.rawRepresentation, hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"))
-        let blob = SSHKeyEncoding.ed25519Blob(key.publicKey)
+        let info = try await AppHelper.call(Api.Commands.SshKey.self,
+                                           .init(source: .material(.init(key: .ed25519(.init(seed: Array(key.rawRepresentation))))), comment: "phone"))
+        let blob = Data(info.publicKey)
         XCTAssertEqual(blob, hex("0000000b7373682d65643235353139" + "00000020" + "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"))
-        let line = try XCTUnwrap(SSHKeyEncoding.authorizedKey(blob, comment: "phone"))
+        let line = info.publicLine
         XCTAssertEqual(line, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea phone")
     }
 
     /// The P-256 blob a Secure Enclave key is presented with: re-encoding OpenSSH's key gives OpenSSH's bytes.
-    func testP256EncodingMatchesOpenSSH() throws {
-        let blob = try XCTUnwrap(SSHKeyEncoding.blob(authorizedKey: Self.p256Public))
+    func testP256EncodingMatchesOpenSSH() async throws {
+        let parsed = try await AppHelper.call(Api.Commands.SshKey.self, .init(source: .publicLine(.init(line: Self.p256Public))))
+        let blob = Data(parsed.publicKey)
         let point = blob.suffix(65)
         let key = try P256.Signing.PublicKey(x963Representation: point)
-        XCTAssertEqual(SSHKeyEncoding.p256Blob(key), blob)
+        let info = try await AppHelper.call(Api.Commands.SshKey.self, .init(source: .p256Point(.init(point: Array(key.x963Representation)))))
+        XCTAssertEqual(Data(info.publicKey), blob)
     }
 
-    func testBuiltInParserReadsAnUnencryptedEd25519File() throws {
-        let parsed = try BuiltInOpenSSHKeyParser().parse(Data(Self.ed25519File.utf8), passphrase: nil)
+    func testBuiltInParserReadsAnUnencryptedEd25519File() async throws {
+        let parsed = try await BuiltInOpenSSHKeyParser().parse(Data(Self.ed25519File.utf8), passphrase: nil)
         XCTAssertEqual(parsed.algorithm, "ssh-ed25519")
         XCTAssertEqual(parsed.comment, "vector@dispatch")
         XCTAssertEqual(SSHKeyEncoding.fingerprint(parsed.publicKeyBlob), Self.ed25519Fingerprint)
@@ -100,60 +111,59 @@ final class KeyStoreTests: XCTestCase {
         XCTAssertEqual(SSHKeyEncoding.ed25519Blob(key.publicKey), parsed.publicKeyBlob)
         // Pasted text with CRLF and indentation reads the same.
         let pasted = "  " + Self.ed25519File.replacingOccurrences(of: "\n", with: "\r\n  ") + "\r\n"
-        XCTAssertEqual(try BuiltInOpenSSHKeyParser().parse(Data(pasted.utf8), passphrase: nil), parsed)
+        let reread = try await BuiltInOpenSSHKeyParser().parse(Data(pasted.utf8), passphrase: nil)
+        XCTAssertEqual(reread, parsed)
     }
 
-    func testBuiltInParserAsksForAPassphraseAndReadsOtherKeysPublicHalf() throws {
+    func testBuiltInParserAsksForAPassphraseAndReadsOtherKeysPublicHalf() async throws {
         let parser = BuiltInOpenSSHKeyParser()
-        XCTAssertThrowsError(try parser.parse(Data(Self.encryptedFile.utf8), passphrase: nil)) {
-            XCTAssertEqual($0 as? OpenSSHKeyError, .passphraseRequired)
-        }
-        let encrypted = try parser.parse(Data(Self.encryptedFile.utf8), passphrase: "secret")
+        let missing = await thrown { try await parser.parse(Data(Self.encryptedFile.utf8), passphrase: nil) }
+        XCTAssertEqual(missing as? OpenSSHKeyError, .passphraseRequired)
+        let encrypted = try await parser.parse(Data(Self.encryptedFile.utf8), passphrase: "secret")
         XCTAssertTrue(encrypted.encrypted)
         XCTAssertFalse(encrypted.passphraseVerified)
         XCTAssertNil(encrypted.ed25519Seed)
         XCTAssertEqual(SSHKeyEncoding.fingerprint(encrypted.publicKeyBlob), Self.encryptedFingerprint)
 
-        let ecdsa = try parser.parse(Data(Self.ecdsaFile.utf8), passphrase: nil)
+        let ecdsa = try await parser.parse(Data(Self.ecdsaFile.utf8), passphrase: nil)
         XCTAssertEqual(ecdsa.algorithm, "ecdsa-sha2-nistp256")
         XCTAssertNil(ecdsa.ed25519Seed)
         XCTAssertEqual(SSHKeyEncoding.fingerprint(ecdsa.publicKeyBlob), Self.ecdsaFingerprint)
     }
 
-    func testBuiltInParserRefusesOtherFiles() {
+    func testBuiltInParserRefusesOtherFiles() async {
         let parser = BuiltInOpenSSHKeyParser()
-        XCTAssertThrowsError(try parser.parse(Data(Self.ed25519Public.utf8), passphrase: nil)) {
-            XCTAssertEqual($0 as? OpenSSHKeyError, .notOpenSSH)
-        }
+        let publicOnly = await thrown { try await parser.parse(Data(Self.ed25519Public.utf8), passphrase: nil) }
+        XCTAssertEqual(publicOnly as? OpenSSHKeyError, .notOpenSSH)
         // What is refused and what to do, in one sentence.
         for pem in ["-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----",
                     "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----"] {
-            XCTAssertThrowsError(try parser.parse(Data(pem.utf8), passphrase: nil)) {
-                XCTAssertEqual(($0 as? OpenSSHKeyError)?.errorDescription,
-                               "Only OpenSSH key files can be imported: run “ssh-keygen -p -f <file>” on this one, which saves it in OpenSSH format, and import it again.")
-            }
+            let refused = await thrown { try await parser.parse(Data(pem.utf8), passphrase: nil) }
+            XCTAssertEqual((refused as? OpenSSHKeyError)?.errorDescription,
+                           "Only OpenSSH key files can be imported: run “ssh-keygen -p -f <file>” on this one, which saves it in OpenSSH format, and import it again.")
         }
         let ppk = "\u{FEFF}PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nComment: sam@ppk.example\n"
-        XCTAssertThrowsError(try parser.parse(Data(ppk.utf8), passphrase: nil)) {
-            XCTAssertEqual(($0 as? OpenSSHKeyError)?.errorDescription,
-                           "PuTTY key files (.ppk) can’t be imported: in PuTTYgen, choose Conversions › Export OpenSSH key and import that file.")
-        }
+        let putty = await thrown { try await parser.parse(Data(ppk.utf8), passphrase: nil) }
+        XCTAssertEqual((putty as? OpenSSHKeyError)?.errorDescription,
+                       "PuTTY key files (.ppk) can’t be imported: in PuTTYgen, choose Conversions › Export OpenSSH key and import that file.")
         var damaged = Self.ed25519File
         damaged.replace("AAAAD3ZlY3Rvck", with: "AAAAD3ZlY3RvcL")
-        XCTAssertThrowsError(try parser.parse(Data(damaged.utf8), passphrase: nil))
+        let failure = await thrown { try await parser.parse(Data(damaged.utf8), passphrase: nil) }
+        XCTAssertNotNil(failure)
     }
 
     func testGeneratedEd25519KeyKeepsItsSeedInTheVault() async throws {
         let vault = MemoryVault()
         let keys = store(vault)
-        let record = try keys.generateED25519(label: "iphone")
+        let record = try await keys.generateED25519(label: "iphone")
         XCTAssertEqual(record.kind, .ed25519)
         XCTAssertTrue(record.publicKey.hasPrefix("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI"))
         XCTAssertTrue(record.publicKey.hasSuffix(" iphone"))
         XCTAssertEqual(record.fingerprint, SSHKeyEncoding.fingerprint(try XCTUnwrap(record.blob)))
         XCTAssertEqual(record.typeLabel, "ED25519")
         XCTAssertEqual(vault.protection(of: KeyStore.privateAccount(record.id)), KeyProtection.none)
-        guard case .ed25519(let key)? = try await keys.material(for: record.id) else { return XCTFail("No key") }
+        guard case .ed25519(let seed)? = try await keys.material(for: record.id) else { return XCTFail("No key") }
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: seed.data)
         XCTAssertEqual(SSHKeyEncoding.ed25519Blob(key.publicKey), record.blob)
         let signature = try key.signature(for: Data("challenge".utf8))
         XCTAssertTrue(key.publicKey.isValidSignature(signature, for: Data("challenge".utf8)))
@@ -165,34 +175,35 @@ final class KeyStoreTests: XCTestCase {
 
     /// Software keys are stored after first unlock, never behind Face ID, whatever the store's protection (which is the
     /// Secure Enclave's alone).
-    func testPrivateKeysUseTheInjectedProtection() throws {
+    func testPrivateKeysUseTheInjectedProtection() async throws {
         let vault = MemoryVault()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
-        let record = try keys.generateED25519(label: "phone")
+        let record = try await keys.generateED25519(label: "phone")
         XCTAssertEqual(vault.protection(of: KeyStore.privateAccount(record.id)), KeyProtection.none)
         try keys.setPassword("hunter2", for: UUID())
         XCTAssertEqual(vault.accounts.filter { $0.hasPrefix("password:") }.compactMap(vault.protection), [KeyProtection.none],
                        "Passwords are not behind Face ID")
-        XCTAssertThrowsError(try keys.generateSecureEnclaveP256(label: "se"), "No enclave: no enclave key")
+        let unavailable = await thrown { try await keys.generateSecureEnclaveP256(label: "se") }
+        XCTAssertNotNil(unavailable, "No enclave: no enclave key")
     }
 
     func testImportKeepsEd25519SeedsAndOtherFilesWithTheirPassphrase() async throws {
         let vault = MemoryVault()
         let keys = store(vault)
-        let ed25519 = try keys.importKey(Data(Self.ed25519File.utf8), label: nil)
+        let ed25519 = try await keys.importKey(Data(Self.ed25519File.utf8), label: nil)
         XCTAssertEqual(ed25519.label, "vector@dispatch")
         XCTAssertEqual(ed25519.kind, .ed25519)
         XCTAssertEqual(ed25519.fingerprint, Self.ed25519Fingerprint)
         XCTAssertEqual(ed25519.publicKey, Self.ed25519Public)
-        XCTAssertEqual(try keys.importKey(Data(Self.ed25519File.utf8), label: "again"), ed25519, "The same key twice is one key")
+        let duplicate = try await keys.importKey(Data(Self.ed25519File.utf8), label: "again")
+        XCTAssertEqual(duplicate, ed25519, "The same key twice is one key")
 
-        XCTAssertThrowsError(try keys.importKey(Data(Self.encryptedFile.utf8), label: "work")) {
-            XCTAssertEqual($0 as? OpenSSHKeyError, .passphraseRequired)
-        }
-        let encrypted = try keys.importKey(Data(Self.encryptedFile.utf8), label: "work", passphrase: "secret")
+        let missing = await thrown { try await keys.importKey(Data(Self.encryptedFile.utf8), label: "work") }
+        XCTAssertEqual(missing as? OpenSSHKeyError, .passphraseRequired)
+        let encrypted = try await keys.importKey(Data(Self.encryptedFile.utf8), label: "work", passphrase: "secret")
         XCTAssertEqual(encrypted.kind, .imported("ssh-ed25519"))
         XCTAssertEqual(encrypted.fingerprint, Self.encryptedFingerprint)
-        guard case .openSSH(let file, let passphrase)? = try await keys.material(for: encrypted.id) else { return XCTFail() }
+        guard case .openSSH(let file, let passphrase, _)? = try await keys.material(for: encrypted.id) else { return XCTFail() }
         XCTAssertEqual(file.data, Data(Self.encryptedFile.utf8))
         XCTAssertEqual(passphrase?.data, Data("secret".utf8), "bytes, never a String")
         // The driver wipes both once the engine has parsed the key.
@@ -202,7 +213,7 @@ final class KeyStoreTests: XCTestCase {
         XCTAssertEqual(file.data.count, Self.encryptedFile.utf8.count)
         XCTAssertEqual(passphrase?.data, Data(count: 6))
 
-        let ecdsa = try keys.importKey(Data(Self.ecdsaFile.utf8), label: "")
+        let ecdsa = try await keys.importKey(Data(Self.ecdsaFile.utf8), label: "")
         XCTAssertEqual(ecdsa.label, "id_ecdsa")
         XCTAssertEqual(ecdsa.typeLabel, "ECDSA P-256")
         XCTAssertEqual(keys.keys.map(\.id), [ed25519.id, encrypted.id, ecdsa.id])
@@ -213,17 +224,137 @@ final class KeyStoreTests: XCTestCase {
     func testImportingAKeyAgainReplacesItsFile() async throws {
         let vault = MemoryVault()
         let keys = store(vault)
-        let encrypted = try keys.importKey(Data(Self.encryptedFile.utf8), label: "work", passphrase: "secret")
+        let encrypted = try await keys.importKey(Data(Self.encryptedFile.utf8), label: "work", passphrase: "secret")
         let rewritten = "  " + Self.encryptedFile + "\n"  // as a rewrite with other rounds would be: another file, the same key
-        XCTAssertEqual(try keys.importKey(Data(rewritten.utf8), label: "other", passphrase: "new secret"), encrypted)
+        let again = try await keys.importKey(Data(rewritten.utf8), label: "other", passphrase: "new secret")
+        XCTAssertEqual(again, encrypted)
         XCTAssertEqual(keys.keys.map(\.label), ["work"])
-        guard case .openSSH(let file, let passphrase)? = try await keys.material(for: encrypted.id) else { return XCTFail() }
+        guard case .openSSH(let file, let passphrase, _)? = try await keys.material(for: encrypted.id) else { return XCTFail() }
         XCTAssertEqual(file.data, Data(rewritten.utf8))
         XCTAssertEqual(passphrase?.data, Data("new secret".utf8))
-        let plain = try keys.importKey(Data(Self.ecdsaFile.utf8), label: "laptop")
+        let plain = try await keys.importKey(Data(Self.ecdsaFile.utf8), label: "laptop")
         try vault.set(Data("old".utf8), for: KeyStore.passphraseAccount(plain.id), protection: .none)
-        XCTAssertEqual(try keys.importKey(Data(Self.ecdsaFile.utf8), label: nil), plain)
+        let plainAgain = try await keys.importKey(Data(Self.ecdsaFile.utf8), label: nil)
+        XCTAssertEqual(plainAgain, plain)
         XCTAssertNil(try vault.secret(for: KeyStore.passphraseAccount(plain.id), reason: ""), "a plain file has no passphrase")
+    }
+
+    /// A parser held until `open()` (upstream 0.1.10 KeyStoreTests.GatedParser, on our async parsing seam): it notes
+    /// whether its parse started on the main thread, then answers `result`.
+    final class GatedParser: OpenSSHPrivateKeyParsing, @unchecked Sendable {
+        let result: Result<ParsedOpenSSHKey, OpenSSHKeyError>
+        private let lock = NSLock()
+        private var startedOnMain: Bool?
+        private var opened = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        init(_ result: Result<ParsedOpenSSHKey, OpenSSHKeyError>) { self.result = result }
+
+        /// nil until the parse started; then whether it ran on the main thread.
+        var started: Bool? { lock.withLock { startedOnMain } }
+
+        func open() {
+            let resumed = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                opened = true
+                defer { waiting = [] }
+                return waiting
+            }
+            resumed.forEach { $0.resume() }
+        }
+
+        func parse(_ file: Data, passphrase: String?) async throws -> ParsedOpenSSHKey {
+            // Thread.isMainThread is unavailable in an async context; this is the same question.
+            let onMain = pthread_main_np() != 0
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let now = lock.withLock { () -> Bool in
+                    startedOnMain = onMain
+                    if opened { return true }
+                    waiting.append(continuation)
+                    return false
+                }
+                if now { continuation.resume() }
+            }
+            return try result.get()
+        }
+    }
+
+    /// What the helper's parser reports for the encrypted file (passphrase "secret").
+    private func encryptedParsed() async throws -> ParsedOpenSSHKey {
+        try await BuiltInOpenSSHKeyParser().parse(Data(Self.encryptedFile.utf8), passphrase: "secret")
+    }
+
+    /// The parse (bcrypt rounds for an encrypted file) runs off the main thread, and nothing is stored before it ends
+    /// (upstream 0.1.10 fadb9ce; ours imports through `importKey`, the helper's parser behind it).
+    func testImportDoesNotBlockTheMainActor() async throws {
+        let vault = MemoryVault()
+        let parser = GatedParser(.success(try await encryptedParsed()))
+        let keys = KeyStore(url: nil, vault: vault, keyProtection: .none, parser: parser, secureEnclaveAvailable: false)
+        let file = Data(Self.encryptedFile.utf8)
+        let importing = Task { try await keys.importKey(file, label: "work", passphrase: "secret") }
+        try await TestSupport.eventually(diagnostic: "the parse never started") { parser.started != nil }
+        XCTAssertEqual(parser.started, false, "the parse ran on the main thread")
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(keys.keys.isEmpty, "stored before the parse ended")
+        parser.open()
+        let record = try await importing.value
+        XCTAssertEqual(record.kind, .imported("ssh-ed25519"))
+        XCTAssertEqual(record.fingerprint, Self.encryptedFingerprint)
+        XCTAssertEqual(keys.keys, [record])
+        XCTAssertEqual(try vault.secret(for: KeyStore.privateAccount(record.id), reason: ""), file)
+        XCTAssertEqual(try vault.secret(for: KeyStore.passphraseAccount(record.id), reason: ""), Data("secret".utf8))
+    }
+
+    /// Import key dismissed while the file is parsed: the import ends cancelled and stores nothing (upstream 0.1.10
+    /// fadb9ce).
+    func testAnImportAbandonedWhileParsingStoresNothing() async throws {
+        let vault = MemoryVault()
+        let parser = GatedParser(.success(try await encryptedParsed()))
+        let keys = KeyStore(url: nil, vault: vault, keyProtection: .none, parser: parser, secureEnclaveAvailable: false)
+        let importing = Task { try await keys.importKey(Data(Self.encryptedFile.utf8), label: nil, passphrase: "secret") }
+        try await TestSupport.eventually(diagnostic: "the parse never started") { parser.started != nil }
+        importing.cancel()
+        parser.open()
+        do {
+            _ = try await importing.value
+            XCTFail("an abandoned import stored its key")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertTrue(keys.keys.isEmpty)
+        XCTAssertEqual(vault.accounts, [])
+    }
+
+    /// The parser's errors reach the caller as they are, with their text, and what an import stores is the same as
+    /// before (upstream 0.1.10 fadb9ce).
+    func testImportOffMainKeepsErrorsAndTheStoredResult() async throws {
+        for expected in [OpenSSHKeyError.wrongPassphrase, .unsupported("RSA keys under 2048 bits aren't supported.")] {
+            let parser = GatedParser(.failure(expected))
+            parser.open()
+            let keys = KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none, parser: parser, secureEnclaveAvailable: false)
+            do {
+                _ = try await keys.importKey(Data("fictional".utf8), label: nil, passphrase: "fictional")
+                XCTFail("imported")
+            } catch {
+                XCTAssertEqual(error as? OpenSSHKeyError, expected)
+                XCTAssertEqual(error.localizedDescription, expected.errorDescription)
+            }
+        }
+        let vault = MemoryVault()
+        let keys = store(vault)
+        let missing = await thrown { try await keys.importKey(Data(Self.encryptedFile.utf8), label: "work") }
+        XCTAssertEqual(missing as? OpenSSHKeyError, .passphraseRequired)
+        let encrypted = try await keys.importKey(Data(Self.encryptedFile.utf8), label: "work", passphrase: "secret")
+        XCTAssertEqual(encrypted.kind, .imported("ssh-ed25519"))
+        XCTAssertEqual(encrypted.fingerprint, Self.encryptedFingerprint)
+        let rewritten = "  " + Self.encryptedFile + "\n"
+        let again = try await keys.importKey(Data(rewritten.utf8), label: "other", passphrase: "new secret")
+        XCTAssertEqual(again, encrypted)
+        XCTAssertEqual(try vault.secret(for: KeyStore.privateAccount(encrypted.id), reason: ""), Data(rewritten.utf8))
+        XCTAssertEqual(try vault.secret(for: KeyStore.passphraseAccount(encrypted.id), reason: ""), Data("new secret".utf8))
+        let ed25519 = try await keys.importKey(Data(Self.ed25519File.utf8), label: nil)
+        XCTAssertEqual(ed25519.kind, .ed25519)
+        XCTAssertEqual(ed25519.label, "vector@dispatch")
+        XCTAssertEqual(keys.keys.map(\.id), [encrypted.id, ed25519.id])
     }
 
     /// A secret read from the Keychain lives in one buffer of the app's own: a `Data` passed on shares it (no copy of
@@ -241,14 +372,14 @@ final class KeyStoreTests: XCTestCase {
         XCTAssertEqual(source, Data(repeating: 0x2a, count: 256), "the source is the caller's")
     }
 
-    func testKeyRecordsRoundTrip() throws {
+    func testKeyRecordsRoundTrip() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("KeyStoreTests-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let url = directory.appendingPathComponent("keys.json")
         let vault = MemoryVault()
         let keys = KeyStore(url: url, vault: vault, keyProtection: .none, secureEnclaveAvailable: false)
-        try keys.generateED25519(label: "one")
-        try keys.importKey(Data(Self.ecdsaFile.utf8), label: "two")
+        try await keys.generateED25519(label: "one")
+        try await keys.importKey(Data(Self.ecdsaFile.utf8), label: "two")
         keys.rename(keys.keys[0].id, to: "uno")
         XCTAssertEqual(KeyStore(url: url, vault: vault, keyProtection: .none, secureEnclaveAvailable: false).keys, keys.keys)
         let text = try String(contentsOf: url, encoding: .utf8)
@@ -258,7 +389,7 @@ final class KeyStoreTests: XCTestCase {
     /// The real Keychain on the simulator, without biometry: set, read, replace, remove.
     func testKeychainVaultRoundTrip() throws {
         let vault = KeychainVault(service: "yachts.dispatch.mobile.tests." + UUID().uuidString)
-        defer { try? vault.remove("password:test") }
+        defer { AppReplay.retire { try? vault.remove("password:test") } }
         XCTAssertNil(try vault.secret(for: "password:test", reason: "test"))
         try vault.set(Data("one".utf8), for: "password:test", protection: .none)
         try vault.set(Data("two".utf8), for: "password:test", protection: .none)
@@ -272,10 +403,11 @@ final class KeyStoreTests: XCTestCase {
     func testSecureEnclaveKeyWhenAvailable() async throws {
         try XCTSkipUnless(SecureEnclave.isAvailable, "No Secure Enclave on this simulator")
         let keys = KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none)
-        let record = try keys.generateSecureEnclaveP256(label: "enclave")
+        let record = try await keys.generateSecureEnclaveP256(label: "enclave")
         XCTAssertEqual(record.typeLabel, "ECDSA P-256")
         XCTAssertTrue(record.publicKey.hasPrefix("ecdsa-sha2-nistp256 "))
-        guard case .secureEnclaveP256(let key)? = try await keys.material(for: record.id) else { return XCTFail() }
+        guard case .secureEnclaveP256(let reference, _)? = try await keys.material(for: record.id) else { return XCTFail() }
+        let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: reference.data)
         XCTAssertEqual(SSHKeyEncoding.p256Blob(key.publicKey), record.blob)
         do {
             _ = try await keys.material(for: record.id, interactive: false)
@@ -317,7 +449,7 @@ final class KeyStoreTests: XCTestCase {
         XCTAssertEqual(KeyProtection.none.accessible as String, Self.afterFirstUnlock)
         XCTAssertEqual(KeyProtection.biometry.accessible as String, Self.whenUnlocked)
         let service = Self.service(), vault = KeychainVault(service: service)
-        defer { try? vault.removeAll() }
+        defer { AppReplay.retire { try? vault.removeAll() } }
         try vault.set(Data("pw".utf8), for: "password:test", protection: .none)
         XCTAssertEqual(Self.accessible(service, "password:test"), Self.afterFirstUnlock)
         XCTAssertEqual(try vault.secret(for: "password:test", reason: "test", interactive: false), Data("pw".utf8))
@@ -326,7 +458,7 @@ final class KeyStoreTests: XCTestCase {
     /// The launch's move to after first unlock: only the named when-unlocked items, their secrets kept, once.
     func testKeychainMigrationMovesOnlyTheNamedItems() throws {
         let service = Self.service(), vault = KeychainVault(service: service)
-        defer { try? vault.removeAll() }
+        defer { AppReplay.retire { try? vault.removeAll() } }
         for account in ["password:a", "passphrase:b", "key:c"] {
             XCTAssertEqual(Self.addWhenUnlocked(service, account), errSecSuccess)
         }
@@ -346,13 +478,13 @@ final class KeyStoreTests: XCTestCase {
     /// Face ID: a key stored with `biometry` is never touched.
     func testKeyStoreMigratesNoKeyBehindFaceID() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("KeyStoreTests-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let url = directory.appendingPathComponent("keys.json")
-        let record = try KeyStore(url: url, vault: MemoryVault(), keyProtection: .biometry, secureEnclaveAvailable: false)
+        let record = try await KeyStore(url: url, vault: MemoryVault(), keyProtection: .biometry, secureEnclaveAvailable: false)
             .generateED25519(label: "phone")
         let host = UUID()
         let service = Self.service(), vault = KeychainVault(service: service)
-        defer { try? vault.removeAll() }
+        defer { AppReplay.retire { try? vault.removeAll() } }
         let password = KeyStore.passwordAccount(host), passphrase = KeyStore.passphraseAccount(record.id)
         let key = KeyStore.privateAccount(record.id)
         for account in [password, passphrase, key] { XCTAssertEqual(Self.addWhenUnlocked(service, account), errSecSuccess) }
@@ -374,14 +506,44 @@ final class KeyStoreTests: XCTestCase {
     }
 }
 
+// Independent reference oracle retained only in tests; product SSH encoding lives in helper/ssh.
+
+/// The SSH wire forms of public keys (RFC 4253 6.6, RFC 5656 3.1, RFC 8709) and OpenSSH's presentation of them.
+enum SSHKeyEncoding {
+    /// A length-prefixed SSH `string`.
+    static func string(_ bytes: some Collection<UInt8>) -> Data {
+        var data = Data()
+        withUnsafeBytes(of: UInt32(bytes.count).bigEndian) { data.append(contentsOf: $0) }
+        data.append(contentsOf: bytes)
+        return data
+    }
+
+    static func string(_ text: String) -> Data { string(Array(text.utf8)) }
+
+    static func ed25519Blob(_ key: Curve25519.Signing.PublicKey) -> Data {
+        string("ssh-ed25519") + string(Array(key.rawRepresentation))
+    }
+
+    /// `ecdsa-sha2-nistp256`: the curve name, then the uncompressed point.
+    static func p256Blob(_ key: P256.Signing.PublicKey) -> Data {
+        string("ecdsa-sha2-nistp256") + string("nistp256") + string(Array(key.x963Representation))
+    }
+
+    /// OpenSSH's `SHA256:` fingerprint: the digest of the blob in base64 without padding (`ssh-keygen -l`).
+    static func fingerprint(_ blob: Data) -> String {
+        "SHA256:" + Data(SHA256.hash(data: blob)).base64EncodedString().replacingOccurrences(of: "=", with: "")
+    }
+
+}
+
 /// Extra 1 (Face ID): software keys older builds kept behind Face ID move to after first unlock once, with one prompt
 /// for all of them, at their first use in the foreground; nothing is lost when a move is cut short.
 extension KeyStoreTests {
     func testFaceIDKeysMoveOnceWithOnePrompt() async throws {
         let vault = MemoryVault()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
-        let first = try keys.generateED25519(label: "one")
-        let second = try keys.importKey(Data(Self.ecdsaFile.utf8), label: "two")
+        let first = try await keys.generateED25519(label: "one")
+        let second = try await keys.importKey(Data(Self.ecdsaFile.utf8), label: "two")
         try keys.setPassword("hunter2", for: UUID())
         let firstAccount = KeyStore.privateAccount(first.id), secondAccount = KeyStore.privateAccount(second.id)
         let seed = try XCTUnwrap(vault.secret(for: firstAccount, reason: "", interactive: false))
@@ -398,7 +560,7 @@ extension KeyStoreTests {
 
         // The first foreground use: one prompt moves both keys, then nothing asks again.
         guard case .ed25519(let key)? = try await keys.material(for: first.id) else { return XCTFail("no key") }
-        XCTAssertEqual(key.rawRepresentation, seed, "the same key")
+        XCTAssertEqual(key.data, seed, "the same key")
         XCTAssertEqual(vault.prompts, 1)
         XCTAssertEqual(vault.protection(of: firstAccount), KeyProtection.none)
         XCTAssertEqual(vault.protection(of: secondAccount), KeyProtection.none)
@@ -412,13 +574,13 @@ extension KeyStoreTests {
     func testACutShortMoveLosesNoKey() async throws {
         let vault = MemoryVault()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
-        let record = try keys.generateED25519(label: "one")
+        let record = try await keys.generateED25519(label: "one")
         let account = KeyStore.privateAccount(record.id)
         let seed = try XCTUnwrap(vault.secret(for: account, reason: "", interactive: false))
         try vault.set(seed, for: KeyStore.movingPrefix + account, protection: .none)
         try vault.remove(account)
         guard case .ed25519(let key)? = try await keys.material(for: record.id) else { return XCTFail("lost") }
-        XCTAssertEqual(key.rawRepresentation, seed)
+        XCTAssertEqual(key.data, seed)
         XCTAssertEqual(vault.accounts, [account])
         XCTAssertEqual(vault.prompts, 0, "the copy reads without Face ID")
     }
@@ -441,7 +603,7 @@ extension KeyStoreTests {
         }
         let vault = Refusing()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
-        let record = try keys.generateED25519(label: "one")
+        let record = try await keys.generateED25519(label: "one")
         vault.base.protect(KeyStore.privateAccount(record.id), .biometry)
         do {
             _ = try await keys.material(for: record.id)
@@ -457,7 +619,7 @@ extension KeyStoreTests {
     func testHostsConnectingTogetherShareOneMove() async throws {
         let vault = MemoryVault()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
-        let first = try keys.generateED25519(label: "one"), second = try keys.generateED25519(label: "two")
+        let first = try await keys.generateED25519(label: "one"), second = try await keys.generateED25519(label: "two")
         vault.protect(KeyStore.privateAccount(first.id), .biometry)
         vault.protect(KeyStore.privateAccount(second.id), .biometry)
         async let a = keys.material(for: first.id)
@@ -489,7 +651,7 @@ extension KeyStoreTests {
         }
         let vault = LockedOut()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
-        let record = try keys.generateED25519(label: "one")
+        let record = try await keys.generateED25519(label: "one")
         vault.base.protect(KeyStore.privateAccount(record.id), .biometry)
         do {
             _ = try await keys.material(for: record.id)
@@ -504,7 +666,7 @@ extension KeyStoreTests {
     func testCopiesOfDeletedKeysNeverComeBack() async throws {
         let vault = MemoryVault()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
-        let gone = try keys.generateED25519(label: "gone"), kept = try keys.generateED25519(label: "kept")
+        let gone = try await keys.generateED25519(label: "gone"), kept = try await keys.generateED25519(label: "kept")
         let goneAccount = KeyStore.privateAccount(gone.id)
         try vault.set(Data("seed".utf8), for: KeyStore.movingPrefix + goneAccount, protection: .none)
         keys.delete(gone.id)
@@ -514,116 +676,5 @@ extension KeyStoreTests {
         try vault.set(Data("seed".utf8), for: KeyStore.movingPrefix + orphan, protection: .none)
         _ = try await keys.material(for: kept.id)
         XCTAssertEqual(vault.accounts, [KeyStore.privateAccount(kept.id)], "the orphan copy dropped, nothing restored")
-    }
-}
-
-/// Import key off the main actor (`importKeyOffMain`): an encrypted file's passphrase derivation runs on another
-/// thread, a dismissed sheet's import stores nothing, and errors and the stored result are the synchronous path's.
-extension KeyStoreTests {
-    /// A parser that holds its parse until the test releases it, recording where it ran: a slow derivation without a
-    /// real 1024-round file.
-    final class GatedParser: OpenSSHPrivateKeyParsing, @unchecked Sendable {
-        let result: Result<ParsedOpenSSHKey, OpenSSHKeyError>
-        private let release = DispatchSemaphore(value: 0)
-        private let lock = NSLock()
-        private var startedOnMain: Bool?
-
-        init(_ result: Result<ParsedOpenSSHKey, OpenSSHKeyError>) { self.result = result }
-
-        /// nil until the parse started; then whether it ran on the main thread.
-        var started: Bool? { lock.withLock { startedOnMain } }
-
-        func open() { release.signal() }
-
-        func parse(_ file: Data, passphrase: String?) throws -> ParsedOpenSSHKey {
-            lock.withLock { startedOnMain = Thread.isMainThread }
-            release.wait()
-            return try result.get()
-        }
-    }
-
-    /// What `BuiltInOpenSSHKeyParser` and the engine report for an encrypted P-256 file.
-    static var encryptedP256: ParsedOpenSSHKey {
-        let blob = Data(base64Encoded: String(p256Public.split(separator: " ")[1]))!
-        return ParsedOpenSSHKey(algorithm: "ecdsa-sha2-nistp256", publicKeyBlob: blob, comment: "", encrypted: true,
-                                ed25519Seed: nil, passphraseVerified: true)
-    }
-
-    /// While the parse is held the main actor goes on (this test runs on it), the parse runs elsewhere, and nothing is
-    /// stored until it ends; then the record and its Keychain items are what the synchronous import stores.
-    func testImportDoesNotBlockTheMainActor() async throws {
-        let vault = MemoryVault()
-        let parser = GatedParser(.success(Self.encryptedP256))
-        let keys = KeyStore(url: nil, vault: vault, keyProtection: .none, parser: parser, secureEnclaveAvailable: false)
-        let file = Data("fictional encrypted key file".utf8)
-        let importing = Task { try await keys.importKeyOffMain(file, label: "work", passphrase: "fictional passphrase") }
-        try await TestSupport.eventually(diagnostic: "the parse never started") { parser.started != nil }
-        XCTAssertEqual(parser.started, false, "the parse ran on the main thread")
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertTrue(keys.keys.isEmpty, "stored before the parse ended")
-        parser.open()
-        let record = try await importing.value
-        XCTAssertEqual(record.kind, .imported("ecdsa-sha2-nistp256"))
-        XCTAssertEqual(record.fingerprint, Self.p256Fingerprint)
-        XCTAssertEqual(keys.keys, [record])
-        XCTAssertEqual(try vault.secret(for: KeyStore.privateAccount(record.id), reason: ""), file)
-        XCTAssertEqual(try vault.secret(for: KeyStore.passphraseAccount(record.id), reason: ""), Data("fictional passphrase".utf8))
-    }
-
-    /// The sheet dismissed while the parse runs: the import is cancelled, the parse ends on its own, and nothing is
-    /// stored (no record, no Keychain item); the error is `CancellationError`, which the sheet shows nothing for.
-    func testAnImportAbandonedWhileParsingStoresNothing() async throws {
-        let vault = MemoryVault()
-        let parser = GatedParser(.success(Self.encryptedP256))
-        let keys = KeyStore(url: nil, vault: vault, keyProtection: .none, parser: parser, secureEnclaveAvailable: false)
-        let importing = Task { try await keys.importKeyOffMain(Data("fictional".utf8), label: nil, passphrase: "fictional") }
-        try await TestSupport.eventually(diagnostic: "the parse never started") { parser.started != nil }
-        importing.cancel()
-        parser.open()
-        do {
-            _ = try await importing.value
-            XCTFail("an abandoned import stored its key")
-        } catch {
-            XCTAssertTrue(error is CancellationError, "\(error)")
-        }
-        XCTAssertTrue(keys.keys.isEmpty)
-        XCTAssertEqual(vault.accounts, [])
-    }
-
-    /// Errors come back as they were, with their text (the sheet shows `localizedDescription`), and a real file goes
-    /// through the same store step: the records and the re-import replacing the file match `importKey`'s.
-    func testImportOffMainKeepsErrorsAndTheStoredResult() async throws {
-        for expected in [OpenSSHKeyError.wrongPassphrase, .unsupported("RSA keys under 2048 bits aren't supported.")] {
-            let parser = GatedParser(.failure(expected))
-            parser.open()
-            let keys = KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none, parser: parser, secureEnclaveAvailable: false)
-            do {
-                _ = try await keys.importKeyOffMain(Data("fictional".utf8), label: nil, passphrase: "fictional")
-                XCTFail("imported")
-            } catch {
-                XCTAssertEqual(error as? OpenSSHKeyError, expected)
-                XCTAssertEqual(error.localizedDescription, expected.errorDescription)
-            }
-        }
-        let vault = MemoryVault()
-        let keys = store(vault)
-        do {
-            _ = try await keys.importKeyOffMain(Data(Self.encryptedFile.utf8), label: "work")
-            XCTFail("imported without a passphrase")
-        } catch {
-            XCTAssertEqual(error as? OpenSSHKeyError, .passphraseRequired)
-        }
-        let encrypted = try await keys.importKeyOffMain(Data(Self.encryptedFile.utf8), label: "work", passphrase: "secret")
-        XCTAssertEqual(encrypted.kind, .imported("ssh-ed25519"))
-        XCTAssertEqual(encrypted.fingerprint, Self.encryptedFingerprint)
-        let rewritten = "  " + Self.encryptedFile + "\n"
-        let again = try await keys.importKeyOffMain(Data(rewritten.utf8), label: "other", passphrase: "new secret")
-        XCTAssertEqual(again, encrypted)
-        XCTAssertEqual(try vault.secret(for: KeyStore.privateAccount(encrypted.id), reason: ""), Data(rewritten.utf8))
-        XCTAssertEqual(try vault.secret(for: KeyStore.passphraseAccount(encrypted.id), reason: ""), Data("new secret".utf8))
-        let ed25519 = try await keys.importKeyOffMain(Data(Self.ed25519File.utf8), label: nil)
-        XCTAssertEqual(ed25519.kind, .ed25519)
-        XCTAssertEqual(ed25519.label, "vector@dispatch")
-        XCTAssertEqual(keys.keys.map(\.id), [encrypted.id, ed25519.id])
     }
 }

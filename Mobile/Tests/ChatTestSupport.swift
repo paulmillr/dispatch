@@ -1,166 +1,8 @@
+import DispatchWire
 import Foundation
 import XCTest
 @testable import DispatchMobile
 
-/// The scripted helper of every iPhone test: the far end of two pipes (the pattern of
-/// DispatchTests/HelperClient/HelperClientTests.swift). The code under test talks to it through the production
-/// `HelperConnection`; the script answers each request (Foundation values in JSON shapes, or helper binary values) and
-/// can publish notifications on any open subscription.
-final class ScriptedHelper: @unchecked Sendable {
-    struct Request: @unchecked Sendable {
-        let id: UInt64
-        let method: String
-        let params: [String: Any]
-        /// The frame's body as sent, for decoding the params into a Codable type.
-        let body: Data
-    }
-    enum Reply {
-        case result(Any)
-        /// A result already in the helper's binary value form.
-        case binary(HelperBinary.Value)
-        case error(code: String, message: String)
-        /// A subscription that stays open (`chat.open`); notifications follow through `notify`.
-        case open
-        /// Notifications on the request's id; the subscription stays open.
-        case notify([(method: String, params: HelperBinary.Value)])
-        /// A result with raw bytes (`files.read`): the bytes in chunk frames, then the result with the stream's totals.
-        /// The client must have configured chunks (`configureChunks`).
-        case bytes(HelperBinary.Value, Data)
-
-        static func value<T: Encodable>(_ value: T) -> Reply { .binary(try! HelperBinary.value(encoding: value)) }
-        static var empty: Reply { .binary(.null) }
-        static func failure(code: String, message: String) -> Reply { .error(code: code, message: message) }
-        static func closed(_ closed: Bool, confirmation: Bool) -> Reply {
-            .binary(.object(["closed": .bool(closed), "confirmation": .bool(confirmation)]))
-        }
-    }
-
-    let client: HelperClient
-    private let transport: HelperTransport
-    private let lock = NSLock()
-    private var decoder = HelperWire.Decoder()
-    private var handler: (Request) -> Reply
-    private var log: [Request] = []
-    private var cancelled: Set<UInt64> = []
-
-    /// `script` answers or returns nil, which leaves the request unanswered.
-    static func scripted(_ script: @escaping @Sendable (Request) -> Reply?) -> ScriptedHelper {
-        ScriptedHelper { script($0) ?? .open }
-    }
-
-    init(_ handler: @escaping (Request) -> Reply = { _ in .result(NSNull()) }) {
-        let incoming = Pipe(), outgoing = Pipe()
-        client = HelperClient(HelperConnection(read: incoming.fileHandleForReading, write: outgoing.fileHandleForWriting))
-        transport = HelperTransport(read: outgoing.fileHandleForReading, write: incoming.fileHandleForWriting)
-        self.handler = handler
-        transport.start(receive: { [weak self] bytes in self?.receive(bytes) }, closed: { _ in })
-    }
-
-    deinit { close() }
-
-    func script(_ handler: @escaping (Request) -> Reply) {
-        lock.withLock { self.handler = handler }
-    }
-
-    var requests: [Request] { lock.withLock { log } }
-    func requests(_ method: String) -> [Request] { requests.filter { $0.method == method } }
-    var methods: [String] { requests.map(\.method) }
-    func subscription(_ method: String) -> UInt64? { requests(method).last?.id }
-    var cancellations: Set<UInt64> { lock.withLock { cancelled } }
-
-    /// Waits until `count` requests of `method` arrived.
-    func wait(for method: String, count: Int = 1, timeout: TimeInterval = 5) async throws -> [Request] {
-        let deadline = Date().addingTimeInterval(timeout)
-        while requests(method).count < count {
-            guard Date() < deadline else {
-                XCTFail("Timed out waiting for \(count) \(method); got \(methods)")
-                throw CancellationError()
-            }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        return requests(method)
-    }
-
-    /// A notification on subscription `id`.
-    func notify(_ id: UInt64, _ method: String, _ params: Any) {
-        notify(id, method, value: try! HelperBinary.value(params))
-    }
-
-    func notify(_ id: UInt64, _ method: String, value params: HelperBinary.Value) {
-        let body = try! HelperBinary.encode(.object(["method": .string(method), "params": params]))
-        transport.send(try! HelperWire.encode(.init(kind: .notify, id: id, body: body)))
-    }
-
-    /// Answers request `id` now (one the script left open).
-    func reply(_ id: UInt64, _ reply: Reply) {
-        switch reply {
-        case .result(let value): respond(id, ["result": value])
-        case .binary(let value): respond(id, value: .object(["result": value]))
-        case .error(let code, let text): respond(id, ["error": ["code": code, "message": text]])
-        case .open: break
-        case .notify(let notes):
-            for note in notes { notify(id, note.method, value: note.params) }
-        case .bytes(let result, let data):
-            var sequence: UInt64 = 0, offset = 0
-            while offset < data.count {
-                let piece = data[data.startIndex + offset..<data.startIndex + min(offset + Self.chunkLimit, data.count)]
-                var body = Data()
-                withUnsafeBytes(of: sequence.littleEndian) { body.append(contentsOf: $0) }
-                body.append(piece)
-                transport.send(try! HelperWire.encode(.init(kind: .chunk, id: id, body: body)))
-                sequence += 1
-                offset += piece.count
-            }
-            let stream: HelperBinary.Value = .object(["chunks": .unsigned(sequence), "bytes": .unsigned(UInt64(data.count)),
-                                                      "encoding": .string("binary")])
-            respond(id, value: .object(["result": result, "stream": stream]))
-        }
-    }
-
-    /// The chunk size of `.bytes` replies.
-    static let chunkLimit = 64 << 10
-
-    /// Lets the client take chunked replies (`.bytes`), as a helper's hello does.
-    func configureChunks() async throws {
-        try await client.connection.configure(limit: UInt32(HelperWire.limit), chunkKind: HelperWire.Kind.chunk.rawValue,
-                                              chunkLimit: UInt32(Self.chunkLimit))
-    }
-
-    /// The link drops: the client's pending requests and subscriptions fail.
-    func close() {
-        transport.close()
-        client.connection.close()
-    }
-
-    private func receive(_ bytes: Data) {
-        var messages: [HelperWire.Message] = []
-        lock.withLock { try? decoder.feed(bytes) { messages.append($0) } }
-        for message in messages {
-            if message.kind == .cancel {
-                _ = lock.withLock { cancelled.insert(message.id) }
-                continue
-            }
-            guard message.kind == .request,
-                  let object = HelperBinary.foundation(try! HelperBinary.decode(message.body)) as? [String: Any],
-                  let method = object["method"] as? String else { continue }
-            let request = Request(id: message.id, method: method, params: object["params"] as? [String: Any] ?? [:],
-                                  body: message.body)
-            let handler = lock.withLock { log.append(request); return self.handler }
-            reply(message.id, handler(request))
-        }
-    }
-
-    private func respond(_ id: UInt64, _ envelope: [String: Any]) {
-        respond(id, value: try! HelperBinary.value(envelope))
-    }
-
-    private func respond(_ id: UInt64, value: HelperBinary.Value) {
-        let body = try! HelperBinary.encode(value)
-        transport.send(try! HelperWire.encode(.init(kind: .response, id: id, body: body)))
-    }
-}
-
-/// The recorded `chat.page` replies of the real helper (Mobile/Tests/Fixtures/Chat/provenance.md).
 enum ChatFixture {
     static func pages(_ name: String) throws -> [[String: Any]] {
         let url = System.checkout.appendingPathComponent("Mobile/Tests/Fixtures/Chat/\(name).json")
@@ -176,15 +18,19 @@ enum ChatFixture {
     }
 
     static let node = "tmux:s:$0:%7"
+    /// What the real Claude fixture asks to run for a prompt that says "tool" and "permission" (scripts/claude_fixture.py):
+    /// a file write, so Claude Code asks for approval (its read-only `printf` for a plain "tool" prompt runs unasked).
+    static let permissionPrompt = "Use the tool with permission to write the fixture marker"
+    static let permissionCommand = #"python3 -c "from pathlib import Path; Path('dispatch-approval-marker').write_text('approved')""#
 
     nonisolated(unsafe) static let binding: [String: Any] = ["session": "00000000-0000-4000-8000-000000000201", "transcript": "/work/t.jsonl",
                                          "pid": 4242, "start": [946719000, 0], "executable": "/usr/local/bin/claude"]
 
-    static var topologyBinding: HelperTopology.Binding {
-        try! JSONDecoder().decode(HelperTopology.Binding.self, from: JSONSerialization.data(withJSONObject: binding))
+    static var topologyBinding: HelperChat.Binding {
+        try! JSONDecoder().decode(HelperChat.Binding.self, from: JSONSerialization.data(withJSONObject: binding))
     }
 
-    /// The `chat.history` notification `chat.open` publishes (helper/core/src/dispatch/chat.rs `Chat`): first with
+    /// The old JSON `chat.history` notification `chat.open` published (upstream's helper/core chat.rs, a scripted helper's here): first with
     /// `history_pending` and the state, then with the page.
     static func history(terminal: UInt64 = 7, session: String = "00000000-0000-4000-8000-000000000201", key: String = "claude",
                         records: [[String: Any]] = [], earlier: String? = nil, state: [String: Any]? = nil,
@@ -235,9 +81,299 @@ enum ChatFixture {
     }
 }
 
+/// Real conversations for the 0.1.9 cases that ran on its scripted helper: the fixture's host, Claude Code against the
+/// fixture's Messages API, and its transcript written by `chat-thread` (Claude paused; restored at the case's end).
+@MainActor
+extension XCTestCase {
+    /// A session of `row`'s conversation, its terminal and chat known, its host not reached: before its `chat.open`.
+    func unopened(_ row: Api.ChatRow, key: ChatConversationKey? = nil, presence: (any ChatTerminalPresence)? = nil,
+                  outbox: ChatOutbox = ChatOutbox(store: ChatOutboxMemoryStore())) -> MobileChatSession {
+        let chat = MobileChatSession(key: key ?? ChatConversationKey(host: UUID(), node: "native:\(row.terminal ?? 0)"),
+                                     hostName: "fixture", presence: presence,
+                                     drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: outbox)
+        chat.update(terminal: row.terminal.map(UInt64.init), chat: row.chat)
+        addTeardownBlock { @MainActor in chat.update(link: .disconnected, route: nil) }
+        return chat
+    }
+
+    /// A Claude Code conversation on `route` (`TestSupport.claude`), read once: its conversation's name.
+    func claudeConversation(_ prompt: String, route: UInt64) async throws -> (row: Api.ChatRow, conversation: String) {
+        let row = try await TestSupport.claude(prompt, route: route)
+        let probe = unopened(row)
+        try await TestSupport.open(probe, row, route: route)
+        try await TestSupport.eventually(timeout: .seconds(30)) { probe.transcript.rows.count == 2 && !probe.working }
+        let conversation = try XCTUnwrap(probe.conversation)
+        probe.update(link: .disconnected, route: nil)
+        return (row, conversation)
+    }
+
+    /// The conversation's transcript is `records` (native Claude rows), its agent idle and paused.
+    func writeTranscript(_ conversation: String, _ records: [[String: Any]]) async throws {
+        if !written.contains(conversation) {
+            written.insert(conversation)
+            addTeardownBlock { try await TestSupport.thread(conversation, "restore") }
+            try await TestSupport.thread(conversation, "open")
+        }
+        let request: [String: Any] = ["session": conversation, "action": "transcript", "records": records]
+        try await TestSupport.ask("chat-thread", text: String(decoding: try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]), as: UTF8.self))
+        try await TestSupport.thread(conversation, "idle")
+    }
+
+    private var written: Set<String> {
+        get { ChatThreads.written[ObjectIdentifier(self)] ?? [] }
+        set { ChatThreads.written[ObjectIdentifier(self)] = newValue }
+    }
+}
+
+@MainActor
+enum ChatThreads {
+    fileprivate static var written: [ObjectIdentifier: Set<String>] = [:]
+
+    /// `count` finished turns of native Claude rows from `first` on: a prompt and its answer, `answer` words long.
+    static func turns(_ count: Int, from first: Int = 0, prompt: String = "Question", answer: String = "Answer",
+                      at start: TimeInterval = 946_719_000) -> [[String: Any]] {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return (first..<first + count).flatMap { turn -> [[String: Any]] in
+            let time = Date(timeIntervalSince1970: start + Double(turn))
+            return [["type": "user", "uuid": "u\(turn)", "promptId": "t\(turn)", "timestamp": formatter.string(from: time),
+                     "message": ["role": "user", "content": "\(prompt) \(turn)"]],
+                    ["type": "assistant", "uuid": "a\(turn)", "timestamp": formatter.string(from: time.addingTimeInterval(0.5)),
+                     "message": ["role": "assistant", "model": "fable-5.1", "stop_reason": "end_turn",
+                                 "content": [["type": "text", "text": "\(answer) \(turn)"]]]]]
+        }
+    }
+}
+
+/// Stock XCTest setup vocabulary only. It translates fixture values to the current generated peer API;
+/// the app sees only the same typed call/results and notifications as it does on a live route.
+@MainActor
+final class ScriptedHelper {
+    struct Request {
+        let id: UInt64
+        let method: String
+        let params: [String: Any]
+    }
+    enum Reply {
+        case result(Any), error(code: String, message: String), open
+        static func failure(code: String, message: String) -> Reply { .error(code: code, message: message) }
+    }
+
+    private(set) var client: UInt64 = 0
+    private var handler: (Request) -> Reply
+    private var log: [Request] = []
+    private var listing: UInt32?
+    private var rows: UInt32?
+    private var value = Api.ChatValue()
+    private var records: [Api.ChatRecord]?
+    private var serial: UInt64 = 0
+    private var ready: Task<Void, Never>?
+
+    init(_ handler: @escaping (Request) -> Reply = { _ in .result(NSNull()) }) {
+        self.handler = handler
+        client = AppHelper.openScriptedRoute { [weak self] bytes in
+            Task { @MainActor in self?.receive(bytes) }
+        }
+        ready = Task { [client] in await AppHelper.prepareScriptedRoute(client) }
+    }
+    deinit { AppHelper.closeScriptedRoute(client) }
+    static func scripted(_ script: @escaping (Request) -> Reply?) -> ScriptedHelper { .init { script($0) ?? .open } }
+    func script(_ handler: @escaping (Request) -> Reply) { self.handler = handler }
+    func requests(_ method: String) -> [Request] { log.filter { $0.method == method } }
+    func subscription(_ method: String) -> UInt64? { requests(method).last?.id }
+    func wait(for method: String) async throws -> [Request] {
+        try await TestSupport.eventually(diagnostic: "No scripted request for \(method)") { !self.requests(method).isEmpty }
+        return requests(method)
+    }
+    func close() { AppHelper.closeScriptedRoute(client) }
+
+    private func receive(_ bytes: [UInt8]) {
+        // The link's scripted writer sends one complete sized envelope per callback.
+        guard case .call(let call)? = bytes.withUnsafeBytes({ raw -> Api.Envelope? in
+            var c = WireCursor(raw)
+            return c.nested(Api.Envelope.body)
+        }), let command = call.params.withUnsafeBytes({ Api.Command.read(call.part, call.command, $0) }) else { return }
+        Task { @MainActor in
+            await ready?.value
+            let result = answer(command, call: call.call)
+            emit(.result(.init(route: client, call: call.call, outcome: result)))
+        }
+    }
+
+    private func reply(_ id: UInt64, _ method: String, _ params: [String: Any] = [:]) -> Reply {
+        let request = Request(id: id, method: method, params: params)
+        log.append(request)
+        return handler(request)
+    }
+
+    private func outcome<C: Api.Call>(_ command: C.Type, _ reply: Reply, convert: (Any) -> C.Result) -> Api.Outcome {
+        switch reply {
+        case .error(let code, let message): .error("\(code): \(message)")
+        case .result(let raw): .ok(WireWriter.encode { C.writeResult(convert(raw), &$0) })
+        case .open: .unsupported
+        }
+    }
+
+    private func answer(_ command: Api.Command, call: UInt64) -> Api.Outcome {
+        switch command {
+        case .chat(.open(let p)):
+            switch p.key {
+            case .chat:
+                listing = p.object
+                rows = nil
+                records = nil
+                value = Api.ChatValue()
+                _ = reply(call, "chat.open")
+                if case .result(let raw) = reply(call, "queue.list") {
+                    value.queue = (raw as? [[String: Any]] ?? []).map(Self.queued)
+                }
+            case .open:
+                rows = p.object
+                publishRows()
+            default: return .unsupported
+            }
+            return .ok([])
+        case .chat(.command(let p)):
+            return outcome(Api.Commands.ChatCommand.self, reply(call, "chat.command", ["text": p.text])) {
+                .sent(Self.sent(($0 as? [String: Any])?["sent"] as? [String: Any] ?? [:]))
+            }
+        case .chat(.send(let p)):
+            return outcome(Api.Commands.ChatSend.self, reply(call, "chat.send", ["text": p.text])) {
+                Self.sent($0 as? [String: Any] ?? [:])
+            }
+        case .chat(.answer):
+            return outcome(Api.Commands.ChatAnswer.self, reply(call, "interactions.answer")) {
+                Self.sent($0 as? [String: Any] ?? [:])
+            }
+        case .chat(.queueAdd(let p)):
+            return outcome(Api.Commands.ChatQueueAdd.self, reply(call, "queue.add", ["text": p.text])) { raw in
+                let item = Self.queued(raw as? [String: Any] ?? [:])
+                value.queue.append(item)
+                publishListing()
+                return item
+            }
+        case .chat(.queueEdit(let p)) where p.text == nil:
+            return outcome(Api.Commands.ChatQueueEdit.self, reply(call, "queue.remove", ["id": p.item])) { _ in () }
+        case .mux(.open(let p)) where p.key == .backends:
+            guard case .result(let kinds as [Api.MuxMultiplexer]) = reply(call, "multiplexers.list"),
+                  case .result(let backends as [Api.MuxBackend]) = reply(call, "backends.list") else { return .unsupported }
+            emit(.mux(.backends(.init(object: p.object, version: 1, backends: .init(multiplexers: kinds, backends: backends)))))
+            return .ok([])
+        case .chat(.background), .chat(.close), .mux(.close): return .ok([])
+        default: return .unsupported
+        }
+    }
+
+    func notify(_ id: UInt64, _ method: String, _ raw: [String: Any]) {
+        guard id == subscription("chat.open") else { return }
+        switch method {
+        case "chat.history":
+            let binding = raw["binding"] as? [String: Any] ?? [:]
+            let key = raw["key"] as? String ?? ""
+            value.key = key
+            value.harness = raw["label"] as? String ?? key
+            value.conversation = (raw["session"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            value.transcript = (binding["transcript"] as? String).map { Array($0.utf8) }
+            let decoded = try? JSONDecoder().decode(HelperChat.Binding.self, from: JSONSerialization.data(withJSONObject: binding))
+            value.process = decoded.flatMap(Self.process)
+            value.commands = raw["commands"] as? [String] ?? []
+            if let state = raw["state"] as? [String: Any] { apply(state) }
+            if raw["history_pending"] as? Bool != true {
+                records = (raw["records"] as? [[String: Any]] ?? []).map(Self.record)
+            }
+            publishListing()
+            publishRows()
+        case "chat.state":
+            apply(raw["state"] as? [String: Any] ?? [:]); publishListing()
+        case "interaction.opened":
+            let i = raw["interaction"] as? [String: Any] ?? [:]
+            let questions = (i["questions"] as? [[String: Any]] ?? []).map { q in
+                Api.ChatQuestion(id: q["id"] as? String ?? "", header: q["header"] as? String ?? "", text: q["text"] as? String ?? "",
+                                 secret: q["secret"] as? Bool ?? false, multiple: q["multiple"] as? Bool ?? false, custom: q["custom"] as? Bool ?? false)
+            }
+            value.interactions.append(.init(id: i["id"] as? String ?? "", approval: i["approval"] as? Bool ?? false,
+                                            blocking: i["blocking"] as? Bool ?? false, questions: questions))
+            publishListing()
+        default: XCTFail("Untranslated script notification: \(method)")
+        }
+    }
+
+    private func apply(_ state: [String: Any]) {
+        value.busy = state["busy"] as? Bool ?? false
+        value.activity = state["activity"] as? String
+        value.model = state["model"] as? String
+        value.effort = state["effort"] as? String
+        value.attention = state["attention"] as? String
+        value.dialog = state["dialog"] as? String
+        value.goal = (state["goal"] as? [String: Any]).map {
+            .init(objective: $0["objective"] as? String ?? "", status: $0["status"] as? String ?? "",
+                  tokens: $0["tokensUsed"] as? UInt64, seconds: $0["timeUsedSeconds"] as? UInt32)
+        }
+    }
+
+    static func process(_ binding: HelperChat.Binding) -> Api.ChatProcess? {
+        binding.pid.flatMap(UInt32.init(exactly:)).map {
+            .init(pid: $0, start: binding.start ?? [], executable: binding.executable ?? "")
+        }
+    }
+
+    nonisolated static func kind(_ name: String) -> Api.MuxKind { name == "tmux" ? .tmux : name == "herdr" ? .herdr : .native }
+    private static func sent(_ raw: [String: Any]) -> Api.ChatSent {
+        .init(written: raw["written"] as? Bool ?? false, uncertain: raw["may_have_sent"] as? Bool ?? false, reason: raw["reason"] as? String)
+    }
+    private static func queued(_ raw: [String: Any]) -> Api.ChatQueued {
+        .init(id: raw["id"] as? String ?? "", mode: .prompt, revision: raw["revision"] as? UInt64 ?? 0,
+              preview: (raw["preview"] as? [[String: Any]] ?? []).compactMap { ($0["text"] as? String).map { .text(.init(text: $0)) } },
+              editable: raw["editable"] as? Bool ?? false, editing: raw["editing"] as? Bool ?? false)
+    }
+    private static func record(_ raw: [String: Any]) -> Api.ChatRecord {
+        let name = raw["kind"] as? String
+        let kind = [Api.ChatKind.turnStarted, .turnEnded, .user, .assistant, .reasoning, .tool, .notice, .output].first { $0.name == name } ?? .notice
+        let content: [Api.ChatContent] = (raw["blocks"] as? [[String: Any]] ?? []).compactMap { block in
+            let text = block["text"] as? String ?? ""
+            switch block["kind"] as? String {
+            case "image", "file": return .file(.init(image: block["kind"] as? String == "image", path: (block["path"] as? String).map { Array($0.utf8) }, name: text))
+            case "code": return .code(.init(language: block["language"] as? String ?? "", text: text))
+            case "markdown": return .markdown(.init(text: text))
+            default: return nil
+            }
+        }
+        return .init(id: raw["id"] as? String ?? "", turn: raw["turn"] as? String, kind: kind, text: raw["text"] as? String ?? "",
+                     title: raw["title"] as? String ?? "", content: content, completed: raw["completed"] as? Bool ?? false,
+                     timeMs: raw["time_ms"] as? Int64)
+    }
+
+    private func publishListing() {
+        guard let listing else { return }
+        serial += 1
+        emit(.chat(.listing(.init(object: listing, version: serial, listing: .init(value: value)))))
+    }
+    private func publishRows() {
+        guard let rows, let records else { return }
+        serial += 1
+        emit(.chat(.records(.init(object: rows, version: serial, records: .init(records: records)))))
+    }
+    private func emit(_ notify: Api.Notify) {
+        emit(.notify(.init(route: client, part: notify.id.part, notify: notify.id.id, data: notify.encoded())))
+    }
+    private func emit(_ envelope: Api.Envelope) {
+        AppHelper.receiveScripted(WireWriter.encode { w in w.sized { envelope.write(&$0) } }, route: client)
+    }
+}
+
+/// Old stock fixture names, mapped to the generated chat and route IDs. Production never uses these.
+enum HelperTopology { typealias Binding = HelperChat.Binding }
+
 @MainActor
 extension MobileChatSession {
-    /// A session attached to `helper` for terminal 7, bound like the fixture.
+    func update(link: HostLink, client: UInt64?) { update(link: link, route: client) }
+    func update(terminal: UInt64, binding: HelperChat.Binding) {
+        update(terminal: terminal, chat: binding.session.isEmpty ? 1 : 2, process: ScriptedHelper.process(binding))
+    }
+}
+
+@MainActor
+extension MobileChatSession {
     static func scripted(_ helper: ScriptedHelper, host: UUID = UUID(), outbox: ChatOutbox = ChatOutbox(store: ChatOutboxMemoryStore()),
                          drafts: ChatDraftRepository = ChatDraftRepository(store: ChatDraftMemoryStore()),
                          presence: (any ChatTerminalPresence)? = nil, connected: Bool = true) -> MobileChatSession {
@@ -246,6 +382,72 @@ extension MobileChatSession {
         session.update(terminal: 7, binding: ChatFixture.topologyBinding)
         if connected { session.update(link: .connected, client: helper.client) }
         else { session.update(link: .reconnecting(attempt: 1, since: Date()), client: nil) }
+        return session
+    }
+}
+
+extension TabsFixtures {
+    static func workspace(client: UInt64) -> MobileWorkspace { workspace(route: client) }
+}
+
+extension MultiplexerChoice {
+    static func available(multiplexers: [TabsMultiplexer], backends: [HelperBackend]) -> [MultiplexerChoice] {
+        let kinds = multiplexers.filter { $0.installed != false }.map {
+            Api.MuxMultiplexer(kind: ScriptedHelper.kind($0.name), version: $0.version, external: $0.external, program: $0.program)
+        }
+        let available = backends.map {
+            Api.MuxBackend(id: UInt16(clamping: $0.mux), kind: .init(rawValue: UInt16(clamping: $0.mux)), name: $0.label, default: $0.isDefault == true)
+        }
+        return self.available(.init(multiplexers: kinds, backends: available))
+    }
+}
+
+extension ReviewSendingTests {
+    func testABusyQueueRemoveIsNotAWithdrawal() async throws {
+        let helper = ScriptedHelper()
+        helper.script { request in
+            switch request.method {
+            case "chat.open": .open
+            case "queue.list": .result([Any]())
+            case "queue.add": .result(ChatFixture.queued("held-1", request.params["text"] as! String))
+            case "queue.remove": .error(code: "busy", message: "The message is being typed.")
+            default: .result(NSNull())
+            }
+        }
+        let outbox = ChatOutbox(store: ChatOutboxMemoryStore())
+        let session = try await busySession(helper, outbox: outbox)
+        let (review, outlet) = fixture()
+        review.outlet.send = { text, _ in await MobileComposition.send(text, to: session) }
+        await review.send(to: target(), context: context(review))
+        try await TestSupport.eventually { session.queueItems.first?.helperID == "held-1" }
+        let id = try XCTUnwrap(review.watch?.events.first?.id)
+        XCTAssertEqual(review.watch?.open(at: now).count, 1, "queued: the watch offers Undo")
+        let watchUndo = await review.watch?.undo(id)
+        XCTAssertEqual(watchUndo?.failureValue, .tooLate, "the helper refused")
+        XCTAssertTrue(review.repository.review(place.scope).isEmpty, "the agent gets it: the comments stay sent")
+        await review.undo(place)
+        XCTAssertEqual(helper.requests("queue.remove").count, 2)
+        XCTAssertEqual(review.repository.review(place.scope).comments.count, 3)
+        XCTAssertEqual(review.notices[place], "Already sent · comments restored")
+        XCTAssertEqual(session.queueItems.count, 1, "still queued: the helper sends it")
+        _ = outlet
+    }
+
+    private func fixture() -> (MobileReview, ScriptedOutlet) { stockOutletFixture() }
+
+    private func busySession(_ helper: ScriptedHelper, outbox: ChatOutbox) async throws -> MobileChatSession {
+        try await verifiedSession(helper, outbox: outbox, busy: true)
+    }
+
+    private func verifiedSession(_ helper: ScriptedHelper, outbox: ChatOutbox, busy: Bool) async throws -> MobileChatSession {
+        let session = MobileChatSession.scripted(helper, outbox: outbox)
+        try await TestSupport.eventually { helper.subscription("chat.open") != nil }
+        let id = try XCTUnwrap(helper.subscription("chat.open"))
+        let conversation = "00000000-0000-4000-8000-000000000201"
+        helper.notify(id, "chat.history", ChatFixture.history(session: conversation, state: ChatFixture.state(busy: busy), pending: true))
+        helper.notify(id, "chat.history", ChatFixture.history(session: conversation, records: []))
+        try await TestSupport.eventually { session.phase == .verified && !session.loadingHistory }
+        XCTAssertEqual(session.route(steer: false), busy ? .queue : .prompt)
         return session
     }
 }

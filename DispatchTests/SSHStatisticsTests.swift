@@ -1,7 +1,7 @@
 import XCTest
 @testable import DispatchApp
 
-final class SSHStatisticsTests: XCTestCase {
+final class SSHStatisticsTests: RecordedCase {
     private func counters(_ time: Double, boot: String = "boot", busy: UInt64 = 10, total: UInt64 = 100, received: UInt64 = 1000) -> SSHStatisticsCounters {
         .init(boot: boot, monotonic: time, cpu: [.init(name: "cpu", busy: busy, total: total), .init(name: "cpu0", busy: busy, total: total)],
               network: [.init(name: "eth0", received: received, sent: received)])

@@ -80,8 +80,7 @@ extension TabsSample {
                 host.live = false
                 host.offlineSince = offline[sample.id]
             }
-            let workspace = MobileWorkspace(host: host, client: up ? sampleClient : nil, activity: store, now: { now })
-            workspace.features = ["projects.recent", "multiplexers.versions"]
+            let workspace = MobileWorkspace(host: host, route: up ? route : nil, activity: store, now: { now })
             workspace.multiplexers = multiplexers([multiplexer])
             workspace.choice = workspace.multiplexers.first
             workspace.apply(sketch.topology)

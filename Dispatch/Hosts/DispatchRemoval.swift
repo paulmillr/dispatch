@@ -39,8 +39,7 @@ enum DispatchRemoval {
         let executable: String, arguments: [String]
         switch machine {
         case .local:
-            guard let helper = HelperApp.executable else { return Outcome(status: 1, output: "The bundled helper is missing.") }
-            executable = helper.path
+            executable = AppHelper.executable.path
             arguments = ["uninstall"] + (dry ? ["--dry-run"] : [])
         case .ssh(let shell):
             // Keys or the SSH agent only: a removal never prompts; an unreachable host is reported instead.
@@ -50,7 +49,7 @@ enum DispatchRemoval {
         }
         do {
             let result = try await SSHCommand.run(executable: executable, arguments: arguments, timeout: 30, errors: true,
-                                                  directory: machine.sshDirectory)
+                                                  directory: await machine.sshDirectory)
             let text = String(decoding: result.output + (result.errors ?? Data()), as: UTF8.self)
             return Outcome(status: result.status, output: tidy(text))
         } catch {
@@ -102,7 +101,7 @@ enum DispatchRemoval {
     /// install, setup sheet included. SSH hosts are left alone. A failure is reported before the app opens again.
     static func resetLocal() async {
         let outcome = await run(on: .local, dry: false, attempts: 10)
-        let problems = resetData()
+        let problems = await resetData(targets: await resetTargets())
         if !outcome.removed || !problems.isEmpty {
             let alert = NSAlert()
             alert.alertStyle = .warning
@@ -113,7 +112,7 @@ enum DispatchRemoval {
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
         }
-        relaunch()
+        await relaunch()
     }
 
     /// The support folder's entries Reset keeps: the dictation models, large downloads that hold nothing personal.
@@ -122,19 +121,19 @@ enum DispatchRemoval {
     /// What Reset deletes: the support folder (settings, the setup sheet's record, spaces, terminal output, drafts,
     /// reviews) but `resetKeeps`, and the diagnostics logs. Your color schemes (`CustomThemes.directory`) are yours, as
     /// the models are: Reset keeps them, as Remove Dispatch does.
-    static func resetTargets(support: URL = Home.support, home: URL = System.home) -> [URL] {
-        let entries = ((try? System.list(support)) ?? []).filter { !resetKeeps.contains($0) }.sorted()
+    static func resetTargets(support: URL = Home.support, home: URL = System.home) async -> [URL] {
+        let entries = ((try? await System.list(support)) ?? []).filter { !resetKeeps.contains($0) }.sorted()
         return entries.map { support.appendingPathComponent($0) }
             + [home.appendingPathComponent("Library/Logs/Dispatch/Diagnostics")]
     }
 
     /// Deletes `resetTargets` and this build's defaults (SSH grants, host records, chat and hook switches, the window
     /// frame); another build's defaults stay. Returns what could not be deleted.
-    static func resetData(targets: [URL] = resetTargets(), defaults: UserDefaults? = .app,
-                          domain: String? = Bundle.main.bundleIdentifier) -> [String] {
+    static func resetData(targets: [URL], defaults: UserDefaults? = .app,
+                          domain: String? = Bundle.main.bundleIdentifier) async -> [String] {
         var problems: [String] = []
-        for url in targets where System.exists(url) {
-            do { try System.remove(url) } catch { problems.append("\(url.path): \(error.localizedDescription)") }
+        for url in targets where await System.exists(url) {
+            do { try await System.remove(url) } catch { problems.append("\(url.path): \(error.localizedDescription)") }
         }
         if let defaults, let domain {
             defaults.removePersistentDomain(forName: domain)
@@ -154,9 +153,9 @@ enum DispatchRemoval {
     /usr/bin/open -n "$2"
     """#
 
-    static func relaunch() {
+    static func relaunch() async {
         let parent = String(System.pid), app = System.bundle.path
-        _ = try? System.act("reset.relaunch", [parent, app]) {
+        _ = try? await System.act("reset.relaunch", [parent, app]) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = ["-c", relaunchScript, "dispatch-reset", parent, app]

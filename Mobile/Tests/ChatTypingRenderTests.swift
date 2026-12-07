@@ -5,7 +5,7 @@ import XCTest
 
 /// The iPhone's typed reveal as drawn (`MobileChatMarkdownView` with a `ChatTypingReveal`, its text renderer): frames
 /// stepped by hand and rendered, the caret found by its colour.
-@MainActor final class ChatTypingRenderTests: XCTestCase {
+@MainActor final class ChatTypingRenderTests: RecordedCase {
     private static let reply = "Typing one word at a time across the bubble, so that it wraps onto a second line and then a third one here."
 
     private struct Pixels {

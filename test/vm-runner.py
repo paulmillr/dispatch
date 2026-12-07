@@ -17,6 +17,7 @@ from timings import cases_from_result, report, compare
 import sys
 from concurrent.futures import ThreadPoolExecutor
 import threading
+import time
 import shards
 
 
@@ -52,6 +53,37 @@ class SynchronizationTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'links host libraries'):
                     vm.check_portable('test-vm', linked)
             vm._GUEST_MACOS.pop('test-vm', None)
+
+    def testHelperRegistryReachesFreshGuestWithoutDebugArtifacts(self):
+        # Release builds cannot reuse the Debug helper. Their offline Cargo
+        # invocation needs the host's registry even on a fresh guest.
+        with tempfile.TemporaryDirectory(prefix='dispatch-helper-registry-') as temporary:
+            root = Path(temporary)
+            host, guest = root / 'host', root / 'guest'
+            registry = host / 'build/cargo/registry'
+            for name in ('index/cache/libc', 'cache/libc.crate', 'src/libc/Cargo.toml'):
+                source = registry / name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('offline dependency ' + name)
+            original_run = subprocess.run
+            def local_guest(machine, executable, *arguments):
+                self.assertEqual(executable, '/bin/mkdir')
+                return original_run([executable, *arguments], check=True)
+            def local_run(*command, **kwargs):
+                command = list(command)
+                index = command.index('-e')
+                del command[index:index + 2]
+                command[-1] = command[-1].split(':', 1)[1]
+                return original_run(command, check=True, **kwargs)
+            with patch.object(vm, 'ROOT', host), patch.object(vm, 'GUEST', str(guest)), \
+                    patch.object(vm, 'run', side_effect=local_run), \
+                    patch.object(vm, 'guest', side_effect=local_guest):
+                vm.sync_helper('test-vm')
+            copied = guest / 'workspace/build/cargo/registry'
+            self.assertTrue(copied.is_dir(), 'fresh guest lacks the offline Cargo registry')
+            for source in registry.rglob('*'):
+                if source.is_file():
+                    self.assertEqual((copied / source.relative_to(registry)).read_bytes(), source.read_bytes())
 
     def testCodeModeCompanionIsSynchronizedEvenWhenMainBinaryMatches(self):
         with tempfile.TemporaryDirectory(prefix='dispatch-codex-sync-') as temporary:
@@ -246,19 +278,112 @@ class LinuxPairingTests(unittest.TestCase):
             finally:
                 events.append(('close',))
 
-        with patch.object(vm, 'run') as run, patch.object(vm, 'start'), \
-                patch.object(vm.subprocess, 'check_output', return_value=json.dumps(endpoint)), \
-                patch.object(vm, 'ssh_bridge', side_effect=bridge), \
-                patch.object(vm, 'linux_profile', side_effect=RuntimeError('missing tool')), \
-                patch.object(vm, 'guest') as guest:
-            with self.assertRaisesRegex(RuntimeError, 'missing tool'):
-                with vm.linux_connection('desktop', 'agent-linux'):
-                    self.fail('Missing dependencies must not run app tests')
-            self.assertEqual(run.call_args.args[-1], 'agent-linux')
-            self.assertTrue(run.call_args.args[-2].endswith('/scripts/ssh-vm.py'))
-            guest.assert_called_once_with('desktop', '/bin/rm', '-f',
-                vm.GUEST + '/linux-ssh.json', vm.GUEST + '/host-linux-ssh.json')
-            self.assertEqual(events, [('open', ('desktop', '127.0.0.1', 12345)), ('close',)])
+        # Without its own address the bridge dials Lima's forwarded port; with one, that VM's sshd directly.
+        for own, dialed in ((None, ('desktop', '127.0.0.1', 12345)), ('192.168.105.2', ('desktop', '192.168.105.2', 22))):
+            events.clear()
+            with patch.object(vm, 'run') as run, patch.object(vm, 'start'), \
+                    patch.object(vm.subprocess, 'check_output', return_value=json.dumps(endpoint)), \
+                    patch.object(vm, 'lima_address', return_value=own), \
+                    patch.object(vm, 'ssh_bridge', side_effect=bridge), \
+                    patch.object(vm, 'linux_profile', side_effect=RuntimeError('missing tool')), \
+                    patch.object(vm, 'guest') as guest:
+                with self.assertRaisesRegex(RuntimeError, 'missing tool'):
+                    with vm.linux_connection('desktop', 'agent-linux'):
+                        self.fail('Missing dependencies must not run app tests')
+                self.assertEqual(run.call_args.args[-1], 'agent-linux')
+                self.assertTrue(run.call_args.args[-2].endswith('/scripts/ssh-vm.py'))
+                guest.assert_called_once_with('desktop', '/bin/rm', '-f',
+                    vm.GUEST + '/linux-ssh.json', vm.GUEST + '/host-linux-ssh.json')
+                self.assertEqual(events, [('open', dialed), ('close',)])
+
+
+class LinuxSuiteTests(unittest.TestCase):
+    def testEverySuiteNamedForLinuxPairsTheLinuxVM(self):
+        # A Linux suite left out runs without its profile when a run selects it alone (seen:
+        # SSHLinuxFileTransferTests, "linux-ssh.json" missing).
+        import re
+        named = {match.group(1) for path in (vm.ROOT / 'DispatchTests').glob('*.swift')
+                 for match in re.finditer(r'^(?:final )?class (\w*Linux\w*Tests)\b', path.read_text(), re.M)}
+        self.assertTrue(named)
+        self.assertEqual(named - vm.LINUX_SUITES, set())
+
+    def testEveryLinuxSuiteStaysOnTheVMPairedWithLinux(self):
+        # Only the primary VM gets the Linux profile: a shard on the other VM would run the suite without it.
+        self.assertEqual({shards.TARGET + '/' + name for name in vm.LINUX_SUITES} - shards.PRIMARY_ONLY, set())
+
+
+class PtyLimitTests(unittest.TestCase):
+    def testTheGuestAllowsTheLargeHerdrTestsPtys(self):
+        for current, fails, raised in (('511', False, True), ('999', False, False), ('511', True, True)):
+            calls = []
+            def guest(vm, *args, **kwargs):
+                calls.append(args)
+                if args[0] == '/usr/bin/sudo' and fails:
+                    raise subprocess.CalledProcessError(1, args, stderr='sudo: a password is required')
+                return subprocess.CompletedProcess(args, 0, stdout=current + '\n', stderr='')
+            with patch.object(vm, 'guest', side_effect=guest), patch('sys.stderr'):
+                vm.raise_pty_limit('desktop')
+            self.assertEqual([args[0] == '/usr/bin/sudo' for args in calls][1:], [True] if raised else [])
+            if raised:
+                self.assertEqual(calls[1], ('/usr/bin/sudo', '-n', '/usr/sbin/sysctl', '-w', 'kern.tty.ptmx_max=999'))
+
+
+class LimaStartTests(unittest.TestCase):
+    def testShardsStartingTheStoppedLinuxVMAtOnceStartItOnce(self):
+        # Seen: both shards ran ssh-vm.py for the stopped instance in the same second; the second
+        # `limactl start` failed ("another hostagent may already be running") and its shard was skipped.
+        spec = importlib.util.spec_from_file_location('ssh_vm', vm.ROOT / 'scripts/ssh-vm.py')
+        ssh_vm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ssh_vm)
+        state = {'name': 'linux', 'status': 'Stopped', 'config': {'networks': [ssh_vm.UDP_NETWORK], 'user': {'name': 'u'}},
+                 'IdentityFile': 'key', 'sshLocalPort': 22, 'sshAddress': '127.0.0.1'}
+        starts, lock = [], threading.Lock()
+        def run(args, check=False, **kwargs):
+            if args[:2] == ['limactl', 'start']:
+                with lock:
+                    starts.append(args)
+                    if len(starts) > 1:
+                        raise subprocess.CalledProcessError(1, args, 'another hostagent may already be running')
+                time.sleep(0.2)
+                state['status'] = 'Running'
+            return subprocess.CompletedProcess(args, 0)
+        parser = ssh_vm.argparse.ArgumentParser()
+        args = ssh_vm.argparse.Namespace(name='linux', cpus=None, memory_gib=None)
+        def prepare():
+            with ssh_vm.lock('linux'):
+                ssh_vm.prepare(parser, args)
+        with tempfile.TemporaryDirectory() as cache, patch.dict(os.environ, {'XDG_CACHE_HOME': cache}), \
+                patch.object(ssh_vm, 'instances', side_effect=lambda: {'linux': dict(state)}), \
+                patch.object(ssh_vm.subprocess, 'run', side_effect=run), \
+                patch.object(ssh_vm, 'ensure_herdr'), patch.object(ssh_vm, 'ensure_udp_bind'), patch('builtins.print'):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                for future in [pool.submit(prepare) for _ in range(2)]:
+                    future.result()
+        self.assertEqual(len(starts), 1)
+
+    def testARunningLinuxVMOnTheVMNetworkIsNotStoppedByTheNextCaller(self):
+        # Seen: the second shard's ssh-vm.py stopped the running instance and started it again ("Aborting, no
+        # changes made to the instance"), under the first shard's ssh: the networks limactl lists carry Lima's own
+        # fields beside vzNAT, and the whole-entry compare never matched.
+        spec = importlib.util.spec_from_file_location('ssh_vm', vm.ROOT / 'scripts/ssh-vm.py')
+        ssh_vm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ssh_vm)
+        state = {'name': 'linux', 'status': 'Running', 'IdentityFile': 'key', 'sshLocalPort': 22, 'sshAddress': '127.0.0.1',
+                 'config': {'networks': [{'vzNAT': True, 'interface': 'lima0', 'metric': 100}], 'user': {'name': 'u'}}}
+        commands = []
+        def run(args, check=False, **kwargs):
+            commands.append(args)
+            return subprocess.CompletedProcess(args, 0)
+        parser = ssh_vm.argparse.ArgumentParser()
+        args = ssh_vm.argparse.Namespace(name='linux', cpus=None, memory_gib=None)
+        with tempfile.TemporaryDirectory() as cache, patch.dict(os.environ, {'XDG_CACHE_HOME': cache}), \
+                patch.object(ssh_vm, 'instances', side_effect=lambda: {'linux': dict(state)}), \
+                patch.object(ssh_vm.subprocess, 'run', side_effect=run), \
+                patch.object(ssh_vm, 'ensure_herdr'), patch.object(ssh_vm, 'ensure_udp_bind'), patch('builtins.print'):
+            for _ in range(2):
+                with ssh_vm.lock('linux'):
+                    ssh_vm.prepare(parser, args)
+        self.assertEqual([command for command in commands if command[0] == 'limactl'], [])
 
 
 class BuildReuseTests(unittest.TestCase):

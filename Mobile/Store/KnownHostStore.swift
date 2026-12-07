@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 import Observation
 
@@ -15,7 +16,27 @@ final class KnownHostStore {
         /// The SSH wire public key blob.
         let key: Data
         let firstSeen: Date
-        var fingerprint: String { SSHKeyEncoding.fingerprint(key) }
+        private var digest: String?
+        var fingerprint: String {
+            precondition(digest != nil, "Host key metadata must be loaded before presentation")
+            return digest!
+        }
+        init(algorithm: String, key: Data, firstSeen: Date, fingerprint: String? = nil) {
+            self.algorithm = algorithm
+            self.key = key
+            self.firstSeen = firstSeen
+            digest = fingerprint
+        }
+        static func == (a: Self, b: Self) -> Bool {
+            a.algorithm == b.algorithm && a.key == b.key && a.firstSeen == b.firstSeen
+        }
+        func hydrated() async throws -> Self {
+            guard digest == nil else { return self }
+            let info = try await AppHelper.call(Api.Commands.SshKey.self, .init(source: .publicBlob(.init(data: Array(key)))))
+            var entry = self
+            entry.digest = info.fingerprint
+            return entry
+        }
     }
 
     enum Verdict: Equatable, Sendable {
@@ -88,15 +109,22 @@ final class KnownHostStore {
 
     func entry(host: String, port: Int) -> Entry? { entries[Self.key(host: host, port: port)] }
 
+    func hydrate(host: String, port: Int) async throws {
+        let name = Self.key(host: host, port: port)
+        guard let entry = entries[name] else { return }
+        let ready = try await entry.hydrated()
+        if entries[name] == entry { entries[name] = ready }
+    }
+
     func verify(host: String, port: Int, algorithm: String, key: Data) -> Verdict {
         guard !unreadable else { return .unavailable }
         guard let entry = entry(host: host, port: port) else { return .unknown }
         return entry.algorithm == algorithm && entry.key == key ? .match : .mismatch(entry)
     }
 
-    func trust(host: String, port: Int, algorithm: String, key: Data, at date: Date = Date()) {
+    func trust(host: String, port: Int, algorithm: String, key: Data, fingerprint: String? = nil, at date: Date = Date()) {
         guard !unreadable else { return }
-        entries[Self.key(host: host, port: port)] = Entry(algorithm: algorithm, key: key, firstSeen: date)
+        entries[Self.key(host: host, port: port)] = Entry(algorithm: algorithm, key: key, firstSeen: date, fingerprint: fingerprint)
         save()
     }
 

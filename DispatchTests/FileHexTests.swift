@@ -4,7 +4,7 @@ import XCTest
 /// The binary preview without a window: what a file's first bytes say it is, how the hex view reads pages, selects,
 /// copies, finds strings and reads numbers.
 @MainActor
-final class FileHexTests: XCTestCase {
+final class FileHexTests: RecordedCase {
     private let base = "/Users/ivan/src/api"
 
     // MARK: Formats

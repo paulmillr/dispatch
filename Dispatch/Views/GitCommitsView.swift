@@ -266,7 +266,7 @@ struct GitCommitsFilterField: View {
     private func apply(_ value: String) {
         session.logFilter = value
         // Another query starts again from one page.
-        session.logWanted = GitLoader.page
+        session.logWanted = GitLink.page
     }
 }
 
@@ -418,7 +418,7 @@ private struct GitCommitsList: View {
     /// what was asked, more rows appearing ask for nothing.
     private func askForMore(seen index: Int, count: Int) {
         guard let log = session.log, !log.exhausted, index >= count - 20, session.logWanted <= count else { return }
-        session.logWanted += GitLoader.page
+        session.logWanted += GitLink.page
     }
 
     /// ↑↓ through the commits.

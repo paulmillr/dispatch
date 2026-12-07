@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Offline setup preflight and one consent shared by its child downloaders.
 
-`--setup` prepares what the Mac app builds with; `--setup --mobile` also, in a build with the optional russh engine
-(DISPATCH_RUSSH=1), that engine (scripts/setup_mobile.py), which only DispatchMobile.xcodeproj resolves. The iPhone
-app's default SSH engine is Swift and needs nothing more."""
+`--setup` prepares what the Mac app builds with; `--setup --mobile` also the iPhone app's SSH engine
+(scripts/setup_mobile.py), which only DispatchMobile.xcodeproj resolves."""
 import importlib.util
 from contextlib import contextmanager
 import json
@@ -39,8 +38,10 @@ def describe(component):
                     '      Generates the Xcode project · build/tools',
         'rust': f'Rust       {LOCK["rust"]["version"]}\n'
                 '      SSH helper compiler and tools; macOS + Linux targets · build/rust',
-        'ssh-engine': 'iPhone russh engine crates  Mobile/Transport/Core/Cargo.lock\n'
-                      '      The iPhone app\'s optional russh engine (DISPATCH_RUSSH=1) · build/cargo, build/mobile-ssh',
+        'helper-crates': 'Helper crates  helper/Cargo.lock\n'
+                         '      The helper builds offline with them · build/cargo',
+        'ssh-engine': 'iPhone SSH engine crates  Mobile/Transport/Core/Cargo.lock\n'
+                      '      The iPhone app\'s SSH transport · build/cargo, build/mobile-ssh',
     }[component]
 
 
@@ -94,6 +95,27 @@ def succeeds(command):
     return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
+def cargo_environment():
+    """The pinned toolchain's cargo and rustc (never a rustup shim on PATH), with the checkout's own crate cache."""
+    return {**os.environ, 'CARGO_HOME': str(ROOT / 'build/cargo'),
+            'PATH': str(ROOT / 'build/rust/bin') + os.pathsep + os.environ.get('PATH', '')}
+
+
+def helper_crates_ready():
+    """Our helper builds offline (build-ssh-helper.py --frozen): its locked crates in build/cargo, for the Mac app as
+    for the iPhone's."""
+    cargo = ROOT / 'build/rust/bin/cargo'
+    if not cargo.is_file():
+        return False
+    return subprocess.run([str(cargo), 'fetch', '--locked', '--offline'], cwd=ROOT / 'helper', env=cargo_environment(),
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def fetch_helper_crates(offline):
+    subprocess.run([str(ROOT / 'build/rust/bin/cargo'), 'fetch', '--locked', *(['--offline'] if offline else [])],
+                   cwd=ROOT / 'helper', env=cargo_environment(), check=True)
+
+
 def plan(mobile=False):
     tools = load_script('setup-build-tools')
     rust = load_script('setup-ssh-rust')
@@ -106,11 +128,10 @@ def plan(mobile=False):
         missing.append('xcodegen')
     if not rust.available():
         missing.append('rust')
-    if mobile:
-        # Only a build with the optional russh engine (DISPATCH_RUSSH=1) has anything of its own to fetch.
-        engine = load_script('setup_mobile')
-        if engine.enabled() and engine.downloads():
-            missing.append('ssh-engine')
+    if not helper_crates_ready():
+        missing.append('helper-crates')
+    if mobile and load_script('setup_mobile').downloads():
+        missing.append('ssh-engine')
     return missing
 
 
@@ -134,10 +155,13 @@ def main():
             tools.resolve('xcodegen')
         with progress(f'Rust {LOCK["rust"]["version"]} · preparing SSH helper toolchain'):
             subprocess.run([sys.executable, str(ROOT / 'scripts/setup-ssh-rust.py')], check=True)
+        if not helper_crates_ready():
+            with progress('Helper crates · build/cargo'):
+                fetch_helper_crates(os.environ.get('DISPATCH_SETUP_OFFLINE') == '1')
         mobile = load_script('setup_mobile')
-        if wants_mobile and mobile.enabled() and not mobile.current():
-            # SwiftPM resolves the iPhone package's russh binary target before any build script runs.
-            with progress('iPhone russh engine · building build/mobile-ssh'):
+        if wants_mobile and not mobile.current():
+            # SwiftPM resolves the iPhone package's binary target before any build script runs.
+            with progress('iPhone SSH engine · building build/mobile-ssh'):
                 mobile.ensure()
         return
     if len(sys.argv) > 1:

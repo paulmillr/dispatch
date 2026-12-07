@@ -6,7 +6,7 @@ import os
 @testable import DispatchApp
 
 @MainActor
-final class ChatPerformanceTests: XCTestCase {
+final class ChatPerformanceTests: RecordedCase {
     func testFormattingCacheReusesRevisionsAndInvalidatesChanges() async {
         let cache = ToolPresentationCache()
         var item = ChatItem(id: "tool", kind: .tool, text: #"{"cmd":"swift build"}"#, title: "exec_command", output: String(repeating: "output\n", count: 20_000))
@@ -124,7 +124,7 @@ final class ChatPerformanceTests: XCTestCase {
         session.expandedToolGroups.insert(session.transcriptRows[0].id)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let baseline = await ToolPresentationCache.shared.builds
         let start = Date()
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false)
@@ -192,7 +192,7 @@ final class ChatPerformanceTests: XCTestCase {
     func testWholeToolHeaderRespondsToClicksAwayFromChevron() async throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let session = ChatSession(id: System.uuid())
         let item = ChatItem(id: "click", kind: .tool, text: #"{"cmd":"echo hello"}"#, title: "exec_command", output: "hello", completed: true, exitCode: 0)
         let binding = Binding(get: { session.expanded.contains(item.id) }, set: { if $0 { session.expanded.insert(item.id) } else { session.expanded.remove(item.id) } })

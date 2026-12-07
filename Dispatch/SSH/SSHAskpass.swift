@@ -81,21 +81,21 @@ enum SSHAskpass {
     @MainActor static func reply(_ request: SSHAskpassRequest, directory: URL, answer: String?) {
         struct Recorded: Encodable { let path: String; let answered: Bool }
         let path = directory.appendingPathComponent(request.id.uuidString + ".sshanswer").path
-        do {
-            _ = try AppReplay.query(kind: "ssh.askpass.answer", input: AppReplay.value(Recorded(path: path, answered: answer != nil))) {
-                guard var line = try? JSONEncoder().encode(SSHAskpassAnswer(value: answer)) else { return .null }
+        Task { @MainActor in
+            _ = try? await AppReplay.call("ssh.askpass.answer", Recorded(path: path, answered: answer != nil)) { () -> Bool in
+                guard var line = try? JSONEncoder().encode(SSHAskpassAnswer(value: answer)) else { return false }
                 line.append(0x0A)
                 // A FIFO the asker holds open: this never blocks, and fails (ENXIO, ENOENT) once it is gone. A file put
                 // there instead of the FIFO is not written to.
                 var info = stat()
-                guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else { return .null }
+                guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else { return false }
                 let descriptor = open(path, O_WRONLY | O_NONBLOCK | O_NOFOLLOW)
-                guard descriptor >= 0 else { return .null }
+                guard descriptor >= 0 else { return false }
                 defer { Darwin.close(descriptor) }
                 _ = line.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
-                return .null
+                return true
             }
-        } catch { AppReplay.fail(error) }
+        }
     }
 }
 

@@ -19,4 +19,7 @@ if sys.argv[1:]:
     sys.exit(__doc__.strip())
 tool = subprocess.check_output(['python3', 'scripts/setup-build-tools.py', 'xcodegen', '--offline'], cwd=ROOT, text=True).strip()
 for spec, cache in SPECS:
+    # Mac test VM workspaces intentionally omit the mobile project spec.
+    if not (ROOT / spec).exists():
+        continue
     subprocess.run([tool, 'generate', '--spec', spec, '--use-cache', '--cache-path', cache], cwd=ROOT, check=True)

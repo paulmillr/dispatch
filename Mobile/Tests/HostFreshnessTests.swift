@@ -3,7 +3,7 @@ import XCTest
 
 /// Pull to refresh in Spaces and Agents, and each host's last update under it.
 @MainActor
-final class HostFreshnessTests: XCTestCase {
+final class HostFreshnessTests: RecordedCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     func testTheLabelSaysTheConnectionThenWhenTheHostLastAnswered() {
@@ -75,14 +75,14 @@ final class HostFreshnessTests: XCTestCase {
     }
 
     /// The cache keeps when each host last answered, for its label after a relaunch; an older cache's save time stands in.
-    func testTheCacheKeepsWhenAHostLastAnswered() throws {
+    func testTheCacheKeepsWhenAHostLastAnswered() async throws {
         let host = UUID()
         let cache = HostCache(url: nil, now: { self.now })
         XCTAssertNil(cache.updated(host))
         cache.replace(HostCacheEntry(saved: now), for: host)
-        XCTAssertNil(cache.updated(host), "no hello: never a helper's answer")
+        XCTAssertNil(cache.updated(host), "no multiplexers: never a helper's answer")
         var answered = HostCacheEntry(saved: now)
-        answered.hello = HostFixture.hello()
+        answered.multiplexers = HostFixture.backends(["tmux"]).multiplexers
         cache.replace(answered, for: host)
         XCTAssertEqual(cache.updated(host), now, "no answer recorded: the save time")
         cache.record(heard: now.addingTimeInterval(60), host: host)
@@ -97,7 +97,7 @@ final class HostFreshnessTests: XCTestCase {
         let restoring = HostCache(url: nil)
         let record = ResilienceFixture.host("studio")
         restoring.replace(cached, for: record.id)
-        let composition = ResilienceFixture.composition(ResilienceFixture.sessions([record], active: false), cache: restoring)
+        let composition = ResilienceFixture.composition(try await TestSupport.fixtureSessions([record]), cache: restoring)
         XCTAssertEqual(composition.hosts.ordered[0].updated, now.addingTimeInterval(-90), "restored at launch")
     }
 }

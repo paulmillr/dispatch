@@ -5,7 +5,7 @@ import XCTest
 /// Pi transcripts as the app shows them: each case writes session lines and opens them as an archived
 /// conversation through the helper (chat.page reads the file).
 @MainActor
-final class PiTranscriptTests: XCTestCase {
+final class PiTranscriptTests: RecordedCase {
     private func record(_ id: String, _ kind: String, _ text: String, completed: Bool = false, output: String = "") -> HelperChat.Record {
         .init(id: id, turn: "u", kind: kind, text: text, title: kind == "tool" ? "bash" : "", output: output,
               blocks: [], completed: completed, exit_code: nil, patch: nil, time_ms: nil, documents: [], tool: nil, inline_reasoning: false)
@@ -95,15 +95,15 @@ final class PiTranscriptTests: XCTestCase {
 
     private var chat: ChatCoordinator!
     private var root: URL!
-    override func setUp() async throws {
-        root = System.temporary.appendingPathComponent("dispatch-pi-transcript-" + System.uuid().uuidString)
+    override func setUpCase() async throws {
+        root = System.temporary.appendingPathComponent("dispatch-pi-transcript-" + System.uuid(#fileID, "setUp()").uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
     }
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         chat.stop(); chat = nil
         try? FileManager.default.removeItem(at: root)
-    }
+    } }
     /// `opens`: false for a transcript the reader must refuse whole.
     private func open(_ transcript: Data, opens: Bool = true) async throws -> ChatSession {
         let lines = String(decoding: transcript, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)

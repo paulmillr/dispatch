@@ -266,3 +266,23 @@ struct GitDiffParsed: Hashable, Sendable {
     static func == (lhs: Self, rhs: Self) -> Bool { true }
     func hash(into hasher: inout Hasher) {}
 }
+
+/// Why a git query gave no model.
+enum GitError: Error, Hashable, Sendable {
+    /// The folder is outside any work tree (git's "not a git repository", or inside `.git` itself).
+    case notRepository
+    /// git ran and failed: its own words.
+    case failed(String)
+    /// git cannot run there: it is not installed on the host, or the connection's grant leaves git out.
+    case unavailable(String)
+    /// The source failed before git answered (offline, cancelled, a refused request).
+    case source(FilesSourceError)
+
+    var message: String {
+        switch self {
+        case .notRepository: "Not a repository"
+        case .failed(let message), .unavailable(let message): message
+        case .source(let error): error.message
+        }
+    }
+}

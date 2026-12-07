@@ -1,0 +1,544 @@
+size 120 40 10 20
+out 13
+7[r8[?25h
+out 24
+[?2004h[?2031h[?1004h
+out 20
+]0;✳ Claude Code
+out 1530
+[?1049h[2J[H[?1000h[?1002h[?1003h[?1006h[?25l[?25l[H[1B[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[12G[39m[49m[1mClaude Code[24G[22m[38;2;153;153;153mv2.1.302[1B[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[12G[38;2;153;153;153mdispatch-fixture · API Usage Billing[1B[38;2;215;119;87m ▝▝   ▝▝ [12G[38;2;153;153;153m~/fixture/work[2B[38;2;255;193;7m⚠[3GModel "dispatch-fixture" isn't recognized[38;2;153;153;153m · context assumed to be 200k tokens · update Claude Code, or see [2C[1Bhttps://code.claude.com/docs/en/model-config[102C[29B● high · /effort[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [1B[27m[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode on · ? for shortcuts · ← for agents[39m[40;1H[38;3H
+in 1
+S
+out 5
+[>0q
+in 13
+P>|ghostty\
+out 13
+[?u]7501;?
+in 5
+[?0u
+out 3
+[c
+in 12
+[?62;22;52c
+out 16
+[<u[>5u[>4;2m
+out 9
+[?2026$p
+in 11
+[?2026;2$y
+out 35
+_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\
+out 5
+[16t
+in 10
+[6;20;10t
+out 9
+[?1016$p
+in 11
+[?1016;2$y
+out 3
+[c
+in 12
+[?62;22;52c
+in 1
+h
+out 51
+[H[2C[37BS[7m [18C[2B[27m[K[40;1H[38;4H
+out 54
+[?2026h[H[3C[37Bh[7m [27m[40;1H[38;5H[?2026l
+in 1
+o
+out 54
+[?2026h[H[4C[37Bo[7m [27m[40;1H[38;6H[?2026l
+out 268
+[?2026h[H[1B        [1B[38;2;215;119;87m ▐[48;2;215;119;87m[38;2;0;0;0m▂[7G▂[48;2;0;0;0m[38;2;215;119;87m█[39m[49m [1B[38;2;153;153;153m·[38;2;215;119;87m▜[48;2;0;0;0m█████[49m█[38;2;153;153;153m·[39m[40;1H[38;6H[?2026l
+in 1
+w
+out 54
+[?2026h[H[5C[37Bw[7m [27m[40;1H[38;7H[?2026l
+out 68
+[?2026h[H[3B[38;2;153;153;153m~[9G~[39m[40;1H[38;7H[?2026l
+in 1
+ 
+out 54
+[?2026h[H[6C[37B [7m [27m[40;1H[38;8H[?2026l
+in 1
+f
+out 54
+[?2026h[H[7C[37Bf[7m [27m[40;1H[38;9H[?2026l
+out 168
+[?2026h[H[1B[38;2;215;119;87m ▐[48;2;0;0;0m▟███▟█[1B[49m▝▜[48;2;0;0;0m█[7G█[49m█▀[1B ▝▝   ▝▝ [39m[40;1H[38;9H[?2026l
+in 1
+o
+out 55
+[?2026h[H[8C[37Bo[7m [27m[40;1H[38;10H[?2026l
+in 1
+r
+out 55
+[?2026h[H[9C[37Br[7m [27m[40;1H[38;11H[?2026l
+in 1
+m
+out 56
+[?2026h[H[10C[37Bm[7m [27m[40;1H[38;12H[?2026l
+in 1
+a
+out 56
+[?2026h[H[11C[37Ba[7m [27m[40;1H[38;13H[?2026l
+out 94
+[?2026h[H[2C[1B[48;2;0;0;0m[38;2;215;119;87m▛[7G▛[39m[49m[40;1H[38;13H[?2026l
+in 1
+t
+out 56
+[?2026h[H[12C[37Bt[7m [27m[40;1H[38;14H[?2026l
+in 1
+t
+out 116
+[?2026h[H[2C[1B[48;2;215;119;87m[38;2;0;0;0m▂[7G▂[13C[36B[39m[49mt[7m [27m[40;1H[38;15H[?2026l
+in 1
+i
+out 56
+[?2026h[H[14C[37Bi[7m [27m[40;1H[38;16H[?2026l
+out 94
+[?2026h[H[2C[1B[48;2;0;0;0m[38;2;215;119;87m▛[7G▛[39m[49m[40;1H[38;16H[?2026l
+in 1
+n
+out 56
+[?2026h[H[15C[37Bn[7m [27m[40;1H[38;17H[?2026l
+in 1
+g
+out 56
+[?2026h[H[16C[37Bg[7m [27m[40;1H[38;18H[?2026l
+in 1
+ 
+out 56
+[?2026h[H[17C[37B [7m [27m[40;1H[38;19H[?2026l
+in 1
+w
+out 56
+[?2026h[H[18C[37Bw[7m [27m[40;1H[38;20H[?2026l
+in 1
+i
+out 56
+[?2026h[H[19C[37Bi[7m [27m[40;1H[38;21H[?2026l
+in 1
+t
+out 56
+[?2026h[H[20C[37Bt[7m [27m[40;1H[38;22H[?2026l
+in 1
+h
+out 56
+[?2026h[H[21C[37Bh[7m [27m[40;1H[38;23H[?2026l
+in 1
+ 
+out 56
+[?2026h[H[22C[37B [7m [27m[40;1H[38;24H[?2026l
+in 1
+t
+out 56
+[?2026h[H[23C[37Bt[7m [27m[40;1H[38;25H[?2026l
+in 1
+h
+out 56
+[?2026h[H[24C[37Bh[7m [27m[40;1H[38;26H[?2026l
+in 1
+i
+out 56
+[?2026h[H[25C[37Bi[7m [27m[40;1H[38;27H[?2026l
+in 1
+n
+out 56
+[?2026h[H[26C[37Bn[7m [27m[40;1H[38;28H[?2026l
+in 1
+k
+out 56
+[?2026h[H[27C[37Bk[7m [27m[40;1H[38;29H[?2026l
+in 1
+i
+out 56
+[?2026h[H[28C[37Bi[7m [27m[40;1H[38;30H[?2026l
+in 1
+n
+out 56
+[?2026h[H[29C[37Bn[7m [27m[40;1H[38;31H[?2026l
+in 1
+g
+out 56
+[?2026h[H[30C[37Bg[7m [27m[40;1H[38;32H[?2026l
+in 1
+
+out 20
+]0;◐ Claude Code
+out 404
+[?2026h[H[8B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mShow formatting with thinking[39m                                                                                         [26B[49m[38;2;215;119;87m·[3GCatapulting… [38;2;153;153;153m(0s · thinking)[3B❯ [39m[7m [27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[40;1H[38;3H[?2026l
+out 71
+[?2026h[H[13C[34B[38;2;235;159;127m…[39m[40;1H[38;3H[?2026l
+out 255
+[?2026h[H[10B[38;2;153;153;153m [3G[39mThinking[12Gfor[16G[1m1s[22m…[1B[38;2;153;153;153m  ⎿  [39m[2m[3mSynthetic fixture trace: checking the request, preparing a small change, and verifying the result.[23m[22m[40;1H[38;3H[?2026l
+out 278
+[?2026h[H[10B [3G[38;2;153;153;153mThought for [1m1s[22m [39m[K[1B[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GShow[36Gformatting[47Gwith[52Gthinking[2C[2B[1mFormatting preview[2C[2B[22m-[18B[K[40;1H[38;3H[?2026l
+in 1
+U
+out 67
+[?2026h[H[2C[37BU[7m [18C[2B[27m[K[40;1H[38;4H[?2026l
+in 1
+s
+out 54
+[?2026h[H[3C[37Bs[7m [27m[40;1H[38;5H[?2026l
+in 1
+e
+out 20
+]0;✳ Claude Code
+out 235
+[?2026h[H[4C[16BStreaming[15Gtext[2C[1B-[5G[38;2;177;185;249minline code[2C[2B[34mlet[7G[39mfixture[15G=[17G[34mtrue[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[16B[39m❯ [40;1H[38;5H[?2026l
+out 54
+[?2026h[H[4C[37Be[7m [27m[40;1H[38;6H[?2026l
+in 1
+ 
+out 54
+[?2026h[H[5C[37B [7m [27m[40;1H[38;7H[?2026l
+in 1
+t
+out 54
+[?2026h[H[6C[37Bt[7m [27m[40;1H[38;8H[?2026l
+in 1
+h
+out 54
+[?2026h[H[7C[37Bh[7m [27m[40;1H[38;9H[?2026l
+in 1
+e
+out 55
+[?2026h[H[8C[37Be[7m [27m[40;1H[38;10H[?2026l
+in 1
+ 
+out 55
+[?2026h[H[9C[37B [7m [27m[40;1H[38;11H[?2026l
+in 1
+t
+out 56
+[?2026h[H[10C[37Bt[7m [27m[40;1H[38;12H[?2026l
+in 1
+o
+out 56
+[?2026h[H[11C[37Bo[7m [27m[40;1H[38;13H[?2026l
+in 1
+o
+out 56
+[?2026h[H[12C[37Bo[7m [27m[40;1H[38;14H[?2026l
+in 1
+l
+out 56
+[?2026h[H[13C[37Bl[7m [27m[40;1H[38;15H[?2026l
+in 1
+ 
+out 56
+[?2026h[H[14C[37B [7m [27m[40;1H[38;16H[?2026l
+in 1
+w
+out 56
+[?2026h[H[15C[37Bw[7m [27m[40;1H[38;17H[?2026l
+in 1
+i
+out 56
+[?2026h[H[16C[37Bi[7m [27m[40;1H[38;18H[?2026l
+in 1
+t
+out 56
+[?2026h[H[17C[37Bt[7m [27m[40;1H[38;19H[?2026l
+in 1
+h
+out 56
+[?2026h[H[18C[37Bh[7m [27m[40;1H[38;20H[?2026l
+in 1
+ 
+out 56
+[?2026h[H[19C[37B [7m [27m[40;1H[38;21H[?2026l
+in 1
+p
+out 56
+[?2026h[H[20C[37Bp[7m [27m[40;1H[38;22H[?2026l
+in 1
+e
+out 56
+[?2026h[H[21C[37Be[7m [27m[40;1H[38;23H[?2026l
+in 1
+r
+out 56
+[?2026h[H[22C[37Br[7m [27m[40;1H[38;24H[?2026l
+in 1
+m
+out 56
+[?2026h[H[23C[37Bm[7m [27m[40;1H[38;25H[?2026l
+in 1
+i
+out 56
+[?2026h[H[24C[37Bi[7m [27m[40;1H[38;26H[?2026l
+in 1
+s
+out 56
+[?2026h[H[25C[37Bs[7m [27m[40;1H[38;27H[?2026l
+in 1
+s
+out 56
+[?2026h[H[26C[37Bs[7m [27m[40;1H[38;28H[?2026l
+in 1
+i
+out 56
+[?2026h[H[27C[37Bi[7m [27m[40;1H[38;29H[?2026l
+in 1
+o
+out 56
+[?2026h[H[28C[37Bo[7m [27m[40;1H[38;30H[?2026l
+in 1
+n
+out 56
+[?2026h[H[29C[37Bn[7m [27m[40;1H[38;31H[?2026l
+in 1
+
+out 20
+]0;◐ Claude Code
+out 542
+[?2026h[H[23B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [10B[49m[38;2;215;119;87m·[3G[38;2;235;159;127mIn[38;2;215;119;87mfusing… [1B[38;2;153;153;153m  ⎿  Tip: Start with small features or bug fixes, tell Claude to propose a plan, and verify its suggested edits[3B❯ [39m[7m [27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[40;1H[38;3H[?2026l
+out 115
+[?2026h[H[3C[33B[38;2;215;119;87mn[13G[38;2;153;153;153m(0s · ↓[21G2 tokens)[39m[40;1H[38;3H[?2026l
+out 207
+[?2026h[H[25B[38;2;255;255;255m●[3G[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[2B[38;2;153;153;153m●[3G[39mRunning[11G[1m1[13G[22mshell[19Gcommand…[40;1H[38;3H[?2026l
+out 69
+[?2026h[H[20C[33B[38;2;153;153;153m3[39m[40;1H[38;3H[?2026l
+out 120
+[?2026h[H[27B[38;2;153;153;153m [6B[38;2;215;119;87m✢[3GI[21G[38;2;153;153;153m5[39m[40;1H[38;3H[?2026l
+out 20
+]0;✳ Claude Code
+out 3199
+[?2026h[H[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mShow formatting with thinking[39m                                                                                         [1B[49m[K[2C[1B[38;2;153;153;153mThought for [1m1s[22m [1B[39m[K[1B[38;2;255;255;255m●[3G[39mLocal Claude fixture reply: Show formatting with[52Gthinking[2B  [1mFormatting preview[22m[K[2C[2B- Streaming text[2C[1B-[5G[38;2;177;185;249minline code[1B[39m[K[2C[1B[34mlet[7G[39mfixture[15G=[17G[34mtrue[2C[1B[39m[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[2C[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [2B[49m[38;2;255;255;255m●[3G[39mI’ll run the local[22Gfixture[30Gcheck.[2B[38;2;153;153;153m [3G[39mPrinting the Dispatch fixture[33Gmarker[1B[38;2;153;153;153m  ⎿  $ python3 -c "from pathlib import Path; Path('dispatch-approval-marker').write_text('approved')"[1B[39m[K[1B[38;2;177;185;249m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m [38;2;177;185;249m[1mBash command[22m[39m[K[1C[1B[1mTip: auto mode handles these prompts for you — choose "switch to auto mode" below[1B[22m [38;2;153;153;153mPrint the Dispatch fixture marker[1B[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[1C[1B[39m[2m│[4G[22mpython3[12G-c[15G"from[21Gpathlib[29Gimport[36GPath;[42GPath('dispatch-approval-marker').write_text('approved')"[1B[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[1C[1B[39mThis[7Gcommand[15Grequires[24Gapproval[2B Do you want to proceed?[K[1B [38;2;177;185;249m❯[39m [38;2;153;153;153m1. [38;2;177;185;249mYes[39m[K[3C[1B[38;2;153;153;153m2. [39mYes,[12Gand[16Gdon’t[22Gask[26Gagain[32Gfor:[37Gpython3[45G*[103G[K[1B   [38;2;153;153;153m3. [39mYes, and switch to auto mode[38;2;153;153;153m · auto mode handles these prompts for you[39m[K[1B   [38;2;153;153;153m4. [39mNo[1B[K[1C[1B[38;2;153;153;153mEsc to cancel · Tab[22Gto amend[39m[K[40;1H[35;2H[?2026l
+in 1
+
+out 20
+]0;◐ Claude Code
+out 3122
+[?2026h[H[1B[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[12G[39m[49m[1mClaude Code[24G[22m[38;2;153;153;153mv2.1.302[1B[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;153;153;153mdispatch-fixture · API Usage Billing[39m[K[1B[38;2;215;119;87m ▝▝   ▝▝ [12G[38;2;153;153;153m~/fixture/work[2C[1B[39m[K[1B[38;2;255;193;7m⚠[3GModel "dispatch-fixture" isn't recognized[38;2;153;153;153m · context assumed to be 200k tokens · update Claude Code, or see [1B[39m [3G[38;2;153;153;153mhttps://code.claude.com/docs/en/model-config[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mShow formatting with thinking[39m                                                                                         [2C[2B[49m[38;2;153;153;153mThought for [1m1s[22m [39m[K[2C[1B[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GShow[36Gformatting[47Gwith[52Gthinking[2C[1B[K[2C[1B[1mFormatting preview[1B[22m[K[2C[1B-[5GStreaming[15Gtext[1B  - [38;2;177;185;249minline code[39m[K[2B [3G[34mlet[39m fixture = [34mtrue[22G[39m[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[33G[39m[K[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [1B[49m[K[1B[38;2;255;255;255m●[39m I’ll run the[16Glocal[22Gfixture[30Gcheck.[1C[1B[K[1B[38;2;153;153;153m [39m Printing the Dispatch fixture marker[1B[38;2;153;153;153m  ⎿  $ python3 -c "from pathlib import Path; Path('dispatch-approval-marker').write_text('approved')"[39m[K[1C[1B[K[1B[K[1C[1B[K[2B[38;2;215;119;87m✢[39m [38;2;235;159;127mInfusing…[38;2;215;119;87m [38;2;153;153;153m(0s · ↓[39m [38;2;153;153;153m49 tokens)[1B  ⎿  Tip: Start with small features or bug fixes, tell Claude to propose a plan, and verify its suggested edits[3C[1B[39m       [12G   [16G     [22G   [26G     [32G    [37G       [45G [103G[38;2;153;153;153m● high · /effort[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[38;2;153;153;153m❯ [39m[7m [27m[K[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1C[1B[39m [38;2;153;153;153m⏸ manual mode on ·[22Gesc to interrupt · ← for agents[39m[40;1H[38;3H[?2026l
+out 77
+[?2026h[H[2C[33B[38;2;215;119;87mInfusing…[39m[40;1H[38;3H[?2026l
+out 89
+[?2026h[H[33B[38;2;215;119;87m*[21G[38;2;153;153;153m58[39m[40;1H[38;3H[?2026l
+out 247
+[?2026h[H[27B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[1B[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[4B[K[1B[K[40;1H[38;3H[?2026l
+out 20
+]0;✳ Claude Code
+out 232
+[?2026h[H[2C[31BTool[8Gresult[15Greceived:[25Gcompleted.[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[4B[39m❯ [21C[2B[38;2;153;153;153m? for shortcuts · ← for agents[39m[K[40;1H[38;3H[?2026l
+in 1
+A
+out 67
+[?2026h[H[2C[37BA[7m [18C[2B[27m[K[40;1H[38;4H[?2026l
+in 1
+ 
+out 54
+[?2026h[H[3C[37B [7m [27m[40;1H[38;5H[?2026l
+in 1
+l
+out 54
+[?2026h[H[4C[37Bl[7m [27m[40;1H[38;6H[?2026l
+in 1
+o
+out 54
+[?2026h[H[5C[37Bo[7m [27m[40;1H[38;7H[?2026l
+in 1
+n
+out 54
+[?2026h[H[6C[37Bn[7m [27m[40;1H[38;8H[?2026l
+in 1
+g
+out 54
+[?2026h[H[7C[37Bg[7m [27m[40;1H[38;9H[?2026l
+in 1
+ 
+out 55
+[?2026h[H[8C[37B [7m [27m[40;1H[38;10H[?2026l
+in 1
+a
+out 55
+[?2026h[H[9C[37Ba[7m [27m[40;1H[38;11H[?2026l
+in 1
+n
+out 56
+[?2026h[H[10C[37Bn[7m [27m[40;1H[38;12H[?2026l
+in 1
+s
+out 56
+[?2026h[H[11C[37Bs[7m [27m[40;1H[38;13H[?2026l
+in 1
+w
+out 56
+[?2026h[H[12C[37Bw[7m [27m[40;1H[38;14H[?2026l
+in 1
+e
+out 56
+[?2026h[H[13C[37Be[7m [27m[40;1H[38;15H[?2026l
+in 1
+r
+out 56
+[?2026h[H[14C[37Br[7m [27m[40;1H[38;16H[?2026l
+in 1
+
+out 20
+]0;◐ Claude Code
+out 1903
+[?2026h[H[1B[38;2;255;193;7m⚠[39m [38;2;255;193;7mModel "dispatch-fixture" isn't recognized[38;2;153;153;153m · context assumed to be 200k tokens · update Claude Code, or see [1B[39m  [38;2;153;153;153mhttps://code.claude.com/docs/en/model-conf[46Gg[39m[K[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mShow formatting with thinking[39m                                                                                         [1B[49m[K[2C[1B[38;2;153;153;153mThought f[13Gr [1m1s[22m [39m[K[2B[38;2;255;255;255m●[39m Local Claude fixture reply: Show formatting with thinking[K[2C[2B[1mFormatting preview[2B[22m [3G- Streaming text[K[2C[1B-[5G[38;2;177;185;249minline code[2C[1B[39m[K[2C[1B[34mlet[7G[39mfixture[15G=[17G[34mtrue[2C[1B[39m[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[2B[48;2;55;55;55m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [2B[49m[38;2;255;255;255m●[3G[39mI’ll run the local fixture check.[2B  [38;2;153;153;153mRan [1m1[22m shell command [39m[K[2C[2BLocal Claud[16Gfixture reply: Use the[39Gtool[44Gwith[49Gpermission[2C[2BTool result received:[25Gcompleted.[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;215;119;87m✶[3GFlummoxing… [39m[K[1B[38;2;153;153;153m  ⎿  Tip: Use Plan Mode to prepare for a complex request before making changes. Press shift+tab twice to enable.[3B❯ [39m[7m [5G[27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[40;1H[38;3H[?2026l
+out 92
+[?2026h[H[14C[33B[38;2;153;153;153m(0s · ↓[23G2 tokens)[39m[40;1H[38;3H[?2026l
+out 1921
+[?2026h[H[38;2;255;193;7m⚠[3GModel "dispatch-fixture" isn't recognized[38;2;153;153;153m · context assumed to be 200k tokens · update Claude Code, or see [1B[39m [3G[38;2;153;153;153mhttps://code.claude.com/docs/en/model-config[39m[K[2C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mShow formatting with thinking[39m                                                                                         [1B[49m[K[2C[1B[38;2;153;153;153mThought for [1m1s[22m [2C[1B[39m[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GShow[36Gformatting[47Gwith[52Gthinking[1B[K[2C[1B[1mFormatting preview[2C[1B[22m[K[2C[1B-[5GStreaming[15Gtext[4C[1B[38;2;177;185;249minline code[39m[K[2C[1B[K[2C[1B[34mlet[7G[39mfixture[15G=[17G[34mtrue[2C[1B[39m[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [1B[49m[K[1B[38;2;255;255;255m●[3G[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[1B[K[2C[1B[38;2;153;153;153mRan [1m1[22m shell command [2C[1B[39m[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[1B[K[2C[1BTool[8Gresult[15Greceived:[25Gcompleted.[2C[1B[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [1B[49m[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GA[33Glong[38Ganswer[1B[K[1B  1.[K[40;1H[38;3H[?2026l
+out 1614
+[?2026h[H[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mShow formatting with thinking[39m                                                                                         [2B[49m  [38;2;153;153;153mThought for [1m1s[22m [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GShow[36Gformatting[47Gwith[52Gthinking[2B [3G[1mFormatting preview[22m[K[2C[2B- Streaming text[K[2C[1B-[5G[38;2;177;185;249minline code[2C[1B[39m[K[2C[1B[34mlet[39m fixture =[17G[34mtrue[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[2B[48;2;55;55;55m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [2B[49m[38;2;255;255;255m●[39m I’ll run the local fixture check.[K[2B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[2B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[40;1H[38;3H[?2026l
+out 1440
+[?2026h[H[1B  [38;2;153;153;153mThought for [1m1s[22m [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GShow[36Gformatting[47Gwith[52Gthinking[2B [3G[1mFormatting preview[22m[K[2C[2B- Streaming text[K[2C[1B-[5G[38;2;177;185;249minline code[2C[1B[39m[K[2C[1B[34mlet[39m fixture =[17G[34mtrue[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[2B[48;2;55;55;55m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [2B[49m[38;2;255;255;255m●[39m I’ll run the local fixture check.[K[2B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[2B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[40;1H[38;3H[?2026l
+out 1402
+[?2026h[H[1B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GShow[36Gformatting[47Gwith[52Gthinking[2B [3G[1mFormatting preview[22m[K[2C[2B- Streaming text[K[2C[1B-[5G[38;2;177;185;249minline code[2C[1B[39m[K[2C[1B[34mlet[39m fixture =[17G[34mtrue[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[2B[48;2;55;55;55m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [2B[49m[38;2;255;255;255m●[39m I’ll run the local fixture check.[K[2B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[2B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[40;1H[38;3H[?2026l
+out 1545
+[?2026h[H[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GShow[36Gformatting[47Gwith[52Gthinking[1B[K[2C[1B[1mFormatting preview[2C[1B[22m[K[2C[1B-[5GStreaming[15Gtext[4C[1B[38;2;177;185;249minline code[39m[K[2C[1B[K[2C[1B[34mlet[7G[39mfixture[15G=[17G[34mtrue[2C[1B[39m[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [1B[49m[K[1B[38;2;255;255;255m●[3G[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[1B[K[2C[1B[38;2;153;153;153mRan [1m1[22m shell command [2C[1B[39m[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[1B[K[2C[1BTool[8Gresult[15Greceived:[25Gcompleted.[2C[1B[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [1B[49m[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GA[33Glong[38Ganswer[1B[K[2C[1B1.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B2[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[40;1H[38;3H[?2026l
+out 1316
+[?2026h[H [3G[1mFormatting preview[22m[K[2C[2B- Streaming text[K[2C[1B-[5G[38;2;177;185;249minline code[2C[1B[39m[K[2C[1B[34mlet[39m fixture =[17G[34mtrue[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[2B[48;2;55;55;55m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [2B[49m[38;2;255;255;255m●[39m I’ll run the local fixture check.[K[2B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[2B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10.[40;1H[38;3H[?2026l
+out 1408
+[?2026h[H[3G- Streaming text[K[2C[1B-[5G[38;2;177;185;249minline code[2C[1B[39m[K[2C[1B[34mlet[39m fixture =[17G[34mtrue[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[2B[48;2;55;55;55m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [2B[49m[38;2;255;255;255m●[39m I’ll run the local fixture check.[K[2B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[2B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[40;1H[38;3H[?2026l
+out 20
+]0;◑ Claude Code
+out 1351
+[?2026h[H[3G[K[2C[1B[34mlet[39m fixture =[17G[34mtrue[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[2B[48;2;55;55;55m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [2B[49m[38;2;255;255;255m●[39m I’ll run the local fixture check.[K[2B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[2B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[40;1H[38;3H[?2026l
+out 1352
+[?2026h[H[2C[1B[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:29 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [1B[49m[K[1B[38;2;255;255;255m●[3G[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[1B[K[2C[1B[38;2;153;153;153mRan [1m1[22m shell command [2C[1B[39m[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[1B[K[2C[1BTool[8Gresult[15Greceived:[25Gcompleted.[2C[1B[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [1B[49m[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GA[33Glong[38Ganswer[1B[K[2C[1B1.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B2[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[40;1H[38;3H[?2026l
+out 1286
+[?2026h[H[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mUse the tool with permission[39m                                                                                          [2B[49m[38;2;255;255;255m●[39m I’ll run the local fixture check.[K[2B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[2B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[40;1H[38;3H[?2026l
+out 1115
+[?2026h[H[2B[38;2;255;255;255m●[39m I’ll run the local fixture check.[K[2B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[2B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[40;1H[38;3H[?2026l
+out 1118
+[?2026h[H[1B[38;2;255;255;255m●[3G[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[1B[K[2C[1B[38;2;153;153;153mRan [1m1[22m shell command [2C[1B[39m[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[1B[K[2C[1BTool[8Gresult[15Greceived:[25Gcompleted.[2C[1B[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [1B[49m[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GA[33Glong[38Ganswer[1B[K[2C[1B1.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B2[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[40;1H[38;3H[?2026l
+out 1076
+[?2026h[H[1B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[2B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[2B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[40;1H[38;3H[?2026l
+out 1030
+[?2026h[H[1B[38;2;255;255;255m●[3G[39mLocal Claude fixture[24Greply:[31GUse[35Gthe[39Gtool[44Gwith[49Gpermission[2B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[40;1H[38;3H[?2026l
+out 934
+[?2026h[H[1B [3GT[5Gol result received: completed.[K[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[40;1H[38;3H[?2026l
+out 20
+]0;◐ Claude Code
+out 833
+[?2026h[H[2C[1B[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:30 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [1B[49m[K[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GA[33Glong[38Ganswer[1B[K[2C[1B1.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B2[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[40;1H[38;3H[?2026l
+out 847
+[?2026h[H[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mA long answer[39m                                                                                                         [2B[49m[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[40;1H[38;3H[?2026l
+out 678
+[?2026h[H[2B[38;2;255;255;255m●[39m Local Claude fixture reply: A long answer[K[2B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[40;1H[38;3H[?2026l
+out 599
+[?2026h[H[1B[38;2;255;255;255m●[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GA[33Glong[38Ganswer[1B[K[2C[1B1.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B2[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[3C[1B1[3C[1B2[40;1H[38;3H[?2026l
+out 631
+[?2026h[H[1B [3G1. Loca[11G fixture paragraph for scrolling and[48Ghistory.[2C[1B2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[40;1H[38;3H[?2026l
+out 575
+[?2026h[H[3G2.[6GLocal[12Gfixture[20Gparagraph[30Gfor[34Gscrolling[44Gand[48Ghistory.[2C[1B3[2C[1B4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[40;1H[38;3H[?2026l
+out 496
+[?2026h[H[3G4[2C[1B5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[40;1H[38;3H[?2026l
+out 437
+[?2026h[H[3G5[2C[1B6[2C[1B7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[40;1H[38;3H[?2026l
+out 20
+]0;◑ Claude Code
+out 498
+[?2026h[H[3G7[2C[1B8[2C[1B9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[40;1H[38;3H[?2026l
+out 498
+[?2026h[H[3G9[2C[1B10. Local fixture paragraph for scro[40Gling and history.[2C[1B11. Local fixture paragraph for scro[40Gling and history.[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[40;1H[38;3H[?2026l
+out 438
+[?2026h[H[3G10. Local fixture paragraph for scro[40Gling and history.[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[3C[1B1[3C[1B2[3C[1B3[3C[1B4[40;1H[38;3H[?2026l
+out 384
+[?2026h[H[4G2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[40;1H[38;3H[?2026l
+out 384
+[?2026h[H[4G4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[40;1H[38;3H[?2026l
+out 385
+[?2026h[H[4G6[3C[1B7[3C[1B8[3C[1B9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[40;1H[38;3H[?2026l
+out 382
+[?2026h[H[4G7[3C[1B8[3C[1B9[2C[1B20[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[3C[1B1[40;1H[38;3H[?2026l
+out 386
+[?2026h[H[4G9[2C[1B20[2C[1B21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[40;1H[38;3H[?2026l
+out 20
+]0;◐ Claude Code
+out 385
+[?2026h[H[3G21[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[40;1H[38;3H[?2026l
+out 381
+[?2026h[H[4G2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[40;1H[38;3H[?2026l
+out 384
+[?2026h[H[4G4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[40;1H[38;3H[?2026l
+out 385
+[?2026h[H[4G6[3C[1B7[3C[1B8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[40;1H[38;3H[?2026l
+out 386
+[?2026h[H[4G8[3C[1B9[2C[1B30[2C[1B31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[2C[1B61[3C[1B2[40;1H[38;3H[?2026l
+out 382
+[?2026h[H[4G9[2C[1B30[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[3C[1B1[3C[1B2[3C[1B3[40;1H[38;3H[?2026l
+out 385
+[?2026h[H[3G31[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[2C[1B61[3C[1B2[3C[1B3[3C[1B4[3C[1B5[40;1H[38;3H[?2026l
+out 47
+[?2026h[H[37C[39B[K[40;1H[38;3H[?2026l
+out 384
+[?2026h[H[4G3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[2C[1B61[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[40;1H[38;3H[?2026l
+out 20
+]0;◑ Claude Code
+out 381
+[?2026h[H[4G4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[40;1H[38;3H[?2026l
+out 385
+[?2026h[H[4G6[3C[1B7[3C[1B8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[2C[1B61[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B70[40;1H[38;3H[?2026l
+out 386
+[?2026h[H[4G8[3C[1B9[2C[1B40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[2C[1B61[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B70[2C[1B71[3C[1B2[40;1H[38;3H[?2026l
+out 386
+[?2026h[H[3G40[2C[1B41[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[2C[1B61[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B70[2C[1B71[3C[1B2[3C[1B3[3C[1B4[40;1H[38;3H[?2026l
+out 381
+[?2026h[H[4G1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B70[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[40;1H[38;3H[?2026l
+out 384
+[?2026h[H[4G3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[2C[1B61[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B70[2C[1B71[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[40;1H[38;3H[?2026l
+out 384
+[?2026h[H[4G5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[2C[1B61[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B70[2C[1B71[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[40;1H[38;3H[?2026l
+out 382
+[?2026h[H[4G6[3C[1B7[3C[1B8[3C[1B9[2C[1B50[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B70[3C[1B1[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B80[40;1H[38;3H[?2026l
+out 20
+]0;✳ Claude Code
+out 506
+[?2026h[H[4G8[3C[1B9[2C[1B50[2C[1B51[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B60[2C[1B61[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B70[2C[1B71[3C[1B2[3C[1B3[3C[1B4[3C[1B5[3C[1B6[3C[1B7[3C[1B8[3C[1B9[2C[1B80[2C[1B[K[1B[38;2;153;153;153m✻[3GSautéed for 5s · done 1:30 PM[3B[39m❯ [21C[2B[38;2;153;153;153m? for shortcuts[39m[K[40;1H[38;3H[?2026l
+in 1
+/
+out 60
+(B[?2004h[<u[>5u[>4;2m[?1000h[?1002h[?1003h[?1006h
+out 635
+[?2026h[H[2C[30B[K[2C[1B[38;2;177;185;249m❯ /add-dir                    Add a new working directory[2C[1B[38;2;153;153;153m  /autocompact                Set how full the context gets before auto-summarizing[2C[1B  /background                 Send this session to the background and free the terminal[1B[39m [3G[38;2;153;153;153m  /branch  [15G  [18G [20G    [25G    [30G   Create a branch of the current conversation at this point[2C[1B  /btw                        Ask a quick side question without interrupting the main conversation[103G[39m[K[2C[2B/[7m [18C[2B[27m[K[40;1H[38;4H[?2026l
+in 1
+e
+out 867
+[?2026h[H[5C[31B[38;2;177;185;249m[1me[22mxit   [33G[1mE[22mxit th[41G CLI[39m[K[5C[1B[1me[22m[38;2;153;153;153mff[10Grt     [34G[39m[1me[37G[22m[38;2;153;153;153meffort [45Gevel[50Gf[52Gr model u[62Gag[65G[39m[K[5C[1B[1me[22m[38;2;153;153;153mxport    [33G[39m[1mE[22m[38;2;153;153;153mxpor[39G the curre[50Gt conv[57Grs[60Gtion to a file or[78Gclipboard[39m[K[5C[1B[38;2;153;153;153mcod[39m[1me[22m[38;2;153;153;153m-review[33GR[39m[1me[22m[38;2;153;153;153mview[40Gthe current[52Gdiff, o[60G a PR [67Gumber/branch/path[85Gtarget, for correctness bugs (plus[2C[1B[39m                              [38;2;153;153;153mr[39m[1me[22m[38;2;153;153;153muse/simplif[47Gcation/efficiency cleanups where[85Godel's r[94Gview recipe covers them)…[3C[2B[39me[7m [27m[40;1H[38;5H[?2026l
+in 1
+x
+out 683
+[?2026h[H[6C[31B[38;2;177;185;249m[1mx[34Gx[6C[1B[39mx[22m[38;2;153;153;153mp[33G[39m[1mEx[22m[38;2;153;153;153mport the[44Gcurrent conversation to a file or clipboard[5C[1Bcont[39m[1mex[22m[38;2;153;153;153mt[33GVisualize cur[47Gent cont[39m[1mex[22m[38;2;153;153;153mt usage[65Gas[70Gco[73Gored[78Ggr[81Gd[39m[K[5C[1B[38;2;153;153;153mup[9Gate-config[33GUse this skill to con[55Gigure[61Gthe Claud[71G Code harness[85Gvia settings.json. Automated[39m[K[32C[1B[38;2;153;153;153mbehaviors ("[46Grom n[52Gw on when X", "[69Gch time X", "whenever X", "before/after X")[113Grequi[4C[2B[39mx[7m [27m[40;1H[38;6H[?2026l
+in 1
+i
+out 467
+[?2026h[H[2C[31B[K[2C[1B[K[2C[1B[38;2;177;185;249m❯ /[1mexi[22mt                       [1mExi[22mt the CLI[39m[K[5C[1B[38;2;153;153;153mverify       [33GVerify that a code chan[57Ge ac[62Gually do[71Gs what it's [84Gupposed [93Go by exercising i[111G[39m[K[32C[1B[38;2;153;153;153mend-to-end and observi[56Gg b[60Ghavior — drive the affected flow, not just tests[109Gor typech[5C[2B[39mi[7m [27m[40;1H[38;7H[?2026l
+out 214
+[?2026h[H[2C[30B78.[7GLocal[13Gfixture[21Gparagraph[31Gfor[35Gscrolling[45Gand[49Ghistory.[2C[1B79.[7GLocal[13Gfixture[21Gparagraph[31Gfor[35Gscrolling[45Gand[49Ghistory.[40;1H[38;7H[?2026l
+in 1
+t
+out 311
+[?2026h[H[2C[33B[K[2C[1B[38;2;177;185;249m❯ /[1mexit[22m                       [1mExit[22m the CLI[39m[K[2C[1B[38;2;153;153;153m  /context                    Visualize current context us[62Gge as a colored grid[39m[K[2C[2B[38;2;177;185;249m/exit[39m[7m [27m[40;1H[38;8H[?2026l
+out 124
+[?2026h[H[2C[32B80.[7GLocal[13Gfixture[21Gparagraph[31Gfor[35Gscrolling[45Gand[49Ghistory.[40;1H[38;8H[?2026l
+in 1
+
+out 32
+[?1006l[?1003l[?1002l[?1000l
+out 22
+[?2026h[?25h[?2026l
+out 107
+[?1004l[<u[?1049l[>4m[>4m[<u[?2031l[?2004l(B[?1016l[?1006l[?1003l[?1002l[?1000l[?25h7[r8
+out 6
+[?25h
+out 95
+(B[?1016l[?1006l[?1003l[?1002l[?1000l[>4m[?1004l[?2031l[?2004l[<u[?25h7[r8]0;
+out 119
+[2m[22m
+[2mResume this session with:[22m
+[2mclaude --resume 1f4e6446-f21c-4a1c-8839-9900e1a7dcf8[22m
+[2m[22m
+out 6
+[?25h

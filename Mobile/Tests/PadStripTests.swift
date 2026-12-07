@@ -7,7 +7,7 @@ import XCTest
 /// the sidebar's space rows, the shown tab's neighbour after a close, the panes of Review and Commits, and the mode kept
 /// across launches. On the Spaces sample (`TabsSample`: mba2's app space holds claude, dev and a split zsh tab).
 @MainActor
-final class PadStripTests: XCTestCase {
+final class PadStripTests: RecordedCase {
     private let mba2 = TabsSample.mba2.id, studio = TabsSample.studio.id
     private func tab(_ host: UUID, _ key: String) -> TabRef { TabRef(host: host, key: key) }
     private func space(_ host: UUID, _ key: String) -> SpaceRef { SpaceRef(host: host, key: key) }
@@ -77,7 +77,7 @@ final class PadStripTests: XCTestCase {
     func testARestoredGitModeWaitsForTheRepository() throws {
         let suite = "pad-strip-restore-\(UUID().uuidString)"
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { memory.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
         let shown = tab(mba2, "herdr:app:1")
         memory.set(try JSONEncoder().encode(shown), forKey: SpacesNavigator.shownTabKey)
         memory.set("commits", forKey: SpacesNavigator.shownModeKey)
@@ -101,7 +101,7 @@ final class PadStripTests: XCTestCase {
             let sketch = TopologySketch(spaces: [.init(key: "herdr:app", name: "app", tabs: keys.map { key in
                 .init(key: key, name: "zsh", panes: [.init(key: "p:" + key, cwd: "/Users/alex/src/app")])
             })])
-            model.sync([TabsHostInput(host: TabsFixtures.host, client: nil, topology: sketch.topology)])
+            model.sync([TabsHostInput(host: TabsFixtures.host, topology: sketch.topology)])
         }
         sync(["herdr:app:1", "herdr:app:2", "herdr:app:3"])
         let navigator = self.navigator(model)
@@ -124,17 +124,20 @@ final class PadStripTests: XCTestCase {
     /// Review's pane empties when its change leaves the list (committed or reverted meanwhile); before the list has
     /// read, the pane keeps what was chosen.
     func testReviewsPaneEmptiesWhenItsChangeLeaves() async throws {
-        let app = MobileComposition(hosts: HostSessions(store: HostStore(url: nil, hosts: []),
-                                                         keys: KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none,
-                                                                        secureEnclaveAvailable: false),
-                                                         knownHosts: KnownHostStore(url: nil), driver: ScriptedHostSessionDriver(),
-                                                         active: false),
+        let app = MobileComposition(hosts: try await TestSupport.fixtureSessions([], active: false),
                                     tabs: TabsSample.model(), presences: TerminalPresences(),
                                     markers: ChatMarkers(store: ChatMarkerMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()),
-                                    drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), feedsTabs: false)
+                                    drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), settings: MobileSettings(defaults: TestSupport.defaults()), modelMemory: ChatModelMemory(url: nil), feedsTabs: false)
         let claude = tab(mba2, "herdr:app:1")
         let files = app.filesContent
-        let change = try XCTUnwrap(ReviewSample.status().changes.first)
+        let route = try await TestSupport.open().route
+        let directory = try await TestSupport.work() + "/files/reader"
+        let reader = TestSupport.reviewReader(route)
+        app.review.reader = { _ in reader }
+        app.gitFacts.route = { _ in route }
+        await app.gitFacts.resolve(SpaceGitFacts.Key(host: mba2, key: claude.key), directory: directory)
+        let status = try await reader.status(directory)
+        let change = try XCTUnwrap(status.changes.first)
         let gone = FilesRoute(mode: .review, path: "src/gone.ts", detail: change.area.rawValue)
         XCTAssertTrue(files.paneShows(claude, gone), "Before the list has read")
         let root = try XCTUnwrap(app.gitFacts.facts(SpaceGitFacts.Key(host: mba2, key: claude.key))?.root)
@@ -253,7 +256,7 @@ final class PadStripTests: XCTestCase {
     func testTheModeIsKeptWithTheTab() throws {
         let suite = "pad-strip-memory-\(UUID().uuidString)"
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { memory.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
         let shown = tab(mba2, "herdr:app:1")
         let first = SpacesNavigator(model: TabsSample.model(), memory: memory)
         first.restoreSplit(splits: true)
@@ -322,7 +325,7 @@ final class PadStripTests: XCTestCase {
         }
         window.rootViewController = UIHostingController(rootView: row)
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         // A long title and a short one take the same width: 600 points less two gaps, in three.
         for name in ["long", "selected", "short"] {

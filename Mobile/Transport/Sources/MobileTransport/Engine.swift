@@ -16,10 +16,6 @@ public enum SSHTransportEngine: String, Sendable, Hashable, CaseIterable {
   /// (`SSHClient.connector()`): connections and key files, as the seam's contract below says, with the differences
   /// `SwiftEngine` lists. The default.
   case swift
-  #if DISPATCH_RUSSH
-  /// Rust russh behind the C ABI in Core/, built in only with `DISPATCH_RUSSH=1`.
-  case russh
-  #endif
 
   /// The engine of a build that is told nothing else: the Swift one.
   public static let standard: SSHTransportEngine = .swift
@@ -44,8 +40,7 @@ public enum SSHTransportEngine: String, Sendable, Hashable, CaseIterable {
     #if DEBUG
     if let name = ProcessInfo.processInfo.environment["DISPATCH_SSH_ENGINE"], !name.isEmpty {
       guard let engine = SSHTransportEngine(rawValue: name) else {
-        preconditionFailure("DISPATCH_SSH_ENGINE=\(name): expected one of \(allCases.map(\.rawValue))"
-                            + (name == "russh" ? " (russh is built in only with DISPATCH_RUSSH=1)" : ""))
+        preconditionFailure("DISPATCH_SSH_ENGINE=\(name): expected one of \(allCases.map(\.rawValue))")
       }
       return engine
     }
@@ -59,10 +54,6 @@ public enum SSHTransportEngine: String, Sendable, Hashable, CaseIterable {
     case .swift:
       // SwiftEngine.swift: the adapter over Sources/SSHEngine's facade, on its driver.
       SwiftEngine(connector: SSHClient.connector())
-    #if DISPATCH_RUSSH
-    case .russh:
-      RusshEngine.shared
-    #endif
     }
   }
 }
@@ -207,6 +198,9 @@ protocol EngineSessionEvents: AnyObject, Sendable {
 /// After the connection ended everything stays safe to call: `close` does nothing (no second `disconnected`), a
 /// channel's `opened` reports `channelClosed`, a login ends with an error (see the logins).
 protocol EngineSession: AnyObject, Sendable {
+  /// The address reached (default nil): see the extension below.
+  var peerAddress: String? { get }
+
   /// Disconnects (SSH_MSG_DISCONNECT, by application) and returns at once; `disconnected(.channelClosed)` follows.
   /// Every channel ends (`exited(.lost)`, or the status that already arrived).
   func close()
@@ -317,6 +311,11 @@ protocol EngineSession: AnyObject, Sendable {
   /// already queued goes first), else `.lost`. The server decides when the shell itself ends (sshd hangs it up).
   /// Never `exited(.refused)`.
   func shell(term: String, columns: UInt32, rows: UInt32, events: any EngineChannelEvents) -> any EngineShell
+}
+
+extension EngineSession {
+  /// The address the connection reached, as text (the linked helper's UDP); nil when unknown.
+  var peerAddress: String? { nil }
 }
 
 /// How a login ended, short of an error (`EngineSession`).

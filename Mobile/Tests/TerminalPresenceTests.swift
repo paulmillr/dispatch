@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 import XCTest
 @preconcurrency import Term
@@ -7,7 +8,198 @@ import XCTest
 /// published to the helper at most 30 times a second, scrollback chosen by backend kind, and presences shared and
 /// reattached by topology key.
 @MainActor
-final class TerminalPresenceTests: XCTestCase {
+final class TerminalPresenceTests: RecordedCase {
+    private func opened(_ terminal: TestSupport.Terminal, since start: Int) -> [UInt32] {
+        AppHelper.asked.withLock { Array($0.dropFirst(start)) }.compactMap {
+            guard $0.route == terminal.feed.route, case .pty(.open(let params)) = $0.command,
+                  UInt64(params.pane) == terminal.feed.terminal else { return nil }
+            return params.object
+        }
+    }
+
+    private func closed(_ object: UInt32, route: UInt64, since start: Int) -> Bool {
+        AppHelper.asked.withLock { Array($0.dropFirst(start)) }.contains {
+            if $0.route == route, case .pty(.close(let params)) = $0.command { return params.object == object }
+            return false
+        }
+    }
+
+    private func screen(_ presence: TerminalPresence) -> String {
+        presence.session.locked { String(decoding: presence.session.surface.readText(.viewport), as: UTF8.self) }
+    }
+
+    func testAPresenceIsAttachedOnlyWhileUsedAndKeepsItsLastScreen() async throws {
+        let first = try await TestSupport.fixtureTerminal(), second = try await TestSupport.fixtureTerminal()
+        let start = AppHelper.asked.withLock { $0.count }
+        let presences = TerminalPresences()
+        let key = TerminalPresences.Key(host: UUID(), node: "native:fixture")
+        let presence = presences.open(key, feed: first.feed, terminal: first.feed.terminal, route: first.feed.route)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(presence.attached, "made, not attached: nobody uses it yet")
+        XCTAssertTrue(opened(first, since: start).isEmpty)
+        presences.retain(key)
+        presences.retain(key)
+        try await TestSupport.eventually { self.opened(first, since: start).count == 1 }
+        let object = try XCTUnwrap(opened(first, since: start).first)
+        try await first.output(Data("\u{1B}[2J\u{1B}[Hlast screen".utf8))
+        try await TestSupport.eventually { self.screen(presence) == "last screen" }
+        presences.release(key)
+        XCTAssertTrue(presence.attached, "the chat still uses it")
+        presences.release(key)
+        XCTAssertFalse(presence.attached, "the last user let go")
+        try await TestSupport.eventually { self.closed(object, route: first.feed.route, since: start) }
+        XCTAssertTrue(presences.presence(key) === presence, "kept for an instant redisplay")
+        XCTAssertEqual(screen(presence), "last screen")
+        presences.stopAll(host: key.host)
+        XCTAssertTrue(opened(second, since: start).isEmpty)
+        _ = presences.open(key, feed: second.feed, terminal: second.feed.terminal, route: second.feed.route)
+        presences.retain(key)
+        XCTAssertEqual(screen(presence), "last screen", "no empty frame before the repaint")
+        try await TestSupport.eventually { self.opened(second, since: start).count == 1 }
+        try await second.output(Data("\u{1B}[2J\u{1B}[Hfresh".utf8))
+        try await TestSupport.eventually { self.screen(presence) == "fresh" }
+        XCTAssertEqual(opened(first, since: start).count, 1)
+        presences.release(key)
+        presences.release(key)
+        XCTAssertFalse(presence.attached)
+        presences.close(key)
+    }
+
+    func testShowingATerminalAgainKeepsItsNewAttachment() async throws {
+        let terminal = try await TestSupport.fixtureTerminal()
+        let start = AppHelper.asked.withLock { $0.count }
+        let presences = TerminalPresences()
+        let key = TerminalPresences.Key(host: UUID(), node: "native:fixture")
+        let presence = presences.open(key, feed: terminal.feed, terminal: terminal.feed.terminal, route: terminal.feed.route)
+        presences.retain(key)
+        try await TestSupport.eventually { self.opened(terminal, since: start).count == 1 }
+        presences.release(key)
+        presences.retain(key)
+        try await TestSupport.eventually { self.opened(terminal, since: start).count == 2 }
+        let object = try XCTUnwrap(opened(terminal, since: start).last)
+        try await Task.sleep(for: .milliseconds(200))
+        presence.feed.send(Data("x".utf8))
+        try await TestSupport.eventually { try await terminal.input() == Data("x".utf8) }
+        XCTAssertFalse(closed(object, route: terminal.feed.route, since: start), "The new attachment was cancelled")
+        XCTAssertTrue(presence.attached)
+        XCTAssertNil(presence.ended)
+        presences.close(key)
+    }
+
+    func testPresencesAreSharedByKeyAndReattachAfterAReconnect() async throws {
+        let first = try await TestSupport.fixtureTerminal()
+        let connection = try await TestSupport.fixtureTerminal()
+        let second = try await TestSupport.fixtureTerminal(route: connection.feed.route)
+        XCTAssertNotEqual(first.feed.terminal, second.feed.terminal)
+        XCTAssertNotEqual(first.feed.route, second.feed.route)
+        let start = AppHelper.asked.withLock { $0.count }
+        let presences = TerminalPresences()
+        let key = TerminalPresences.Key(host: UUID(), node: "native:fixture")
+        let presence = presences.open(key, feed: first.feed, terminal: first.feed.terminal, route: first.feed.route)
+        presences.retain(key)
+        try await TestSupport.eventually { self.opened(first, since: start).count == 1 }
+        let object = try XCTUnwrap(opened(first, since: start).first)
+        try await first.output(Data("\u{1B}[2J\u{1B}[Hbefore".utf8))
+        try await TestSupport.eventually { self.screen(presence) == "before" }
+        XCTAssertTrue(presences.open(key, feed: first.feed, terminal: first.feed.terminal, route: first.feed.route) === presence)
+        XCTAssertEqual(opened(first, since: start).count, 1, "The same terminal is not attached twice")
+        let reopened = presences.open(key, feed: second.feed, terminal: second.feed.terminal, route: second.feed.route)
+        XCTAssertTrue(reopened === presence)
+        try await TestSupport.eventually { self.opened(second, since: start).count == 1 }
+        try await TestSupport.eventually { self.closed(object, route: first.feed.route, since: start) }
+        try await second.output(Data("\u{1B}[2J\u{1B}[Hafter".utf8))
+        try await TestSupport.eventually { self.screen(presence) == "after" }
+        presences.close(key)
+        XCTAssertNil(presences.presence(key))
+        XCTAssertFalse(presence.attached)
+    }
+
+    func testAReconnectWithTheSameNodeIdReattachesThroughTheNewClient() async throws {
+        let first = try await TestSupport.fixtureTerminal(), second = try await TestSupport.fixtureTerminal()
+        XCTAssertEqual(first.feed.terminal, second.feed.terminal, "A new helper starts its pane IDs again")
+        let start = AppHelper.asked.withLock { $0.count }
+        let presences = TerminalPresences()
+        let key = TerminalPresences.Key(host: UUID(), node: "native:fixture")
+        let presence = presences.open(key, feed: first.feed, terminal: first.feed.terminal, route: first.feed.route)
+        presences.retain(key)
+        try await TestSupport.eventually { self.opened(first, since: start).count == 1 }
+        presences.stopAll(host: key.host)
+        let reopened = presences.open(key, feed: second.feed, terminal: second.feed.terminal, route: second.feed.route)
+        XCTAssertTrue(reopened === presence)
+        try await TestSupport.eventually { self.opened(second, since: start).count == 1 }
+        XCTAssertEqual((presence.feed as? MobilePaneFeed)?.route, second.feed.route)
+        XCTAssertEqual(opened(first, since: start).count, 1, "Nothing is attached again on the old client")
+        presences.close(key)
+    }
+
+    /// A program's clipboard write reaches the pasteboard only from a feed that may write it (a plain shell's pane feed,
+    /// `MobilePaneFeed(clipboardWrite: true)`), and the presence's configuration says so through a font change; a
+    /// helper pane's write, or one a local emulator parsed from a feed without the right, never does (ported from the
+    /// plain-shell clipboard test: its write now comes as the helper's copy event, `.clipboard`).
+    func testClipboardWritesReachThePasteboardOnlyFromAFeedThatMay() async throws {
+        let terminal = try await TestSupport.fixtureTerminal()
+        let write = "\u{1B}]52;c;\(Data("copied on the host".utf8).base64EncodedString())\u{7}"
+        var copied: [String] = []
+        let plain = TerminalPresence(feed: MobilePaneFeed(route: terminal.feed.route, terminal: terminal.feed.terminal, clipboardWrite: true),
+                                     configuration: TerminalConfiguration())
+        plain.pasteboard = { copied.append($0) }
+        XCTAssertTrue(plain.configuration.clipboardWrite)
+        XCTAssertEqual(plain.configuration.config().clipboardWrite.rawValue, "allow")
+        var bigger = plain.configuration
+        bigger.fontSize += 2
+        bigger.clipboardWrite = false
+        plain.configure(bigger)
+        XCTAssertTrue(plain.configuration.clipboardWrite, "A new font size keeps the feed's clipboard choice")
+        plain.start()
+        try await TestSupport.eventually { plain.attached }
+        try await terminal.output(Data(write.utf8))
+        try await TestSupport.eventually { !copied.isEmpty }
+        XCTAssertEqual(copied, ["copied on the host"])
+        plain.stop()
+
+        let helper = TerminalPresence(feed: terminal.feed, configuration: TerminalConfiguration())
+        helper.pasteboard = { copied.append($0) }
+        helper.start()
+        try await TestSupport.eventually { helper.attached }
+        try await terminal.output(Data((write + "\u{1B}[2J\u{1B}[Hhelperdone").utf8))
+        try await TestSupport.eventually { helper.session.locked { String(decoding: helper.session.surface.readText(.viewport), as: UTF8.self) }.contains("helperdone") }
+        try await Task.sleep(for: .milliseconds(50))
+        helper.stop()
+
+        let deniedTerminal = try await TestSupport.fixtureTerminal(Data(write.utf8) + Data("done".utf8))
+        let denied = TerminalPresence(feed: deniedTerminal.feed, configuration: TerminalConfiguration())
+        denied.pasteboard = { copied.append($0) }
+        XCTAssertFalse(denied.configuration.clipboardWrite)
+        XCTAssertEqual(denied.configuration.config().clipboardWrite.rawValue, "deny")
+        denied.start()
+        try await deniedTerminal.output(Data("\u{1B}[2J\u{1B}[H".utf8) + deniedTerminal.initial)
+        try await TestSupport.eventually { denied.session.locked { String(decoding: denied.session.surface.readText(.viewport), as: UTF8.self) } == "done" }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(copied, ["copied on the host"], "Nothing from a feed without clipboard writes")
+        denied.stop()
+    }
+
+    /// The original plain-shell policy includes the host's read: the phone never lends it the pasteboard. The
+    /// write/denial checks use the actual helper feed above, and the read's actual reply goes to the child's raw stdin.
+    func testClipboardWritesReachThePasteboardOnlyFromAPlainShell() async throws {
+        try await testClipboardWritesReachThePasteboardOnlyFromAFeedThatMay()
+        let terminal = try await TestSupport.fixtureTerminal()
+        let plain = TerminalPresence(feed: MobilePaneFeed(route: terminal.feed.route, terminal: terminal.feed.terminal, clipboardWrite: true),
+                                     configuration: TerminalConfiguration())
+        plain.start()
+        defer { plain.stop() }
+        try await TestSupport.eventually { plain.current }
+        // The helper preserves the request's OSC terminator (its PTY owner tests both forms); use ST for the
+        // original test's exact empty-answer bytes.
+        try await terminal.output(Data("\u{1B}]52;c;?\u{1B}\\".utf8))
+        var read = Data()
+        try await TestSupport.eventually {
+            read = try await terminal.input()
+            return !read.isEmpty
+        }
+        XCTAssertEqual(String(decoding: read, as: UTF8.self), "\u{1B}]52;c;\u{1B}\\", "A read gets an empty answer")
+    }
+
     func testPresenceParsesAndPublishesWithoutAView() async throws {
         let feed = ScriptedTerminalFeed(output: Data("\u{1B}[32m$\u{1B}[0m claude\r\n> \u{1B}[2mtry \"fix the tests\"\u{1B}[0m\r\u{1B}[2C".utf8))
         let presence = TerminalPresence(feed: feed, grid: (columns: 60, rows: 20), configuration: TerminalConfiguration())
@@ -82,103 +274,17 @@ final class TerminalPresenceTests: XCTestCase {
 
     func testRemoteClipboardEventsDoNotChangeThePasteboard() async throws {
         let previous = UIPasteboard.general.string
-        defer { UIPasteboard.general.string = previous }
+        defer { AppReplay.retire { UIPasteboard.general.string = previous } }
         UIPasteboard.general.string = "kept"
-        let feed = ControlledFeed()
+        let terminal = try await TestSupport.fixtureTerminal()
+        let feed = terminal.feed
         let presence = TerminalPresence(feed: feed, configuration: TerminalConfiguration())
         presence.start()
-        feed.events?.yield(.clipboard(Data("host-controlled".utf8)))
+        try await terminal.output(Data("\u{1B}]52;c;\(Data("host-controlled".utf8).base64EncodedString())\u{7}".utf8))
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(UIPasteboard.general.string, "kept")
         XCTAssertEqual(presence.configuration.config().clipboardWrite.rawValue, "deny")
         presence.stop()
-    }
-
-    /// A plain shell's presence (`shell:<uuid>`) scrolls its own history from the first line (the server-history UI
-    /// never shows); its PTY opens at the session's grid when the presence attaches and later grids become
-    /// window-changes; closing the presence closes the shell.
-    func testAPlainShellPresenceOwnsItsScrollbackAndSizesItsPTY() async throws {
-        let opener = ScriptedShellOpener()
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "shell:\(UUID().uuidString)")
-        let presence = presences.open(key, feed: PlainShellFeed(opener: opener))
-        XCTAssertEqual(presence.scrollback, .client)
-        XCTAssertEqual(presence.scroll.server, .appOwned, "Local scrolling before any answer")
-        XCTAssertTrue(opener.shells.isEmpty, "Nothing opened before anyone uses it")
-        presences.retain(key)
-        try await TestSupport.eventually { !opener.shells.isEmpty }
-        let shell = try XCTUnwrap(opener.shells.first)
-        let attached = presence.session.currentSize
-        XCTAssertEqual(shell.size, .init(columns: attached.columns, rows: attached.rows), "The PTY opens at the session's grid")
-        XCTAssertEqual(shell.term, PlainShellFeed.term)
-        shell.emit("$ ")
-        try await TestSupport.eventually { presence.session.frameStats().bytesFed == 2 }
-        presence.session.setGrid(columns: attached.columns + 10, rows: attached.rows + 5)
-        let resized = presence.session.currentSize
-        try await TestSupport.eventually { !shell.resizes.isEmpty }
-        XCTAssertEqual(shell.resizes, [.init(columns: resized.columns, rows: resized.rows)], "A later grid is a window-change")
-        XCTAssertTrue(presences.open(key, feed: PlainShellFeed(opener: opener)) === presence, "Views asking again keep the shell")
-        XCTAssertEqual(opener.shells.count, 1)
-        presences.close(key)
-        try await TestSupport.eventually { shell.isClosed }
-    }
-
-    /// A plain shell's end shows as the ended card and is never restarted: views ask for their presence on every update.
-    func testAnEndedPlainShellIsNotReopened() async throws {
-        let opener = ScriptedShellOpener()
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "shell:\(UUID().uuidString)")
-        let presence = presences.open(key, feed: PlainShellFeed(opener: opener))
-        presences.retain(key)
-        try await TestSupport.eventually { presence.attached && !opener.shells.isEmpty }
-        opener.shells[0].end(.status(130))
-        try await TestSupport.eventually { presence.ended != nil }
-        XCTAssertEqual(presence.ended, .exited(130))
-        for _ in 0..<3 { XCTAssertTrue(presences.open(key, feed: PlainShellFeed(opener: opener)) === presence) }
-        presences.release(key)
-        presences.retain(key)
-        XCTAssertEqual(opener.shells.count, 1, "No second shell")
-        presences.close(key)
-    }
-
-    /// OSC 52 writes reach the pasteboard only from a feed that allows them (a plain shell): its surface is configured
-    /// `clipboard-write = allow`, a helper-like feed keeps `deny` and its program's write goes nowhere. A program's
-    /// read is answered empty either way. Asserted through the presence's `pasteboard` sink.
-    func testClipboardWritesReachThePasteboardOnlyFromAPlainShell() async throws {
-        let write = "\u{1B}]52;c;\(Data("copied on the host".utf8).base64EncodedString())\u{7}"
-        var copied: [String] = []
-
-        let opener = ScriptedShellOpener()
-        let plain = TerminalPresence(feed: PlainShellFeed(opener: opener), configuration: TerminalConfiguration())
-        plain.pasteboard = { copied.append($0) }
-        XCTAssertTrue(plain.configuration.clipboardWrite)
-        XCTAssertEqual(plain.configuration.config().clipboardWrite.rawValue, "allow")
-        var bigger = plain.configuration
-        bigger.fontSize += 2
-        bigger.clipboardWrite = false
-        plain.configure(bigger)
-        XCTAssertTrue(plain.configuration.clipboardWrite, "A new font size keeps the feed's clipboard choice")
-        plain.start()
-        try await TestSupport.eventually { !opener.shells.isEmpty }
-        let shell = opener.shells[0]
-        shell.emit(write)
-        try await TestSupport.eventually { !copied.isEmpty }
-        XCTAssertEqual(copied, ["copied on the host"])
-        shell.emit("\u{1B}]52;c;?\u{7}")
-        try await TestSupport.eventually { !shell.written.isEmpty }
-        XCTAssertEqual(String(decoding: shell.written, as: UTF8.self), "\u{1B}]52;c;\u{1B}\\", "A read gets an empty answer")
-        plain.stop()
-
-        let helperLike = ScriptedTerminalFeed(output: Data(write.utf8) + Data("done".utf8))
-        let denied = TerminalPresence(feed: helperLike, configuration: TerminalConfiguration())
-        denied.pasteboard = { copied.append($0) }
-        XCTAssertFalse(denied.configuration.clipboardWrite)
-        XCTAssertEqual(denied.configuration.config().clipboardWrite.rawValue, "deny")
-        denied.start()
-        try await TestSupport.eventually { denied.session.locked { String(decoding: denied.session.surface.readText(.viewport), as: UTF8.self) } == "done" }
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(copied, ["copied on the host"], "Nothing from a feed without clipboard writes")
-        denied.stop()
     }
 
     func testScrollbackFollowsTheBackendKind() {
@@ -228,184 +334,64 @@ final class TerminalPresenceTests: XCTestCase {
         presence.stop()
     }
 
-    /// tmux keeps one size per window: while the server holds another grid than the view's (another client, a split
-    /// window) for longer than a resize takes, the screen follows the server's, as the Mac's `tmuxGrid`; it goes back
-    /// once they agree. A size right after the phone's own resize is the old one and never shows.
-    func testTheScreenFollowsTheServersGridOnlyOnceItHolds() async throws {
-        let peer = ScriptedHelper.terminal()
-        defer { peer.close() }
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "app:%7")
-        let presence = presences.open(key, feed: HelperTerminalFeed(client: peer.client, terminal: 7), terminal: 7,
-                                      client: peer.client, scrollback: .client)
-        presences.retain(key)
-        _ = try await peer.wait(for: "terminals.attach")
-        presence.offer(TerminalFeedSize(columns: 50, rows: 30))
-        presence.server(grid: (120, 40))
-        XCTAssertNil(presence.shownGrid, "Right after the phone's resize: the server's old size")
-        try await TestSupport.eventually { presence.shownGrid.map { $0 == (120, 40) } ?? false }
-        presence.server(grid: (50, 30))
-        XCTAssertNil(presence.shownGrid, "Agreed: the view's own grid again")
-        presences.close(key)
-    }
-
     /// A run of grid changes (a live window resize, a slide: a new grid every frame) reaches the feed once, at its last
     /// size, when it settles (`resizeQuiet`); a run that comes back to the size the feed has sends nothing, and a
     /// single change goes after the same short wait.
     func testARunOfGridChangesSendsItsLastSizeOnce() async throws {
-        let feed = ScriptedTerminalFeed(output: Data("$ ".utf8))
-        let presence = TerminalPresence(feed: feed, grid: (columns: 80, rows: 24), configuration: TerminalConfiguration())
-        presence.start()
-        let attached = presence.session.currentSize
+        let shells = try await TestSupport.shell()
+        let made = try await shells.newTab()
+        let tab = try XCTUnwrap(made)
+        let presence = try XCTUnwrap(shells.presences.presence(shells.presenceKey(tab.id)))
         try await TestSupport.eventually { presence.attached }
+        presence.session.setGrid(columns: 80, rows: 24)
+        try await Task.sleep(for: TerminalPresence.resizeQuiet * 3)
+        let attached = presence.session.currentSize
+        let before = AppHelper.asked.withLock { $0.count }
+        func sizes() -> [TerminalFeedSize] {
+            var sizes: [TerminalFeedSize] = []
+            for ask in AppHelper.asked.withLock({ Array($0.dropFirst(before)) }) {
+                switch ask.command {
+                case .mux(.resize(let size)):
+                    sizes.append(TerminalFeedSize(columns: Int(size.cols), rows: Int(size.rows)))
+                case .pty(.settings(let settings)) where !sizes.isEmpty:
+                    sizes[sizes.count - 1].cellWidth = Int(settings.cellWidth)
+                    sizes[sizes.count - 1].cellHeight = Int(settings.cellHeight)
+                default: break
+                }
+            }
+            return sizes
+        }
         for columns in 81...100 { presence.session.setGrid(columns: columns, rows: 24) }
-        XCTAssertEqual(feed.record.resizes, [], "Nothing while the run goes on")
+        XCTAssertEqual(sizes(), [], "Nothing while the run goes on")
         let last = presence.session.currentSize
         XCTAssertEqual(last.columns, 100)
-        try await TestSupport.eventually { !feed.record.resizes.isEmpty }
+        try await TestSupport.eventually { !sizes().isEmpty }
         try await Task.sleep(for: TerminalPresence.resizeQuiet * 3)
-        XCTAssertEqual(feed.record.resizes, [last], "Once, the last size")
-
+        XCTAssertEqual(sizes(), [last], "Once, the last size")
         for columns in [99, 98, 100] { presence.session.setGrid(columns: columns, rows: 24) }
         try await Task.sleep(for: TerminalPresence.resizeQuiet * 3)
-        XCTAssertEqual(feed.record.resizes, [last], "Back where the feed is: nothing to send")
-
+        XCTAssertEqual(sizes(), [last], "Back where the feed is: nothing to send")
         presence.session.setGrid(columns: attached.columns, rows: 30)
-        try await TestSupport.eventually { feed.record.resizes.count == 2 }
-        XCTAssertEqual(feed.record.resizes.last?.rows, 30)
+        try await TestSupport.eventually { sizes().count == 2 }
+        XCTAssertEqual(sizes().last?.rows, 30)
         presence.session.setGrid(columns: attached.columns, rows: 20)
         presence.stop()
         try await Task.sleep(for: TerminalPresence.resizeQuiet * 3)
-        XCTAssertEqual(feed.record.resizes.count, 2, "A detached feed gets no size")
-    }
-
-    /// A terminal shown again right after it was left (release, then retain) attaches the same feed again. The ended
-    /// attachment's task must not detach the new one: the screen stayed, but nothing typed reached the program and
-    /// nothing new was drawn.
-    func testShowingATerminalAgainKeepsItsNewAttachment() async throws {
-        let peer = ScriptedHelper.terminal()
-        defer { peer.close() }
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "app:%7")
-        let presence = presences.open(key, feed: HelperTerminalFeed(client: peer.client, terminal: 7), terminal: 7,
-                                      client: peer.client, scrollback: .client)
-        presences.retain(key)
-        _ = try await peer.wait(for: "terminals.attach")
-        presences.release(key)
-        presences.retain(key)
-        let attaches = try await peer.wait(for: "terminals.attach", count: 2)
-        // The first attachment's task ends meanwhile.
-        try await Task.sleep(for: .milliseconds(200))
-        presence.feed.send(Data("x".utf8))
-        _ = try await peer.wait(for: "terminals.input")
-        XCTAssertFalse(peer.cancellations.contains(attaches[1].id), "The new attachment was cancelled")
-        XCTAssertTrue(presence.attached)
-        XCTAssertNil(presence.ended)
-        presences.close(key)
-    }
-
-    /// Chat and Terminal share one presence per node; a reconnect's new terminal id reattaches it with the new feed.
-    func testPresencesAreSharedByKeyAndReattachAfterAReconnect() async throws {
-        let first = ScriptedHelper.terminal(), second = ScriptedHelper.terminal()
-        defer { first.close(); second.close() }
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "app:%3")
-        let presence = presences.open(key, feed: HelperTerminalFeed(client: first.client, terminal: 11), terminal: 11, scrollback: .client)
-        presences.retain(key)
-        let attach = try await first.wait(for: "terminals.attach")[0]
-        first.notify(attach.id, .output(.init(terminal: 11, bytes: Data("before".utf8))), method: "terminal.output")
-        try await TestSupport.eventually { presence.session.frameStats().bytesFed == 6 }
-        XCTAssertTrue(presences.open(key, feed: HelperTerminalFeed(client: first.client, terminal: 11), terminal: 11) === presence)
-        XCTAssertEqual(first.requests("terminals.attach").count, 1, "The same terminal is not attached twice")
-        // The helper restarted: the node has a new id on the new connection.
-        let reopened = presences.open(key, feed: HelperTerminalFeed(client: second.client, terminal: 4), terminal: 4)
-        XCTAssertTrue(reopened === presence)
-        let attach2 = try await second.wait(for: "terminals.attach")[0]
-        try await TestSupport.eventually { first.cancellations.contains(attach.id) }
-        second.notify(attach2.id, .output(.init(terminal: 4, bytes: Data("after".utf8))), method: "terminal.output")
-        try await TestSupport.eventually { presence.session.locked { String(decoding: presence.session.surface.readText(.viewport), as: UTF8.self) } == "after" }
-        presences.close(key)
-        XCTAssertNil(presences.presence(key))
-        XCTAssertFalse(presence.attached)
-    }
-
-    /// A new helper numbers its nodes from the start again, so an unchanged layout gives the same id after a reconnect:
-    /// the presence still reattaches, through the new client, instead of restarting its feed on the closed one.
-    func testAReconnectWithTheSameNodeIdReattachesThroughTheNewClient() async throws {
-        let first = ScriptedHelper(), second = ScriptedHelper()
-        defer { first.close(); second.close() }
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "app:%3")
-        let presence = presences.open(key, feed: HelperTerminalFeed(client: first.client, terminal: 11), terminal: 11,
-                                      client: first.client, scrollback: .client)
-        presences.retain(key)
-        _ = try await first.wait(for: "terminals.attach")
-        presences.stopAll(host: key.host)
-        let reopened = presences.open(key, feed: HelperTerminalFeed(client: second.client, terminal: 11), terminal: 11,
-                                      client: second.client)
-        XCTAssertTrue(reopened === presence)
-        _ = try await second.wait(for: "terminals.attach")
-        XCTAssertTrue((presence.feed as? HelperTerminalFeed)?.client === second.client)
-        XCTAssertEqual(first.requests("terminals.attach").count, 1, "Nothing is attached again on the old client")
-        presences.close(key)
+        XCTAssertEqual(sizes().count, 2, "A detached feed gets no size")
     }
 
     /// The Terminal segment asks for its presence on every update: an attachment that ended (the program exited, the
     /// attach failed) is not started again on the same feed, which would clear the last screen in a loop.
     func testAnEndedAttachmentIsNotRestartedByOpen() async throws {
-        let feed = ScriptedTerminalFeed([.output(Data("bye".utf8)), .exit(0)])
+        let feed = try await TestSupport.exitingTerminal(status: 0)
         let presences = TerminalPresences()
         let key = TerminalPresences.Key(host: UUID(), node: "app:%4")
         let presence = presences.open(key, feed: feed)
         presences.retain(key)
         try await TestSupport.eventually { presence.ended != nil }
         for _ in 0..<3 { XCTAssertTrue(presences.open(key, feed: feed) === presence) }
-        XCTAssertEqual(feed.record.attachments.count, 1)
+        XCTAssertEqual(attachments(feed), 1)
         XCTAssertEqual(presence.ended, .exited(0))
-        presences.close(key)
-    }
-
-    /// A presence is attached only while used (the Terminal segment on screen, a chat that needs the screen): the last
-    /// release detaches it but keeps its screen, which stays drawn until the next attachment's first output repaints
-    /// it; a presence nobody uses is not reattached after a reconnect.
-    func testAPresenceIsAttachedOnlyWhileUsedAndKeepsItsLastScreen() async throws {
-        let first = ScriptedHelper.terminal(), second = ScriptedHelper.terminal()
-        defer { first.close(); second.close() }
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "tmux:fixture:5")  // a terminal of the fixture topology
-        let presence = presences.open(key, feed: HelperTerminalFeed(client: first.client, terminal: 7), terminal: 7, client: first.client)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertFalse(presence.attached, "made, not attached: nobody uses it yet")
-        XCTAssertTrue(first.requests("terminals.attach").isEmpty)
-
-        presences.retain(key)  // the Terminal segment appears
-        presences.retain(key)  // a chat needs its screen
-        let attach = try await first.wait(for: "terminals.attach")[0]
-        first.notify(attach.id, .output(.init(terminal: 7, bytes: Data("last screen".utf8))), method: "terminal.output")
-        try await TestSupport.eventually { presence.session.frameStats().bytesFed == 11 }
-        presences.release(key)
-        XCTAssertTrue(presence.attached, "the chat still uses it")
-        presences.release(key)
-        XCTAssertFalse(presence.attached, "the last user let go")
-        try await TestSupport.eventually { first.cancellations.contains(attach.id) }
-        XCTAssertTrue(presences.presence(key) === presence, "kept for an instant redisplay")
-        let viewport = { presence.session.locked { String(decoding: presence.session.surface.readText(.viewport), as: UTF8.self) } }
-        XCTAssertEqual(viewport(), "last screen")
-
-        // A reconnect: an unused presence is not reattached; used again, it attaches through the new client and keeps
-        // the last screen until the new attachment paints.
-        presences.reopen(host: key.host, client: second.client, topology: HostFixture.topology())
-        XCTAssertTrue(second.requests("terminals.attach").isEmpty)
-        _ = presences.open(key, feed: HelperTerminalFeed(client: second.client, terminal: 9), terminal: 9, client: second.client)
-        presences.retain(key)
-        let attach2 = try await second.wait(for: "terminals.attach")[0]
-        XCTAssertEqual(viewport(), "last screen", "no empty frame before the repaint")
-        second.notify(attach2.id, .output(.init(terminal: 9, bytes: Data("fresh".utf8))), method: "terminal.output")
-        try await TestSupport.eventually { viewport() == "fresh" }
-        XCTAssertEqual(first.requests("terminals.attach").count, 1)
-        presences.release(key)
-        presences.release(key)  // an extra release is harmless
-        XCTAssertFalse(presence.attached)
         presences.close(key)
     }
 
@@ -449,232 +435,81 @@ final class TerminalPresenceTests: XCTestCase {
         func publish(_ screen: TerminalScreen) {}
     }
 
-    func testHelperFeedPublishesTheLatestScreen() async throws {
-        let peer = ScriptedHelper.terminal(open: ["terminals.attach", "terminals.publish"])
-        defer { peer.close() }
-        let feed = HelperTerminalFeed(client: peer.client, terminal: 5)
-        _ = feed.attach(TerminalFeedSize(columns: 80, rows: 24))
-        feed.publish(TerminalScreen(text: "one", column: 3, row: 0, faintTail: false))
-        let first = try await peer.wait(for: "terminals.publish")[0]
-        feed.publish(TerminalScreen(text: "two", column: 3, row: 0, faintTail: false))
-        feed.publish(TerminalScreen(text: "$ ls", column: 4, row: 1, faintTail: true))
-        peer.reply(first.id, .empty)
-        let published = try await peer.wait(for: "terminals.publish", count: 2)
-        struct Screen: Decodable {
-            struct Cursor: Decodable { let column: UInt32; let row: UInt32 }
-            let terminal: UInt64, text: String, cursor: Cursor, faint_tail: Bool
-        }
-        struct Params: Decodable { let params: Screen }
-        let latest = try HelperClientTests.decode(Params.self, published[1].body).params
-        XCTAssertEqual(latest.terminal, 5)
-        XCTAssertEqual(latest.text, "$ ls")
-        XCTAssertEqual(latest.cursor.column, 4)
-        XCTAssertEqual(latest.cursor.row, 1)
-        XCTAssertTrue(latest.faint_tail)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(peer.requests("terminals.publish").count, 2, "Publications made during a call collapse to the latest")
-    }
+}
 
-    // MARK: Host screens and held output (screens.host, terminals.follow)
-
-    private struct FollowParams: Decodable {
-        struct Follow: Decodable { let terminal: UInt64; let following: Bool; let subscription: UInt64? }
-        let params: Follow
-    }
-
-    private func follow(_ request: ScriptedHelper.Request) throws -> FollowParams.Follow {
-        try HelperClientTests.decode(FollowParams.self, request.body).params
-    }
-
-    private static let hostFeatures: Set<String> = [HelperSession.screensHost, HelperSession.terminalsFollow]
-
-    private func text(_ presence: TerminalPresence, _ tag: PointTag = .screen) -> String {
-        presence.session.locked { String(decoding: presence.session.surface.readText(tag), as: UTF8.self) }
-    }
-
-    /// A helper that reads tmux and herdr screens itself (`screens.host`) gets no `terminals.publish` from the phone, not
-    /// even a stray one, and the parse path reads no screen text for it; an older helper (no feature) is published to
-    /// as before.
-    func testAHelperReadingScreensItselfGetsNoPublicationAndNoScreenRead() async throws {
-        let peer = ScriptedHelper.terminal()
-        defer { peer.close() }
+extension TerminalPresenceTests {
+    func testAnEndedPlainShellIsNotReopened() async throws {
+        var record = ResilienceFixture.host("plain")
+        record.helper = false
+        let sessions = try await TestSupport.fixtureSessions([record], active: true)
+        let session = sessions.ordered[0]
+        try await TestSupport.eventually { session.link == .connected }
+        let opener = try XCTUnwrap(session.shellOpener)
+        let start = AppHelper.asked.withLock { $0.count }
+        let pane = try await opener.open()
+        let feed = MobilePaneFeed(route: opener.route, terminal: UInt64(pane), clipboardWrite: true)
         let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "tmux:fixture:5")
-        let presence = presences.open(key, feed: HelperTerminalFeed(client: peer.client, terminal: 7, features: [HelperSession.screensHost]),
-                                      terminal: 7, client: peer.client, scrollback: .client)
-        presences.retain(key, showing: true)
-        let attach = try await peer.wait(for: "terminals.attach")[0]
-        peer.notify(attach.id, .output(.init(terminal: 7, bytes: Data("$ claude\r\n> ".utf8))), method: "terminal.output")
-        try await TestSupport.eventually { presence.session.frameStats().bytesFed == 12 }
-        presence.schedulePublication()
-        presence.feed.publish(TerminalScreen(text: "stray", column: 0, row: 0, faintTail: false))
-        try await Task.sleep(for: TerminalPresence.publishInterval * 4)
-        XCTAssertTrue(peer.requests("terminals.publish").isEmpty, "one publication would turn the host's reads off")
-        XCTAssertEqual(presence.screensRead, 0, "nothing reads the screen's text")
-        XCTAssertTrue(presence.attached, "the helper's reads need the attach")
-        presences.close(key)
-
-        let older = ScriptedHelper.terminal()
-        defer { older.close() }
-        let olderKey = TerminalPresences.Key(host: UUID(), node: "tmux:fixture:5")
-        let published = presences.open(olderKey, feed: HelperTerminalFeed(client: older.client, terminal: 7), terminal: 7,
-                                       client: older.client, scrollback: .client)
-        presences.retain(olderKey)
-        let olderAttach = try await older.wait(for: "terminals.attach")[0]
-        older.notify(olderAttach.id, .output(.init(terminal: 7, bytes: Data("$ ".utf8))), method: "terminal.output")
-        _ = try await older.wait(for: "terminals.publish")
-        XCTAssertGreaterThan(published.screensRead, 0)
-        XCTAssertTrue(older.requests("terminals.follow").isEmpty, "an older helper's output is never held")
-        presences.close(olderKey)
-    }
-
-    /// A conversation's terminal no view shows (the Chat segment, another tab) holds its output after the grace
-    /// (`terminals.follow` false on its only attach subscription: no `subscription`); Chat still counts it attached and
-    /// nothing is published or read meanwhile. A view showing it asks for the repaint at once, and the repaint (tmux: `\ec`
-    /// and the whole history) is parsed as ordinary output: the grid and its scrollback are the repaint's alone. Hidden
-    /// again, it holds again after the grace.
-    func testAChatOnlyTerminalHoldsItsOutputAndRepaintsWhenShown() async throws {
-        let peer = ScriptedHelper.terminal()
-        defer { peer.close() }
-        let presences = TerminalPresences()
-        let chat = TerminalChatPresence(presences: presences)
-        let conversation = ChatConversationKey(host: UUID(), node: "tmux:fixture:5")
-        let key = TerminalPresences.Key(host: conversation.host, node: conversation.node)
-        let presence = presences.open(key, feed: HelperTerminalFeed(client: peer.client, terminal: 7, features: Self.hostFeatures),
-                                      terminal: 7, client: peer.client, scrollback: .client)
-        presence.followGrace = .milliseconds(300)
-        chat.retain(conversation, terminal: 7, client: peer.client, features: Self.hostFeatures)
-        let started = ContinuousClock.now
-        let attach = try await peer.wait(for: "terminals.attach")[0]
-        XCTAssertEqual(peer.requests("terminals.attach").count, 1, "one attach subscription per terminal")
-        let history = Data((1...200).map { "line \($0)" }.joined(separator: "\r\n").utf8)
-        peer.notify(attach.id, .output(.init(terminal: 7, bytes: history)), method: "terminal.output")
-        try await TestSupport.eventually { presence.session.frameStats().bytesFed == history.count }
-        XCTAssertTrue(text(presence).contains("line 1\n"), "the attach's history is the scrollback")
-
-        let hold = try await peer.wait(for: "terminals.follow")[0]
-        XCTAssertGreaterThanOrEqual(ContinuousClock.now - started, .milliseconds(300), "only after the grace")
-        let held = try follow(hold)
-        XCTAssertEqual(held.terminal, 7)
-        XCTAssertFalse(held.following)
-        XCTAssertNil(held.subscription, "the phone's only attach of the terminal")
-        try await TestSupport.eventually { presence.holding }
-        XCTAssertTrue(chat.attached(conversation), "held, still attached: sends are verified through the attach")
-        XCTAssertTrue(peer.requests("terminals.publish").isEmpty)
-        XCTAssertEqual(presence.screensRead, 0)
-        XCTAssertFalse(peer.cancellations.contains(attach.id))
-
-        presences.retain(key, showing: true)
-        XCTAssertFalse(presence.holding, "a view shows it: following again at once")
-        let resumed = try await peer.wait(for: "terminals.follow", count: 2)
-        XCTAssertTrue(try follow(resumed[1]).following)
-        let fed = presence.session.frameStats().bytesFed
-        peer.notify(attach.id, .output(.init(terminal: 7, bytes: Data("\u{1B}crepainted 1\r\nrepainted 2".utf8))), method: "terminal.output")
-        try await TestSupport.eventually(diagnostic: text(presence)) { text(presence) == "repainted 1\nrepainted 2" }
-        XCTAssertGreaterThan(presence.session.frameStats().bytesFed, fed, "parsed as ordinary output")
-        XCTAssertEqual(peer.requests("terminals.attach").count, 1, "no re-attach")
-
-        // A glance at the terminal and back to Chat holds nothing before the grace.
-        presences.release(key, showing: true)
-        presences.retain(key, showing: true)
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(peer.requests("terminals.follow").count, 2)
-        presences.release(key, showing: true)
-        let again = try await peer.wait(for: "terminals.follow", count: 3)
-        XCTAssertFalse(try follow(again[2]).following, "hidden again: held again after the grace")
-        try await TestSupport.eventually { presence.holding }
-
-        chat.release(conversation)
-        XCTAssertFalse(presence.attached, "the last user let go: the attach (and its hold) ends")
-        XCTAssertFalse(presence.holding)
-        presences.close(key)
-    }
-
-    /// A multiplexer that cannot repaint answers `unsupported`: the terminal keeps following and is never asked again,
-    /// however often it is shown and hidden.
-    func testAnUnsupportedHoldIsNeverAskedAgain() async throws {
-        let peer = ScriptedHelper { request in
-            switch request.method {
-            case "terminals.attach": .attachedNow
-            case "terminals.follow": .error(code: "unsupported", message: "This multiplexer cannot repaint.")
-            default: .empty
-            }
-        }
-        defer { peer.close() }
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "tmux:fixture:5")
-        let presence = presences.open(key, feed: HelperTerminalFeed(client: peer.client, terminal: 7, features: Self.hostFeatures),
-                                      terminal: 7, client: peer.client)
-        presence.followGrace = .milliseconds(50)
+        let key = TerminalPresences.Key(host: record.id, node: "shell:\(System.uuid().uuidString)")
+        let presence = presences.open(key, feed: feed)
         presences.retain(key)
-        _ = try await peer.wait(for: "terminals.follow")
-        try await TestSupport.eventually { presence.unfollowable }
-        XCTAssertFalse(presence.holding)
+        try await TestSupport.eventually { presence.attached }
+        feed.send(Data("exit 130\n".utf8))
+        try await TestSupport.eventually { presence.ended != nil }
+        XCTAssertEqual(presence.ended, .exited(130))
         for _ in 0..<3 {
-            presences.retain(key, showing: true)
-            presences.release(key, showing: true)
+            XCTAssertTrue(presences.open(key, feed: MobilePaneFeed(route: opener.route, terminal: UInt64(pane), clipboardWrite: true)) === presence)
         }
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(peer.requests("terminals.follow").count, 1, "sticky")
-        XCTAssertTrue(presence.attached)
+        presences.release(key)
+        presences.retain(key)
+        let calls = AppHelper.asked.withLock { Array($0.dropFirst(start)) }.filter { $0.route == opener.route }
+        XCTAssertEqual(calls.filter { if case .mux(.create) = $0.command { true } else { false } }.count, 1, "No second shell")
+        XCTAssertEqual(calls.filter { if case .pty(.open) = $0.command { true } else { false } }.count, 1, "No second attachment")
         presences.close(key)
+        await opener.close(pane)
     }
 
-    /// A resume the helper could not repaint leaves the output held there: the terminal attaches again, whose replay
-    /// repaints it, and the new attachment follows.
-    func testAFailedResumeAttachesAgain() async throws {
-        let peer = ScriptedHelper { request in
-            switch request.method {
-            case "terminals.attach": .attachedNow
-            case "terminals.follow":
-                (request.params["following"] as? Bool) == true ? .error(code: "tmux", message: "capture failed") : .empty
-            default: .empty
-            }
+    /// A plain shell's presence opens nothing until it is used, opens its terminal at the session's grid, sends a later
+    /// grid as a resize, and keeps the one shell for every view asking again (upstream
+    /// testAPlainShellPresenceOwnsItsScrollbackAndSizesItsPTY on a real shell; its scrollback is the helper's now,
+    /// mosh.md:184-190,261).
+    func testAPlainShellPresenceOwnsItsScrollbackAndSizesItsPTY() async throws {
+        var record = ResilienceFixture.host("plain")
+        record.helper = false
+        let sessions = try await TestSupport.fixtureSessions([record], active: true)
+        let session = sessions.ordered[0]
+        try await TestSupport.eventually { session.link == .connected }
+        let opener = try XCTUnwrap(session.shellOpener)
+        let pane = try await opener.open()
+        let start = AppHelper.asked.withLock { $0.count }
+        func calls() -> [Api.Command] { AppHelper.asked.withLock { Array($0.dropFirst(start)) }.filter { $0.route == opener.route }.map(\.command) }
+        let presences = TerminalPresences()
+        let key = TerminalPresences.Key(host: record.id, node: "shell:\(System.uuid().uuidString)")
+        let presence = presences.open(key, feed: MobilePaneFeed(route: opener.route, terminal: UInt64(pane), clipboardWrite: true))
+        XCTAssertEqual(presence.scrollback, .server, "the helper keeps the shell's history")
+        XCTAssertTrue(calls().isEmpty, "nothing opened before anyone uses it")
+        presences.retain(key)
+        try await TestSupport.eventually { presence.attached }
+        let attached = presence.session.currentSize
+        let opened = try XCTUnwrap(calls().compactMap { if case .pty(.open(let params)) = $0 { params } else { nil } }.first)
+        XCTAssertEqual(opened.grid.map { [Int($0.cols), Int($0.rows)] }, [attached.columns, attached.rows], "opened at the session's grid")
+        presence.session.setGrid(columns: attached.columns + 10, rows: attached.rows + 5)
+        let resized = presence.session.currentSize
+        try await TestSupport.eventually {
+            calls().contains { if case .mux(.resize(let params)) = $0 { Int(params.cols) == resized.columns && Int(params.rows) == resized.rows } else { false } }
         }
-        defer { peer.close() }
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "tmux:fixture:5")
-        let presence = presences.open(key, feed: HelperTerminalFeed(client: peer.client, terminal: 7, features: Self.hostFeatures),
-                                      terminal: 7, client: peer.client, scrollback: .client)
-        presence.followGrace = .milliseconds(50)
-        presences.retain(key)
-        let attach = try await peer.wait(for: "terminals.attach")[0]
-        try await TestSupport.eventually { presence.holding }
-        presences.retain(key, showing: true)
-        let attaches = try await peer.wait(for: "terminals.attach", count: 2)
-        try await TestSupport.eventually { peer.cancellations.contains(attach.id) }
-        XCTAssertEqual(peer.requests("terminals.follow").count, 2)
-        XCTAssertTrue(presence.attached)
-        XCTAssertFalse(presence.holding)
-        peer.notify(attaches[1].id, .output(.init(terminal: 7, bytes: Data("fresh".utf8))), method: "terminal.output")
-        try await TestSupport.eventually { text(presence, .viewport) == "fresh" }
+        XCTAssertTrue(presences.open(key, feed: MobilePaneFeed(route: opener.route, terminal: UInt64(pane), clipboardWrite: true)) === presence,
+                      "views asking again keep the shell")
+        XCTAssertEqual(calls().filter { if case .pty(.open) = $0 { true } else { false } }.count, 1)
         presences.close(key)
+        await opener.close(pane)
     }
+}
 
-    /// After a reconnect the new attachment follows by default: the old connection's hold went with it, so showing the
-    /// terminal asks the new helper for nothing.
-    func testANewAttachmentAfterAReconnectFollows() async throws {
-        let first = ScriptedHelper.terminal(), second = ScriptedHelper.terminal()
-        defer { first.close(); second.close() }
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "tmux:fixture:5")
-        let presence = presences.open(key, feed: HelperTerminalFeed(client: first.client, terminal: 7, features: Self.hostFeatures),
-                                      terminal: 7, client: first.client, scrollback: .client)
-        presence.followGrace = .milliseconds(50)
-        presences.retain(key)
-        _ = try await first.wait(for: "terminals.follow")
-        try await TestSupport.eventually { presence.holding }
-        presences.stopAll(host: key.host)
-        XCTAssertFalse(presence.holding, "the attach ended, and its hold with it")
-        presence.followGrace = .seconds(60)
-        presences.reopen(host: key.host, client: second.client, topology: HostFixture.topology(), features: Self.hostFeatures)
-        _ = try await second.wait(for: "terminals.attach")
-        XCTAssertTrue((presence.feed as? HelperTerminalFeed)?.holdsOutput == true, "the new feed knows the new hello's features")
-        XCTAssertFalse(presence.holding)
-        presences.retain(key, showing: true)
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertTrue(second.requests("terminals.follow").isEmpty, "nothing to resume")
-        XCTAssertEqual(first.requests("terminals.follow").count, 1, "nothing more on the old connection")
-        presences.close(key)
+extension TerminalPresenceTests {
+    private func attachments(_ feed: MobilePaneFeed) -> Int {
+        AppHelper.asked.withLock { $0.filter {
+            guard $0.route == feed.route, case .pty(.open(let params)) = $0.command else { return false }
+            return UInt64(params.pane) == feed.terminal
+        }.count }
     }
 }

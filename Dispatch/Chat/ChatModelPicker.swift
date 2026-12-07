@@ -1,3 +1,4 @@
+import DispatchLink
 import Foundation
 import Observation
 
@@ -172,20 +173,16 @@ final class ChatModelPicker: Identifiable {
                      lastRung: String? = nil, chatOnly: Bool = false, rememberRung: @escaping (String) -> Void = { _ in },
                      confirmed: @escaping (String, String?) -> Void, finished: @escaping (Bool) -> Void) {
         self.init(model: model, effort: effort, column: column, cache: cache, transport: HelperOperations(
-            catalog: {
-                try await HelperChat.ModelTransport.menu(route: helper.route) { method, input in try await helper.call(method, input: input) }
-            }, efforts: { model in
-                try await HelperChat.ModelTransport.menu(route: helper.route, model: model) { method, input in try await helper.call(method, input: input) }
-            }, select: { model, effort in
-                try await HelperChat.ModelTransport.select(route: helper.route, model: model, effort: effort,
-                    set: { try await helper.call("chat.settings.set", input: $0) },
-                    read: { try await helper.call("chat.state", input: $0) })
+            catalog: { try await helper.linked().modelMenu(route: helper.route) },
+            efforts: { model in try await helper.linked().modelMenu(route: helper.route, model: model) },
+            select: { model, effort in
+                try await HelperChat.ModelTransport.select(route: helper.route, model: model, effort: effort, set: { input in
+                    try await helper.linked().choose(model: input.model ?? model, effort: input.effort, session: input.session)
+                }, read: { input in
+                    .init(state: try await helper.linked().refresh(session: input.session).state)
+                })
             }, command: { text in
-                var input = HelperChat.Input(helper.route)
-                input.text = text
-                input.command = true
-                let outcome: HelperChat.Outcome = try await helper.call("chat.command", input: input)
-                try outcome.confirmed()
+                try await helper.linked().command(text, session: helper.route.session).confirmed()
             }), tracks: Self.tracksEnabled, lastRung: lastRung, chatOnly: chatOnly, rememberRung: rememberRung, confirmed: confirmed, finished: finished)
         self.helper = helper
     }
@@ -277,14 +274,14 @@ final class ChatModelPicker: Identifiable {
         answerTask = Task {
             defer { answerTask = nil }
             do {
-                guard let input = interaction.answerInput(route: helper.route, response: .option(index)) else { return }
-                let sent: HelperChat.Sent = try await helper.call("interactions.answer", input: input)
+                let sent = try await helper.linked().answer(interaction.id, answers: [question.id: .options([index])], session: helper.route.session)
                 try sent.confirmed()
                 try Task.checkCancellation()
                 clearAsk(interaction.id)
                 trackAnswered = true
                 loading = true
             } catch is CancellationError {
+            } catch LinkError.lost { // the connection ended: its owner reports that and reconnects
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -503,6 +500,7 @@ final class ChatModelPicker: Identifiable {
         task = Task { [weak self] in
             do { try Task.checkCancellation(); try await operation() }
             catch is CancellationError { }
+            catch LinkError.lost { } // the connection ended: its owner reports that and reconnects
             catch { self?.cache.invalidate(); self?.error = error.localizedDescription }
             self?.loading = false
             if self?.closing != true { self?.task = nil }

@@ -11,7 +11,9 @@ bare `needle` (masked) for a private value, `#public<TAB>value` for a public one
 could not reach, or a credential-like variable in a recorded environment stops the scrub (fail closed): decide, then run
 the store again.
 
-  scrub.py store STAGE REPLAYS      scrub a capture run (test/xcode.py --capture does), then capture store it
+  scrub.py store STAGE REPLAYS [--replace]
+                                    scrub a capture run (test/xcode.py --capture does), then capture store it; a case
+                                    that does not scrub (its captures do not read or replay) is listed and left out
   scrub.py tests REPLAYS TEST...    scrub tests already in the corpus, in place (TEST: Class/testName)
   scrub.py check [PATH...]          fail on a capture holding one of this Mac's private values (default: replays/)
   scrub.py hook                     install the corpus's pre-push hook (check on every capture a push adds)
@@ -154,42 +156,88 @@ def leaks(paths, lines):
     return found
 
 
+def cases(source):
+    """The case folders (<file>/<test>, as capture store reads them) holding the captures under `source`, and the
+    captures outside any (a process recording outside a case: capture store never reads them)."""
+    found, outside = set(), []
+    for file in files([source]):
+        parts = file.relative_to(source).parts
+        if len(parts) < 3:
+            outside.append(file)
+        else:
+            found.add(Path(*parts[:2]))
+    return sorted(found), outside
+
+
 def scrub(helper, source, output, captures=()):
-    """Every capture under `source` into `output` (absent), scrubbed and verified: capture replace (which replays each
-    helper capture before and after), then the plain check. Files that are not captures are copied as they are."""
+    """Every case under `source` into `output` (absent), scrubbed and verified: capture replace (which replays each
+    helper capture before and after) per case, then the plain check. A case whose captures do not read or replay is left
+    out and returned (case -> capture replace's output); a privacy failure stops the whole scrub. Files that are not
+    captures are copied as they are, but not into a case left out."""
     recorded = environment(helper, source)
     lines = needles(captures) + masked(recorded)
     secret = credentials(recorded)
     if secret:
         raise SystemExit('Scrub stopped: recorded environments hold credential-like variables ' + ', '.join(secret)
                          + ': keep them out of the test environment and record again')
+    skipped = {}
     with tempfile.TemporaryDirectory(prefix='scrub-', dir=ROOT / 'build') as work:
         path = write_needles(lines, work)
-        result = subprocess.run([str(helper), 'capture', 'replace', str(source), str(output), '--needles', str(path)],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if result.returncode:
-            sys.stderr.write(result.stdout)
-            raise SystemExit(f'Scrub failed: capture replace exited {result.returncode} ({source})')
+        inside, outside = cases(source)
+        for file in outside:
+            print(f'{file}: outside any case, left out', file=sys.stderr)
+        for case in inside:
+            target = Path(output) / case
+            target.parent.mkdir(parents=True, exist_ok=True)
+            result = subprocess.run([str(helper), 'capture', 'replace', str(Path(source) / case), str(target), '--needles', str(path)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if result.returncode:
+                skipped[case] = result.stdout.strip()
+                shutil.rmtree(target, ignore_errors=True)
         found = leaks([output], lines)
     if found:
         raise SystemExit('Scrub failed: needles left in ' + ', '.join(f'{p} ({len(h)})' for p, h in found.items()))
     for file in Path(source).rglob('*'):
-        target = Path(output) / file.relative_to(source)
-        if file.is_file() and not any(file.match(pattern) for pattern in CAPTURES) and not target.exists():
+        relative = file.relative_to(source)
+        target = Path(output) / relative
+        if (file.is_file() and not any(file.match(pattern) for pattern in CAPTURES) and not target.exists()
+                and Path(*relative.parts[:2]) not in skipped):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(file, target)
+    return skipped
 
 
-def store(stage, replays, helper=HELPER, failed=False):
-    """A capture run's tests into the corpus, scrubbed first. Returns capture store's process."""
+def store(stage, replays, helper=HELPER, failed=False, replace=False):
+    """A capture run's tests into the corpus, scrubbed first: every case that scrubs, those that do not listed. Returns
+    capture store's process. `replace`: a case already in the corpus gives way to this run's recording of it (a test
+    recorded again because its recording no longer replays); it comes back if the new one is not stored."""
     output = Path(stage).with_name(Path(stage).name + '-scrubbed')
     # `capture replace` also writes OUT.rows and its replay results beside OUT, and refuses to start over any of them:
     # an earlier run's leftovers stopped every later store ("File exists").
     for path in (output, *(output.with_name(output.name + suffix) for suffix in ('.rows', '.replay-original', '.replay-candidate'))):
         shutil.rmtree(path, ignore_errors=True)
-    scrub(helper, stage, output, captures=[stage])
-    return subprocess.run([str(helper), 'capture', 'store', str(output), str(replays)] + (['--failed'] if failed else []),
-                          stdout=subprocess.PIPE, text=True)
+    skipped = scrub(helper, stage, output, captures=[stage])
+    moved, aside = [], output.with_name(output.name + '.replaced')
+    if replace:
+        shutil.rmtree(aside, ignore_errors=True)
+        for case in cases(output)[0]:
+            if (Path(replays) / case).exists():
+                (aside / case).parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(Path(replays) / case, aside / case)
+                moved.append(case)
+    stored = subprocess.run([str(helper), 'capture', 'store', str(output), str(replays)] + (['--failed'] if failed else []),
+                            stdout=subprocess.PIPE, text=True)
+    for case in moved:
+        if next((Path(replays) / case).glob('link-*-0.rpl.zst'), None):
+            stored.stdout += f'{case}: replaced\n'
+        else:
+            shutil.rmtree(Path(replays) / case, ignore_errors=True)
+            shutil.move(aside / case, Path(replays) / case)
+            stored.stdout += f'{case}: kept the corpus recording (the new one was not stored)\n'
+    # Their cases are not in the scrubbed stage: capture store lists them as not stored, and fails.
+    stored.stdout = ''.join(f'{case}: not scrubbed ({reason.splitlines()[-1] if reason else "capture replace failed"})\n'
+                            for case, reason in skipped.items()) + stored.stdout
+    return stored
 
 
 def tests(replays, names, helper=HELPER):
@@ -198,7 +246,10 @@ def tests(replays, names, helper=HELPER):
         source, output = Path(work) / 'in', Path(work) / 'out'
         for name in names:
             shutil.copytree(Path(replays) / name, source / name)
-        scrub(helper, source, output)
+        skipped = scrub(helper, source, output)
+        if skipped:
+            raise SystemExit('Scrub failed, nothing replaced: ' + ', '.join(f'{case} ({reason.splitlines()[-1] if reason else "capture replace failed"})'
+                                                                             for case, reason in skipped.items()))
         for name in names:
             shutil.rmtree(Path(replays) / name)
             shutil.copytree(output / name, Path(replays) / name)
@@ -265,6 +316,7 @@ def main():
     command = commands.add_parser('store')
     command.add_argument('stage', type=Path)
     command.add_argument('replays', type=Path)
+    command.add_argument('--replace', action='store_true', help='Replace cases already in the corpus with this run\'s recording')
     command = commands.add_parser('tests')
     command.add_argument('replays', type=Path)
     command.add_argument('names', nargs='+')
@@ -274,7 +326,7 @@ def main():
     commands.add_parser('hook')
     args = parser.parse_args()
     if args.command == 'store':
-        stored = store(args.stage, args.replays, args.helper)
+        stored = store(args.stage, args.replays, args.helper, replace=args.replace)
         sys.stdout.write(stored.stdout)
         return stored.returncode
     if args.command == 'tests':

@@ -7,47 +7,93 @@ import XCTest
 
 @MainActor
 final class HelperChatTransportTests: XCTestCase {
-    private let route = HelperChat.Route(terminal: 7, session: "conversation")
+    private func questionnaire(multiple: Bool = true) -> ClaudeQuestions {
+        .init([.init(text: "Which choices?", header: "Choices",
+                     options: [.init(label: "One, two", description: "", preview: nil),
+                               .init(label: "Three", description: "", preview: nil)], multiple: multiple)])
+    }
+
+    private func formInteraction(multiple: Bool = true) -> HelperChat.Interaction {
+        .init(id: "form-request", key: nil, approval: false, blocking: true,
+              questions: [.init(id: "stable-question-id", header: "Choices", text: "Which choices?", secret: false,
+                                options: [.init(id: "first", label: "One, two", detail: nil),
+                                          .init(id: "second", label: "Three", detail: nil)],
+                                multiple: multiple, custom: true, blocks: nil)], turn: nil, record: nil)
+    }
+
+    func testNativeDraftSnapshotPreservesMultipleOptionsWhoseLabelsContainCommas() throws {
+        let interaction = formInteraction()
+        var delivered: [String: HelperChat.Answer]?
+        let approval = PendingApproval(key: "form-request", operation: "Question", questions: questionnaire()) { pending in
+            delivered = interaction.answerInput(response: .ordered(pending.structuredAnswers ?? []))
+        }
+        let draft = try XCTUnwrap(approval.questionDraft)
+        draft.select("One, two")
+        draft.select("Three")
+        approval.answerDraft()
+        XCTAssertEqual(approval.answers, ["Which choices?": "One, two, Three"])
+        XCTAssertEqual(approval.structuredAnswers, [.options([0, 1])])
+        XCTAssertEqual(delivered, ["stable-question-id": .options([0, 1])])
+    }
+
+    func testNativeCustomAnswerMatchingAnOptionRemainsTextAndFreezesBeforeEdits() throws {
+        let approval = PendingApproval(key: "form-request", operation: "Question", questions: questionnaire(multiple: false)) { _ in }
+        let draft = try XCTUnwrap(approval.questionDraft)
+        draft.type("Three")
+        approval.answerDraft()
+        draft.select("One, two")
+        draft.type("Later edit")
+        approval.answerDraft()
+        XCTAssertEqual(approval.answers, ["Which choices?": "Three"])
+        XCTAssertEqual(approval.structuredAnswers, [.text("Three")])
+        let input = formInteraction(multiple: false).answerInput(response: .ordered(approval.structuredAnswers ?? []))
+        XCTAssertEqual(input, ["stable-question-id": .text("Three")])
+    }
+
+    func testExplicitStringAnswersUseThePayloadAndDoNotInferTheMutableDraft() throws {
+        let approval = PendingApproval(key: "form-request", operation: "Question", questions: questionnaire(multiple: false)) { _ in }
+        let draft = try XCTUnwrap(approval.questionDraft)
+        draft.type("One, two")
+        approval.answer(["Which choices?": "Three"])
+        XCTAssertNil(approval.structuredAnswers)
+        XCTAssertEqual(approval.answers, ["Which choices?": "Three"])
+        let input = formInteraction(multiple: false).answerInput(response: .labels(approval.answers ?? [:]))
+        XCTAssertEqual(input, ["stable-question-id": .options([1])])
+    }
+
+    func testQuestionAnswersHaveAStableWireOrderAndKeepTheirReplies() {
+        var answers: [String: HelperChat.Answer] = [:]
+        for number in (0..<32).reversed() { answers[String(format: "question-%02d", number)] = .text("reply-\(number)") }
+        answers["options"] = .options([1, 0])
+        answers["skip"] = .skip
+        let wire = ChatLink.answerInput(answers)
+        XCTAssertEqual(wire.map(\.question), answers.keys.sorted())
+        for answer in wire {
+            switch answers[answer.question] {
+            case .text(let text): XCTAssertEqual(answer.reply, .text(.init(text: text)))
+            case .options: XCTAssertEqual(answer.reply, .options(.init(indices: [1, 0])))
+            case .skip: XCTAssertEqual(answer.reply, .skip)
+            case nil: XCTFail("An answer was not in the submitted form")
+            }
+        }
+    }
+
+    func testOrderedRepliesValidateCountAndOptionBoundsBeforeMappingIDs() {
+        let interaction = formInteraction(multiple: false)
+        XCTAssertNil(interaction.answerInput(response: .ordered([])))
+        XCTAssertNil(interaction.answerInput(response: .ordered([.options([2])])))
+        XCTAssertNil(interaction.answerInput(response: .ordered([.options([])])))
+        XCTAssertNil(interaction.answerInput(response: .ordered([.options([0, 1])])))
+    }
+
+}
+
+extension HelperChatTransportTests {
+    private var route: HelperChat.Route { .init(terminal: 7, session: "conversation") }
 
     private func state(model: String? = "reported", effort: String? = "low") -> HelperChat.State {
         .init(busy: false, activity: nil, model: model, model_label: nil, effort: effort,
               usage: nil, goal: nil, draft: nil, attention: nil, title: nil, compacting: false, service_tier: nil)
-    }
-
-    private func notification(_ method: String, _ object: [String: Any]) throws -> HelperChat.Notification {
-        try XCTUnwrap(HelperChat.Notification.decode(method, from: HelperBinary.value(object)))
-    }
-
-    func testNotificationsKeepTheirAddressAndRejectForeignConversations() throws {
-        let objects: [(String, [String: Any])] = [
-            ("chat.records", ["records": [], "replace": true, "earlier": "cursor"]),
-            ("chat.queue", ["items": []]),
-            ("chat.state", ["state": ["busy": false, "compacting": false]]),
-            ("interaction.opened", ["interaction": ["id": "request", "approval": false, "blocking": true, "questions": []]])
-        ]
-        for (method, payload) in objects {
-            let object = payload.merging(["terminal": 7, "session": "conversation"]) { _, new in new }
-            let event = try notification(method, object)
-            XCTAssertEqual(event.address, route, method)
-            XCTAssertTrue(event.matches(route), method)
-            XCTAssertFalse(event.matches(.init(terminal: 8, session: "conversation")), method)
-            XCTAssertFalse(event.matches(.init(terminal: 7, session: "other")), method)
-            XCTAssertTrue(event.matches(.init(terminal: 7, session: nil)), method)
-        }
-        let records = try notification("chat.records", ["terminal": 7, "session": "", "records": []])
-        XCTAssertFalse(records.matches(route))
-        XCTAssertTrue(records.matches(route, allowingUnnamedSession: true))
-        let exit = try notification("terminal.exit", ["terminal": 7])
-        XCTAssertTrue(exit.matches(route))
-        XCTAssertFalse(exit.matches(.init(terminal: 8, session: nil)))
-    }
-
-    func testMalformedKnownNotificationsThrowAndUnknownMethodsAreIgnored() throws {
-        for method in ["chat.history", "chat.records", "chat.queue", "chat.state", "interaction.opened", "terminal.exit", "chat.archive"] {
-            XCTAssertThrowsError(try HelperChat.Notification.decode(method, from: .null), method)
-            XCTAssertThrowsError(try HelperChat.Notification.decode(method, from: HelperBinary.value(["terminal": "wrong"])), method)
-        }
-        XCTAssertNil(try HelperChat.Notification.decode("future.chat.event", from: .null))
     }
 
     func testModelMenusKeepIDsCurrentDefaultsAndPlatformCaptions() async throws {
@@ -151,68 +197,6 @@ final class HelperChatTransportTests: XCTestCase {
         XCTAssertNil(interaction.answerInput(route: route, response: .option(-1)))
         XCTAssertNil(interaction.answerInput(route: route, response: .option(2)))
         if case .toolQuestions = interaction.presentation {} else { XCTFail("Expected an inline tool form") }
-    }
-
-    private func questionnaire(multiple: Bool = true) -> ClaudeQuestions {
-        .init([.init(text: "Which choices?", header: "Choices",
-                     options: [.init(label: "One, two", description: "", preview: nil),
-                               .init(label: "Three", description: "", preview: nil)], multiple: multiple)])
-    }
-
-    private func formInteraction(multiple: Bool = true) -> HelperChat.Interaction {
-        .init(id: "form-request", key: nil, approval: false, blocking: true,
-              questions: [.init(id: "stable-question-id", header: "Choices", text: "Which choices?", secret: false,
-                                options: [.init(id: "first", label: "One, two", detail: nil),
-                                          .init(id: "second", label: "Three", detail: nil)],
-                                multiple: multiple, custom: true, blocks: nil)], turn: nil, record: nil)
-    }
-
-    func testNativeDraftSnapshotPreservesMultipleOptionsWhoseLabelsContainCommas() throws {
-        let interaction = formInteraction()
-        var delivered: [String: HelperChat.Answer]?
-        let approval = PendingApproval(key: "form-request", operation: "Question", questions: questionnaire()) { pending in
-            delivered = interaction.answerInput(route: self.route, response: .ordered(pending.structuredAnswers ?? []))?.answers
-        }
-        let draft = try XCTUnwrap(approval.questionDraft)
-        draft.select("One, two")
-        draft.select("Three")
-        approval.answerDraft()
-        XCTAssertEqual(approval.answers, ["Which choices?": "One, two, Three"])
-        XCTAssertEqual(approval.structuredAnswers, [.options([0, 1])])
-        XCTAssertEqual(delivered, ["stable-question-id": .options([0, 1])])
-    }
-
-    func testNativeCustomAnswerMatchingAnOptionRemainsTextAndFreezesBeforeEdits() throws {
-        let approval = PendingApproval(key: "form-request", operation: "Question", questions: questionnaire(multiple: false)) { _ in }
-        let draft = try XCTUnwrap(approval.questionDraft)
-        draft.type("Three")
-        approval.answerDraft()
-        draft.select("One, two")
-        draft.type("Later edit")
-        approval.answerDraft()
-        XCTAssertEqual(approval.answers, ["Which choices?": "Three"])
-        XCTAssertEqual(approval.structuredAnswers, [.text("Three")])
-        let input = formInteraction(multiple: false).answerInput(route: route, response: .ordered(approval.structuredAnswers ?? []))
-        XCTAssertEqual(input?.answers, ["stable-question-id": .text("Three")])
-    }
-
-    func testExplicitStringAnswersUseThePayloadAndDoNotInferTheMutableDraft() throws {
-        let approval = PendingApproval(key: "form-request", operation: "Question", questions: questionnaire(multiple: false)) { _ in }
-        let draft = try XCTUnwrap(approval.questionDraft)
-        draft.type("One, two")
-        approval.answer(["Which choices?": "Three"])
-        XCTAssertNil(approval.structuredAnswers)
-        XCTAssertEqual(approval.answers, ["Which choices?": "Three"])
-        let input = formInteraction(multiple: false).answerInput(route: route, response: .labels(approval.answers ?? [:]))
-        XCTAssertEqual(input?.answers, ["stable-question-id": .options([1])])
-    }
-
-    func testOrderedRepliesValidateCountAndOptionBoundsBeforeMappingIDs() {
-        let interaction = formInteraction(multiple: false)
-        XCTAssertNil(interaction.answerInput(route: route, response: .ordered([])))
-        XCTAssertNil(interaction.answerInput(route: route, response: .ordered([.options([2])])))
-        XCTAssertNil(interaction.answerInput(route: route, response: .ordered([.options([])])))
-        XCTAssertNil(interaction.answerInput(route: route, response: .ordered([.options([0, 1])])))
     }
 
 }

@@ -1,4 +1,4 @@
-import CryptoKit
+import DispatchWire
 import Dictation
 import MobileTransport
 import XCTest
@@ -6,10 +6,10 @@ import XCTest
 
 /// Settings: every switch's effect on the models.
 @MainActor
-final class SettingsTests: XCTestCase {
+final class SettingsTests: RecordedCase {
     private func defaults() -> UserDefaults {
         let name = "settings-\(UUID().uuidString)"
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        addTeardownBlock { try await AppReplay.retire { UserDefaults.standard.removePersistentDomain(forName: name) } }
         return UserDefaults(suiteName: name)!
     }
 
@@ -100,76 +100,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(store.double(forKey: TerminalController.fontSizeKey), 12, "The slide replaced the pinch's size")
     }
 
-    /// Chat off: the helper runs without hooks and agent capabilities, and the host's agents are terminals only.
-    func testChatOffReducesTheGrantAndShowsTerminalsOnly() async throws {
-        let quiet = ResilienceFixture.host("quiet", chat: false)
-        let helper = ScriptedHelper.scripted { _ in nil }
-        let driver = ClientDriver { _ in helper }
-        let hosts = ResilienceFixture.sessions([quiet], driver: driver)
-        let app = ResilienceFixture.composition(hosts)
-        try await TestSupport.eventually { app.tabs.workspace(quiet.id)?.host.state == .connected }
-        let capabilities = Set(try XCTUnwrap(driver.launches.first).capabilities.split(separator: ",").map(String.init))
-        XCTAssertFalse(capabilities.contains("hooks.configure"))
-        XCTAssertFalse(capabilities.contains { $0.hasPrefix("agent.") })
-        XCTAssertTrue(capabilities.isSuperset(of: ["tmux.pane", "herdr.terminal", "file.read", "stats.ping", "host.identity"]))
-        XCTAssertEqual(capabilities, Set(HelperGrant.chatOffCapabilities))
-
-        let workspace = try XCTUnwrap(app.tabs.workspace(quiet.id))
-        XCTAssertEqual(workspace.tabs.count, 3, "every tab still listed")
-        XCTAssertTrue(workspace.tabs.allSatisfy { $0.agentPane == nil }, "no agents: terminals only")
-        XCTAssertTrue(app.conversations.conversations.isEmpty)
-        XCTAssertNotNil(hosts.session(quiet.id)?.topology?.nodes.first { $0.agent != nil }, "the session keeps what the helper said")
-    }
-
-    /// Turning Chat off withdraws the capabilities from the running helper without reconnecting; turning it on
-    /// reconnects with the full grant (a grant only shrinks).
-    func testTheChatSwitchOnALiveConnection() async throws {
-        let studio = ResilienceFixture.host("studio")
-        let helper = ScriptedHelper.scripted { $0.method == "permissions.reduce" ? .empty : nil }
-        let driver = ClientDriver { _ in helper }
-        let hosts = ResilienceFixture.sessions([studio], driver: driver)
-        let app = ResilienceFixture.composition(hosts)
-        try await TestSupport.eventually { !app.conversations.conversations.isEmpty }
-
-        var record = studio
-        record.chat = false
-        hosts.update(record)
-        try await TestSupport.eventually { !helper.requests("permissions.reduce").isEmpty }
-        let reduced = try XCTUnwrap(helper.requests("permissions.reduce").first?.params["capabilities"] as? [String])
-        XCTAssertEqual(reduced, HelperGrant.chatOffCapabilities.sorted())
-        XCTAssertEqual(driver.runs, 1, "no reconnect")
-        XCTAssertTrue(app.conversations.conversations.isEmpty, "the host's agents are terminals only at once")
-        XCTAssertEqual(hosts.store.record(studio.id)?.chat, false, "saved")
-
-        record.chat = true
-        hosts.update(record)
-        try await TestSupport.eventually { driver.runs == 2 }
-        XCTAssertEqual(driver.launches.last?.capabilities, HelperGrant.capabilityList)
-        try await TestSupport.eventually { !app.conversations.conversations.isEmpty }
-    }
-
-    /// The multiplexer preference (Edit host and Settings both set it) reaches the running driver, which
-    /// re-follows on the same connection; Spaces detects again for New space.
-    func testTheMultiplexerPreferenceIsFollowedWithoutReconnecting() async throws {
-        let studio = ResilienceFixture.host("studio")
-        let helper = ScriptedHelper.scripted { _ in nil }
-        let driver = ClientDriver { _ in helper }
-        let hosts = ResilienceFixture.sessions([studio], driver: driver)
-        _ = ResilienceFixture.composition(hosts)
-        try await TestSupport.eventually { hosts.session(studio.id)?.link == .connected }
-        var record = studio
-        record.multiplexer = .herdr
-        hosts.update(record)
-        try await TestSupport.eventually { driver.preferences == [.herdr] }
-        XCTAssertEqual(driver.runs, 1)
-        record.multiplexer = .herdr
-        record.name = "studio 2"
-        hosts.update(record)
-        record.multiplexer = .automatic
-        hosts.update(record)
-        try await TestSupport.eventually { driver.preferences == [.herdr, .automatic] }
-    }
-
     /// When the followed multiplexer changes, the old one's spaces leave and Spaces detects where New space goes again.
     func testAFollowedSwitchReplacesTheSpaces() async throws {
         let studio = ResilienceFixture.host("studio")
@@ -177,7 +107,7 @@ final class SettingsTests: XCTestCase {
             [.event(.following("tmux"))] + Array(ScriptedHostSessionDriver.connects(host).dropLast())
                 + [.sleep(.milliseconds(100)), .event(.following("herdr")), .hold]
         }
-        let hosts = ResilienceFixture.sessions([studio], driver: driver)
+        let hosts = ResilienceFixture.sessions([studio], driver: try await TestSupport.linked(driver, hosts: [studio]))
         let app = ResilienceFixture.composition(hosts)
         let session = try XCTUnwrap(hosts.session(studio.id))
         try await TestSupport.eventually { session.link == .connected && !(app.tabs.workspace(studio.id)?.spaces.isEmpty ?? true) }
@@ -212,13 +142,16 @@ final class SettingsTests: XCTestCase {
         let studio = ResilienceFixture.host("studio")
         let loginsFile = FileManager.default.temporaryDirectory.appendingPathComponent("key-logins-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: loginsFile) }
-        let hosts = ResilienceFixture.sessions([studio], vault: vault, knownHosts: known, keyLogins: KeyLogins(url: loginsFile))
+        let hosts = TestSupport.owned(HostSessions(store: HostStore(url: nil, hosts: [studio]),
+                                                 keys: KeyStore(url: nil, vault: vault, keyProtection: .none, secureEnclaveAvailable: false),
+                                                 knownHosts: known, driver: MobileHostSessionDriver(),
+                                                 keyLogins: KeyLogins(url: loginsFile), active: false))
         try hosts.keys.setPassword("secret", for: studio.id)
-        hosts.keyLogins.loggedIn(hosts.keyLogins.plan(SSHKey(ed25519: Curve25519.Signing.PrivateKey()), at: studio.endpoint), credential: 0)
+        hosts.keyLogins.answered(host: studio.address, port: studio.port, user: studio.user, key: "SHA256:phone", login: .loggedIn)
         XCTAssertTrue(FileManager.default.fileExists(atPath: loginsFile.path))
-        _ = try hosts.keys.generateED25519(label: "phone")
-        known.trust(host: "studio.local", port: 22, algorithm: "ssh-ed25519", key: Data([1]))
-        known.trust(host: "elsewhere", port: 2222, algorithm: "ssh-ed25519", key: Data([2]))
+        _ = try await hosts.keys.generateED25519(label: "phone")
+        known.trust(host: "studio.local", port: 22, algorithm: "ssh-ed25519", key: Data([1]), fingerprint: SSHKeyEncoding.fingerprint(Data([1])))
+        known.trust(host: "elsewhere", port: 2222, algorithm: "ssh-ed25519", key: Data([2]), fingerprint: SSHKeyEncoding.fingerprint(Data([2])))
         let cache = HostCache(url: nil)
         cache.replace(ResilienceFixture.entry(), for: studio.id)
         let markers = ChatMarkers(store: ChatMarkerMemoryStore())
@@ -228,7 +161,7 @@ final class SettingsTests: XCTestCase {
         let drafts = ChatDraftRepository(store: ChatDraftMemoryStore())
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("remove-all-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: folder) } }
         let modelsFile = folder.appendingPathComponent("chat-models.json"), spacesFile = folder.appendingPathComponent("spaces.json")
         let memory = ChatModelMemory(url: modelsFile)
         memory.remember(agent: "claude")
@@ -245,11 +178,6 @@ final class SettingsTests: XCTestCase {
         _ = outbox.add(ChatOutboxItem(id: UUID(), key: ChatConversationKey(host: studio.id, node: "n"), conversation: "c",
                                       text: "later", created: Date(), state: .waiting))
         app.settings.backgroundRefresh = true
-        let engine = SSHTransportEngine.preferred
-        defer { SSHTransportEngine.preferred = engine }
-        // A choice to forget: russh in a build that has it, else the value a build with russh saved.
-        if let russh = SSHTransportEngine(rawValue: "russh") { app.settings.sshEngine = russh }
-        else { defaults.set("russh", forKey: MobileSettings.sshEngineKey) }
         XCTAssertFalse(vault.accounts.isEmpty)
 
         app.removeAllData()
@@ -265,9 +193,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(drafts.buckets.isEmpty)
         XCTAssertTrue(app.tabs.workspaces.isEmpty)
         XCTAssertFalse(app.settings.backgroundRefresh)
-        XCTAssertNil(defaults.string(forKey: MobileSettings.sshEngineKey), "the saved SSH engine goes")
-        XCTAssertEqual(app.settings.sshEngine, .swift)
-        XCTAssertEqual(SSHTransportEngine.preferred, MobileSettings.effectiveSSHEngine(.swift))
         XCTAssertFalse(FileManager.default.fileExists(atPath: modelsFile.path), "chat-models.json")
         XCTAssertNil(memory.lastAgent)
         XCTAssertFalse(FileManager.default.fileExists(atPath: spacesFile.path), "spaces.json")
@@ -284,16 +209,19 @@ final class SettingsTests: XCTestCase {
         let studio = ResilienceFixture.host("studio")
         let loginsFile = FileManager.default.temporaryDirectory.appendingPathComponent("key-logins-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: loginsFile) }
-        let hosts = ResilienceFixture.sessions([studio], vault: vault, knownHosts: known, keyLogins: KeyLogins(url: loginsFile))
+        let hosts = TestSupport.owned(HostSessions(store: HostStore(url: nil, hosts: [studio]),
+                                                 keys: KeyStore(url: nil, vault: vault, keyProtection: .none, secureEnclaveAvailable: false),
+                                                 knownHosts: known, driver: MobileHostSessionDriver(),
+                                                 keyLogins: KeyLogins(url: loginsFile), active: false))
         try hosts.keys.setPassword("secret", for: studio.id)
-        hosts.keyLogins.loggedIn(hosts.keyLogins.plan(SSHKey(ed25519: Curve25519.Signing.PrivateKey()), at: studio.endpoint), credential: 0)
+        hosts.keyLogins.answered(host: studio.address, port: studio.port, user: studio.user, key: "SHA256:phone", login: .loggedIn)
         XCTAssertTrue(FileManager.default.fileExists(atPath: loginsFile.path))
-        let key = try hosts.keys.generateED25519(label: "phone")
+        let key = try await hosts.keys.generateED25519(label: "phone")
         try vault.set(Data("words".utf8), for: KeyStore.passphraseAccount(key.id), protection: .none)
         try vault.set(Data("orphan".utf8), for: KeyStore.privateAccount(UUID()), protection: .none)
         // A move out of Face ID cut short: the copy can be the key's only one, so it stays.
         try vault.set(Data("copy".utf8), for: KeyStore.movingPrefix + KeyStore.privateAccount(key.id), protection: .none)
-        known.trust(host: "studio.local", port: 22, algorithm: "ssh-ed25519", key: Data([1]))
+        known.trust(host: "studio.local", port: 22, algorithm: "ssh-ed25519", key: Data([1]), fingerprint: SSHKeyEncoding.fingerprint(Data([1])))
         let app = ResilienceFixture.composition(hosts)
 
         app.removeAllData(keepingKeys: true)
@@ -304,69 +232,6 @@ final class SettingsTests: XCTestCase {
                                         KeyStore.movingPrefix + KeyStore.privateAccount(key.id)],
                        "only the kept key's secrets: the host password and a secret of no key go")
         XCTAssertNotNil(try vault.secret(for: KeyStore.privateAccount(key.id), reason: ""))
-    }
-}
-
-/// Settings › Hosts › SSH engine (docs/ios.md, Settings): a row only in a build with russh (`DISPATCH_RUSSH=1`). The
-/// app learns which engines there are from MobileTransport (`SSHTransportEngine.allCases`), so these cases run in
-/// either build and check what that build offers.
-extension SettingsTests {
-    /// The Swift engine unless another was chosen; a choice is saved and is at once what new connections and key files
-    /// use (unless the run's `DISPATCH_SSH_ENGINE` names one). Without russh in the build there is nothing to choose
-    /// and a saved russh choice is ignored.
-    func testTheSSHEngineIsSwiftUntilChosenAndSaved() {
-        let engine = SSHTransportEngine.preferred
-        defer { SSHTransportEngine.preferred = engine }
-        let store = defaults()
-        let settings = MobileSettings(defaults: store)
-        XCTAssertEqual(settings.sshEngine, .swift)
-        XCTAssertEqual(MobileSettings.storedSSHEngine(store), .swift)
-        XCTAssertEqual(SSHTransportEngine.swift.title, "Swift")
-        store.set("libssh", forKey: MobileSettings.sshEngineKey)
-        XCTAssertEqual(MobileSettings(defaults: store).sshEngine, .swift, "an engine this build does not know: the default")
-        store.removeObject(forKey: MobileSettings.sshEngineKey)
-        if let russh = SSHTransportEngine(rawValue: "russh") {
-            XCTAssertEqual(SSHTransportEngine.allCases, [.swift, russh])
-            XCTAssertTrue(MobileSettings.offersSSHEngineChoice)
-            settings.sshEngine = russh
-            XCTAssertEqual(store.string(forKey: MobileSettings.sshEngineKey), "russh")
-            XCTAssertEqual(SSHTransportEngine.preferred, SSHTransportEngine.environmentChoice ?? russh, "new connections take it")
-            XCTAssertEqual(MobileSettings(defaults: store).sshEngine, russh)
-            settings.sshEngine = .swift
-            XCTAssertEqual(store.string(forKey: MobileSettings.sshEngineKey), "swift")
-            XCTAssertEqual(SSHTransportEngine.preferred, SSHTransportEngine.environmentChoice ?? .swift)
-            XCTAssertEqual(russh.title, "russh")
-            XCTAssertTrue(SettingsView.sshEngineFooter.contains("the Swift engine, or russh"))
-        } else {
-            XCTAssertEqual(SSHTransportEngine.allCases, [.swift], "russh is built in only with DISPATCH_RUSSH=1")
-            XCTAssertFalse(MobileSettings.offersSSHEngineChoice, "no SSH engine row")
-            store.set("russh", forKey: MobileSettings.sshEngineKey)
-            XCTAssertEqual(MobileSettings(defaults: store).sshEngine, .swift, "a russh choice an earlier build saved")
-            MobileSettings.applyStoredSSHEngine(store)
-            XCTAssertEqual(SSHTransportEngine.preferred, SSHTransportEngine.environmentChoice ?? .swift)
-        }
-    }
-
-    /// A Debug run's `DISPATCH_SSH_ENGINE` wins over the saved choice, in every direction the build's engines allow;
-    /// without it the choice stands. The launch applies the saved choice.
-    func testTheEnvironmentsEngineWinsOverTheSavedOne() {
-        for choice in SSHTransportEngine.allCases {
-            XCTAssertEqual(MobileSettings.effectiveSSHEngine(choice, environment: nil), choice)
-            for environment in SSHTransportEngine.allCases {
-                XCTAssertEqual(MobileSettings.effectiveSSHEngine(choice, environment: environment), environment)
-            }
-        }
-        let engine = SSHTransportEngine.preferred
-        defer { SSHTransportEngine.preferred = engine }
-        let store = defaults()
-        for choice in SSHTransportEngine.allCases {
-            store.set(choice.rawValue, forKey: MobileSettings.sshEngineKey)
-            MobileSettings.applyStoredSSHEngine(store)
-            XCTAssertEqual(SSHTransportEngine.preferred, SSHTransportEngine.environmentChoice ?? choice)
-        }
-        store.removeObject(forKey: MobileSettings.sshEngineKey)
-        MobileSettings.applyStoredSSHEngine(store)
-        XCTAssertEqual(SSHTransportEngine.preferred, SSHTransportEngine.environmentChoice ?? .swift)
     }
 }
 
@@ -548,5 +413,106 @@ extension SettingsTests {
         XCTAssertEqual(hex(CodePalette.removed, .redGreen, .light), "b35900")
         XCTAssertEqual(hex(CodePalette.added, .blueYellow, .dark), "44bc44", "Modus Vivendi Tritanopia's green")
         XCTAssertEqual(hex(CodePalette.removed, .blueYellow, .light), "a60000")
+    }
+}
+
+
+extension SettingsTests {
+    private func realLaunches(since start: Int) -> [Api.SshOpenParams] {
+        AppHelper.asked.withLock { asks in asks.dropFirst(start).compactMap {
+            if case .ssh(.open(let params)) = $0.command { return params }; return nil
+        } }
+    }
+
+    /// Real external panes replace upstream's three scripted tabs; every actual window is still listed.
+    func testChatOffReducesTheGrantAndShowsTerminalsOnly() async throws {
+        let owner = try await TestSupport.open()
+        let claude = try await TestSupport.claude("Say fixture-ready", route: owner.route, mux: .tmux)
+        var quiet = ResilienceFixture.host("quiet", chat: false)
+        quiet.multiplexer = .tmux
+        let first = AppHelper.asked.withLock { $0.count }
+        let hosts = try await TestSupport.fixtureSessions([quiet], active: true)
+        let app = ResilienceFixture.composition(hosts)
+        let host = try XCTUnwrap(hosts.session(quiet.id))
+        try await TestSupport.eventually { host.link == .connected && host.topologyIsLive }
+        let launch = try XCTUnwrap(realLaunches(since: first).first)
+        let capabilities = Set(try XCTUnwrap(launch.permission?.capabilities))
+        XCTAssertFalse(capabilities.contains("hooks.configure"))
+        XCTAssertFalse(capabilities.contains { $0.hasPrefix("agent.") })
+        XCTAssertTrue(capabilities.isSuperset(of: ["tmux.pane", "herdr.terminal", "file.read", "stats.ping", "host.identity"]))
+        XCTAssertEqual(capabilities, Set(HelperGrant.chatOffCapabilities))
+        let workspace = try XCTUnwrap(app.tabs.workspace(quiet.id))
+        let topology = try XCTUnwrap(host.topology)
+        XCTAssertEqual(workspace.tabs.count, topology.order.filter { $0.kind == .window && !$0.detached }.count, "Every real tab still listed")
+        XCTAssertTrue(workspace.tabs.allSatisfy { $0.agentPane == nil }, "No agents: terminals only")
+        XCTAssertTrue(app.conversations.conversations.isEmpty)
+        // Upstream's scripted pane bypassed discovery. The real helper cannot identify agents without
+        // agent.inspect or hooks.configure (upstream helper/core/src/helper.rs, add_harness).
+        XCTAssertTrue(topology.panes.values.allSatisfy { $0.agent == nil }, "The reduced grant withholds agent metadata")
+        let running = try await MobileParts.chats(owner.route)
+        XCTAssertTrue(running.contains { $0.chat == claude.chat && $0.terminal == claude.terminal }, "Claude keeps running")
+    }
+
+    func testTheChatSwitchOnALiveConnection() async throws {
+        var studio = ResilienceFixture.host("studio")
+        studio.multiplexer = .tmux
+        let first = AppHelper.asked.withLock { $0.count }
+        let hosts = try await TestSupport.fixtureSessions([studio], active: true)
+        let app = ResilienceFixture.composition(hosts)
+        let host = try XCTUnwrap(hosts.session(studio.id))
+        try await TestSupport.eventually { host.link == .connected && host.topologyIsLive }
+        let route = try XCTUnwrap(host.route)
+        _ = try await TestSupport.claude("Say fixture-ready", route: route, mux: .tmux)
+        try await TestSupport.eventually { !app.conversations.conversations.isEmpty }
+        var record = try XCTUnwrap(hosts.store.record(studio.id))
+        record.chat = false
+        let before = AppHelper.asked.withLock { $0.count }
+        hosts.update(record)
+        func reduced() -> [String]? {
+            AppHelper.asked.withLock { asks in asks.dropFirst(before).compactMap { ask -> [String]? in
+                if case .permission(.set(let grant)) = ask.command, ask.route == route { return grant.capabilities }; return nil
+            }.first }
+        }
+        // The conversation list updates optimistically; grantChanged sends the reduction in its own task.
+        try await TestSupport.eventually {
+            host.link == .connected && app.conversations.conversations.isEmpty && reduced() != nil
+        }
+        XCTAssertEqual(reduced(), HelperGrant.chatOffCapabilities.sorted())
+        XCTAssertEqual(realLaunches(since: first).count, 1, "No reconnect")
+        XCTAssertEqual(host.route, route, "The live connection remains")
+        XCTAssertTrue(app.conversations.conversations.isEmpty, "The host's agents are terminals only at once")
+        XCTAssertEqual(hosts.store.record(studio.id)?.chat, false, "Saved")
+        record.chat = true
+        hosts.update(record)
+        try await TestSupport.eventually { host.link == .connected && realLaunches(since: first).count >= 2 }
+        XCTAssertEqual(realLaunches(since: first).count, 2, "Restoring a grant reconnects once")
+        XCTAssertEqual(realLaunches(since: first).last?.permission?.capabilities, HelperGrant.capabilities)
+        try await TestSupport.eventually { !app.conversations.conversations.isEmpty }
+    }
+
+    func testTheMultiplexerPreferenceIsFollowedWithoutReconnecting() async throws {
+        try await TestSupport.ask("herdr-fixture", text: "start")
+        addTeardownBlock { try await TestSupport.ask("herdr-fixture", text: "stop") }
+        var studio = ResilienceFixture.host("studio")
+        studio.multiplexer = .tmux
+        let first = AppHelper.asked.withLock { $0.count }
+        let hosts = try await TestSupport.fixtureSessions([studio], active: true)
+        _ = ResilienceFixture.composition(hosts)
+        let host = try XCTUnwrap(hosts.session(studio.id))
+        try await TestSupport.eventually { host.link == .connected && host.following == "tmux" }
+        let route = try XCTUnwrap(host.route)
+        var record = try XCTUnwrap(hosts.store.record(studio.id))
+        record.multiplexer = .herdr
+        hosts.update(record)
+        try await TestSupport.eventually { host.following == "herdr" && host.topologyIsLive }
+        XCTAssertEqual(realLaunches(since: first).count, 1)
+        XCTAssertEqual(host.route, route)
+        record.name = "studio 2"
+        hosts.update(record)
+        record.multiplexer = .automatic
+        hosts.update(record)
+        try await TestSupport.eventually { host.host.multiplexer == .automatic && host.topologyIsLive }
+        XCTAssertEqual(realLaunches(since: first).count, 1, "Preferences use the existing connection")
+        XCTAssertEqual(host.route, route)
     }
 }
