@@ -585,6 +585,12 @@ Same protocol for ssh, state + streams, but we don't handle re-transmit and prio
 - this is different, but more secure than mosh
 - 1h seems long enough to pay "ssh reconnect" cost
 - helper still itself stops fully after MOSH_SERVER_NETWORK_TMOUT!
+- as implemented (no port hold): a server keeps listening until it ends, which is when its viewer says bye, 60 s after
+  start if no viewer ever reached it, on SIGTERM/SIGHUP, or after its idle time without an authenticated datagram
+  (udp.open's `network_timeout`, the app's MOSH_SERVER_NETWORK_TMOUT; 24 h when unset). Datagrams that fail
+  authentication don't count. A client that lost contact asks again over ssh (udp.open): the host's helper finds the
+  same server through its discovery socket (`~/.dispatch/u<n>`) and answers its port and key under a new epoch, so
+  the session and its terminals are kept (docs/security.md, UDP transport).
 
 ### Rebase 0.1.10 (overrides before, recency bias)
 

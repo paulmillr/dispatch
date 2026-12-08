@@ -326,16 +326,60 @@ fn discovery_is_closed_before_the_server_backend_ends() {
     assert_eq!(observed,(None,Some(io::ErrorKind::ConnectionRefused)));
 }
 
-/// A notification too large for one datagram is a part's bug (the spec's datagram is never fragments): it is
-/// reported, naming it, and never dropped in silence. What fits is what fits compressed: these bytes do not compress.
+/// A notification too large for one datagram (a clipboard copy from a remote editor; it used to end the link and
+/// every native terminal on its host) goes on the ordered lane, whole, and what came after it goes on. What fits is
+/// what fits compressed: these bytes do not compress.
 #[test]
-fn an_oversized_notify_is_reported() {
+fn an_oversized_notify_goes_whole_on_the_ordered_lane() {
     let (mut viewer, mut server) = pair();
     let data = (0..2000u32).flat_map(|i| messages::sha256::hash(&i.to_le_bytes())[..2].to_vec()).collect();
-    server.push(Envelope::Notify(EnvelopeNotify { route: 0, part: 7, notify: 1, data }));
-    let error = server.datagrams(100).unwrap_err();
-    assert_eq!((error.kind(), error.to_string()), (std::io::ErrorKind::InvalidData, "notify 1 of part 7 does not fit one datagram".to_string()));
-    assert_eq!(run(&mut viewer, &mut server, 150, 1000), (vec![], vec![]));
+    let large = Envelope::Notify(EnvelopeNotify { route: 0, part: 7, notify: 1, data });
+    let small = Envelope::Notify(EnvelopeNotify { route: 0, part: 7, notify: 1, data: vec![1; 10] });
+    server.push(large.clone());
+    server.push(small.clone());
+    let (at_viewer, _) = run(&mut viewer, &mut server, 100, 2000);
+    assert!(at_viewer.contains(&large) && at_viewer.contains(&small), "both arrive: {}", at_viewer.len());
+}
+
+/// A pty open of `object` on route 0 (its own ordered stream: one per object).
+fn open_of(object: u32) -> Envelope {
+    let command = messages::api::commands::PtyOpen::command(messages::api::PtyOpenParams { object, pane: 1, ..Default::default() });
+    let (part, id) = command.id();
+    Envelope::Call(EnvelopeCall { route: 0, call: u64::from(object), part, command: id, params: command.encoded() })
+}
+
+/// Every app open is a new object and a new ordered stream (the 65,537th aborted the helper). Streams whose bytes
+/// were all acknowledged retire once the numbers run out, and a late copy of a retired stream's datagram is never read
+/// as the bytes of the scope that took its number.
+#[test]
+fn ordered_stream_numbers_retire_and_never_take_an_old_datagram() {
+    let (mut viewer, mut server) = pair();
+    let mut now = 100;
+    viewer.push(open_of(1));
+    let first = viewer.datagrams(now).unwrap();
+    let delivered: Vec<Envelope> = first.iter().flat_map(|d| server.open(now, d).unwrap().0).collect();
+    assert_eq!(delivered, vec![open_of(1)]);
+    let mut got = 1;
+    for batch in 0..16u32 {
+        for object in (batch * 4096 + 2)..=(batch * 4096 + 4097) { viewer.push(open_of(object)); }
+        for _ in 0..400 {
+            got += run(&mut viewer, &mut server, now, now + 50).1.len();
+            now += 50;
+            if got as u32 == batch * 4096 + 4097 { break }
+        }
+        assert_eq!(got as u32, batch * 4096 + 4097, "batch {batch} arrived");
+    }
+    run(&mut viewer, &mut server, now, now + 200);
+    now += 200;
+    // Past every stream number: the next scope takes a retired one (the first's: all of its bytes acknowledged).
+    let next = 16 * 4096 + 2;
+    viewer.push(open_of(next));
+    let held = viewer.datagrams(now).unwrap();
+    assert!(!held.is_empty());
+    let late: Vec<Envelope> = first.iter().flat_map(|d| server.open(now, d).unwrap().0).collect();
+    assert_eq!(late, vec![], "an old stream's late datagram is a duplicate");
+    let arrived: Vec<Envelope> = held.iter().flat_map(|d| server.open(now, d).unwrap().0).collect();
+    assert_eq!(arrived, vec![open_of(next)]);
 }
 
 /// A keystroke pushed after a long run of files goes in the first datagram, before them: each datagram is filled the

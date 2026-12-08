@@ -42,7 +42,9 @@ impl Observed {
     pub fn arguments(&self,owner:&SshProcess)->io::Result<Vec<String>>{
         self.tape.fact(&self.section,"arguments",owner.encoded(),||Ok(value::list(process::arguments(owner)?.iter().map(|arg|value::text(arg)).collect()).encoded()),|bytes|value::view(&value::read(bytes)?).array().ok_or(io::ErrorKind::InvalidData)?.map(|v|v.string().map(str::to_owned).ok_or(io::ErrorKind::InvalidData.into())).collect())
     }
-    /// A foreground job belongs to its owned root, or to one unambiguous foreground transport.
+    /// A foreground job belongs to its owned root, or to one unambiguous foreground transport. Only a job that reads
+    /// for a tmux client or a known transport (`reads_for_tmux`) is one: never the terminal's shell at its prompt, nor
+    /// any other program whose output merely spells a control stream.
     pub fn control(&self,owner:u32,fd:&crate::io::Descriptor)->io::Result<(Snapshot,Vec<Snapshot>)>{
         let uid=self.uid()?;let shell=self.sample(owner)?;
         if shell.uid!=uid{return Err(io::ErrorKind::PermissionDenied.into())}
@@ -56,6 +58,7 @@ impl Observed {
                 ||!process::descendant_with(&client.process,&shell.process,uid,|pid|self.sample(pid))?{return Err(io::ErrorKind::PermissionDenied.into())}
             members.push(client);
         }
+        if !reads_for_tmux(&members){return Err(io::ErrorKind::PermissionDenied.into())}
         let client=if members.iter().any(|p|p.process==shell.process){shell.clone()}else if let [client]=members.as_slice(){client.clone()}else{
             let mut root=None;
             for candidate in &members{
@@ -77,6 +80,26 @@ impl Observed {
         for sample in [&owner,&client]{if self.sample(sample.process.pid)?!=*sample{return Err(io::ErrorKind::NotFound.into())}}
         Ok(client)
     }
+}
+
+/// The programs a tmux control stream's commands may be written to, by their kernel-reported executable's name: a tmux
+/// client itself, or a transport that carries what is typed to one elsewhere (ssh, mosh's client, this helper's own
+/// `dispatch-helper ssh` viewer). Bytes on a terminal are untrusted (anyone's `cat`, `curl`, log or build output can spell
+/// a control stream), so a stream is admitted only while its terminal's reader is positively one of these.
+pub(crate) fn tmux_reader(executable:&str)->bool{
+    matches!(std::path::Path::new(executable).file_name().and_then(|name|name.to_str()),Some("tmux"|"ssh"|"mosh-client"|"dispatch-helper"))
+}
+
+/// Whether a terminal's foreground job (`members`, already verified as one group of the terminal's own tree) reads for
+/// a tmux client: one member is a `tmux_reader` and every other member is one of its ancestors in the job (the pane's
+/// non-interactive `sh -c` running it, a wrapper such as `strace` or `time`). A job holding anything beside that chain
+/// (the shell alone at its prompt, `cat`, a pipeline's other side) is refused.
+pub(crate) fn reads_for_tmux(members:&[Snapshot])->bool{
+    members.iter().filter(|reader|tmux_reader(&reader.process.executable)).any(|reader|{
+        let mut chain=std::collections::BTreeSet::from([reader.process.pid]);let mut at=reader.parent;
+        while let Some(parent)=members.iter().find(|member|member.process.pid==at){if !chain.insert(at){break}at=parent.parent;}
+        members.iter().all(|member|chain.contains(&member.process.pid))
+    })
 }
 
 fn pids(bytes:&[u8])->io::Result<Vec<u32>>{value::view(&value::read(bytes)?).array().ok_or(io::ErrorKind::InvalidData)?.map(|pid|pid.unsigned().and_then(|pid|u32::try_from(pid).ok()).ok_or_else(||io::ErrorKind::InvalidData.into())).collect()}
@@ -116,3 +139,7 @@ impl Exit {
     }
     pub fn close(&mut self)->io::Result<()>{self.resource.close(||{})}
 }
+
+#[cfg(test)]
+#[path="observed.test.rs"]
+mod tests;

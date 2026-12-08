@@ -184,10 +184,13 @@ final class MobileSideConversation: Identifiable {
     }
 
     /// Answers the fork's permission request; a read-only side only ever refuses (option 1).
-    func answer(allow: Bool) {
-        guard let permission, let fork, let question = permission.interaction.questions.first else { return }
+    /// Answers the request the user saw (`shown`, `ChatSidePermission.id`); nothing when another has replaced it since
+    /// as the main thread's card answers its own interaction.
+    func answer(allow: Bool, shown: String) {
+        guard let permission, permission.interaction.id == shown, let question = permission.interaction.questions.first else { return }
         let answers: [String: HelperChat.Answer] = [question.id: .options([allow && !readOnly ? 0 : 1])]
         self.permission = nil
+        guard let fork else { return }
         Task {
             do {
                 try await fork.answer(permission.interaction.id, answers: answers, session: nil).confirmed()

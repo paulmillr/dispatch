@@ -20,7 +20,7 @@ enum CodeSyntax {
             }
         }
         var color: Color { Self.colors[self]! }
-        private static let colors: [Role: Color] = Dictionary(uniqueKeysWithValues: allCases.map { ($0, Color(uiColor: $0.uiColor)) })
+        private static let colors: [Role: Color] = Dictionary(uniqueKeysWithValues: allCases.map { ($0, Color(uiColor: $0.uiColor)) }) // unique-keys: an enum's cases
     }
 
     /// The colour of each role: the app's (`standard`), or a scheme's (`ChatPalette`); `id` keys caches of coloured text.

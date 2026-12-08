@@ -148,7 +148,8 @@ final class FilesFoundationTests: RecordedCase {
         record.files = true
         hosts.update(record)
         try await TestSupport.eventually(timeout: .seconds(30)) { opens().count == 2 }
-        XCTAssertEqual(opens().last?.permission?.capabilities?.sorted(), HelperGrant.capabilities.sorted())
+        // The host's UDP switch is off (on only when the user turns it on for the host).
+        XCTAssertEqual(opens().last?.permission?.capabilities?.sorted(), HelperGrant.capabilities(chat: true, files: true).sorted())
         try await TestSupport.eventually(timeout: .seconds(30)) { app.tabs.workspace(studio.id)?.host.state == .connected }
 
         record.files = false
@@ -190,11 +191,13 @@ final class FilesFoundationTests: RecordedCase {
         XCTAssertTrue(HelperGrant.capabilities.contains("git.read"))
         XCTAssertFalse(HelperGrant.capabilities.contains("file.write"))
         XCTAssertEqual(HelperGrant.capabilities, HelperGrant.capabilities.sorted(), "listed in order")
-        XCTAssertEqual(HelperGrant.capabilities(chat: true, files: true), HelperGrant.capabilities)
+        XCTAssertEqual(HelperGrant.capabilities(chat: true, files: true, udp: true), HelperGrant.capabilities)
+        // UDP only with the host's switch on, off by default.
+        XCTAssertEqual(Set(HelperGrant.capabilities).subtracting(HelperGrant.capabilities(chat: true, files: true)), ["udp"])
         let noFiles = HelperGrant.capabilities(chat: true, files: false)
         XCTAssertFalse(noFiles.contains("git.read"))
         XCTAssertTrue(noFiles.contains("file.read"), "Files & git off keeps what Chat reads")
-        XCTAssertEqual(Set(HelperGrant.capabilities).subtracting(noFiles), ["git.read"])
+        XCTAssertEqual(Set(HelperGrant.capabilities(chat: true, files: true)).subtracting(noFiles), ["git.read"])
         let neither = Set(HelperGrant.capabilities(chat: false, files: false))
         XCTAssertFalse(neither.contains { $0.hasPrefix("agent.") || $0 == "hooks.configure" || $0 == "git.read" })
         XCTAssertTrue(HelperGrant.chatOffCapabilities.contains("git.read"))

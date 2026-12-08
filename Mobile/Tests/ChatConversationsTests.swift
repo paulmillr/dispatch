@@ -1146,6 +1146,18 @@ final class ChatConversationsTests: RecordedCase {
         })
         XCTAssertGreaterThan(transcript.estimatedBytes - before, 100_000, "thumbnails")
     }
+
+    /// A host's chat-list times near `Int64.max` neither trap nor become the newest activity.
+    func testHostTimesPastAnyClockNeverTrap() {
+        XCTAssertEqual(ChatConversations.milliseconds(Date(timeIntervalSince1970: 9.3e15)), .max)
+        XCTAssertEqual(ChatConversations.milliseconds(Date(timeIntervalSince1970: -9.3e15)), .min)
+        XCTAssertEqual(ChatConversations.milliseconds(Date(timeIntervalSince1970: 1_800_000_000)), 1_800_000_000_000)
+        XCTAssertNil(ChatConversations.date(milliseconds: .max))
+        XCTAssertNil(ChatConversations.date(milliseconds: .min))
+        let row = Api.ChatRow(timeMs: .max, replyMs: .max - 400)
+        XCTAssertNil(row.summary.lastActivity)
+        XCTAssertNil(row.summary.reply)
+    }
 }
 
 /// Runs the main queue once: what was queued on it before has run.

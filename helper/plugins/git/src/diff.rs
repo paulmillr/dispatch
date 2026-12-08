@@ -86,12 +86,15 @@ fn quoted(text: &str) -> Option<(String, &str)> {
     None
 }
 
-pub(super) fn sizes(text: &str) -> Option<(u64, u64)> {
+pub(crate) fn sizes(text: &str) -> Option<(u64, u64)> {
     text.lines().find_map(|line| {
-        let (_, rest) = line.split_once("| Bin ")?;
+        // git's own field is the line's last: a file's name may spell one before it (git quotes no `|`).
+        let (_, rest) = line.rsplit_once("| Bin ")?;
         let words: Vec<_> = rest.split_whitespace().collect();
         (words.len() >= 4 && words[1] == "->").then_some(())?;
-        Some((words[0].parse().ok()?, words[2].parse().ok()?))
+        // A size the apps take as a signed 64-bit one (a receiving helper refuses more: parts/git.rs `hosted`).
+        let size = |word: &str| word.parse::<i64>().ok().and_then(|n| u64::try_from(n).ok());
+        Some((size(words[0])?, size(words[2])?))
     })
 }
 

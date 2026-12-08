@@ -85,7 +85,8 @@ enum MobileMux {
                 do {
                     open = try await Mux.tree(backend.id, route: route) { heard in
                         switch heard {
-                        case .state(let tree): topology(Mux.Tree(tree, backend: backend.id))
+                        // A tree no view can take (`Mux.Tree.valid`) is dropped whole: the last good one stays.
+                        case .state(let tree): let checked = Mux.Tree(tree, backend: backend.id); if checked.valid { topology(checked) }
                         case .gone:
                             restart.withLock { state in if state.generation == generation { state.ended = true; state.gone.insert(backend.id) } }
                             none()

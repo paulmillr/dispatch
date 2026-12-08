@@ -2,7 +2,7 @@
 use crate::{Axis, Cell, Error, Id, Layout};
 
 /// The layout, with tmux pane numbers turned into nodes by `pane`. The checksum must match.
-pub fn parse(text: &[u8], pane: &mut dyn FnMut(u32) -> Id) -> Result<Layout, Error> {
+pub fn parse(text: &[u8], pane: &mut dyn FnMut(u32) -> Option<Id>) -> Result<Layout, Error> {
     let (sum, body) = (
         text.get(..4).ok_or(Error::Malformed)?,
         text.get(5..).ok_or(Error::Malformed)?,
@@ -51,10 +51,11 @@ impl Reader<'_> {
         self.at += digits;
         Ok(value)
     }
+    /// A size or offset in cells: tmux never has more than its largest window's (`SIDE`).
     fn size(&mut self) -> Result<u16, Error> {
-        u16::try_from(self.number()?).map_err(|_| Error::Malformed)
+        u16::try_from(self.number()?).ok().filter(|size| *size <= super::SIDE).ok_or(Error::Malformed)
     }
-    fn node(&mut self, pane: &mut dyn FnMut(u32) -> Id, depth: usize) -> Result<Layout, Error> {
+    fn node(&mut self, pane: &mut dyn FnMut(u32) -> Option<Id>, depth: usize) -> Result<Layout, Error> {
         let cols = self.size()?;
         if depth > 64 || !self.take(b'x') {
             return Err(Error::Malformed);
@@ -71,7 +72,7 @@ impl Reader<'_> {
             return Err(Error::Malformed);
         };
         let cell = if self.take(b',') {
-            Cell::Pane(pane(self.number()?))
+            Cell::Pane(pane(self.number()?).ok_or(Error::Malformed)?)
         } else {
             let (axis, close) = if self.take(b'{') {
                 (Axis::Columns, b'}')

@@ -1,6 +1,6 @@
 //! A tmux control client borrowed from an owned native PTY. No remote PID or path is a local OS fact.
 use super::{Pane,api};
-use mux::{Adapter,Body,Channel,Command,Out};
+use mux::{Adapter,Body,Channel,Command,Model,Out};
 use std::collections::{BTreeMap,BTreeSet,VecDeque};
 use mux::tmux::affinity::Affinity;
 mod retained;
@@ -20,6 +20,9 @@ mod leave_test;
 #[cfg(test)]
 #[path="tmux/sessions.test.rs"]
 mod sessions_test;
+#[cfg(test)]
+#[path="tmux/admission.test.rs"]
+mod admission_test;
 
 struct Controller {process:crate::process::Snapshot,members:Vec<crate::process::Snapshot>,watch:crate::process::observed::Exit}
 enum Clipboard {Size(String),Read}
@@ -55,6 +58,9 @@ pub(crate) struct Tmux {
     scans:BTreeMap<u16,bool>,
     /// The sessions each backend ever had a client for (tmux never reuses a session id): a rescan never attaches them again.
     attached:BTreeMap<u16,BTreeSet<String>>,
+    /// Terminals whose control stream was refused in this step (`input`): another header there is plain output without
+    /// asking again until the next step, so a flood of headers costs one process inspection a step.
+    refusing:BTreeSet<u16>,
     pub revision:u64,pub events:VecDeque<(u64,api::PtyHappened)>,carriers:BTreeMap<u16,u64>,sources:BTreeMap<u64,Source>,partial:BTreeMap<u16,Vec<u8>>,claims:BTreeMap<u64,(bool,bool)>,program:Option<String>,native_window_labels:bool,availability:Option<super::herdr::availability::Availability>,version_program:Option<String>,initialized:bool,finished:Vec<(u64,u64,api::Outcome)>,tape:Option<crate::tape::Tape>,finding:VecDeque<Finding>,next:u64,closed:BTreeSet<u64>,factory:Option<u16>,defaults:VecDeque<default::Opening>,path:Option<std::ffi::OsString>}
 impl Source {
     fn new(backend:u16,default:String,carrier:Option<u16>)->Self{
@@ -109,7 +115,9 @@ impl Tmux {
         self.path=path.map(std::ffi::OsStr::to_owned);
         use crate::value;
         let bytes=tape.call("native/tmux","program",value::null().encoded(),||{
-            let program=match path{Some(path)=>crate::launch::locate("tmux",path,&std::env::current_dir()?),None=>crate::launch::program("tmux")}.ok();
+            // A working directory removed meanwhile resolves relative entries against the root: tmux is then not found
+            // there, never this helper's end.
+            let program=match path{Some(path)=>crate::launch::locate("tmux",path,&std::env::current_dir().unwrap_or_else(|_|"/".into())),None=>crate::launch::program("tmux")}.ok();
             // Old recordings have the bare path or null and keep their original strictly checked control writes.
             Ok(value::map(vec![("path",program.map_or_else(value::null,|p|value::text(&p.to_string_lossy()))),("nativeWindowLabels",value::boolean(true))]).encoded())
         })?;
@@ -218,7 +226,27 @@ impl Tmux {
         for selection in selections{source.remember(&selection,model);}
         model.commit();
     }
-    pub fn retained(&self,backend:u16)->api::MuxTree{self.sources.values().filter(|s|s.backend==backend).flat_map(|s|s.retained.views.values().filter(|view|!view.selection.panes.is_disjoint(&s.retained.hidden))).fold(api::MuxTree::default(),|mut tree,view|{tree.sessions.extend(view.tree.sessions.clone());tree.detached.extend(view.tree.detached.clone());tree})}
+    /// A retained pane's view names the live pane's own id: only while that id is still the pane its view kept (a pane
+    /// that ended leaves its id free for a node created later, which would then be named twice in one tree).
+    pub fn retained(&self,backend:u16,model:&Model)->api::MuxTree{self.sources.values().filter(|s|s.backend==backend).flat_map(|s|s.retained.views.values().filter(|view|!view.selection.panes.is_disjoint(&s.retained.hidden)).map(move |view|(s,view))).fold(api::MuxTree::default(),|mut tree,(s,view)|{
+        tree.sessions.extend(view.tree.sessions.clone());
+        tree.detached.extend(view.tree.detached.iter().cloned().map(|mut window|{window.panes.retain(|pane|matches!(model.node(pane.id).map(|node|&node.body),Some(Body::Pane(_)))&&s.adapter.key(pane.id).is_some_and(|key|view.selection.panes.contains(key)));window}));
+        tree})}
+    /// The control client a terminal's stream comes from: the carrier's foreground job, verified to read for a tmux client
+    /// or a known transport (`Observed::control`), with its exit watched. Asked once when a stream starts (`input`, so a
+    /// refused stream never becomes a source) and again by a borrowed source that has none (`step`).
+    fn controller(tape:&crate::tape::Tape,section:&str,carrier:Option<u16>,panes:&BTreeMap<u16,Pane>)->Result<Controller,String>{
+        let observed=crate::process::observed::Observed::new(tape.clone(),section.into());
+        let client=carrier.and_then(|id|panes.get(&id)).filter(|p|p.owned()).and_then(|p|p.pid().zip(p.master.as_ref()))
+            .ok_or_else(||std::io::Error::from(std::io::ErrorKind::NotFound)).and_then(|(carrier,fd)|observed.control(carrier,fd));
+        let (client,members)=client.map_err(|error|format!("the tmux control client could not be verified: {error}"))?;
+        let registered=crate::process::observed::Exit::new(tape.clone(),section.into(),client.process.clone());
+        let checked=registered.and_then(|watch|observed.sample(client.process.pid).map(|after|(watch,after.process==client.process&&after.uid==client.uid&&after.tty==client.tty)));
+        match checked{
+            Ok((watch,true))=>Ok(Controller{process:client,members,watch}),
+            result=>Err(result.err().map_or_else(||"the tmux control client changed during exit registration".into(),|e|format!("the tmux control client could not be retained: {e}"))),
+        }
+    }
     fn write(origin:u64,source:&mut Source,outgoing:Vec<Out>,panes:&mut BTreeMap<u16,Pane>)->Result<(),String>{
         if source.refused.is_some(){return Ok(())}
         let start=source.adapter.sequence().checked_sub(outgoing.len() as u64).ok_or("the tmux command sequence changed")?;
@@ -257,6 +285,7 @@ impl Tmux {
     }
     pub fn step(&mut self,sample:u64,model:&mut mux::Model,panes:&mut BTreeMap<u16,Pane>,login:Option<u16>)->Result<(),String>{
         let tape=self.tape.as_ref().expect("initialized tmux");
+        self.refusing.clear();
         for (&origin,source) in &mut self.sources{
             // A failure of one source (its control client ended, a write to it failed) ends that source alone.
             let section=format!("native/tmux/{origin}/controller");
@@ -273,17 +302,7 @@ impl Tmux {
                 match result{Ok(started)=>opening.started=started,Err(error)=>opening.error=Some(error)}
             }
             if source.active&&source.channel.is_none()&&source.controller.is_none(){
-                    let observed=crate::process::observed::Observed::new(tape.clone(),section.clone());
-                    let client=source.carrier.and_then(|id|panes.get(&id)).filter(|p|p.owned()).and_then(|p|p.pid().zip(p.master.as_ref()))
-                        .ok_or_else(||std::io::Error::from(std::io::ErrorKind::NotFound)).and_then(|(carrier,fd)|observed.control(carrier,fd));
-                    match client{Ok((client,members))=>{
-                        let registered=crate::process::observed::Exit::new(tape.clone(),section.clone(),client.process.clone());
-                        let checked=registered.and_then(|watch|observed.sample(client.process.pid).map(|after|(watch,after.process==client.process&&after.uid==client.uid&&after.tty==client.tty)));
-                        match checked{
-                            Ok((watch,true))=>source.controller=Some(Controller{process:client,members,watch}),
-                            result=>source.end(result.err().map_or_else(||"the tmux control client changed during exit registration".into(),|e|format!("the tmux control client could not be retained: {e}"))),
-                        }
-                    },Err(error)=>source.end(format!("the tmux control client could not be verified: {error}"))}
+                match Self::controller(tape,&section,source.carrier,panes){Ok(controller)=>source.controller=Some(controller),Err(why)=>source.end(why)}
             }
             if let Some(controller)=&mut source.controller{
                 let result=match controller.watch.poll(){Ok(true)=>Some(Ok(())),Ok(false)=>None,Err(error)=>Some(Err(error))};
@@ -592,8 +611,11 @@ impl Tmux {
             }
         }
         let added=model.nodes().iter().filter_map(|(&id,n)|{let Body::Pane(p)=&n.body else{return None};self.sources.values().any(|s|s.adapter.key(id).is_some()).then_some((id,p.clone()))}).collect::<Vec<_>>();
-        for (id,p) in added{let pane=panes.entry(id).or_insert_with(||Pane::external(p.tty.clone(),p.cols,p.rows));pane.tty=p.tty;
-            if (pane.term.frame().display.cols,pane.term.frame().display.rows)!=(p.cols,p.rows){pane.queue.extend(pane.reflow.resize(&mut pane.term,p.cols,p.rows));}
+        for (id,p) in added{
+            // tmux's own largest window is 10000 cells a side; this helper's terminals at most GRID (parts/pty.rs `grid`).
+            let (cols,rows)=crate::parts::pty::grid(p.cols,p.rows);
+            let pane=panes.entry(id).or_insert_with(||Pane::external(p.tty.clone(),cols,rows));pane.tty=p.tty;
+            if (pane.term.frame().display.cols,pane.term.frame().display.rows)!=(cols,rows){pane.queue.extend(pane.reflow.resize(&mut pane.term,cols,rows));}
         }
         self.defaults()?;
         self.rescan();

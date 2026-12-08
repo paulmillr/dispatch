@@ -112,7 +112,7 @@ struct SSHProcessRates {
         var elapsed: Double?
         if let old = previous, generation == connection, old.boot == counters.boot,
            counters.monotonic > old.monotonic, (counters.monotonic - old.monotonic).isFinite {
-            before = Dictionary(uniqueKeysWithValues: old.processes.map { ($0.pid, $0) })
+            before = Dictionary(old.processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
             elapsed = counters.monotonic - old.monotonic
         }
         defer { previous = counters; generation = connection }

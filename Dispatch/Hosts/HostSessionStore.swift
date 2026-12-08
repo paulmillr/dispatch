@@ -241,7 +241,8 @@ struct HostSessionStore {
             workspace.hosts.associate(surface, context: .init(host: context.host, generation: context.generation,
                                                             state: .disconnected, authenticated: false))
         }
-        for connection in snapshot.connections {
+        // A saved login runs again here: only one that is an ssh login as a typed one is (`SSHShell.restorable`).
+        for connection in snapshot.connections where connection.shell.restorable {
             var recipe = connection.recipe
             recipe.surfaces.formIntersection(workspace.allSurfaceIDs)
             guard !recipe.surfaces.isEmpty else { continue }
@@ -253,5 +254,19 @@ struct HostSessionStore {
             .filter { $0.machine == .local && workspace.hosts.terminals[$0.id] == nil }.map(\.id)
         runtime.files.restoreViews(present: Set(local))
         return true
+    }
+}
+
+extension SSHShell {
+    /// Whether a saved login may run again on this Mac: an absolute `ssh`, a destination ssh reads as one, and only
+    /// options a typed login keeps (`SSHInvocation`: no command, master, multiplexing or background options). The file
+    /// is this Mac's own, but a build that took a host's pane values for a login could have saved them; one that is not
+    /// a plain ssh login is dropped (its tabs stay, offline).
+    var restorable: Bool {
+        guard executable.hasPrefix("/"), (executable as NSString).lastPathComponent == "ssh",
+              !destination.isEmpty, !destination.hasPrefix("-"),
+              !(executable + destination + options.joined()).unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
+              let parsed = SSHInvocation.parse(options + ["--", destination], isTerminal: true) else { return false }
+        return parsed.destination == destination && parsed.command == nil
     }
 }

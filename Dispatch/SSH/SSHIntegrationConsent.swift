@@ -347,11 +347,29 @@ enum SSHIntegrationConsent {
             parent.endSheet(self, returnCode: .cancel)
         }
 
+        /// When the sheet first took the keyboard (seconds since boot, as event timestamps).
+        private var appeared: TimeInterval?
+        override func becomeKey() {
+            super.becomeKey()
+            if appeared == nil { appeared = ProcessInfo.processInfo.systemUptime }
+        }
+
+        /// Whether a Return is the user's answer to the sheet: pressed once it showed and was seen a moment, not one typed
+        /// with the `ssh` line (`ssh host⏎⏎`) or held down, which would otherwise accept the default grant.
+        static func takesReturn(at timestamp: TimeInterval, appeared: TimeInterval?, repeated: Bool) -> Bool {
+            guard let appeared, !repeated else { return false }
+            return timestamp >= appeared + returnDelay
+        }
+        static let returnDelay: TimeInterval = 0.3
+
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             if [36, 76, 53].contains(event.keyCode),
                !event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty { return true }
             if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
-                if event.keyCode == 36 || event.keyCode == 76 { save(nil); return true }
+                if event.keyCode == 36 || event.keyCode == 76 {
+                    if Self.takesReturn(at: event.timestamp, appeared: appeared, repeated: event.isARepeat) { save(nil) }
+                    return true
+                }
                 if event.keyCode == 53 { cancelOperation(nil); return true }
             }
             return super.performKeyEquivalent(with: event)
@@ -363,7 +381,9 @@ enum SSHIntegrationConsent {
                 super.keyDown(with: event)
                 return
             }
-            if event.keyCode == 36 || event.keyCode == 76 { save(nil) }
+            if event.keyCode == 36 || event.keyCode == 76 {
+                if Self.takesReturn(at: event.timestamp, appeared: appeared, repeated: event.isARepeat) { save(nil) }
+            }
             else if event.keyCode == 53 { cancelOperation(nil) }
             else { super.keyDown(with: event) }
         }

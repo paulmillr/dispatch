@@ -100,6 +100,9 @@ final class KeyStore {
         try Task.checkCancellation()
         if let existing = keys.first(where: { $0.fingerprint == parsed.info.fingerprint }) {
             guard case .imported = existing.kind else { return existing }
+            // A file and passphrase that work replace the stored ones only with a passphrase the engine checked (the
+            // helper refuses a wrong one, `passphrase_incorrect`): a mistyped re-import never overwrites a working key.
+            guard !parsed.encrypted || parsed.passphraseVerified else { throw OpenSSHKeyError.wrongPassphrase }
             try vault.set(file, for: Self.privateAccount(existing.id), protection: .none)
             if parsed.encrypted, let passphrase {
                 try vault.set(Data(passphrase.utf8), for: Self.passphraseAccount(existing.id), protection: .none)
@@ -145,8 +148,10 @@ final class KeyStore {
             defer { AppReplay.complete(admitted) }
             try await pending?()
             pending = nil
+            // Each record on its own: one the helper cannot read (0.1.11 could save an empty public line) keeps its
+            // kind's label (`KeyRecord.typeLabel`) and blocks no other.
             for key in keys {
-                var record = try await key.hydrated()
+                guard var record = try? await key.hydrated() else { continue }
                 // A key may have been removed or renamed while the helper answered.
                 if let current = keys.firstIndex(where: { $0.id == key.id }) {
                     record.label = keys[current].label

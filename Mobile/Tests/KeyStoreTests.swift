@@ -121,7 +121,10 @@ final class KeyStoreTests: RecordedCase {
         XCTAssertEqual(missing as? OpenSSHKeyError, .passphraseRequired)
         let encrypted = try await parser.parse(Data(Self.encryptedFile.utf8), passphrase: "secret")
         XCTAssertTrue(encrypted.encrypted)
-        XCTAssertFalse(encrypted.passphraseVerified)
+        // The app's engine checks the passphrase at import, as 0.1.11 did; a wrong one is refused there.
+        XCTAssertTrue(encrypted.passphraseVerified)
+        let wrong = await thrown { try await parser.parse(Data(Self.encryptedFile.utf8), passphrase: "secert") }
+        XCTAssertEqual(wrong as? OpenSSHKeyError, .wrongPassphrase)
         XCTAssertNil(encrypted.ed25519Seed)
         XCTAssertEqual(SSHKeyEncoding.fingerprint(encrypted.publicKeyBlob), Self.encryptedFingerprint)
 
@@ -226,12 +229,18 @@ final class KeyStoreTests: RecordedCase {
         let keys = store(vault)
         let encrypted = try await keys.importKey(Data(Self.encryptedFile.utf8), label: "work", passphrase: "secret")
         let rewritten = "  " + Self.encryptedFile + "\n"  // as a rewrite with other rounds would be: another file, the same key
-        let again = try await keys.importKey(Data(rewritten.utf8), label: "other", passphrase: "new secret")
+        let again = try await keys.importKey(Data(rewritten.utf8), label: "other", passphrase: "secret")
         XCTAssertEqual(again, encrypted)
         XCTAssertEqual(keys.keys.map(\.label), ["work"])
         guard case .openSSH(let file, let passphrase, _)? = try await keys.material(for: encrypted.id) else { return XCTFail() }
         XCTAssertEqual(file.data, Data(rewritten.utf8))
-        XCTAssertEqual(passphrase?.data, Data("new secret".utf8))
+        XCTAssertEqual(passphrase?.data, Data("secret".utf8))
+        // A mistyped passphrase never replaces the working file and passphrase.
+        let mistyped = await thrown { try await keys.importKey(Data(Self.encryptedFile.utf8), label: nil, passphrase: "secert") }
+        XCTAssertEqual(mistyped as? OpenSSHKeyError, .wrongPassphrase)
+        guard case .openSSH(let kept, let keptPassphrase, _)? = try await keys.material(for: encrypted.id) else { return XCTFail() }
+        XCTAssertEqual(kept.data, Data(rewritten.utf8))
+        XCTAssertEqual(keptPassphrase?.data, Data("secret".utf8))
         let plain = try await keys.importKey(Data(Self.ecdsaFile.utf8), label: "laptop")
         try vault.set(Data("old".utf8), for: KeyStore.passphraseAccount(plain.id), protection: .none)
         let plainAgain = try await keys.importKey(Data(Self.ecdsaFile.utf8), label: nil)
@@ -347,10 +356,10 @@ final class KeyStoreTests: RecordedCase {
         XCTAssertEqual(encrypted.kind, .imported("ssh-ed25519"))
         XCTAssertEqual(encrypted.fingerprint, Self.encryptedFingerprint)
         let rewritten = "  " + Self.encryptedFile + "\n"
-        let again = try await keys.importKey(Data(rewritten.utf8), label: "other", passphrase: "new secret")
+        let again = try await keys.importKey(Data(rewritten.utf8), label: "other", passphrase: "secret")
         XCTAssertEqual(again, encrypted)
         XCTAssertEqual(try vault.secret(for: KeyStore.privateAccount(encrypted.id), reason: ""), Data(rewritten.utf8))
-        XCTAssertEqual(try vault.secret(for: KeyStore.passphraseAccount(encrypted.id), reason: ""), Data("new secret".utf8))
+        XCTAssertEqual(try vault.secret(for: KeyStore.passphraseAccount(encrypted.id), reason: ""), Data("secret".utf8))
         let ed25519 = try await keys.importKey(Data(Self.ed25519File.utf8), label: nil)
         XCTAssertEqual(ed25519.kind, .ed25519)
         XCTAssertEqual(ed25519.label, "vector@dispatch")
@@ -384,6 +393,32 @@ final class KeyStoreTests: RecordedCase {
         XCTAssertEqual(KeyStore(url: url, vault: vault, keyProtection: .none, secureEnclaveAvailable: false).keys, keys.keys)
         let text = try String(contentsOf: url, encoding: .utf8)
         XCTAssertFalse(text.contains("PRIVATE"), "Key records never hold private keys")
+    }
+
+    /// Records 0.1.11 saved have no metadata; one the helper cannot read (0.1.11 could save an empty public
+    /// line) neither traps a key screen nor keeps the others from hydrating.
+    func testRecordsFromAnOlderVersionShowWithoutHydrationAndOneUnreadableBlocksNone() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("KeyStoreTests-" + UUID().uuidString)
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
+        let url = directory.appendingPathComponent("keys.json")
+        let vault = MemoryVault()
+        let saved = KeyStore(url: url, vault: vault, keyProtection: .none, secureEnclaveAvailable: false)
+        try await saved.importKey(Data(Self.ecdsaFile.utf8), label: "readable")
+        try await saved.generateED25519(label: "unreadable")
+        // As 0.1.11 wrote them: no metadata, and the second with an empty public line.
+        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var keys = try XCTUnwrap(document["keys"] as? [[String: Any]])
+        for index in keys.indices { keys[index].removeValue(forKey: "detail") }
+        keys[1]["publicKey"] = ""
+        document["keys"] = keys
+        try JSONSerialization.data(withJSONObject: document).write(to: url)
+
+        let loaded = KeyStore(url: url, vault: vault, keyProtection: .none, secureEnclaveAvailable: false)
+        XCTAssertEqual(loaded.keys.map(\.typeLabel), ["ECDSA P-256", "ED25519"], "an unhydrated record's label")
+        try await loaded.hydrate()
+        XCTAssertNotNil(loaded.keys[0].blob, "a readable record hydrates beside an unreadable one")
+        XCTAssertNil(loaded.keys[1].blob)
+        XCTAssertEqual(loaded.keys.map(\.typeLabel), ["ECDSA P-256", "ED25519"])
     }
 
     /// The real Keychain on the simulator, without biometry: set, read, replace, remove.

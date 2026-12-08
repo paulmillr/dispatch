@@ -37,6 +37,20 @@ const SNAPSHOT: [&str; 5] = [
 // For an explicitly started shell, don't expose those two placeholders as the initial label.
 const NATIVE_WINDOWS: &str = r##"list-windows -F "#{window_id}|#{window_active}|#{pane_id}|#{window_raw_flags}|#{automatic-rename}|#{window_layout}|#{window_visible_layout}|#{s/[\001-\037\177]/ /:#{?#{&&:#{automatic-rename},#{&&:#{m/r:^/(usr/)?bin/(bash|dash|sh|zsh|fish|ksh|tcsh|csh)$,#{pane_start_command}},#{||:#{==:#{window_name},tmux},#{==:#{window_name},#{b:default-shell}}}}},#{b:pane_start_command},#{window_name}}}""##;
 
+/// What one control stream may make the host hold: nodes (sessions, windows, panes, spaces), the lines read before its
+/// session is known, and one reply block's bytes. A stream is another program's output: past these it is malformed.
+pub(crate) const NODES: usize = 4096;
+const EARLY: usize = 4096;
+const REPLY: usize = 64 << 20;
+/// tmux's largest window, cells a side (WINDOW_MAXIMUM): a larger size from a stream is not tmux's.
+pub(crate) const SIDE: u16 = 10000;
+
+/// A tmux object id as tmux writes it: `sigil` (`$` session, `@` window, `%` pane) and a decimal number. Nothing else
+/// from a stream becomes a key, so no key put into a command line can carry other text.
+pub(crate) fn identity(key: &str, sigil: char) -> bool {
+    key.strip_prefix(sigil).is_some_and(|number| (1..=10).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// What a reply's lines are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scope {
@@ -213,24 +227,31 @@ impl Tmux {
             self.snapshot(out);
         }
     }
-    /// The window for `key`; a new one joins the session.
-    fn window(&mut self, model: &mut Model, key: &str) -> Id {
+    /// The window for `key` (`@N`); a new one joins the session. None: not a window id, or past this client's nodes.
+    fn window(&mut self, model: &mut Model, key: &str) -> Option<Id> {
+        if !identity(key, '@') {
+            return None;
+        }
         if let Some(id) = self.keys.id(key).filter(|id| model.node(*id).is_some()) {
-            return id;
+            return Some(id);
         }
         let name = self.scoped(key);
-        let id = (self.keys).node(model, key, || (name, Body::Window(Window::default())));
+        let id = (self.keys).bounded(model, key, NODES, || (name, Body::Window(Window::default())))?;
         if let Some(session) = self.session {
             model.edit(session, |s: &mut Session| s.windows.push(id));
         }
-        id
+        Some(id)
     }
-    fn pane(&mut self, model: &mut Model, key: &str) -> Id {
+    /// The pane for `key` (`%N`). None: not a pane id, or past this client's nodes.
+    fn pane(&mut self, model: &mut Model, key: &str) -> Option<Id> {
+        if !identity(key, '%') {
+            return None;
+        }
         if let Some(id) = self.keys.id(key).filter(|id| model.node(*id).is_some()) {
-            return id;
+            return Some(id);
         }
         let name = self.scoped(key);
-        (self.keys).node(model, key, || (name, Body::Pane(Pane::default())))
+        (self.keys).bounded(model, key, NODES, || (name, Body::Pane(Pane::default())))
     }
     /// A window's or pane's key in the model: within its session (`$1:@2`, `$1:%3`), as a window linked into two
     /// sessions is in each.
@@ -319,6 +340,9 @@ impl Tmux {
                 .iter()
                 .find_map(|end| line.strip_prefix(*end));
             if end != Some(stamp.as_slice()) {
+                if lines.len() + line.len() >= REPLY {
+                    return Err(Error::Malformed);
+                }
                 lines.push(b'\n');
                 lines.extend_from_slice(line);
                 return Ok(());
@@ -370,6 +394,9 @@ impl Tmux {
             && !line.starts_with(b"%begin ")
             && !line.starts_with(b"%exit")
         {
+            if self.early.len() >= EARLY || self.early.iter().map(Vec::len).sum::<usize>() + line.len() >= REPLY {
+                return Err(Error::Malformed);
+            }
             self.early.push(line.to_vec());
             return Ok(());
         }
@@ -380,10 +407,9 @@ impl Tmux {
                     .position(|b| *b == b' ')
                     .ok_or(Error::Malformed)?,
             );
-            let pane = self.pane(
-                model,
-                std::str::from_utf8(pane).map_err(|_| Error::Malformed)?,
-            );
+            let pane = self
+                .pane(model, std::str::from_utf8(pane).map_err(|_| Error::Malformed)?)
+                .ok_or(Error::Malformed)?;
             return simd::unescape(&data[1..], model.output(pane));
         }
         if let Some(stamp) = line.strip_prefix(b"%begin ") {
@@ -464,3 +490,11 @@ mod repair_tests;
 #[cfg(test)]
 #[path = "tmux/prefix.test.rs"]
 mod prefix_tests;
+
+#[cfg(test)]
+#[path = "tmux/hostile.test.rs"]
+mod hostile_tests;
+
+#[cfg(test)]
+#[path = "tmux/fuzz.test.rs"]
+mod fuzz_tests;

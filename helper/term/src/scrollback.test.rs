@@ -4,7 +4,7 @@ use crate::sync::Unit;
 use crate::term::{Config, Term};
 
 /// Upstream ScrollbackLineLimitTests: no row limit is the original behavior; both limits keep a contiguous newest
-/// suffix. Bytes count compressed blocks here (mosh.md), so the byte fixture uses a smaller budget than Swift pages.
+/// suffix. Bytes count the rows decoded, as Swift's pages do.
 #[test]
 fn line_and_byte_limits_keep_the_newest_contiguous_rows() {
     fn kept(bytes: usize, lines: Option<usize>) -> (Vec<String>, usize) {
@@ -27,7 +27,9 @@ fn line_and_byte_limits_keep_the_newest_contiguous_rows() {
     assert!(bytes.0.len() < 15_000);
     assert!(bytes.1 <= 2000);
     assert_eq!(kept(2000, Some(15_000)), bytes);
-    assert_eq!(kept(5_000_000, Some(1000)).0, limited);
+    // A byte budget that does not govern (its rows decoded, 20 MB holds every row here; so do its blocks' shares) keeps
+    // what the row limit alone keeps.
+    assert_eq!(kept(20_000_000, Some(1000)).0, limited);
     assert_eq!(kept(50_000_000, Some(0)).0.len(), 29);
 }
 
@@ -152,7 +154,7 @@ fn compacted(line: &Line) -> Line {
 
 /// Pushes, clears, takes and reads at random against a list of every row pushed: what a scrollback gives from any
 /// position is the list's rows (compacted, with their positions and versions) from there, for a budget that keeps all;
-/// with a smaller one, the newest of them: a suffix whose encoded rows take at most the budget, and that holds at least
+/// with a smaller one, the newest of them: a suffix whose rows take at most the budget decoded, and that holds at least
 /// the newest rows that fit in half of it.
 #[test]
 fn the_scrollback_gives_back_what_was_pushed() {
@@ -163,7 +165,6 @@ fn the_scrollback_gives_back_what_was_pushed() {
         let mut store = Scrollback::new(budget, batch);
         // Every row pushed: (position, version, compacted line); rows below `floor` were cleared or taken.
         let (mut all, mut floor, mut version): (Vec<(u64, u64, Line)>, u64, u64) = (Vec::new(), 0, 1);
-        let mut encoded = Vec::new();
         let mut bytes = vec![0usize];
         for step in 0..6_000 {
             match random.below(1000) {
@@ -183,9 +184,7 @@ fn the_scrollback_gives_back_what_was_pushed() {
                 _ => {
                     let line = &lines[random.below(lines.len() as u64) as usize];
                     let compact = compacted(line);
-                    encoded.clear();
-                    encode_line(&mut encoded, &compact);
-                    bytes.push(bytes.last().unwrap() + encoded.len() + 4);
+                    bytes.push(bytes.last().unwrap() + decoded(line));
                     all.push((all.len() as u64, version, compact));
                     store.push(version, &mut line.clone());
                 }
@@ -194,7 +193,7 @@ fn the_scrollback_gives_back_what_was_pushed() {
             let from = random.below(end + 2);
             let got: Vec<(u64, u64, Line)> = store.since(from).collect();
             let want = all[(from.max(low) as usize).min(all.len())..].to_vec();
-            // The same minimum suffix budget, using the immutable compacted rows' encoded byte counts.
+            // The same minimum suffix budget, using the rows' decoded sizes.
             let needed = bytes.last().unwrap().saturating_sub(budget / 2);
             let first = floor as usize + bytes[floor as usize..].partition_point(|used| *used < needed);
             let fits = (all.len() - first) as u64;
@@ -278,10 +277,11 @@ fn a_row_past_a_block_has_one_of_its_own() {
     assert_eq!((got == all, huge_rows > 3, alone, over, rows, store.range()), (true, true, huge_rows, 0, all.len() as u64, (0, all.len() as u64)));
 }
 
-/// The budget counts the bytes blocks take compressed: `seq`'s rows, kept within half of what all of them take, are
-/// several times that budget encoded; the oldest blocks go first.
+/// The budget counts what the rows take decoded (as Ghostty's counts its uncompressed pages), not their compressed
+/// bytes: `seq`'s rows, kept within half of what all of them take, take at most that budget decoded; the oldest blocks
+/// go first.
 #[test]
-fn the_budget_counts_compressed_bytes() {
+fn the_budget_counts_rows_decoded() {
     let play = |budget: usize| {
         let mut term = Term::new(Config { cols: 80, rows: 24, scrollback: budget, ..Config::default() });
         for record in fixture::read("seq.stream").into_iter().filter(|record| record.kind == "out") {
@@ -291,16 +291,32 @@ fn the_budget_counts_compressed_bytes() {
     };
     let whole = play(usize::MAX);
     let budget = whole.scrollback.held() / 2;
-    let term = play(budget);
+    let mut term = play(budget);
     let (low, end) = term.scrollback.range();
     let kept: Vec<(u64, u64, Line)> = term.scrollback.since(0).collect();
     let all: Vec<(u64, u64, Line)> = whole.scrollback.since(low).collect();
-    let raw: usize = kept.iter().map(|(.., line)| {
-        let mut out = Vec::new();
-        encode_line(&mut out, line);
-        out.len()
-    }).sum();
-    assert_eq!((kept == all, low > 0, end, term.scrollback.held() <= budget, raw > 3 * budget), (true, true, whole.scrollback.range().1, true, true));
+    let held = term.scrollback.held();
+    // Besides the blocks, at most a batch (the screen's rows) not yet encoded.
+    let rows: usize = term.scrollback.take_all().iter().map(decoded).sum();
+    let batch = 24 * decoded(&Line::new(80, crate::cell::Color::Default));
+    assert_eq!((kept == all, low > 0, end, held <= budget, rows <= budget + batch), (true, true, whole.scrollback.range().1, true, true));
+}
+
+/// A flood of blank rows, which compress to almost nothing, is kept only as far as its rows fit the budget decoded: a
+/// resize (here a program's own, DECCOLM) then decodes at most that, never every row the flood left.
+#[test]
+fn a_flood_of_blank_rows_is_bounded_decoded() {
+    let budget = 4_000_000;
+    let mut term = Term::new(Config { cols: 80, rows: 24, scrollback: budget, ..Config::default() });
+    term.feed(&vec![b'\n'; 200_000]);
+    let (low, end) = term.scrollback.range();
+    let row = decoded(&Line::new(80, crate::cell::Color::Default));
+    assert!((end - low) as usize * row <= budget, "{} rows of {row} bytes kept for a {budget}-byte budget", end - low);
+    assert!(end - low > 1000, "the newest rows stay");
+    term.feed(b"\x1b[?40h\x1b[?3h");
+    assert_eq!(term.frame().display.cols, 132);
+    let (low, end) = term.scrollback.range();
+    assert!((end - low) as usize * decoded(&Line::new(132, crate::cell::Color::Default)) <= budget + 24 * row);
 }
 
 /// A terminal moves to another thread (a host's pane may be handed over); it is used from one at a time.

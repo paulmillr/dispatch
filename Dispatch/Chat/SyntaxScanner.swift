@@ -82,7 +82,7 @@ enum SyntaxScanner {
     /// Only supported normalized languages and the two profiles enter this immutable cache.
     private static let expressions: [Profile: [String: Expression]] = {
         let languages = ["shell", "python", "yaml", "javascript", "typescript", "swift", "json", "code", "css", "html", "sql"]
-        return Dictionary(uniqueKeysWithValues: Profile.allCases.map { profile in
+        return Dictionary(uniqueKeysWithValues: Profile.allCases.map { profile in // unique-keys: an enum's cases
             let supported = languages + (profile == .desktop ? ["markdown"] : [])
             let entries = supported.reduce(into: [String: Expression]()) { result, language in
                 let definition = pattern(language, profile: profile)

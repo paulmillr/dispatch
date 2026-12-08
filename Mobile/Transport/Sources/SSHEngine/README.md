@@ -324,8 +324,9 @@ scripted server on a loopback port, on the engine `SSHTransportEngine.preferred`
 re-exchange the client starts during a session.
 
 `Interop/` runs the build's engines (this one; russh too with `DISPATCH_RUSSH=1`) against Dropbear and OpenSSH,
-current and older releases, in a Linux VM
-(`scripts/ssh-interop-vm.py`, docs/vm_testing.md, "Swift SSH interop servers") and skips without its profile. Against
+current and older releases, in a Linux VM described by a profile (`build/ssh-interop/profile.json`, or the file
+`SSHENGINE_INTEROP_PROFILE` names; `InteropSupport.swift`), and skips without it (`SSHENGINE_INTEROP_REQUIRED=1` makes
+that a failure). The script that set that VM up and wrote the profile is not in this tree. Against
 servers without strict key exchange (OpenSSH 9.5p1 and 8.9p1 settle on AES-GCM, Dropbear 2022.83 on AES-CTR with
 `hmac-sha2-256`) every case passes; a client constrained to ChaCha20-Poly1305 or CTR-EtM is refused. OpenSSH 7.9p1
 built without OpenSSL fails its own AES-CTR (it closes the connection after the negotiation; OpenSSH's client gets the

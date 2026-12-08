@@ -39,10 +39,12 @@ struct ChatMessageInfo {
         let local = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .current)
         let utc = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         let recorded = item.source?.time_ms
+        // A date from a host's activity time near Int64's end rounds past it in milliseconds: never a trap.
+        let milliseconds = (date.timeIntervalSince1970 * 1000).rounded()
         var fields = [
             Field(label: "Local", value: date.formatted(local) + " " + TimeZone.current.identifier),
             Field(label: "UTC", value: date.formatted(utc)),
-            Field(label: "Epoch ms", value: String(recorded ?? Int64((date.timeIntervalSince1970 * 1000).rounded()))),
+            Field(label: "Epoch ms", value: String(recorded ?? Int64(exactly: milliseconds) ?? (milliseconds < 0 ? .min : .max))),
             Field(label: "Time from", value: recorded != nil ? "record time_ms" : "transcript index"),
             Field(label: "Kind", value: item.source?.kind ?? item.kind.rawValue),
             Field(label: "Item", value: item.id),
@@ -321,7 +323,7 @@ struct ChatMessageDetailsView: View {
                 .help(step.detail.map { step.title + "\n" + $0 } ?? step.title)
             if step.running {
                 ProgressView().controlSize(.mini)
-            } else if step.kind == .patch, step.additions + step.deletions > 0 {
+            } else if step.kind == .patch, step.additions.adding(saturating: step.deletions) > 0 {
                 Text("+\(step.additions)").foregroundStyle(theme.green)
                 Text("−\(step.deletions)").foregroundStyle(theme.red)
             } else if step.failed {

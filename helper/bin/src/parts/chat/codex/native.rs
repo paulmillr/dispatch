@@ -71,10 +71,11 @@ impl Questions {
         let bytes=params.write();if bytes.len()+bytes.bytes().filter(|b|*b==b'/').count()>131_072{return None}
         let thread=params.get("threadId")?.text()?;let turn=params.get("turnId")?.text()?;let item=params.get("itemId")?.text()?;
         if thread.is_empty()||turn.is_empty()||item.is_empty(){return None}
-        let mut seen=BTreeSet::new();
+        let (mut seen,mut texts)=(BTreeSet::new(),BTreeSet::new());
         let questions=params.get("questions")?.list()?.iter().take(limit+1).map(|row|{
             let id=row.get("id")?.text()?;let text=row.get("question")?.text()?;
-            if id.is_empty()||!seen.insert(id)||text.is_empty()||text.len()>16_384{return None}
+            // Repeated text is refused as Claude's hook does: the apps tell questions apart by id, older ones by text.
+            if id.is_empty()||!seen.insert(id)||text.is_empty()||text.len()>16_384||!texts.insert(text){return None}
             let mut labels=BTreeSet::new();
             let options=match row.get("options").filter(|v|!matches!(v,Json::Null)) {
                 None=>Vec::new(),Some(options)=>options.list()?.iter().take(21).map(|option|{
@@ -308,6 +309,9 @@ pub fn catalog(bytes: &[u8]) -> io::Result<Catalog> {
 #[cfg(test)]
 #[path="menu.test.rs"]
 mod menu_tests;
+#[cfg(test)]
+#[path="native.test.rs"]
+mod tests;
 
 /// Pure terminal decisions ported from upstream Codex's menu and command reader.
 /// These are internal actions; the shared terminal owner authenticates and receipts each write.

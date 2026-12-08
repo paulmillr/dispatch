@@ -154,6 +154,12 @@ impl Term {
                     response.message = "EINVAL: invalid data";
                     return response;
                 }
+                // An image weighs at least its bytes (`Held::weight`): one past the quota is refused as its chunks come,
+                // not once up to BYTES of them are held.
+                if loading.data.len() + command.data.len() > limit {
+                    response.message = "ENOMEM: out of memory";
+                    return response;
+                }
                 loading.data.extend_from_slice(&command.data);
                 loading
             }
@@ -161,7 +167,7 @@ impl Term {
                 if t.id > 0 {
                     self.delete_image(t.id, 0, true);
                 }
-                match self.loading(&command, &t) {
+                match self.loading(&command, &t).and_then(|loading| if loading.data.len() > limit { Err("ENOMEM: out of memory") } else { Ok(loading) }) {
                     Ok(loading) => loading,
                     Err(message) => {
                         response.message = message;

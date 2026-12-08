@@ -81,7 +81,8 @@ impl Viewer {
             self.calls.retain(|_, number| *number > self.written);
         }
         let snapshot = state.zip(evidence).filter(|(_, p)| p.program.is_some()).and_then(|(s, p)| {
-            if s.cols == 0 || s.rows == 0 || s.lines.len() != usize::from(s.rows) || p.ids.len() != s.lines.len() || p.column >= s.cols || p.row >= s.rows { return None; }
+            // No terminal past `GRID` (a host's state names its size; parts/ssh.rs refuses one past it already).
+            if s.cols == 0 || s.rows == 0 || s.cols > super::GRID || s.rows > super::GRID || s.lines.len() != usize::from(s.rows) || p.ids.len() != s.lines.len() || p.column >= s.cols || p.row >= s.rows { return None; }
             let same = self.snapshot.as_ref().filter(|v| (v.frame.display.cols, v.frame.display.rows) == (s.cols, s.rows));
             let mut snapshot = same.cloned().unwrap_or_else(|| term::Term::new(term::Config { cols: s.cols, rows: s.rows, scrollback: 0, ..Default::default() }).snapshot());
             let buffer = usize::from(s.flags.alt);
@@ -127,8 +128,9 @@ impl Viewer {
         if !authoritative && value.state == self.shown && self.version != 0 { return None; }
         self.shown = value.state.clone();
         self.echoed |= !authoritative;
-        // Local echoes and host states share one monotone presentation sequence; recovery keeps the host's original.
-        self.version = if self.echoed { value.version.max(self.version.checked_add(1).expect("pty drawing version exhausted")) } else { value.version };
+        // Local echoes and host states share one monotone presentation sequence; recovery keeps the host's original. A
+        // host names its versions (one at u64::MAX): the sequence stays there rather than ending this helper.
+        self.version = if self.echoed { value.version.max(self.version.saturating_add(1)) } else { value.version };
         value.version = self.version;
         Some(value)
     }

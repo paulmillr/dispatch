@@ -486,7 +486,7 @@ extension SettingsTests {
         hosts.update(record)
         try await TestSupport.eventually { host.link == .connected && realLaunches(since: first).count >= 2 }
         XCTAssertEqual(realLaunches(since: first).count, 2, "Restoring a grant reconnects once")
-        XCTAssertEqual(realLaunches(since: first).last?.permission?.capabilities, HelperGrant.capabilities)
+        XCTAssertEqual(realLaunches(since: first).last?.permission?.capabilities, HelperGrant.capabilities(chat: true), "UDP stays off: the user turns it on per host")
         try await TestSupport.eventually { !app.conversations.conversations.isEmpty }
     }
 

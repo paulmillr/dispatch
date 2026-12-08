@@ -131,11 +131,20 @@ impl Discovery {
         let ended=discovery::ended(data(query,"known")?,data(bytes,"alive")?)?;
         let mut found=found(data(bytes,"processes")?,data(query,"panes")?)?;
         found.retain(|found|!ended.contains(&found.process));for process in &ended {self.selected.remove(&process.encoded());}
+        self.read(&mut found,bytes)?;
+        Ok(Some((found,ended)))
+    }
+    /// What a pass read of each candidate (`bytes`: its `rollouts` and `versions` rows) sets on it: its session and
+    /// rollout, or its failure, and its version.
+    fn read(&mut self,found:&mut [Found],bytes:View<'_>)->io::Result<()> {
+        fn data<'a>(v:View<'a>,key:&str)->io::Result<&'a[u8]>{v.get(key).and_then(View::bytes).ok_or(io::ErrorKind::InvalidData.into())}
         let versions=bytes.get("versions").and_then(View::array).ok_or(io::ErrorKind::InvalidData)?.collect::<Vec<_>>();
-        for candidate in &mut found {
+        for candidate in found {
             let process=candidate.process.encoded();
             let rows=bytes.get("rollouts").and_then(View::array).ok_or(io::ErrorKind::InvalidData)?.filter(|row|row.get("process").and_then(View::bytes)==Some(process.as_slice())).collect::<Vec<_>>();
-            let [row]=rows.as_slice()else{return Err(io::ErrorKind::InvalidData.into())};let held=row.get("value").ok_or(io::ErrorKind::InvalidData)?;
+            // One row per process read (one process two panes show, a tmux session two clients follow, was read
+            // for each and its rows' count ended the helper's loop): the first stands for it; none fails that candidate.
+            let Some(row)=rows.first()else{candidate.failure=Some(value::error(&io::Error::new(io::ErrorKind::InvalidData,"the process was not read")));continue};let held=row.get("value").ok_or(io::ErrorKind::InvalidData)?;
             let result=if let Some(error)=held.get("error").and_then(View::bytes){Err(value::failure(error)?)}else{identity(held.bytes().ok_or(io::ErrorKind::InvalidData)?,&candidate.process,self.selected.get(&process))};
             match result {
                 Ok((session,path,stands))=>{
@@ -144,7 +153,7 @@ impl Discovery {
                 },Err(error)=>candidate.failure=Some(value::error(&error))}
 
             let rows=versions.iter().filter(|row|row.get("process").and_then(View::bytes)==Some(process.as_slice())).collect::<Vec<_>>();
-            let [row]=rows.as_slice()else{return Err(io::ErrorKind::InvalidData.into())};
+            let Some(row)=rows.first()else{continue};
             let observed=row.get("value").ok_or(io::ErrorKind::InvalidData)?;
             if observed.get("error").is_some(){continue}
             let before=data(observed,"before")?;let after=data(observed,"after")?;
@@ -156,7 +165,7 @@ impl Discovery {
             candidate.version=result.get("stdout").and_then(View::bytes).and_then(|bytes|std::str::from_utf8(bytes).ok())
                 .and_then(|text|text.trim().strip_prefix("codex-cli ")).map(str::trim).filter(|version|!version.is_empty()).map(str::to_owned);
         }
-        Ok(Some((found,ended)))
+        Ok(())
     }
     pub fn close(&mut self){self.worker.close();self.scanned=Default::default();}
     pub fn closed(&self)->bool{self.worker.closed()}

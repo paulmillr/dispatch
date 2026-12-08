@@ -94,7 +94,13 @@ impl Part for Udp {
             self.serial=self.serial.checked_add(1).expect("UDP discovery jobs exhausted");let id=self.serial;
             let client=match &job{Job::Open(params)=>params.client.clone(),Job::Close(params)=>params.client.clone()};
             let inputs=crate::host::Inputs::new(self.startup.as_ref().ok_or(std::io::ErrorKind::NotConnected)?)?;
-            if self.worker.is_none(){self.worker=Some(Worker::new(1,1,self.tape.clone(),"udp/jobs".into())?);}
+            // A worker that cannot start now fails this job's call, said; the next job tries again (a replay's error is
+            // its recording's).
+            if self.worker.is_none(){match Worker::new(1,1,self.tape.clone(),"udp/jobs".into()){
+                Ok(worker)=>self.worker=Some(worker),
+                Err(error) if !self.tape.replaying()=>{if let Some(call)=call{out.error(0,call,format!("UDP discovery did not start: {error}"));}return Ok(())}
+                Err(error)=>return Err(error),
+            }}
             let tape=self.tape.clone();let section=format!("udp/exchange/{id}");
             self.worker.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.submit(id,move||match job{
                 Job::Open(params)=>crate::host::udp(params,tape,section,inputs).map(Done::Open),

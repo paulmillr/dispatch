@@ -109,3 +109,36 @@ fn an_explicit_hook_route_uses_its_own_authority() {
     server.join().unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// An answer larger than a hook connection carries is that hook's error, told in its place: the hook is answered and the
+/// caller's step goes on (it was an error that ended the helper).
+#[test]
+fn an_answer_too_large_for_a_hook_is_its_error() {
+    let mut hub=Hub::new(crate::native::Startup::new(Default::default()));
+    let (near,_far)=UnixStream::pair().unwrap();
+    let socket=Resource::open(Default::default(),"native/hooks/peer/1/resource".into(),Some(near)).unwrap();
+    hub.peers.insert(1,Peer{endpoint:0,capability:Vec::new(),grant:None,socket,pane:0,source:Default::default(),owner:Default::default(),
+        buffer:Vec::new(),output:VecDeque::new(),call:Some(9),command:None,replying:false,deadline:Instant::now()});
+    hub.reply(1,Outcome::Error("x".repeat(LIMIT))).unwrap();
+    let peer=&hub.peers[&1];
+    assert!(peer.call.is_none()&&peer.replying);
+    let mut bytes=peer.output.iter().copied().collect::<Vec<_>>();
+    let answer=crate::surface::envelopes(&mut bytes).unwrap();
+    assert!(matches!(&answer[..],[Envelope::Result(EnvelopeResult{call:9,outcome:Outcome::Error(why),..})] if why.starts_with("too_large")),"{answer:?}");
+}
+
+/// A grant whose hook endpoint cannot be made now (descriptors exhausted) has no hooks until a later publish makes it;
+/// the publish goes on (it was an error that ended the helper).
+#[test]
+fn a_hook_endpoint_that_cannot_be_made_is_made_later() {
+    if isolation::isolated(){return}
+    let mut hub=Hub::new(crate::native::Startup::new(Default::default()));
+    let binding=crate::chat::Binding{chat:1,terminal:3,process:crate::process::identity(std::process::id()).unwrap(),session:Some("11111111-1111-4111-8111-111111111111".into()),transcript:None,directory:"/".into()};
+    let grant=||Grant{harness:"claude".into(),binding:binding.clone(),sources:vec![binding.process.clone()]};
+    RESERVE_REFUSED.set(true);
+    let refused=hub.publish(vec![grant()]);
+    RESERVE_REFUSED.set(false);
+    refused.expect("a refused endpoint is not the helper's end");assert!(hub.leases.is_empty());
+    hub.publish(vec![grant()]).unwrap();assert_eq!(hub.leases.len(),1,"a later publish makes it");
+    hub.clear();
+}

@@ -80,6 +80,8 @@ fn absolute(path:&Path)->io::Result<()> { if !path.is_absolute() {return Err(io:
 fn list(path:&Path)->io::Result<api::FilesListing> {
     absolute(path)?;let before=fs::metadata(path)?;if !before.is_dir() {return Err(io::ErrorKind::NotADirectory.into())}
     let mut names=fs::read_dir(path)?.map(|entry|entry.map(|e|e.file_name())).collect::<io::Result<Vec<_>>>()?;names.sort();
+    // One past what a listing carries (files.rs `bounded` cuts it there and says so): no stat of the rest.
+    names.truncate(super::ENTRIES+1);
     let mut entries=Vec::new();
     for name in names {let path=path.join(&name);let m=match fs::symlink_metadata(&path) {Ok(m)=>m,Err(e) if e.kind()==io::ErrorKind::NotFound=>continue,Err(e)=>return Err(e)};let kind=kind(&m);
         let target=if kind==api::FilesKind::SYMLINK {fs::metadata(&path).ok().map(|m|self::kind(&m))} else {None};

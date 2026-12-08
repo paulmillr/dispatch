@@ -58,12 +58,27 @@ fn retained_channels_use_the_verified_launchers_environment() {
     let (bytes, state) = crate::bootstrap::run(&*transport, "printf '%s|%s|%s' \"$SAMPLE_SENT\" \"${PATH:+path}\" \"$PWD\"", &[], &Default::default()).unwrap();
     assert_eq!(bytes, format!("from-the-original-terminal|path|{}\n", root.display()).as_bytes());
     assert_eq!(state.exit, Some(crate::ssh::Exit::Status(0)));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// An authentication command gets its session values from a private file it reads first (never in any process's
+/// arguments, which `ps` shows every account); the file is gone once read.
+#[test]
+#[cfg(feature = "local")]
+fn an_authentication_commands_values_are_never_in_its_arguments() {
+    let root = root("authentication environment");
     let value = "original 'quoted' value\nwith a newline";
-    let environment = [("SAMPLE_SENT".into(), value.into())].into_iter().collect();
-    let command = crate::ssh::authentication_environment("/bin/sh -c 'printf %s \"$SAMPLE_SENT\"'".into(), &environment);
-    let output = std::process::Command::new("/bin/sh").args(["-c", &command]).output().unwrap();
+    let environment = [("SAMPLE_SENT".into(), value.into()), ("not a name".into(), "left out".into())].into_iter().collect();
+    let file = root.join("environment");
+    let prefix = crate::ssh::environment_file(file.to_str().unwrap(), &environment).unwrap();
+    assert_eq!(std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&file).unwrap()) & 0o777, 0o600);
+    let script = format!("{prefix}printf %s \"$SAMPLE_SENT\"");
+    assert!(!script.contains("original"), "no value is in the command: {script}");
+    let output = std::process::Command::new("/bin/sh").args(["-c", &script]).output().unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout, value.as_bytes(), "the explicit authentication command receives the original bytes");
+    assert!(!file.exists(), "the file is gone once read");
+    assert_eq!(crate::ssh::environment_file(file.to_str().unwrap(), &Default::default()).unwrap(), "");
     std::fs::remove_dir_all(root).unwrap();
 }
 

@@ -11,7 +11,7 @@ bare `needle` (masked) for a private value, `#public<TAB>value` for a public one
 could not reach, or a credential-like variable in a recorded environment stops the scrub (fail closed): decide, then run
 the store again.
 
-  scrub.py store STAGE REPLAYS [--replace]
+  scrub.py store STAGE REPLAYS [--replace] [--vm]
                                     scrub a capture run (test/xcode.py --capture does), then capture store it; a case
                                     that does not scrub (its captures do not read or replay) is listed and left out
   scrub.py tests REPLAYS TEST...    scrub tests already in the corpus, in place (TEST: Class/testName)
@@ -207,16 +207,19 @@ def scrub(helper, source, output, captures=()):
     return skipped
 
 
-def store(stage, replays, helper=HELPER, failed=False, replace=False):
+def store(stage, replays, helper=HELPER, failed=False, replace=False, vm=False):
     """A capture run's tests into the corpus, scrubbed first: every case that scrubs, those that do not listed. Returns
     capture store's process. `replace`: a case already in the corpus gives way to this run's recording of it (a test
-    recorded again because its recording no longer replays); it comes back if the new one is not stored."""
+    recorded again because its recording no longer replays); it comes back if the new one is not stored. `vm`: the run
+    was recorded in test VMs, so its "Last login" banners show the VMs' login times, not this Mac's: they stay as
+    recorded. (A terminal's state record holds its screen in a form `capture replace` cannot rewrite, so a replaced
+    banner time on a screen the helper reported no longer replays.)"""
     output = Path(stage).with_name(Path(stage).name + '-scrubbed')
     # `capture replace` also writes OUT.rows and its replay results beside OUT, and refuses to start over any of them:
     # an earlier run's leftovers stopped every later store ("File exists").
     for path in (output, *(output.with_name(output.name + suffix) for suffix in ('.rows', '.replay-original', '.replay-candidate'))):
         shutil.rmtree(path, ignore_errors=True)
-    skipped = scrub(helper, stage, output, captures=[stage])
+    skipped = scrub(helper, stage, output, captures=[] if vm else [stage])
     moved, aside = [], output.with_name(output.name + '.replaced')
     if replace:
         shutil.rmtree(aside, ignore_errors=True)
@@ -317,6 +320,8 @@ def main():
     command.add_argument('stage', type=Path)
     command.add_argument('replays', type=Path)
     command.add_argument('--replace', action='store_true', help='Replace cases already in the corpus with this run\'s recording')
+    command.add_argument('--vm', action='store_true', help='The run was recorded in a test VM (vm.py test --capture): its '
+                         '"Last login" banners show the VMs\' login times, kept as recorded')
     command = commands.add_parser('tests')
     command.add_argument('replays', type=Path)
     command.add_argument('names', nargs='+')
@@ -326,7 +331,7 @@ def main():
     commands.add_parser('hook')
     args = parser.parse_args()
     if args.command == 'store':
-        stored = store(args.stage, args.replays, args.helper, replace=args.replace)
+        stored = store(args.stage, args.replays, args.helper, replace=args.replace, vm=args.vm)
         sys.stdout.write(stored.stdout)
         return stored.returncode
     if args.command == 'tests':

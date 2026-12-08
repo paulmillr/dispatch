@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class WatchRequestServerTests: RecordedCase {
-    private let record = ResilienceFixture.host("studio")
+    private var record = ResilienceFixture.host("studio")
     private let node = "tmux:fixture:5"
     private var app: MobileComposition!
     private var server: WatchRequestServer!
@@ -727,6 +727,8 @@ extension WatchRequestServerTests {
 
 extension WatchRequestServerTests {
     func testTheComposersTextKeepsItsDraftAndAMaybeSentMessageIsUncertain() async throws {
+        // The fixture holds the host's UDP helper to lose a reply: UDP is the user's choice per host, off until chosen.
+        record.udp = true
         try await start()
         let host = try XCTUnwrap(app.hosts.session(record.id))
         try await TestSupport.eventually { host.link.isConnected }

@@ -75,6 +75,24 @@ fn a_claude_side_waits_for_its_fresh_parent_observation() {
     }
 }
 
+/// A side conversation whose process cannot be closed cleanly ends alone: the step goes on, the side ends, and its
+/// opening call is answered with the reason (it was an error that ended the helper).
+#[test]
+fn a_side_whose_close_fails_ends_alone() {
+    let mut sides=claude::sides::Sides::default();
+    let mut parent=binding(1);parent.session=Some("11111111-1111-4111-8111-111111111111".into());
+    sides.open(7,parent,2,api::ChatValue{key:"claude".into(),..Default::default()},"Which handler runs first?".into(),true,Tape::default(),2,0).unwrap();
+    sides.opened(2,failing("chat/claude/2/side/channel"));
+    let mut events=Vec::new();
+    for _ in 0..500 {
+        events.extend(sides.step(&[],2,false,1).expect("a side's failure is its own"));
+        if sides.finished(){break}
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(sides.finished(),"the side ended");
+    assert!(events.iter().any(|event|matches!(event,Event::Reply{call:7,outcome:Outcome::Error(_)})),"{} events",events.len());
+}
+
 #[test]
 fn mux_bindings_are_unique_live_and_permitted() {
     let helper=crate::parts::helper::Helper::fixture(false);

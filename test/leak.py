@@ -200,7 +200,10 @@ def collect(captures=(), name=None):
     sockets = [str(path) for folder in ('/private/var/run', '/private/tmp') for path in Path(folder).glob('com.apple.launchd.*/Listeners')
                if path.lstat().st_uid == os.getuid()]
     socket = list(dict.fromkeys(re.findall(r'com\.apple\.launchd\.([A-Za-z0-9]+)', ' '.join([os.environ.get('SSH_AUTH_SOCK', '')] + sockets))))
-    agent.append(('SSH agent socket: launchd\'s per-session folder name', [f'{name}\t{"X" * len(name)}' for name in socket]))
+    # Each login session (a desktop one and an SSH one) has its own folder. Replacements must differ (capture replace
+    # refuses two needles with one value), so only the first gets the X's and later ones a mask of their own.
+    agent.append(('SSH agent socket: launchd\'s per-session folder name',
+                  [f'{name}\t{"X" * len(name)}' if index == 0 else name for index, name in enumerate(socket)]))
     banner = [('"Last login" banner times in ' + ', '.join(map(str, captures)), banners(captures))] if captures else []
     emit('local', candidates + checkout + run_name + agent + banner, context, seen, out)
     # The SSH tests' hosts (DispatchTests SSHLinuxTestProfile.url): the checkout's profiles, else the test VM's.

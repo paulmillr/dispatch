@@ -9,6 +9,8 @@ mod diff;
 mod signature;
 pub use diff::{diffs, source, unquote};
 pub use signature::{check, signatures};
+#[cfg(test)]
+pub(crate) use diff::sizes as diff_sizes;
 
 /// Only complete NUL-terminated fields; a bound can cut the last field anywhere.
 fn fields(text: &str) -> Vec<&str> {
@@ -143,6 +145,12 @@ fn decorations(text: &str) -> Vec<GitRef> {
     }).collect()
 }
 
+/// The most parents and refs a commit is read with (the apps lay out a lane per parent; a receiving helper takes
+/// no more: bin parts/git.rs `hosted`). git sets no bound; the most any known repository has is 66 parents (Linux's
+/// "Cthulhu" merge), and a commit named by more refs keeps its first.
+pub const PARENTS: usize = 256;
+pub const REFS: usize = 4096;
+
 pub fn log(text: &str) -> Vec<GitLogCommit> {
     fields(text).into_iter().filter_map(|record| {
         let parts: Vec<_> = record.trim_start_matches(['\n', '\0']).splitn(8, '\x1f').collect();
@@ -152,7 +160,9 @@ pub fn log(text: &str) -> Vec<GitLogCommit> {
         if !parents.iter().all(|p| p.len() == hash.len() && object(p)) { return None }
         let date = date.parse().ok()?;
         let body = body.trim_end_matches(['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}']);
-        Some(GitLogCommit { hash: hash.into(), parents: parents.into_iter().map(Into::into).collect(), subject: subject.into(), body: body.into(), author: author.into(), email: email.into(), date, refs: decorations(refs), signature: None, ..Default::default() })
+        let mut refs = decorations(refs);
+        refs.truncate(REFS);
+        Some(GitLogCommit { hash: hash.into(), parents: parents.into_iter().take(PARENTS).map(Into::into).collect(), subject: subject.into(), body: body.into(), author: author.into(), email: email.into(), date, refs, signature: None, ..Default::default() })
     }).collect()
 }
 

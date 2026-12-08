@@ -46,6 +46,7 @@ struct BuiltInOpenSSHKeyParser: OpenSSHPrivateKeyParsing {
         } catch let error as HelperFailure {
             switch error.code {
             case "passphrase_required": throw OpenSSHKeyError.passphraseRequired
+            case "passphrase_incorrect": throw OpenSSHKeyError.wrongPassphrase
             case "not_openssh": throw OpenSSHKeyError.notOpenSSH
             case "unsupported_key": throw OpenSSHKeyError.unsupported(error.message)
             default: throw OpenSSHKeyError.malformed

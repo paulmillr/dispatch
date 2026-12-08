@@ -38,6 +38,13 @@ pub fn shape(section: &str, op: &str, output: bool) -> Shape {
         if !output && matches!(op,"done"|"cancel"|"stopped") { return Shape::Slot }
     }
     if !output && op == "connect" && section.starts_with("ssh/pane.") { return Shape::Named("ssh_process") }
+    // A Herdr launcher release's reply ownership names the released client, an SshProcess (native/herdr/controller.rs
+    // `release_launcher`).
+    if !output && op == "suppress" && section.starts_with("native/herdr/release/") && section.ends_with("/reply-ownership") {
+        return Shape::Named("ssh_process")
+    }
+    // An unnamed Pi session's transcript head: the file's first bytes as they are (chat/pi.rs `first`).
+    if output && op == "read" && section == "chat/pi/first" { return Shape::Bytes }
     if output && op == "session" && section.starts_with("chat/claude/") && section.ends_with("/side") { return Shape::Fixed(16) }
     if section == "ssh/host" && op == "facts" && output { return Shape::Named("ssh_host") }
     if section == "ssh/key/input" && op == "read" && !output { return Shape::Named("ssh_key_params") }

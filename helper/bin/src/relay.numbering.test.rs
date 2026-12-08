@@ -136,3 +136,26 @@ fn udp_values_are_translated_after_the_part_reassembles_them() {
     let (part, notify) = expected.id();
     assert_eq!(got, vec![(1, None, Envelope::Notify(EnvelopeNotify { route: 0, part, notify, data: expected.encoded() }))]);
 }
+
+/// A closed object's number is forgotten once its close is answered: the table keeps only open objects (one entry per
+/// open stayed for the link's life), an open of the same object again gets a new number, and what comes later for the
+/// old one reaches nobody.
+#[test]
+fn a_closed_objects_number_is_forgotten_once_its_close_is_answered() {
+    let mut link = Table::<u16>::default();
+    let close = |number: u64, object: u32| Envelope::Call(EnvelopeCall { route: 0, call: number, part: commands::MuxClose::PART,
+        command: commands::MuxClose::ID, params: messages::api::MuxCloseParams { object }.encoded() });
+    for object in 1..=100 {
+        let opened = link.send(1, 0, call(u64::from(object) * 2, object)).unwrap().unwrap();
+        let Envelope::Call(opened) = opened else { panic!("a call") };
+        assert_eq!(link.receive(result(opened.call)).unwrap().len(), 1);
+        let Some(Envelope::Call(closing)) = link.send(1, 0, close(u64::from(object) * 2 + 1, object)).unwrap() else { panic!("a call") };
+        // Until its close is answered, its number still finds its object.
+        assert_eq!(link.receive(state(object)).unwrap(), vec![(1, None, state(object))]);
+        assert_eq!(link.receive(result(closing.call)).unwrap().len(), 1);
+        assert_eq!(link.receive(state(object)).unwrap(), Vec::new(), "a closed object's number reaches nobody");
+    }
+    assert_eq!(link.sizes(), [0, 0, 0, 0]);
+    // The same object opened again: a number of its own.
+    assert_eq!(link.send(1, 0, call(1_000, 1)).unwrap(), Some(call(201, 101)));
+}

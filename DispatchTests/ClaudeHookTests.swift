@@ -78,7 +78,8 @@ final class ClaudeHookTests: RecordedCase {
             "id": "Which example?", "header": "Example", "text": "Which example?", "secret": false, "multiple": false, "custom": true,
             "options": [["id": "Swift", "label": "Swift"], ["id": "Rust", "label": "Rust"]]]]]
         let expected = ClaudeQuestions([.init(text: "Which example?", header: "Example", options: [
-            .init(label: "Swift", description: "", preview: nil), .init(label: "Rust", description: "", preview: nil)], multiple: false)])
+            .init(label: "Swift", description: "", preview: nil), .init(label: "Rust", description: "", preview: nil)], multiple: false,
+            key: "Which example?")])
         let user = ChatItem(id: "user", kind: .user, text: "multiple questions please")
         let tool = ChatItem(id: "tool-call", kind: .tool, text: TranscriptParser.printable(input), title: "AskUserQuestion")
         for awaiting in [false, true] {

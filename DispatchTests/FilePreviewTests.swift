@@ -555,20 +555,32 @@ final class FilePreviewTests: RecordedCase {
             ("/home/ivan/nightly/$(rm -rf ~)`x`;*", "cd '/home/ivan/nightly/$(rm -rf ~)`x`;*'"),
         ]
         for (path, command) in cases {
-            XCTAssertEqual(FilesTerminalCommand.command(changingTo: path), command, path)
+            XCTAssertEqual(FilesTerminalCommand.command(changingTo: path, shell: "-zsh"), command, path)
         }
-        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/a\nrm -rf ~"), "A newline would run the rest")
-        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/\u{1B}[201~x"), "A paste strips escape bytes")
-        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/\u{9B}x"))
-        XCTAssertNil(FilesTerminalCommand.command(changingTo: ""))
+        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/a\nrm -rf ~", shell: "zsh"), "A newline would run the rest")
+        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/\u{1B}[201~x", shell: "zsh"), "A paste strips escape bytes")
+        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/\u{9B}x", shell: "zsh"))
+        XCTAssertNil(FilesTerminalCommand.command(changingTo: "", shell: "zsh"))
+    }
+
+    /// The Mac's cd Here: POSIX quoting goes only into a POSIX shell. In fish `x\'; echo INJECTED; '` closes its
+    /// quotes early and the rest runs; such a name is refused for any shell but sh, bash, zsh, dash and ksh.
+    func testChangeDirectoryQuotesOnlyForPOSIXShells() {
+        let crafted = #"/tmp/x\'; echo INJECTED; '"#
+        XCTAssertEqual(FilesTerminalCommand.command(changingTo: crafted, shell: "bash"), #"cd '/tmp/x\'\''; echo INJECTED; '\'''"#)
+        for shell in ["fish", "nu", "pwsh", nil] as [String?] {
+            XCTAssertNil(FilesTerminalCommand.command(changingTo: crafted, shell: shell), shell ?? "unknown")
+            XCTAssertEqual(FilesTerminalCommand.refusal(path: crafted, shell: shell, hasTerminal: true, busy: false), .unquotable)
+            XCTAssertEqual(FilesTerminalCommand.command(changingTo: "/Users/ivan/My Projects", shell: shell), "cd '/Users/ivan/My Projects'")
+        }
     }
 
     func testChangeDirectoryTypesOnlyAtAPrompt() {
         let path = "/Users/ivan/src/api"
-        XCTAssertNil(FilesTerminalCommand.refusal(path: path, hasTerminal: true, busy: false))
-        XCTAssertEqual(FilesTerminalCommand.refusal(path: path, hasTerminal: true, busy: true), .busy)
-        XCTAssertEqual(FilesTerminalCommand.refusal(path: path, hasTerminal: false, busy: true), .noTerminal)
-        XCTAssertEqual(FilesTerminalCommand.refusal(path: "/tmp/a\nb", hasTerminal: true, busy: false), .unsafePath)
+        XCTAssertNil(FilesTerminalCommand.refusal(path: path, shell: "zsh", hasTerminal: true, busy: false))
+        XCTAssertEqual(FilesTerminalCommand.refusal(path: path, shell: "zsh", hasTerminal: true, busy: true), .busy)
+        XCTAssertEqual(FilesTerminalCommand.refusal(path: path, shell: "zsh", hasTerminal: false, busy: true), .noTerminal)
+        XCTAssertEqual(FilesTerminalCommand.refusal(path: "/tmp/a\nb", shell: "zsh", hasTerminal: true, busy: false), .unsafePath)
         XCTAssertEqual(FilesTerminalCommand.Refusal.busy.message, "The terminal is busy")
     }
 

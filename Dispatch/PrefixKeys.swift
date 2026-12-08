@@ -217,6 +217,17 @@ extension PrefixTable {
         "swap-pane", "swapp", "rotate-window", "rotatew", "swap-window", "swapw", "send-prefix",
     ]
 
+    /// Whether the helper runs `text` as a binding's mux.command (helper native/tmux/request.rs `C::Command`, the
+    /// same rule): a forwardable command on one line, no block or list, and none of a shell's command, substitution,
+    /// pipe or redirection characters (the binding is the server's text, and a forged stream's "server" chooses it).
+    static func sendable(_ text: String) -> Bool {
+        let words = text.split(separator: " ", omittingEmptySubsequences: false)
+        guard let first = words.first, forwardable.contains(String(first)) else { return false }
+        if text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) { return false }
+        if words.contains(where: { $0 == "{" || $0 == "}" || $0.hasSuffix(";") }) { return false }
+        return !text.unicodeScalars.contains(where: { "`;|&<>".unicodeScalars.contains($0) }) && !text.contains("$(")
+    }
+
     /// A tmux command's words as tmux's parser reads them: blanks split, '…' is literal, "…" and bare text take
     /// backslash escapes. A lone `{` or `}`, and a `;` ending a word, are what mark blocks and command lists.
     static func tmuxWords(_ command: String) -> [String] {
@@ -303,7 +314,7 @@ extension PrefixTable {
         case "copy-mode": return arguments.isEmpty ? .find : arguments == ["-u"] ? .scrollPageUp : nil
         case "paste-buffer", "pasteb": return arguments.isEmpty || arguments == ["-p"] ? .paste : nil
         case "list-keys", "lsk": return arguments.isEmpty || arguments == ["-N"] ? .shortcuts : nil
-        case "send-prefix": return arguments.isEmpty || arguments == ["-2"] ? .tmux(command) : nil
+        case "send-prefix": return (arguments.isEmpty || arguments == ["-2"]) && sendable(command) ? .tmux(command) : nil
         default: break
         }
         if (name == "next-layout" || name == "nextl"), arguments.isEmpty { return .nextLayout }
@@ -312,7 +323,7 @@ extension PrefixTable {
            arguments[1].hasPrefix(":="), let index = Int(arguments[1].dropFirst(2)) { return .selectWindow(index) }
         if name == "select-layout" || name == "selectl", arguments.count == 1,
            let preset = LayoutPreset(tmuxLayout: arguments[0]) { return .layout(preset) }
-        return forwardable.contains(name) ? .tmux(command) : nil
+        return forwardable.contains(name) && sendable(command) ? .tmux(command) : nil
     }
 
     /// What follows a command's options, when every option before it is one of these (`values` take one word).

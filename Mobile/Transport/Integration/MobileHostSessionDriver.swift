@@ -9,15 +9,29 @@ struct MobileHostSessionDriver: HostSessionDriver {
     /// Trust, password and keyboard-interactive questions keep the existing Hosts sheets.
     static func login(_ host: HostRecord, context: HostSessionContext) async throws -> AppHelper.Host {
         var credentials: [Api.SshCredential] = [.password(.init())]
+        // An imported key file and its passphrase serve this attempt only: wiped once it is over (the helper parsed the
+        // file or the attempt failed), as 0.1.11 wiped them once parsed; the next attempt reads them again.
+        var file: [UInt8] = [], read: KeyMaterial?
+        defer {
+            credentials = []
+            // In place: the request built from it shares this buffer, and nothing reads it any more.
+            file.withUnsafeBytes { bytes in
+                if let base = bytes.baseAddress { _ = memset_s(UnsafeMutableRawPointer(mutating: base), bytes.count, 0, bytes.count) }
+            }
+            if case .openSSH(let stored, let phrase, _)? = read { stored.wipe(); phrase?.wipe() }
+        }
         if case .key = host.auth {
-            let stored: KeyMaterial?
-            do { stored = try await context.key() }
+            do { read = try await context.key() }
             catch { throw HostRefusal(error.localizedDescription) }
-            guard let material = stored else { throw HostRefusal(KeyCache.missing) }
-            let key: Api.SshKeyMaterial = switch material {
-            case .ed25519(let seed): .ed25519(.init(seed: Array(seed.data)))
-            case .secureEnclaveP256(let reference, let line): .cryptoKitP256(.init(reference: Array(reference.data), publicKey: line))
-            case .openSSH(let file, let phrase, _): .openssh(.init(file: Array(file.data), passphrase: phrase.flatMap { String(data: $0.data, encoding: .utf8) }))
+            guard let material = read else { throw HostRefusal(KeyCache.missing) }
+            let key: Api.SshKeyMaterial
+            switch material {
+            case .ed25519(let seed): key = .ed25519(.init(seed: Array(seed.data)))
+            case .secureEnclaveP256(let reference, let line): key = .cryptoKitP256(.init(reference: Array(reference.data), publicKey: line))
+            case .openSSH(let stored, let phrase, _):
+                file = Array(stored.data)
+                // The wire's passphrase is text (SshKeyMaterialOpenssh.passphrase): the one String it becomes.
+                key = .openssh(.init(file: file, passphrase: phrase.flatMap { String(data: $0.data, encoding: .utf8) }))
             }
             credentials = [.material(.init(key: key))]
         }
@@ -210,7 +224,8 @@ private actor ConnectedOnce {
 }
 
 /// The host's key as a run's connections read it (upstream KeyCache): read once, kept for its reconnects while it is
-/// still on the phone (a key deleted meanwhile is never used again).
+/// still on the phone (a key deleted meanwhile is never used again). An imported file and its passphrase are not kept:
+/// each attempt reads them and wipes them after (`login`), as 0.1.11 kept only the parsed key.
 actor KeyCache {
     private var cached: KeyMaterial?
     static var missing: String { "This host's key is no longer on this \(MobileDevice.name). Choose another in Edit." }
@@ -224,6 +239,7 @@ actor KeyCache {
             return cached
         }
         let read = try await context.key()
+        if case .openSSH? = read { return read }
         cached = read
         return read
     }

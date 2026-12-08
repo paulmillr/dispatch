@@ -91,7 +91,7 @@ extension MobileComposition {
     /// tab's Files screen is still the one shown and the caller was not cancelled (the screen left: nothing more is typed
     /// or shown). Returns why it did nothing (or how the send went, never retried), nil when it typed.
     func filesOpenInTerminal(_ tab: MobileTab, folder: String) -> (() async -> String?)? {
-        guard FilesAsk.typable(folder), tab.atShell, let session = hosts.session(tab.ref.host), session.route != nil,
+        guard FilesAsk.typable(folder, shell: tab.program), tab.atShell, let session = hosts.session(tab.ref.host), session.route != nil,
               TerminalScrollback(multiplexer: session.following) != .server else { return nil }
         let ref = tab.ref, navigator = navigator, tabs = tabs, hosts = hosts, presences = presences
         return {
@@ -112,7 +112,7 @@ extension MobileComposition {
             let presence = presences.current(key, pane: pane, session: session, route: route)
             presences.retain(key)
             guard let feed = presence.feed as? MobilePaneFeed else { return "The tab is not connected." }
-            let failure = await FilesTerminalTyping.type(folder, into: presence, ready: ready, send: { bytes in
+            let failure = await FilesTerminalTyping.type(folder, shell: tabs.tab(ref)?.program, into: presence, ready: ready, send: { bytes in
                 try await feed.sendConfirmed(bytes)
             })
             guard failure == nil, !Task.isCancelled, shown() else {
@@ -178,12 +178,10 @@ enum FilesAsk {
         if path != navigator.path { navigator.path = path }
     }
 
-    /// A folder Open in Terminal may type: no C0 or C1 control character, DEL or line break, which a shell's line editor
-    /// would act on (^C, Return, an escape sequence) instead of reading as the name.
-    static func typable(_ path: String) -> Bool {
-        !path.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F || (0x80...0x9F).contains($0.value)
-            || $0 == "\u{2028}" || $0 == "\u{2029}" }
-    }
+    /// A folder Open in Terminal may type into `shell` (the pane's program; nil: not known): no C0 or C1 control
+    /// character, DEL or line break, which a shell's line editor would act on (^C, Return, an escape sequence) instead of
+    /// reading as the name; and for a shell that is not a POSIX one, no `'` or `\` (`ShellPathTyping`).
+    static func typable(_ path: String, shell: String?) -> Bool { ShellPathTyping.typable(path, shell: shell) }
 
     /// Whether the pane can be typed into: its program (the window's, as tmux names it after the foreground program) is
     /// a shell, no agent is bound there, and no full-screen program holds the emulator's screen.
@@ -191,12 +189,12 @@ enum FilesAsk {
         !agent && !alternate && program.map(MobileTab.isShell) == true
     }
 
-    /// What Open in Terminal sends: ^U (the shell's line cleared), `cd '<folder>'` (single-quoted for sh, bash, zsh and
-    /// fish; a bracketed paste when the shell asked for one, so its editor takes it as text) and Return. Nil for a
-    /// folder that is not `typable`.
-    static func typing(_ folder: String, bracketed: Bool) -> Data? {
-        guard typable(folder) else { return nil }
-        let line = Array(("cd '" + folder.replacingOccurrences(of: "'", with: "'\\''") + "'").utf8)
+    /// What Open in Terminal sends: ^U (the shell's line cleared), `cd '<folder>'` (POSIX single quotes, which every
+    /// shell reads literally for a folder `typable` there; a bracketed paste when the shell asked for one, so its editor
+    /// takes it as text) and Return. Nil for a folder that is not `typable` into `shell`.
+    static func typing(_ folder: String, bracketed: Bool, shell: String?) -> Data? {
+        guard typable(folder, shell: shell) else { return nil }
+        let line = Array(("cd " + ShellPathTyping.quoted(folder)).utf8)
         var bytes: [UInt8] = [0x15]
         bytes += bracketed ? Array("\u{1B}[200~".utf8) + line + Array("\u{1B}[201~".utf8) : line
         bytes.append(0x0D)

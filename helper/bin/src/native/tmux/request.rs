@@ -41,6 +41,23 @@ mod tests {
         for name in ["SHELL","ENV","BASH_ENV","HISTFILE","GHOSTTY_BASH_RCFILE","DISPATCH_SSH_BASH_ENV_SET","POSIXLY_CORRECT"]{assert!(!shell_neutral(name),"{name}");}
         for name in ["ZDOTDIR","XDG_DATA_DIRS","DISPATCH_SSH_HELPER","GHOSTTY_ZSH_ZDOTDIR","PATH"]{assert!(shell_neutral(name),"{name}");}
     }
+    /// A prefix binding forwarded as mux.command is the server's text, read from its stream: none of a shell's command,
+    /// substitution, pipe or redirection characters goes out, so a line a shell reads instead of tmux runs nothing.
+    #[test]
+    fn a_forwarded_binding_carries_no_shell_text(){
+        let mut model=mux::Model::new();
+        let backend=model.backend("tmux:test",mux::Backend{kind:"tmux".into(),label:"tmux".into(),external:true,..Default::default()});
+        let mut adapter=mux::tmux::Tmux::new(true,backend);
+        let mut run=|text:&str|{
+            let request=api::command::Mux::Command(api::MuxCommandParams{node:backend,text:text.into()});
+            let mut out=Vec::new();
+            Tmux::command(&mut adapter,&mut BTreeMap::new(),&mut BTreeMap::new(),false,&mut false,&BTreeSet::new(),&mut model,&request,None,None,&mut out).map(|()|out.len())
+        };
+        for text in ["select-pane -L","resize-pane -Z","select-window -t :=1","select-layout even-horizontal","send-prefix"]{assert_eq!(run(text),Ok(1),"{text}");}
+        for text in ["select-pane -t %1 && touch x","select-pane $(touch x)","select-pane `touch x`","select-pane -t x | sh","select-pane > x","select-pane < x","select-pane;touch x","select-pane -t x;"]{
+            assert!(run(text).is_err(),"{text}");
+        }
+    }
 }
 
 /// An ordinary pane starts the server's command, unless its default is the shell the helper prepared.
@@ -209,9 +226,13 @@ impl Tmux {
             C::ResizeSplit(p)=>{adapter.request(Self::partition(adapter,model,p)?,out);return Ok(())},
             // One command whose control reply is exactly one (upstream prefix.rs FORWARDABLE), so the client stays in step: no
             // lists or blocks, and no control character (it would end the line and start another command, any command).
+            // Its text is the server's own binding, read from the stream: none of a shell's command, substitution, pipe
+            // or redirection characters either, so a line a shell reads instead of tmux (a stream another program
+            // spelled over ssh) runs nothing.
             C::Command(p)=>{
                 let words:Vec<&str>=p.text.split(' ').collect();
-                if !FORWARDABLE.contains(&words[0])||p.text.chars().any(char::is_control)||words.iter().any(|w|*w=="{"||*w=="}"||w.ends_with(';')){return Err("unsupported: this tmux command cannot run from Dispatch".into())}
+                if !FORWARDABLE.contains(&words[0])||p.text.chars().any(char::is_control)||words.iter().any(|w|*w=="{"||*w=="}"||w.ends_with(';'))
+                    ||p.text.contains(['`',';','|','&','<','>'])||p.text.contains("$("){return Err("unsupported: this tmux command cannot run from Dispatch".into())}
                 adapter.request(p.text.clone(),out);return Ok(())
             },
             C::Focus(p)=>{let Some(id)=p.pane else{return Ok(())};Command::Focus(id)},C::Detach(p)=>Command::Detach(p.node),

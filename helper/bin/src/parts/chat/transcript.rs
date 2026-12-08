@@ -298,8 +298,14 @@ impl Manager {
                 let parsed=project(&request,&mut page,&stop,&attachments,&mut ancestry)?;
                 Ok(Some(Resolved::Page{parsed,before:page.before,cursor:page.cursor,kept:Kept{lines:page.lines,head:page.head,older:page.kept}}))
             };
+            // A worker that cannot start now (descriptors or threads exhausted) reads on a later pass: the page waits,
+            // never this helper's end (a replay's error is its recording's).
+            if self.worker.is_none(){match crate::parts::work::Worker::new(1,1,self.tape.clone(),format!("{}/worker",self.section)){
+                Ok(worker)=>self.worker=Some(worker),
+                Err(error) if !self.tape.replaying()=>{crate::hooks::noted(&WORKER,&format!("dispatch-helper: the transcript reader did not start: {error}"));return Ok(pages)}
+                Err(error)=>return Err(error),
+            }}
             self.source.job(id,false,now)?;
-            if self.worker.is_none(){self.worker=Some(crate::parts::work::Worker::new(1,1,self.tape.clone(),format!("{}/worker",self.section))?);}
             self.worker.as_mut().unwrap().submit_cancellable(id,run)?;
             self.busy=Some((id,key));
         }
@@ -464,3 +470,6 @@ fn project(key:&Key,page:&mut Page,stop:&AtomicBool,attachments:&Path,ancestry:&
 #[cfg(test)]
 #[path = "transcript.test.rs"]
 mod tests;
+
+/// The transcript reader's worker did not start (said once a helper: hooks::noted).
+static WORKER:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);

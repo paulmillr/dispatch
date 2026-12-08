@@ -412,7 +412,7 @@ pub fn rust(api: &Api) -> String {
         out += &format!("/// The declared string names of {}.\npub mod {name}_names {{\n{entries}    pub const ALL: &[&str] = &[{all}];\n}}\n\n", camel(name));
     }
     out += "/// A command's descriptor (`commands::<Part><Command>`): its numbers, params and result.\npub trait Call {\n    const PART: u16;\n    const ID: u16;\n    const NAME: &'static str;\n    /// Its \"last one wins\" params fields (`api::Entry::key`).\n    const KEY: Option<&'static [&'static str]>;\n    type Params;\n    type Result;\n    fn command(params: Self::Params) -> Command;\n    fn read_result(bytes: &[u8]) -> Option<Self::Result>;\n    fn write_result(v: &Self::Result, out: &mut Vec<u8>);\n}\n\n";
-    let mut descriptors = String::new();
+    let (mut descriptors, mut results) = (String::new(), String::new());
     for (enumeration, module, plural, entries) in [("Command", "command", "commands", &api.commands), ("Notify", "notify", "notifications", &api.notifies)] {
         let (mut cases, mut inner, mut ids, mut writes, mut reads) = (String::new(), String::new(), String::new(), String::new(), String::new());
         for (p, part, list) in by_part(entries) {
@@ -434,6 +434,7 @@ pub fn rust(api: &Api) -> String {
                 let Some(params) = &e.params else { continue };
                 // `super::`: a descriptor is named as a type of its part may be (`example_echo`).
                 let (result, read_result, write_result) = g.top(e.kind.as_ref(), "super::");
+                results += &format!("            ({}, {}) => Some(<commands::{p}{v} as Call>::read_result(bytes).is_some()),\n", e.part.0, e.id);
                 descriptors += &format!("/// {part}.{}{}\npub struct {p}{v};\n\n#[allow(unused_variables)]\nimpl Call for {p}{v} {{\n    const PART: u16 = {};\n    const ID: u16 = {};\n    const NAME: &'static str = \"{part}.{}\";\n    const KEY: Option<&'static [&'static str]> = {};\n    type Params = super::{};\n    type Result = {result};\n\n    fn command(params: Self::Params) -> Command {{\n        Command::{p}(command::{p}::{v}(params))\n    }}\n\n    fn read_result(bytes: &[u8]) -> Option<{result}> {{\n        {read_result}\n    }}\n\n    fn write_result(v: &{result}, out: &mut Vec<u8>) {{\n        {write_result}\n    }}\n}}\n\n",
                     e.name, if e.doc.is_empty() { String::new() } else { format!(": {}", e.doc) }, e.part.0, e.id, e.name, e.key.as_ref().map_or("None".into(), |k| format!("Some(&[{}])", quoted(k))), camel(params));
             }
@@ -453,7 +454,7 @@ pub fn rust(api: &Api) -> String {
             objects += &format!("            ({}, {}) => {}::decode(bytes).{get}(|v| v.{}),\n", entry.part.0, entry.id, camel(name), crate::rust::ident(&field.name));
         }
     }
-    out += &format!("#[allow(unused_variables)]\nimpl Command {{\n    /// The declared object; none for an unscoped or unreadable command.\n    pub fn object(part: u16, id: u16, bytes: &[u8]) -> Option<u32> {{\n        match (part, id) {{\n{objects}            _ => None,\n        }}\n    }}\n}}\n\n");
+    out += &format!("#[allow(unused_variables)]\nimpl Command {{\n    /// The declared object; none for an unscoped or unreadable command.\n    pub fn object(part: u16, id: u16, bytes: &[u8]) -> Option<u32> {{\n        match (part, id) {{\n{objects}            _ => None,\n        }}\n    }}\n\n    /// Whether `bytes` read whole as the result of the command `(part, id)`; none for a command this version does not\n    /// know (a relay checks what a host answers before anything reads it).\n    pub fn result_reads(part: u16, id: u16, bytes: &[u8]) -> Option<bool> {{\n        match (part, id) {{\n{results}            _ => None,\n        }}\n    }}\n}}\n\n");
     out += &format!("/// Each command's descriptor.\npub mod commands {{\n    #[allow(unused_imports)]\n    use super::{{Call, Command, command}};\n\n{}}}\n\n", indent(&descriptors));
     out + &crate::objects::rust(api) + &crate::calls::rust(api)
 }

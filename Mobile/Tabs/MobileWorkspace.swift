@@ -395,6 +395,8 @@ final class MobileWorkspace: Identifiable {
 
     /// A backend's latest tree.
     func apply(_ topology: Mux.Tree) {
+        // A tree no view can take (repeated ids or keys, layouts naming other windows' panes) changes nothing.
+        guard topology.valid else { return }
         // After a reconnect the same server comes back under a new backend id (ids are per helper connection): the
         // snapshot that names the same nodes is the old view of it and gives way, so no row shows twice and every
         // row keeps its object (rows are keyed by host and node key).
@@ -475,7 +477,10 @@ final class MobileWorkspace: Identifiable {
                 // Panes in the window's layout order (left to right, top to bottom), then any the layout does not name.
                 let shown = window.panes.filter { !$0.detached && !$0.hidden }
                 let laid = window.layout.map(leaves) ?? []
-                let ordered = laid.compactMap { id in shown.first { UInt64($0.id) == id } } + shown.filter { !laid.contains(UInt64($0.id)) }
+                // By id, not a scan per leaf: a window's panes are as many as its helper sends.
+                let byID = Dictionary(shown.map { (UInt64($0.id), $0) }, uniquingKeysWith: { first, _ in first })
+                let named = Set(laid)
+                let ordered = laid.compactMap { byID[$0] } + shown.filter { !named.contains(UInt64($0.id)) }
                 let panes = ordered.map { pane in
                     MobilePane(id: UInt64(pane.id), key: topology.nodes[UInt64(pane.id)]?.key ?? "#\(pane.id)", name: pane.title,
                                cwd: pane.cwd, chat: pane.chat, agent: pane.agent)
@@ -692,7 +697,7 @@ final class MobileWorkspace: Identifiable {
             tab.update(shell: shell, space: ref)
             return tab
         }
-        shellTabObjects = Dictionary(uniqueKeysWithValues: zip(shellTabs.map(\.id), tabs))
+        shellTabObjects = Dictionary(zip(shellTabs.map(\.id), tabs), uniquingKeysWith: { first, _ in first })
         if let space = shellSpaceObject {
             space.update(node: MobileSpace.shellNode, backend: 0, name: MobileSpace.shellName, tabs: tabs, cwd: nil)
             return space

@@ -262,7 +262,7 @@ extension HelperChat {
         let size: UInt64
 
         func attachment(id: String, thumbnail: Data?) -> ChatAttachment {
-            ChatAttachment(id: id, name: name, kind: kind == "image" ? .image : .file, size: Int(size), path: path, thumbnail: thumbnail)
+            ChatAttachment(id: id, name: name, kind: kind == "image" ? .image : .file, size: Int(clamping: size), path: path, thumbnail: thumbnail)
         }
     }
 }

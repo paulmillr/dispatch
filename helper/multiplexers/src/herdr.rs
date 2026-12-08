@@ -229,7 +229,8 @@ impl Herdr {
                 continue;
             };
             let node = || (terminal.to_owned(), Body::Pane(Pane::default()));
-            let id = self.keys.node(model, terminal, node);
+            // herdr describes it: never the model's last ids (`Keys::described`); past them it is not shown.
+            let Some(id) = self.keys.described(model, terminal, node) else { continue };
             let title = text(pane, "label")
                 .or_else(|| text(pane, "title"))
                 .unwrap_or_default();
@@ -299,7 +300,7 @@ impl Herdr {
                 continue;
             };
             let session = || (key.to_owned(), Body::Session(Session::default()));
-            let id = self.keys.node(model, key, session);
+            let Some(id) = self.keys.described(model, key, session) else { continue };
             let windows = tabs.remove(key).unwrap_or_default();
             let active = text(workspace, "active_tab_id").and_then(|tab| self.keys.id(tab));
             let name = text(workspace, "label").unwrap_or_default();
@@ -465,7 +466,9 @@ fn tree(
     panes: &BTreeMap<&str, Id>,
 ) -> Option<Layout> {
     let rect = |value: Value| {
-        let n = |key| value.get("rect")?.get(key)?.u64().map(|n| n as u16);
+        // tmux's own bound (10000 a side), which a receiving helper holds a host's layouts to (parts/mux.rs `hosted`):
+        // a rect past it is no layout, never a size cut to 16 bits.
+        let n = |key| value.get("rect")?.get(key)?.u64().filter(|n| *n <= 10_000).map(|n| n as u16);
         Some((n("x")?, n("y")?, n("width")?, n("height")?))
     };
     let split = layout

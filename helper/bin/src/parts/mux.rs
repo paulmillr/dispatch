@@ -7,6 +7,59 @@ use std::collections::{BTreeMap,BTreeSet};
 use crate::parts::helper::Helper;
 const PART:u16=commands::MuxOpen::PART;
 pub const SAMPLE:u64=350;
+
+/// The largest pane or layout a host's tree may describe, columns and rows (tmux's own bound).
+const PANE: u16 = 10_000;
+/// The longest working directory a pane is told with, bytes (the wire's `MuxPane.directory` bound, which a reader of
+/// the tree refuses past); a longer one is told as unknown, never cut.
+pub(crate) const DIRECTORY: usize = 4096;
+
+/// What a host says of its multiplexers, checked once where it enters (parts/ssh.rs `hosted_notify`; the receiver,
+/// which knows the backend a tree is of, for every tree): versions below pty's `POSITION`, backend ids unique; in a
+/// tree, every session, window and pane id unique and none the backend's own, sizes within `PANE`, and a window's
+/// layouts naming only its own panes. The Mac app relies on it (Mux.swift, HelperWorkspace.swift: a repeated id
+/// crashes it, a window under its own backend's id hangs it). Err: why the host's route ends.
+pub(crate) fn hosted(notify: &notify::Mux) -> Result<(), String> {
+    let version = |version: u64| if version < super::pty::POSITION { Ok(()) } else { Err(format!("version {version} is out of range")) };
+    match notify {
+        notify::Mux::Tree(v) => { version(v.version)?; hosted_tree(&v.tree, None) }
+        notify::Mux::Backends(v) => {
+            version(v.version)?;
+            let mut ids = BTreeSet::new();
+            if v.backends.backends.iter().any(|backend| !ids.insert(backend.id)) { return Err("a backend id repeats".into()) }
+            Ok(())
+        }
+        notify::Mux::Root(r) => { version(r.version)?; version(r.count) }
+        notify::Mux::Gone(g) => version(g.version),
+        notify::Mux::Chunk(_) | notify::Mux::Hashes(_) => Ok(()),
+    }
+}
+
+/// A tree's ids and sizes (`hosted`), the tree of `backend` when known.
+fn hosted_tree(tree: &api::MuxTree, backend: Option<u16>) -> Result<(), String> {
+    let mut ids: BTreeSet<u16> = backend.into_iter().collect();
+    let windows: Vec<&api::MuxWindow> = tree.sessions.iter().flat_map(|session| &session.windows).chain(&tree.detached).collect();
+    let nodes = tree.sessions.iter().map(|session| session.id).chain(windows.iter().map(|window| window.id))
+        .chain(windows.iter().flat_map(|window| window.panes.iter().map(|pane| pane.id)));
+    for id in nodes { if !ids.insert(id) { return Err(format!("node id {id} repeats")) } }
+    for window in windows {
+        if window.panes.iter().any(|pane| pane.cols > PANE || pane.rows > PANE) { return Err("a pane is larger than any terminal".into()) }
+        let panes: BTreeSet<u16> = window.panes.iter().map(|pane| pane.id).collect();
+        for layout in [&window.layout, &window.visible].into_iter().flatten() { arrangement(layout, &panes)? }
+    }
+    Ok(())
+}
+
+/// A layout within `PANE` that names only `panes` (its window's), each split with children.
+fn arrangement(layout: &api::MuxLayout, panes: &BTreeSet<u16>) -> Result<(), String> {
+    if layout.cols > PANE || layout.rows > PANE || layout.x > PANE || layout.y > PANE { return Err("a layout is larger than any terminal".into()) }
+    match &layout.cell {
+        api::MuxCell::Pane(pane) if !panes.contains(&pane.id) => Err(format!("a layout names pane {} of another window", pane.id)),
+        api::MuxCell::Split(split) if split.children.is_empty() => Err("a layout split has no children".into()),
+        api::MuxCell::Split(split) => split.children.iter().try_for_each(|child| arrangement(child, panes)),
+        _ => Ok(()),
+    }
+}
 #[cfg(feature="local")]
 pub(crate) struct Client { pub source:u64,pub login:std::cell::Cell<Option<u16>>, viewer:Option<u16> }
 #[cfg(feature="local")]
@@ -74,6 +127,9 @@ struct Host {
     key: MuxKey,
     replica: Replica,
     paused: bool,
+    /// Its recovery calls open on the link, and the newest reply waiting for one to be answered.
+    pending: usize,
+    queued: Option<state::Command>,
     #[cfg(feature="local")]
     value:Option<(u64,Value)>,
 }
@@ -83,6 +139,8 @@ struct Host {
 pub(crate) struct Receiver {
     hosts: BTreeMap<(u64, u32), Host>,
     requests: BTreeMap<u64, (u64, u32)>,
+    /// Routes whose host sent a tree no correct helper sends (`hosted`), with why: the part ends them.
+    pub(crate) faults: Vec<(u64, String)>,
 }
 
 impl Receiver {
@@ -104,7 +162,7 @@ impl Receiver {
                         let id = (route, c.object());
                         if let Some(h) = self.hosts.get_mut(&id) {
                             h.paused = matches!(c, state::Command::Cancel(_));
-                            if h.paused { self.requests.retain(|_, target| *target != id); }
+                            if h.paused { self.requests.retain(|_, target| *target != id); (h.pending, h.queued) = (0, None); }
                         }
                     }
                     None
@@ -115,7 +173,7 @@ impl Receiver {
                 let id = (c.route, object);
                 self.hosts.remove(&id);
                 self.requests.retain(|_, target| *target != id);
-                if let Some(key) = key { self.hosts.insert(id, Host { key, replica: Replica::default(), paused: false, #[cfg(feature="local")] value:None }); }
+                if let Some(key) = key { self.hosts.insert(id, Host { key, replica: Replica::default(), paused: false, pending: 0, queued: None, #[cfg(feature="local")] value:None }); }
             }
         }
         Some(envelope)
@@ -128,6 +186,15 @@ impl Receiver {
                 if !matches!(r.outcome, Outcome::Ok(_)) {
                     self.hosts.remove(&id);
                     self.requests.retain(|_, target| *target != id);
+                } else if let Some(h) = self.hosts.get_mut(&id) {
+                    // Answered: the newest reply that waited goes now.
+                    h.pending = h.pending.saturating_sub(1);
+                    if let Some(command) = h.queued.take() {
+                        let command = request(command);
+                        let call = call(route, command.id().1, command.encoded());
+                        h.pending += 1;
+                        self.requests.insert(call, id);
+                    }
                 }
                 return Vec::new();
             }
@@ -143,6 +210,10 @@ impl Receiver {
             }
             Err(notify::Mux::Tree(v)) => {
                 if self.hosts.get(&(route, v.object)).is_some_and(|h| h.paused) { return Vec::new(); }
+                if let Some(MuxKey::Backend(b)) = self.hosts.get(&(route, v.object)).map(|h| &h.key) && let Err(why) = hosted_tree(&v.tree, Some(b.id)) {
+                    self.faults.push((route, format!("the host's mux tree: {why}")));
+                    return Vec::new();
+                }
                 return vec![envelope];
             }
             Err(_) => return vec![envelope],
@@ -153,9 +224,13 @@ impl Receiver {
         let was = h.replica.gone();
         let complete = h.replica.apply(piece);
         if let Some(command) = h.replica.reply(object) {
-            let command = request(command);
-            let call = call(route, command.id().1, command.encoded());
-            self.requests.insert(call, (route, object));
+            // At most `RECOVERIES` open: past them a newer reply waits for an answer, replacing one waiting.
+            if h.pending >= crate::relay::RECOVERIES { h.queued = Some(command); } else {
+                let command = request(command);
+                let call = call(route, command.id().1, command.encoded());
+                h.pending += 1;
+                self.requests.insert(call, (route, object));
+            }
         }
         if gone && !was && h.replica.gone() { return vec![envelope]; }
         if !complete { return Vec::new(); }
@@ -166,6 +241,12 @@ impl Receiver {
         let Some(value) = whole(value.update) else { return Vec::new() };
         let id = match &value { notify::Mux::Backends(v) => v.object, notify::Mux::Tree(v) => v.object, _ => unreachable!() };
         if id != object { return Vec::new() }
+        let backend = match &h.key { MuxKey::Backend(b) => Some(b.id), _ => None };
+        let checked = hosted(&value).and_then(|()| match &value { notify::Mux::Tree(v) => hosted_tree(&v.tree, backend), _ => Ok(()) });
+        if let Err(why) = checked {
+            self.faults.push((route, format!("the host's mux value: {why}")));
+            return Vec::new();
+        }
         let value = api::Notify::Mux(value);
         let (part, notify) = value.id();
         vec![Envelope::Notify(EnvelopeNotify { route, part, notify, data: value.encoded() })]
@@ -510,12 +591,19 @@ impl Mux {
         let processes=if self.walked.as_ref().is_some_and(|(last,_)|*last==looked){self.walked.as_ref().map(|(_,processes)|processes.clone()).unwrap_or_default()}else{
             let ttys=self.terminals.values().copied().collect::<BTreeSet<_>>();
             let args=value::list(ttys.iter().map(|tty|value::unsigned(*tty)).collect()).encoded();
-            let bytes=self.helper.tape().call(&format!("mux/{}/ssh",self.source),"processes",args,||{
+            let read=self.helper.tape().call(&format!("mux/{}/ssh",self.source),"processes",args,||{
                 // Only the processes the shared table puts on these terminals are sampled in full (process::table).
                 let processes=if ttys.is_empty(){Vec::new()}else{crate::process::table()?.iter().filter(|row|ttys.contains(&row.tty)).map(|row|row.pid).collect()}.into_iter().filter_map(|pid|crate::process::snapshot(pid).ok())
                     .filter(|p|ttys.contains(&p.tty)).map(|p|value::bytes(&crate::process::encode(&p))).collect();
                 Ok(value::list(processes).encoded())
-            })?;
+            });
+            // The process table could not be read this pass (processes came and went as it was listed, descriptors
+            // ran out): the panes keep what was read last, and the next pass reads again; never this helper's end. A
+            // replay's error is its recording's, and ends it.
+            let bytes=match read{Ok(bytes)=>bytes,Err(error) if !self.helper.tape().replaying()=>{
+                crate::hooks::noted(&PROCESSES,&format!("dispatch-helper: the process table was not read: {error}"));
+                self.scan=(u64::MAX,u64::MAX);return Ok(())
+            },Err(error)=>return Err(error)};
             let owned=value::read(&bytes)?;
             let processes=value::view(&owned).array().ok_or(std::io::ErrorKind::InvalidData)?.map(|row|crate::process::decode(row.bytes().ok_or(std::io::ErrorKind::InvalidData)?)).collect::<std::io::Result<Vec<_>>>()?;
             self.walked=Some((looked,processes.clone()));processes
@@ -630,7 +718,7 @@ fn layout(value:&mux::Layout,paths:&BTreeMap<u16,Vec<u32>>)->api::MuxLayout{
 #[cfg(feature="local")]
 fn tree(native:&crate::native::Native,backend:u16,source:u64,pane:Option<u16>,terminals:&BTreeMap<u16,u64>,origins:&BTreeMap<u64,crate::ssh::Origin>,scopes:&BTreeMap<u16,(api::SshProcess,api::SshDestination)>,hidden:&BTreeSet<u16>)->api::MuxTree {
     use mux::Body;let model=&native.model;
-    let retained=native.tmux.retained(backend);
+    let retained=native.tmux.retained(backend,model);
     let key=native.tmux.key(backend).or_else(||native.herdr.as_ref().and_then(|h|h.key(backend)));
     let Some(Body::Backend(backend))=model.node(backend).map(|n|&n.body) else{return Default::default()};
     let alerts=|flags|api::MuxAlerts{activity:flags&mux::ACTIVITY!=0,bell:flags&mux::BELL!=0,attention:flags&mux::ATTENTION!=0,..Default::default()};
@@ -647,7 +735,7 @@ fn tree(native:&crate::native::Native,backend:u16,source:u64,pane:Option<u16>,te
             let panes=ids.iter().copied().filter_map(|id|{
                 let Body::Pane(value)=&model.node(id)?.body else{return None};
                 let ssh=terminals.get(&id).and_then(|tty|origins.get(tty));
-                Some(api::MuxPane{id,ssh:ssh.map(|origin|api::MuxSsh{destination:origin.destination.clone(),route:origin.route,process:origin.route.is_none().then(||origin.owner.clone()).flatten()}).or_else(||scopes.get(&id).map(|(process,destination)|api::MuxSsh{destination:destination.clone(),route:None,process:Some(process.clone())})),title:value.title.clone(),directory:(!value.directory.is_empty()).then(||value.directory.as_bytes().to_vec()),cols:value.cols,rows:value.rows,alerts:alerts(value.flags),chat:value.chat.and_then(|c|c.try_into().ok()),detached:value.detached,client:native.tmux.client(id).or_else(||native.herdr.as_ref().and_then(|h|h.client(id))),target:target(id),busy:native.panes.get(&id).and_then(|p|p.busy),hidden:hidden.contains(&id)||native.tmux.hidden(source,id)||ssh.is_some_and(|origin|origin.hidden),foreground:native.panes.get(&id).map_or_else(Vec::new,|p|p.programs.clone()),..Default::default()})
+                Some(api::MuxPane{id,ssh:ssh.map(|origin|api::MuxSsh{destination:origin.destination.clone(),route:origin.route,process:origin.route.is_none().then(||origin.owner.clone()).flatten()}).or_else(||scopes.get(&id).map(|(process,destination)|api::MuxSsh{destination:destination.clone(),route:None,process:Some(process.clone())})),title:value.title.clone(),directory:(!value.directory.is_empty()&&value.directory.len()<=DIRECTORY).then(||value.directory.as_bytes().to_vec()),cols:value.cols,rows:value.rows,alerts:alerts(value.flags),chat:value.chat.and_then(|c|c.try_into().ok()),detached:value.detached,client:native.tmux.client(id).or_else(||native.herdr.as_ref().and_then(|h|h.client(id))),target:target(id),busy:native.panes.get(&id).and_then(|p|p.busy),hidden:hidden.contains(&id)||native.tmux.hidden(source,id)||ssh.is_some_and(|origin|origin.hidden),foreground:native.panes.get(&id).map_or_else(Vec::new,|p|p.programs.clone()),..Default::default()})
             }).collect();
             let paths=window.layout.as_ref().map(mux::Layout::paths).unwrap_or_default();
             let active=window.active.filter(|id|ids.contains(id)).or_else(||ids.first().copied());
@@ -831,6 +919,7 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
     }
     fn heard(&mut self,route:u64,e:Envelope,_now:u64,out:&mut Out)->Vec<Envelope>{
         let result=matches!(e,Envelope::Result(_));let got=self.receiver.heard(route,e,|r,c,p|out.call(r,PART,c,p));
+        for (route,why) in std::mem::take(&mut self.receiver.faults){out.fault(route,why);}
         #[cfg(feature="local")]
         for envelope in &got {
             let Envelope::Notify(note)=envelope else{continue};
@@ -985,7 +1074,10 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
         self.finding.remove(&call).is_some()
     }
     #[cfg(feature="local")]
-    fn close(&mut self,reason:crate::parts::Close,_now:u64,_out:&mut Out)->std::io::Result<bool>{self.closing=true;for (_,_,job) in self.resolving.values_mut(){if let Some(job)=job{job.cancel();}}let owner=self.helper.native();let mut native=owner.borrow_mut();native.hooks.pause();
+    fn close(&mut self,reason:crate::parts::Close,_now:u64,_out:&mut Out)->std::io::Result<bool>{self.closing=true;for (_,_,job) in self.resolving.values_mut(){if let Some(job)=job{job.cancel();}}let owner=self.helper.native();let mut native=owner.borrow_mut();
+        // A view (stock mosh's) shares the helper's hook endpoint, tmux clients and owners with the helper's own client:
+        // its close is always a reset, and leaves the endpoint accepting.
+        let reason=if self.client.viewer.is_some(){crate::parts::Close::Reset}else{native.hooks.pause();reason};
         // An app that leaves for good ends every tmux client; a reset keeps them for the app that comes back.
         if reason==crate::parts::Close::End{native.tmux.leave();}Ok(self.resolving.is_empty()&&self.inspecting.is_empty()&&!native.tmux.closing(self.source)&&!native.herdr.as_ref().is_some_and(|h|h.closing(self.source)))}
     #[cfg(feature="local")]
@@ -994,7 +1086,8 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
         let ids=native.detached.iter().filter_map(|(id,source)|(*source==self.source).then_some(*id)).collect::<Vec<_>>();
         let mut done=true;for id in ids{done&=native.retire(id,Some(now))?;}
         if !done{return Ok(false)}
-        match reason{crate::parts::Close::Reset=>Ok(true),crate::parts::Close::End=>native.release(now)}
+        // Only the helper's own client's end releases the shared owners; a view's never does.
+        match reason{crate::parts::Close::End if self.client.viewer.is_none()=>native.release(now),_=>Ok(true)}
     }
     #[cfg(feature="local")]
     fn end(&mut self,_now:u64){let owner=self.helper.native();let mut native=owner.borrow_mut();native.orphan(self.source);native.tmux.release(self.source);if let Some(herdr)=native.herdr.as_mut(){herdr.release(self.source);}self.states.clear();self.receiver=Receiver::default();}
@@ -1015,3 +1108,7 @@ mod program_tests;
 #[cfg(all(test, feature = "local"))]
 #[path = "mux.test.rs"]
 mod tests;
+
+/// The process table could not be read (said once a helper: hooks::noted).
+#[cfg(feature="local")]
+static PROCESSES:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);

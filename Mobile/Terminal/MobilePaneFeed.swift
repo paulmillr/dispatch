@@ -134,6 +134,8 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
             if notify == nil { events.yield(.failed("The helper ended.")); events.finish(); return nil }
             guard case .pty(.state(let update))? = notify else { return nil }
             if let version = state.version, update.version <= version { return nil }
+            // A state no view can draw (`MobileDrawing.admits`) is dropped whole.
+            if let value = update.state, !MobileDrawing.admits(value) { return nil }
             let first = state.version == nil
             (state.version, state.value, state.top) = (update.version, update.state, update.state?.top)
             return (events, update.state, first, update.status)
@@ -284,7 +286,9 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
     func scroll(_ request: TerminalScrollRequest) async -> TerminalScrollResult {
         guard let params = state.withLock({ state -> (AppHelper.Objects.Key, Api.PtyScrollParams)? in
             guard let object = state.object, let value = state.value else { return nil }
-            let delta = request.lines * (request.page ? Int(value.rows) : 1)
+            // A gesture's rows, bounded: the sums below never overflow.
+            let (product, over) = Int64(clamping: request.lines).multipliedReportingOverflow(by: request.page ? Int64(value.rows) : 1)
+            let delta = over ? (request.lines < 0 ? -(1 << 40) : 1 << 40) : min(max(product, -(1 << 40)), 1 << 40)
             let top = max(Int64(clamping: value.historyStart), Int64(clamping: state.top ?? value.historyEnd) - Int64(delta))
             state.top = UInt64(top) >= value.historyEnd ? nil : UInt64(top)
             return (object, .init(object: object.id, top: state.top))

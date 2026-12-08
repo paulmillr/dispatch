@@ -1974,7 +1974,7 @@ struct ColorSchemes {
     /// Only the schemes for `vision`: colorblind modes list their own schemes; typical vision lists none of them.
     func filtered(for vision: ColorVision) -> ColorSchemes {
         var schemes = self
-        let made = Dictionary(uniqueKeysWithValues: custom.map { ($0.name, Self.vision(of: $0.name)) })
+        let made = Dictionary(custom.map { ($0.name, Self.vision(of: $0.name)) }, uniquingKeysWith: { first, _ in first })
         schemes.custom = custom.filter { made[$0.name] == vision }
         if let own = Self.colorblind[vision] {
             schemes.light = light.filter(own.light.contains)

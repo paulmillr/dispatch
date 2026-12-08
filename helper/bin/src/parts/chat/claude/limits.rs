@@ -6,7 +6,8 @@
 //! that died mid-read: its entry is taken out again (`repair`). docs/security.md, Agent chat.
 use codegen::json::Json;
 use messages::api::ChatLimitWindow;
-use std::{io::{self, Write}, os::unix::fs::OpenOptionsExt, path::{Path, PathBuf}};
+use std::{io, path::{Path, PathBuf}};
+use super::super::write::{self, Expected, Guard};
 
 /// How long Claude Code gets to run the command it was just given (ms).
 pub(crate) const WAIT: u64 = 5_000;
@@ -74,14 +75,30 @@ pub(crate) fn reading_command(command:&str,route:Option<&Path>)->io::Result<Stri
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Written { pub folder: PathBuf, pub made_folder: bool, pub before: Option<Vec<u8>>, pub after: Vec<u8> }
 
-fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?.write_all(bytes)
+/// The file as `found` read it (its bytes and identity; none: absent), replaced by `bytes` as one atomic, guarded write
+/// (chat write.rs, as the installs write and 0.1.11 wrote this file): what changed it since that read is never
+/// overwritten, and an interrupted write never leaves it cut short.
+fn put(path: &Path, found: Option<&(Vec<u8>, Guard)>, bytes: &[u8]) -> io::Result<()> {
+    match found {
+        Some((before, guard)) => write::write(path, bytes, 0o600, Expected::Same(*guard), None, Some(before)),
+        None => write::write(path, bytes, 0o600, Expected::Absent, None, None),
+    }
 }
 
-/// The settings file of `folder`, if it is one this module may read.
-fn current(path: &Path) -> io::Result<Option<Vec<u8>>> {
+/// The settings file of `folder` (its bytes and identity, unchanged while read), if it is one this module may read.
+fn current(path: &Path) -> io::Result<Option<(Vec<u8>, Guard)>> {
+    let identity = |metadata: &std::fs::Metadata| -> io::Result<Guard> {
+        use std::os::unix::fs::MetadataExt;
+        let ns = |seconds: i64, nanos: i64| seconds.checked_mul(1_000_000_000).and_then(|n| n.checked_add(nanos)).ok_or_else(invalid);
+        Ok(Guard { kind: Some(messages::api::FilesKind::FILE), size: Some(metadata.size()), device: Some(metadata.dev()), inode: Some(metadata.ino()),
+            modified_ns: Some(ns(metadata.mtime(), metadata.mtime_nsec())?), changed_ns: Some(ns(metadata.ctime(), metadata.ctime_nsec())?) })
+    };
     match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() && metadata.len() <= LARGEST => std::fs::read(path).map(Some),
+        Ok(metadata) if metadata.is_file() && metadata.len() <= LARGEST => {
+            let (guard, bytes) = (identity(&metadata)?, std::fs::read(path)?);
+            if identity(&std::fs::symlink_metadata(path)?)? != guard { return Err(invalid()) }
+            Ok(Some((bytes, guard)))
+        }
         Ok(_) => Err(invalid()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
@@ -98,10 +115,10 @@ pub(crate) fn set(directory: &Path, command: &str) -> io::Result<Written> {
         Err(error) => return Err(error),
     };
     let path = folder.join(FILE);
-    let written = current(&path).and_then(|before| {
-        let after = with_status_line(before.as_deref(), command)?;
-        put(&path, &after)?;
-        Ok(Written { folder: folder.clone(), made_folder, before, after })
+    let written = current(&path).and_then(|found| {
+        let after = with_status_line(found.as_ref().map(|(bytes, _)| bytes.as_slice()), command)?;
+        put(&path, found.as_ref(), &after)?;
+        Ok(Written { folder: folder.clone(), made_folder, before: found.map(|(bytes, _)| bytes), after })
     });
     if written.is_err() && made_folder { let _ = std::fs::remove_dir(&folder); }
     written
@@ -111,8 +128,11 @@ pub(crate) fn set(directory: &Path, command: &str) -> io::Result<Written> {
 /// the read made goes too, when empty.
 pub(crate) fn restore(written: &Written) -> io::Result<()> {
     let path = written.folder.join(FILE);
-    if current(&path)?.as_deref() == Some(written.after.as_slice()) {
-        match &written.before { Some(bytes) => put(&path, bytes)?, None => std::fs::remove_file(&path)? }
+    if let Some(found) = current(&path)?.filter(|(bytes, _)| *bytes == written.after) {
+        match &written.before {
+            Some(bytes) => put(&path, Some(&found), bytes)?,
+            None => write::remove(&path, Expected::Same(found.1), Some(&found.0))?,
+        }
     }
     if written.made_folder { let _ = std::fs::remove_dir(&written.folder); }
     Ok(())
@@ -121,8 +141,9 @@ pub(crate) fn restore(written: &Written) -> io::Result<()> {
 /// Takes a dead read's status line out of `folder`: only an entry running exactly `command`.
 pub(crate) fn repair(folder: &Path, command: &str) -> io::Result<()> {
     let path = folder.join(".claude").join(FILE);
-    let Some(kept) = current(&path)?.and_then(|bytes| without_status_line(&bytes, command)) else { return Ok(()) };
-    if kept.is_empty() { std::fs::remove_file(&path) } else { put(&path, &kept) }
+    let Some(found) = current(&path)? else { return Ok(()) };
+    let Some(kept) = without_status_line(&found.0, command) else { return Ok(()) };
+    if kept.is_empty() { write::remove(&path, Expected::Same(found.1), Some(&found.0)) } else { put(&path, Some(&found), &kept) }
 }
 
 /// A `Written` through the tape.

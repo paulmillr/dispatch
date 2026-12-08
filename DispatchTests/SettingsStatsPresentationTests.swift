@@ -355,7 +355,8 @@ final class SettingsStatsPresentationTests: RecordedCase {
         try click("Codex", in: editor)
         try await TestSupport.eventually { permissions.agentHooks(reached)[.codex] == true }
         let saved = try XCTUnwrap(permissions.remembered(reached))
-        XCTAssertEqual(saved.selectedFeatures, [.statistics, .chat, .tmux, .herdr, .hooks, .udp])
+        // UDP stays off until the user turns it on for this host.
+        XCTAssertEqual(saved.selectedFeatures, [.statistics, .chat, .tmux, .herdr, .hooks])
         XCTAssertEqual(permissions.agentHooks(reached)[.claude], false)
     }
 
@@ -372,8 +373,9 @@ final class SettingsStatsPresentationTests: RecordedCase {
         for (profile, title, size, width) in [
             (SSHIntegrationProfile.ordinary, "no helper", 12.5, 356.0),
             (.statistics, "stats only", 12.5, 356.0),
-            (.full, "8 features", 12.5, 280.0),
-            (.full, "8 features", 22.0, 626.0)
+            // A full grant without hooks or UDP (UDP is opt-in per host).
+            (.full, "7 features", 12.5, 280.0),
+            (.full, "7 features", 22.0, 626.0)
         ] {
             let typography = AppTypography(contentSize: size)
             let entry = SSHIntegrationPermissions.Entry(scope: scope, grant: .init(profile: profile))

@@ -409,6 +409,30 @@ fn a_shared_terminal_handback_leaves_no_trailing_character() {
     assert_clean_handback("user@host:~$ printf 'REMOTE_ROW\\n'; exit8", "user@host:~$ printf 'REMOTE_ROW\\n'; exit");
 }
 
+/// ssh typed in a local tab: the host's pane starts with blank rows where the tab showed this Mac's lines (pty.open's
+/// above: the host never gets them). On handback the launching terminal keeps those lines and takes the host's rows
+/// below them, as one local terminal would show the whole session.
+#[test]
+fn a_shared_handback_keeps_the_local_rows_the_host_holds_as_blanks() {
+    let config = term::Config { cols: 40, rows: 8, ..Default::default() };
+    let mut receiving = term::Term::new(config.clone());
+    receiving.feed(b"LOCAL_ROW\r\nlocal% ssh host\r\n");
+    let mut remote = term::Term::new(config.clone());
+    remote.feed(b"\r\n\r\nremote% printf 'REMOTE_ROW\\n'\r\nREMOTE_ROW\r\nremote% exit");
+    let state = remote.snapshot();
+    assert_eq!(kept(&state), 2);
+    let mut bytes = terminal_takeover(config.rows, true, kept(&state));
+    bytes.extend(term::render(None, &state, &term::Target::FULL, &config));
+    receiving.feed(&bytes);
+    let lines = receiving.snapshot().buffers[0].iter().map(|row| row.line.cells.iter().map(|cell| row.line.text(*cell)).collect::<String>().trim_end().to_owned()).collect::<Vec<_>>();
+    assert_eq!(&lines[..5], ["LOCAL_ROW", "local% ssh host", "remote% printf 'REMOTE_ROW\\n'", "REMOTE_ROW", "remote% exit"], "{lines:?}");
+    assert_eq!(receiving.snapshot().frame.scrollback.1, 0, "a short shared transcript is not scrolled");
+    // A host screen written from its top row keeps nothing of the launching terminal's.
+    let mut remote = term::Term::new(config.clone());
+    remote.feed(b"remote% exit");
+    assert_eq!(kept(&remote.snapshot()), 0);
+}
+
 fn assert_clean_handback(old: &str, row: &str) {
     let config = term::Config { cols: 100, rows: 12, ..Default::default() };
     let mut receiving = term::Term::new(config.clone());
@@ -417,7 +441,7 @@ fn assert_clean_handback(old: &str, row: &str) {
     let mut remote = term::Term::new(config.clone());
     remote.feed(row.as_bytes());
     let state = remote.snapshot();
-    let mut bytes = terminal_takeover(config.rows, true);
+    let mut bytes = terminal_takeover(config.rows, true, kept(&state));
     bytes.extend(term::render(None, &state, &term::Target::FULL, &config));
     receiving.feed(&bytes);
     let lines = receiving.snapshot().buffers[0].iter().map(|row| row.line.cells.iter().map(|cell| row.line.text(*cell)).collect::<String>()).collect::<Vec<_>>();
@@ -425,4 +449,27 @@ fn assert_clean_handback(old: &str, row: &str) {
     assert_eq!(receiving.snapshot().frame.display.x, state.frame.display.x);
     assert_eq!(receiving.snapshot().frame.display.y, state.frame.display.y);
     assert_eq!(receiving.snapshot().frame.scrollback.1, 0, "short shared transcript must not be scrolled");
+}
+
+/// A host's notification and clipboard events are told to this terminal without any control of the host's: text that
+/// spells another sequence (an ESC, a BEL, a C1) stays text, and the selection is one xterm knows.
+#[test]
+fn a_hosts_event_text_never_starts_a_sequence_here() {
+    use messages::api::{PtyData, PtyHappened, PtyHappenedCopy, PtyHappenedNotify};
+    let forged = "a\x1b]52;c;ZXZpbA==\x07b\u{9d}2;x\u{9c}c\r\n";
+    let notify = told(&PtyHappened::Notify(PtyHappenedNotify { title: forged.into(), body: forged.into() }));
+    assert_eq!(notify, b"\x1b]777;notify;a]52;c;ZXZpbA==b2;xc;a]52;c;ZXZpbA==b2;xc\x1b\\");
+    let copy = |location| told(&PtyHappened::Copy(PtyHappenedCopy { location, contents: vec![PtyData { mime: "text/plain".into(), data: b"x".to_vec() }] }));
+    assert_eq!(copy(b';'), b"\x1b]52;c;eA==\x1b\\");
+    assert_eq!(copy(b'p'), b"\x1b]52;p;eA==\x1b\\");
+}
+
+/// In the viewer: a host's state larger than any terminal a helper makes builds none here (65535 a side was
+/// gigabytes), and its versions go through the shared receiver (parts/pty/prediction.rs, saturating).
+#[test]
+fn a_hosts_state_past_the_grid_builds_no_terminal_here() {
+    let state = |cols: u16, rows: u16| messages::api::PtyState { cols, rows, lines: vec![messages::api::PtyLine { cols, ..Default::default() }; usize::from(rows)], ..Default::default() };
+    assert!(snapshot(&state(80, 2)).is_ok());
+    assert!(snapshot(&state(65535, 1)).is_err());
+    assert!(snapshot(&state(1, 65535)).is_err());
 }

@@ -37,15 +37,34 @@ enum FilesLink {
     for await update in values {
       guard let update else { throw LinkError.lost }
       guard update.below.isEmpty else { continue }
-      let entries = update.listing.entries.map { entry in
-        FileEntry(name: String(decoding: entry.name, as: UTF8.self), kind: kind(entry.kind), size: entry.size,
-                  modified: Date(timeIntervalSince1970: Double(entry.modified) / 1e9), targetKind: entry.target.map(kind),
-                  identity: entry.identity.map(identity))
-      }
-      return FileListing(path: path, entries: hidden ? entries : entries.filter { !$0.isHidden }, truncated: update.truncated,
-                         identity: update.listing.identity.map(identity))
+      return try listing(update, path: path, hidden: hidden)
     }
     throw LinkError.lost
+  }
+
+  /// A folder's listing as the files views take it. A listing cut to nothing is one the helper could not send at all
+  /// (larger than its link carries; a cut it makes itself keeps what fits): `HelperFailure.tooLarge`, not an empty folder.
+  static func listing(_ update: Api.FilesListingUpdate, path: String, hidden: Bool) throws -> FileListing {
+    if update.truncated && update.listing.entries.isEmpty { throw HelperFailure.tooLarge }
+    // A name is one path component: none with a slash or NUL, none that is "." or "..", none past `nameLimit` bytes
+    // (what a host's helper says is not checked there for us). Such an entry is left out.
+    let entries = update.listing.entries.filter(Self.named).map { entry in
+      FileEntry(name: String(decoding: entry.name, as: UTF8.self), kind: kind(entry.kind), size: entry.size,
+                modified: Date(timeIntervalSince1970: Double(entry.modified) / 1e9), targetKind: entry.target.map(kind),
+                identity: entry.identity.map(identity))
+    }
+    return FileListing(path: path, entries: hidden ? entries : entries.filter { !$0.isHidden }, truncated: update.truncated,
+                       identity: update.listing.identity.map(identity))
+  }
+
+  /// The longest name a directory entry has, bytes, as the helper reads them: macOS's `struct dirent` holds 1,024 (an APFS
+  /// name of 255 UTF-16 units takes up to 765 bytes of UTF-8), Linux 255.
+  static let nameLimit = 1_024
+
+  /// Whether a listing's entry names one file in its folder.
+  static func named(_ entry: Api.FilesEntry) -> Bool {
+    !entry.name.isEmpty && entry.name.count <= nameLimit && !entry.name.contains(0x2F) && !entry.name.contains(0)
+      && entry.name != Array(".".utf8) && entry.name != Array("..".utf8)
   }
 
   /// `length` bytes from `offset` (nil: to the end), refused if the file is no longer `revision`; the whole file's revision.

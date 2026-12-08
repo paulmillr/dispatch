@@ -18,6 +18,34 @@ pub(crate) fn owned(params: &messages::api::SshOpenParams, ask: Ask, keys: Arc<e
     owned_with(engine, params, ask, keys, port)
 }
 
+/// An opening's credentials as its logins use them (each `connect` and `exec` logs in again): read in place, never
+/// copied per login, and their key files, passphrases and seeds zeroed when the opening's transport goes, as 0.1.11's
+/// app wiped a key file and passphrase once parsed. The opening's own `SshOpenParams` copies are its caller's.
+struct Secrets(Vec<SshCredential>);
+impl Drop for Secrets {
+    fn drop(&mut self) {
+        use messages::api::SshKeyMaterial as Material;
+        for credential in &mut self.0 {
+            let SshCredential::Material(value) = credential else { continue };
+            match &mut value.key {
+                Material::Openssh(key) => {
+                    zero(&mut key.file);
+                    // Zero bytes are valid UTF-8: the String stays a String.
+                    if let Some(passphrase) = &mut key.passphrase { zero(unsafe { passphrase.as_bytes_mut() }); }
+                }
+                Material::Ed25519(key) => zero(&mut key.seed),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Overwrites `bytes` with zeros, in a way the optimizer keeps.
+pub(crate) fn zero(bytes: &mut [u8]) {
+    for byte in bytes.iter_mut() { unsafe { std::ptr::write_volatile(byte, 0) } }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
 /// `owned` on the given engine (a test's).
 pub(crate) fn owned_with(ssh: engine::Engine, params: &messages::api::SshOpenParams, ask: Ask, keys: Arc<engine::Cache>, port: u16) -> io::Result<Box<dyn Transport>> {
     let messages::api::SshTransport::Swift(variant) = &params.transport else { return helper::ssh::open(params, ask) };
@@ -34,22 +62,23 @@ pub(crate) fn owned_with(ssh: engine::Engine, params: &messages::api::SshOpenPar
             fn disconnected(&self, _: engine::Code, _: String) {}
         }
         let events = Arc::new(App { ask: ask.clone(), host: params.destination.clone(), port });
-        let (user, credentials, client, host) = (variant.user.clone(), credentials.clone(), params.client.clone(), params.destination.clone());
+        let (user, credentials, client, host) = (variant.user.clone(), Arc::new(Secrets(credentials.clone())), params.client.clone(), params.destination.clone());
         let auth = Arc::new(move |session: Arc<Session>| -> Future<AuthOutcome> {
             let (ask, user, credentials, client, keys, host) = (ask.clone(), user.clone(), credentials.clone(), client.clone(), keys.clone(), host.clone());
             Box::pin(async move {
                 let mut remaining = None;
                 let mut partial = false;
-                for credential in credentials {
-                    let method = match &credential { SshCredential::Key(_) | SshCredential::Material(_) => 2, SshCredential::Password(_) => 1, SshCredential::KeyboardInteractive(_) => 4, SshCredential::Unknown(..) => continue };
+                for credential in credentials.0.iter() {
+                    let method = match credential { SshCredential::Key(_) | SshCredential::Material(_) => 2, SshCredential::Password(_) => 1, SshCredential::KeyboardInteractive(_) => 4, SshCredential::Unknown(..) => continue };
                     if remaining.is_some_and(|allowed| allowed & method == 0) { continue; }
                     let ask = ask.clone();
                     let outcome = match credential {
                         SshCredential::Key(key) => {
                             let public = ssh_key::PublicKey::from_openssh(&key.public_key).and_then(|key| key.to_bytes()).map_err(io::Error::other)?;
+                            let reference = key.key.clone();
                             // The engine signs Ed25519 and ECDSA keys this way (upstream ExternalSignerKey), never RSA.
                             session.auth_signer(&user, &public, false, Box::new(move |data| {
-                                let params = SshSignParams { open: ask.parent(), key: key.key.clone(), data, hash: None };
+                                let params = SshSignParams { open: ask.parent(), key: reference.clone(), data, hash: None };
                                 let answer = ask.call::<commands::SshSign>(params.encoded());
                                 Box::pin(async move { answer.await.ok().and_then(|result| result.signature) })
                             })).await

@@ -289,7 +289,7 @@ final class HostSessions {
         guard active else { return }
         let start = System.date()
         let sessions = ordered
-        let links = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.link) })
+        let links = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.link) }) // unique-keys: one session per host id
         for session in sessions {
             session.retryNow()
         }

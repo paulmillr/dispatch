@@ -11,19 +11,17 @@ enum MobileParts {
         #endif
         let admitted = try AppReplay.request()
         defer { AppReplay.complete(admitted) }
-        let (values, more) = AsyncStream<Api.ChatList?>.makeStream()
+        // A list the helper could not send (larger than its link carries) arrives absent: HelperFailure.tooLarge.
+        let (values, more) = AsyncStream<Result<Api.ChatList, any Error>>.makeStream()
         let object = AppHelper.objects.open(route: route) { _, notify in
-            if case .chat(.list(let value))? = notify { more.yield(value.list) }
-            if notify == nil { more.finish() }
+            guard let notify else { return more.finish() }
+            do { if let list = try ChatLink.list(notify) { more.yield(.success(list)) } } catch { more.yield(.failure(error)) }
         }
         defer { AppHelper.release(object, Api.Commands.ChatClose.self, .init(object: object.id), route: route) }
         // The host did not open it: it leaves the table here, so the release sends no close (as Mux's open).
         do { try await AppHelper.call(Api.Commands.ChatOpen.self, .init(object: object.id, key: .list), route: route) }
         catch { AppHelper.objects.close(object); throw error }
-        for await value in values {
-            guard let value else { throw LinkError.lost }
-            return value.chats
-        }
+        for await value in values { return try value.get().chats }
         throw LinkError.lost
     }
 

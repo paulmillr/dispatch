@@ -60,7 +60,7 @@ final class SSHConsentPresentationTests: RecordedCase {
             XCTAssertEqual(reads, finalReads)
             try click("Save", buttons)
         }
-        XCTAssertEqual(result?.selectedFeatures, Set(SSHIntegrationFeature.allCases).subtracting([.statistics]))
+        XCTAssertEqual(result?.selectedFeatures, SSHIntegrationDraft.defaultFeatures.subtracting([.statistics]))
     }
 
     private func closeParentWithPresenters(count: Int) async throws {
@@ -143,7 +143,7 @@ final class SSHConsentPresentationTests: RecordedCase {
             XCTAssertEqual(buttons.first { $0.title == "Files" }?.state, .off)
             try click("Connect", buttons)
         }
-        XCTAssertEqual(result?.selectedFeatures, Set(SSHIntegrationFeature.allCases).subtracting([.files, .filesWrite, .git]))
+        XCTAssertEqual(result?.selectedFeatures, SSHIntegrationDraft.defaultFeatures.subtracting([.files, .filesWrite, .git]))
         XCTAssertTrue(result?.isCurrent == true)
         XCTAssertEqual(lastAgents, [.codex: true, .claude: true, .pi: true])
     }
@@ -195,17 +195,35 @@ final class SSHConsentPresentationTests: RecordedCase {
     func testReturnSavesAllFeaturesAndEscapeDiscardsEdits() async throws {
         let allFeatures = try await prompt { sheet, buttons in
             XCTAssertTrue(buttons.prefix(7).allSatisfy { $0.state == .on })
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            // A Return pressed once the sheet showed (one typed before it is not an answer).
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime + 1,
                 windowNumber: sheet.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
             XCTAssertTrue(sheet.performKeyEquivalent(with: event))
         }
-        XCTAssertEqual(allFeatures?.selectedFeatures, Set(SSHIntegrationFeature.allCases))
+        // UDP is off until the user turns it on for the host.
+        XCTAssertEqual(allFeatures?.selectedFeatures, Set(SSHIntegrationFeature.allCases).subtracting([.udp]))
         let cancelled = try await prompt(current: .init(profile: .full, hooks: true),
                                          destination: String(repeating: "long-host-", count: 20)) { sheet, buttons in
             try click("Stats", buttons)
             sheet.cancelOperation(nil)
         }
         XCTAssertNil(cancelled)
+    }
+
+    /// A Return typed before the sheet appeared (`ssh host⏎⏎`), or one held down, does not accept the grant.
+    func testAReturnTypedBeforeTheSheetDoesNotConnect() async throws {
+        let result = try await prompt { sheet, _ in
+            for (timestamp, repeated) in [(0, false), (ProcessInfo.processInfo.systemUptime + 1, true)] as [(TimeInterval, Bool)] {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: timestamp,
+                    windowNumber: sheet.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: repeated, keyCode: 36))
+                XCTAssertTrue(sheet.performKeyEquivalent(with: event))
+                sheet.keyDown(with: event)
+                XCTAssertNotNil(sheet.sheetParent, "A Return typed before the sheet showed answered it")
+            }
+            sheet.cancelOperation(nil)
+        }
+        XCTAssertNil(result)
     }
 
     func testModifiedReturnDoesNotSaveIntegrationDraft() async throws {
@@ -256,7 +274,7 @@ final class SSHConsentPresentationTests: RecordedCase {
             XCTAssertEqual(stats.state, .on)
             try click("Save", buttons)
         }
-        XCTAssertEqual(result?.selectedFeatures, Set(SSHIntegrationFeature.allCases))
+        XCTAssertEqual(result?.selectedFeatures, SSHIntegrationDraft.defaultFeatures)
     }
 
     func testConnectionChangeMovesFocusOutOfHiddenReconnectButton() async throws {
@@ -272,11 +290,12 @@ final class SSHConsentPresentationTests: RecordedCase {
             XCTAssertTrue(focused.isEnabled)
             XCTAssertFalse(focused.isHidden)
             XCTAssertTrue(focused.window === sheet)
-            let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime + 1,
                 windowNumber: sheet.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
             XCTAssertTrue(sheet.performKeyEquivalent(with: enter))
         }
-        XCTAssertEqual(result?.selectedFeatures, Set(SSHIntegrationFeature.allCases))
+        XCTAssertEqual(result?.selectedFeatures, SSHIntegrationDraft.defaultFeatures)
         XCTAssertEqual(reconnects, 0)
     }
 
@@ -342,7 +361,7 @@ final class SSHConsentPresentationTests: RecordedCase {
             XCTAssertTrue(buttons.prefix(7).allSatisfy { $0.state == .on })
             try click("Save & reconnect", buttons)
         }
-        XCTAssertEqual(result?.selectedFeatures, Set(SSHIntegrationFeature.allCases))
+        XCTAssertEqual(result?.selectedFeatures, SSHIntegrationDraft.defaultFeatures)
         XCTAssertEqual(reconnects, 1)
     }
 
@@ -366,7 +385,7 @@ final class SSHConsentPresentationTests: RecordedCase {
                 try click("Save & reconnect", buttons)
             }
             XCTAssertEqual(reconnects, 1)
-            XCTAssertEqual(result?.selectedFeatures, Set(SSHIntegrationFeature.allCases))
+            XCTAssertEqual(result?.selectedFeatures, SSHIntegrationDraft.defaultFeatures)
         }
     }
 
@@ -418,7 +437,7 @@ final class SSHConsentPresentationTests: RecordedCase {
             XCTAssertEqual(defaults.toolTip, "Already using defaults")
             try click("Save", buttons)
         }
-        XCTAssertEqual(result?.selectedFeatures, Set(SSHIntegrationFeature.allCases))
+        XCTAssertEqual(result?.selectedFeatures, SSHIntegrationDraft.defaultFeatures)
         XCTAssertEqual(reconnects, 0)
     }
 
@@ -451,7 +470,7 @@ final class SSHConsentPresentationTests: RecordedCase {
                 if save { try click("Save", buttons) }
                 else { sheet.cancelOperation(nil) }
             }
-            XCTAssertEqual(result?.selectedFeatures, save ? Set(SSHIntegrationFeature.allCases).subtracting([.files, .filesWrite, .git]) : nil)
+            XCTAssertEqual(result?.selectedFeatures, save ? SSHIntegrationDraft.defaultFeatures.subtracting([.files, .filesWrite, .git]) : nil)
             XCTAssertEqual(reconnects, 0)
             let finalReads = reads
             try await Task.sleep(for: .milliseconds(600))

@@ -256,7 +256,7 @@ fn a_ssh_reconnect_sent_during_detach_still_answers() {
     ssh.hosts.insert(1, Opened { retained: None, client: None, remote: Remote::Attached(surface::pipe(local).unwrap()),
         capabilities: Vec::new(), preflight: None, trying: None, host: Some(SshHost::default()), transport: Some(HostTransport::SSH),
         reason: None, asked: 0, by: None, open: None, pane: Some(pane), given: true, failed: None, rtt: None, again: None,
-        ordinary: false, replaced: None });
+        ordinary: false, dropped: false, replaced: None });
     let step = |ssh: &mut Ssh, out: &mut Out| {
         let fds = ssh.descriptors().into_iter().map(|(fd, r, w)| (fd.host().unwrap(), r, w)).collect::<Vec<_>>();
         ssh.step(0, &crate::io::wait_on(&fds, Some(0)), out).unwrap();
@@ -301,4 +301,73 @@ fn a_ssh_reconnect_sent_during_detach_still_answers() {
     let result = out.envelopes.iter().find_map(|e| match e { Envelope::Result(r) if r.call == 6 => Some(&r.outcome), _ => None });
     assert!(matches!(result, Some(Outcome::Ok(bytes)) if commands::SshOpen::read_result(bytes).is_some_and(|r| r.route == 2)),
         "app ssh.open (call 6) should give the new route, got {result:?}");
+}
+
+/// The Reconnect's askpass socket takes a question only from its own asker: this helper's executable, run by the
+/// login's ssh in its authentication terminal. Here the terminal's shell runs a stand-in `ssh` (a copy of this test binary
+/// so named) that runs this binary as its askpass. A process that only learned the socket's path (this test itself, not
+/// an ssh's child), another ssh executable, or an ssh outside that terminal is refused.
+#[test]
+fn only_the_logins_own_askpass_child_may_ask() {
+    if isolation::isolated() { return; }
+    use std::io::Write;
+    let root = isolation::sockets().join(format!("askpass-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    struct Cleanup(std::path::PathBuf, Option<std::process::Child>);
+    impl Drop for Cleanup { fn drop(&mut self) { if let Some(child) = &mut self.1 { let _ = child.kill(); let _ = child.wait(); } let _ = std::fs::remove_dir_all(&self.0); } }
+    let mut cleanup = Cleanup(root.clone(), None);
+    let socket = root.join("askpass.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let _mine = UnixStream::connect(&socket).unwrap();
+    let (accepted, _) = listener.accept().unwrap();
+    assert!(!verified(&accepted, Some(std::process::id()), "ssh"), "a process that is no ssh's child");
+    let ssh = root.join("ssh");
+    std::fs::copy(std::env::current_exe().unwrap(), &ssh).unwrap();
+    let line = format!("'{}' --exact parts::ssh::replace::tests::a_stand_in_ssh_runs_its_askpass --ignored >/dev/null; :", ssh.display());
+    let shell = std::process::Command::new("/bin/sh").args(["-c", &line]).env("DISPATCH_TEST_ASKPASS", &socket)
+        .env("DISPATCH_TEST_HELPER", std::env::current_exe().unwrap()).spawn().unwrap();
+    let terminal = shell.id();
+    cleanup.1 = Some(shell);
+    let (mut asker, _) = listener.accept().unwrap();
+    let ssh = ssh.to_str().unwrap();
+    assert!(verified(&asker, Some(terminal), ssh), "the login's own askpass child");
+    assert!(!verified(&asker, Some(terminal), "/usr/bin/ssh"), "another ssh executable");
+    let mut other = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let outside = verified(&asker, Some(other.id()), ssh);
+    let _ = other.kill(); let _ = other.wait();
+    assert!(!outside, "an ssh outside the authentication terminal");
+    assert!(!verified(&asker, None, ssh), "no authentication terminal");
+    asker.write_all(b"0").unwrap();
+    assert!(cleanup.1.take().unwrap().wait().unwrap().success());
+}
+
+/// The stand-in ssh of the test above: runs this helper's executable as its askpass.
+#[test]
+#[ignore]
+fn a_stand_in_ssh_runs_its_askpass() {
+    let helper = std::env::var_os("DISPATCH_TEST_HELPER").expect("run by only_the_logins_own_askpass_child_may_ask");
+    let status = std::process::Command::new(helper).args(["--exact", "parts::ssh::replace::tests::a_stand_in_askpass_asks", "--ignored"])
+        .stdout(std::process::Stdio::null()).status().unwrap();
+    assert!(status.success());
+}
+
+/// The stand-in askpass: connects and waits for its answer.
+#[test]
+#[ignore]
+fn a_stand_in_askpass_asks() {
+    use std::io::Read;
+    let mut stream = UnixStream::connect(std::env::var_os("DISPATCH_TEST_ASKPASS").expect("run by a_stand_in_ssh_runs_its_askpass")).unwrap();
+    let mut answer = [0u8; 1];
+    stream.read_exact(&mut answer).unwrap();
+}
+
+/// A Reconnect's authentication terminal carries its session and askpass values as the terminal's environment, never
+/// in its command's arguments (`ps` shows those to every account).
+#[test]
+fn a_reconnects_environment_is_never_in_its_arguments() {
+    let environment = [("LANG".to_string(), "fixture-value".to_string()), ("SSH_ASKPASS".into(), "/private/askpass".into())].into_iter().collect();
+    let create = authentication(&["ssh".into()], "/private/master", "host.example", None, &environment);
+    assert!(!create.command.as_deref().unwrap().contains("fixture-value") && !create.command.as_deref().unwrap().contains("/private/askpass"));
+    assert_eq!(create.environment, Some(vec!["LANG=fixture-value".into(), "SSH_ASKPASS=/private/askpass".into()]));
+    assert!(create.detached && create.wait);
 }

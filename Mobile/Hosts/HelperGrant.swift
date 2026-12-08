@@ -8,7 +8,8 @@ import DispatchWire
 /// nothing runs at all. The New host sheet states what this grant lets it do (`disclosures`); the driver answers the
 /// helper's ssh.open with it. UDP changes only the carrier, never the granted features.
 enum HelperGrant {
-    /// Everything with Chat and Files on: the default for a new host.
+    /// Everything, UDP included, with Chat and Files on. A new host's grant is `capabilities(chat:files:udp:)`, whose UDP
+    /// is off until the user turns it on for the host.
     private typealias Names = Api.PermissionCapabilityNames
     static let capabilities = [
         Names.agentEvents, Names.agentInspect, Names.agentPi, Names.agentPiConfigure, Names.agentQueue, Names.agentSide,
@@ -29,7 +30,7 @@ enum HelperGrant {
     static let chatOffCapabilities = capabilities(chat: false, files: true)
 
     /// The grant for a host's switches.
-    static func capabilities(chat: Bool, files: Bool = true, udp: Bool = true) -> [String] {
+    static func capabilities(chat: Bool, files: Bool = true, udp: Bool = false) -> [String] {
         capabilities.filter { (chat || !chatCapability($0)) && (files || $0 != gitCapability) && (udp || $0 != Api.PermissionCapabilityNames.udp) }
     }
 

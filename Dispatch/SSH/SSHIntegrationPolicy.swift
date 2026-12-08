@@ -131,11 +131,12 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
         capabilities = Self.capabilities(profile, hooks: self.hooks)
     }
 
+    /// A profile's capabilities. UDP is none of them: the user turns it on per host (`SSHIntegrationFeature.udp`).
     static func capabilities(_ profile: SSHIntegrationProfile, hooks: Bool) -> Set<String> {
         guard profile != .ordinary else { return [] }
-        var values: Set<String> = [Capability.hostIdentity, Capability.statsSample, Capability.statsPing, Capability.statsProcesses, Capability.shellLifecycle, Capability.cancel, Capability.events, Capability.inputWindow, Capability.udp]
+        var values: Set<String> = [Capability.hostIdentity, Capability.statsSample, Capability.statsPing, Capability.statsProcesses, Capability.shellLifecycle, Capability.cancel, Capability.events, Capability.inputWindow]
         if profile == .full {
-            values = Set(Capability.all)
+            values = Set(Capability.all).subtracting([Capability.udp])
             if !hooks {
                 let others = SSHIntegrationFeature.allCases.filter { $0 != .hooks }.reduce(into: Set<String>()) { $0.formUnion($1.capabilities) }
                 values.subtract(SSHIntegrationFeature.hooks.capabilities.subtracting(others))
@@ -157,15 +158,16 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
         if let features { return features }
         switch profile {
         case .ordinary: return []
-        case .statistics: return [.statistics, .udp]
-        case .full: return Set(SSHIntegrationFeature.allCases).subtracting(hooks ? [] : [.hooks])
+        case .statistics: return [.statistics]
+        case .full: return Set(SSHIntegrationFeature.allCases).subtracting(hooks ? [.udp] : [.hooks, .udp])
         }
     }
 
     var shortLabel: String {
         if profile == .ordinary { return "no helper" }
         if selectedFeatures.subtracting([.udp]) == [.statistics] { return "stats only" }
-        if selectedFeatures == Set(SSHIntegrationFeature.allCases) { return "all features" }
+        // UDP is the carrier, not a feature the helper has.
+        if selectedFeatures.subtracting([.udp]) == Set(SSHIntegrationFeature.allCases).subtracting([.udp]) { return "all features" }
         return "\(selectedFeatures.count) features"
     }
 
@@ -182,7 +184,7 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
             return capabilities == Self.selectedCapabilities(profile: profile, features: features)
                 && (profile != .ordinary || features.isEmpty)
                 && hooks == features.contains(.hooks)
-                && capabilities.isSubset(of: Self.capabilities(profile, hooks: hooks))
+                && capabilities.isSubset(of: Self.capabilities(profile, hooks: hooks).union(features.contains(.udp) ? [Capability.udp] : []))
         }
         return Self.capabilities(profile, hooks: hooks).isSubset(of: capabilities)
     }
@@ -197,11 +199,7 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
         var capabilities = try values.decode(Set<String>.self, forKey: .capabilities)
         // Files granted writing before copying in was its own feature: keep what the user allowed.
         if features?.contains(.files) == true, capabilities.contains(Capability.fileWrite) { features?.insert(.filesWrite) }
-        // UDP previously had no opt-out. Preserve its default without changing any existing feature decision.
-        if stored == 1, profile != .ordinary {
-            capabilities.insert(Capability.udp)
-            if features != nil { features?.insert(.udp) }
-        }
+        // 0.1.11's grants (revision 1) had no UDP and gain none: UDP is the user's choice per host, never a default.
         self.features = features
         // A latency echo is part of the existing statistics profile. Preserve
         // remembered choices from before its addition without widening profiles.
@@ -284,8 +282,11 @@ struct SSHIntegrationDraft: Equatable {
     /// user adds something, so opening an editor never shows phantom additions.
     private var implied: Set<SSHIntegrationFeature>
 
+    /// What a new host's sheet starts with: everything but UDP, which the user turns on per host.
+    static let defaultFeatures = Set(SSHIntegrationFeature.allCases).subtracting([.udp])
+
     init(current: SSHIntegrationGrant?, agents: [SSHHookAgent: Bool]) {
-        let features = current?.selectedFeatures ?? Set(SSHIntegrationFeature.allCases)
+        let features = current?.selectedFeatures ?? Self.defaultFeatures
         checked = Set(Choice.all.filter { choice in
             switch choice {
             case .stats: features.contains(.statistics)
@@ -315,7 +316,7 @@ struct SSHIntegrationDraft: Equatable {
         if helper { for agent in SSHHookAgent.allCases { agents[agent] = checked.contains(.agent(agent)) } }
         return .init(grant: grant, agents: agents)
     }
-    var isDefault: Bool { helper && checked == Set(Choice.all) && implied == Self.implied }
+    var isDefault: Bool { helper && checked == Set(Choice.all).subtracting([.udp]) && implied == Self.implied }
 
     /// Whether these choices add anything a live connection's helper lacks;
     /// additions start only after reconnecting.
@@ -479,7 +480,7 @@ final class SSHIntegrationPermissions {
     /// Per-agent answers for the consent sheet, including ones not yet asked.
     func agentHooks(_ scope: SSHIntegrationScope) -> [SSHHookAgent: Bool] {
         guard let entry = entries[scope.key] else { return [:] }
-        return Dictionary(uniqueKeysWithValues: SSHHookAgent.allCases.compactMap { agent in
+        return Dictionary(uniqueKeysWithValues: SSHHookAgent.allCases.compactMap { agent in // unique-keys: an enum's cases
             entry.hooks?[agent.rawValue].map { (agent, $0) }
         })
     }

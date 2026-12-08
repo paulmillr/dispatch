@@ -113,3 +113,27 @@ fn a_read_names_its_requester_and_a_dead_routed_read_is_repaired() {
     assert!(kept.get("statusLine").is_none());
     assert_eq!(reading_command(COMMAND,None).unwrap(),COMMAND);
 }
+
+/// A read writes the settings file as the installs do (chat write.rs, as 0.1.11 did): a new file put in its place
+/// whole, never the user's file truncated and written again, so a reader of the old file, or an interruption, never
+/// sees it cut short; putting it back is the same.
+#[test]
+fn the_settings_file_is_replaced_whole_never_rewritten_in_place() {
+    use std::io::Read;
+    let root = folder("atomic");
+    std::fs::create_dir(root.join(".claude")).unwrap();
+    let path = root.join(".claude/settings.local.json");
+    let mine = b"{ \"model\" : \"sonnet\" }";
+    std::fs::write(&path, mine).unwrap();
+    let mut before = std::fs::File::open(&path).unwrap();
+    let written = set(&root, COMMAND).unwrap();
+    let mut seen = Vec::new();
+    before.read_to_end(&mut seen).unwrap();
+    assert_eq!(seen, mine, "the user's file was not truncated and written over");
+    let mut during = std::fs::File::open(&path).unwrap();
+    restore(&written).unwrap();
+    let mut seen = Vec::new();
+    during.read_to_end(&mut seen).unwrap();
+    assert_eq!((seen, std::fs::read(&path).unwrap()), (written.after.clone(), mine.to_vec()));
+    std::fs::remove_dir_all(&root).unwrap();
+}

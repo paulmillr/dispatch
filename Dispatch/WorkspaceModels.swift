@@ -584,7 +584,7 @@ struct Space: Identifiable, Equatable, Codable {
     var arrangement: PaneArrangement {
         get {
             if !containers.isEmpty {
-                return presentation?.arrangement(windows: Dictionary(uniqueKeysWithValues: containers.map { ($0.id, $0.arrangement) }), selected: selectedContainer)
+                return presentation?.arrangement(windows: Dictionary(containers.map { ($0.id, $0.arrangement) }, uniquingKeysWith: { first, _ in first }), selected: selectedContainer)
                     ?? containers.first(where: { $0.id == selectedContainer })?.arrangement ?? containers[0].arrangement
             }
             return local

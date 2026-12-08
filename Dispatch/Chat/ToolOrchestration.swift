@@ -190,9 +190,11 @@ extension ToolOrchestration {
                         item.completed = envelope?["session_id"] == nil || envelope?["exit_code"] is Int
                     }
                 }
-                // Preserve the mounted wrapper row while its execution arrives.
+                // Preserve the mounted wrapper row while its execution arrives. A later request's row has "/" where an
+                // item's row (ChatTranscriptRow: "<count>:<turn>:<item>") has ":", so no record id names the same row;
+                // request ids ("request-<offset>") have no ":".
                 item.rowID = ordinal == 0 ? (wrapper.rowID ?? "\(turnID.utf8.count):\(turnID):\(wrapper.id)")
-                    : "\(turnID.utf8.count):\(turnID):\(wrapper.id):\(request.id)"
+                    : "\(turnID.utf8.count):\(turnID)/\(wrapper.id):\(request.id)"
                 result.append(item)
             }
         }

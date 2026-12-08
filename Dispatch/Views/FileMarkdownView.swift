@@ -147,7 +147,7 @@ private struct FileMarkdownBlocks: View {
         let typography = theme.typography, size = typography.pointSize()
         let folded = session.previewFolds[path] ?? []
         let shown = document.shown(folded: folded, searching: !query.isEmpty)
-        let headings = Dictionary(uniqueKeysWithValues: document.headings.enumerated().map { ($1.block, (number: $0, heading: $1)) })
+        let headings = Dictionary(uniqueKeysWithValues: document.headings.enumerated().map { ($1.block, (number: $0, heading: $1)) }) // unique-keys: one heading per block
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.element) { position, index in
                 let block = document.blocks[index]

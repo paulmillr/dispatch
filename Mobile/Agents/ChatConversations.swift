@@ -99,7 +99,7 @@ extension ChatConversationSummary {
         }
         let turns = records.compactMap(\.turn)
         if let turn = turns.last { finished = records.contains { $0.kind == "turn_ended" && $0.turn == turn } }
-        if let time = records.compactMap(\.time_ms).max() { lastActivity = Date(timeIntervalSince1970: Double(time) / 1000) }
+        if let time = records.compactMap(\.time_ms).max() { lastActivity = ChatConversations.date(milliseconds: Int64(clamping: time)) }
     }
 
     /// One line of what the agent said: its Markdown read as text (`ChatMarkdownBlock.plainText`), whitespace collapsed.
@@ -146,9 +146,9 @@ extension Api.ChatRow {
         var summary = ChatConversationSummary(
             busy: busy, attention: attention, preview: preview.map(ChatConversationSummary.preview),
             finished: !busy && preview != nil,
-            lastActivity: timeMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
+            lastActivity: timeMs.flatMap { ChatConversations.date(milliseconds: Int64(clamping: $0)) },
             waiting: waiting || (blocked && attention == nil), title: title)
-        summary.reply = replyMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+        summary.reply = replyMs.flatMap { ChatConversations.date(milliseconds: Int64(clamping: $0)) }
         summary.stateUnknown = stateError != nil
         summary.readFailed = historyError != nil
         summary.harness = harness
@@ -1186,5 +1186,16 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     /// The seen markers' name for a chat (the host's chat list id).
     static func conversation(_ chat: UInt32) -> String { "chat:" + String(chat) }
 
-    static func milliseconds(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
+    /// A date's milliseconds since the epoch, saturating: a host's time can be any number.
+    nonisolated static func milliseconds(_ date: Date) -> Int64 {
+        let value = (date.timeIntervalSince1970 * 1000).rounded()
+        guard !value.isNaN else { return 0 }
+        return value >= 0x1p63 ? .max : value < -0x1p63 ? .min : Int64(value)
+    }
+
+    /// A host's milliseconds since the epoch as a date; none past what a date can name (about ±285,000 years, as
+    /// JavaScript's), so a time no clock gives never becomes the newest activity.
+    nonisolated static func date(milliseconds: Int64) -> Date? {
+        abs(Double(milliseconds)) <= 8.64e15 ? Date(timeIntervalSince1970: Double(milliseconds) / 1000) : nil
+    }
 }

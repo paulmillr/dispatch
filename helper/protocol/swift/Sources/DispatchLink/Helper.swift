@@ -469,7 +469,12 @@ public actor Helper {
             c(.success(data))
         case .notify(let n):
             guard Api.Notify.knows(n.part, n.notify) else { return }
-            guard let notify = n.data.withUnsafeBytes({ Api.Notify.read(n.part, n.notify, $0) }) else { return end(.malformed) }
+            guard let notify = n.data.withUnsafeBytes({ Api.Notify.read(n.part, n.notify, $0) }) else {
+                // The helper itself (route 0) said what this app cannot read: the link is broken. A host's (another
+                // route, relayed by the helper as it came) ends that host only, never this helper and its shells.
+                guard n.route != 0 else { return end(.malformed) }
+                return endRoute(n.route)
+            }
             if n.route == 0, case .ssh(.ended(let host)) = notify {
                 retire(host.route)
             }
@@ -490,6 +495,17 @@ public actor Helper {
         // A variant this version does not know is skipped.
         case .unknown: break
         }
+    }
+
+    /// A host route the app gives up on (it sent what this app cannot read): the helper closes it, its calls in flight
+    /// end `routeEnded`, and the app hears it ended as from the helper (ssh.ended), since a route the app closes is
+    /// not reported back.
+    private func endRoute(_ route: UInt64) {
+        guard route != 0, route < .max, !endedRoutes.contains(route) else { return }
+        _ = post(.ssh(.close(Api.SshRoute(route: route))), route: 0, numbered: { _ in }, completed: nil)
+        retire(route)
+        let ended = Api.Notify.ssh(.ended(Api.SshEnded(route: route, why: "The host sent a message Dispatch cannot read.")))
+        notified.forEach { $0(ended, 0) }
     }
 
     private func retire(_ route: UInt64) {

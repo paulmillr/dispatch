@@ -7,8 +7,9 @@
 //!   again until acked; small ones twice under loss (the conn's copies).
 //! - **Once**: notifications (pty and mux state, files, the rest: "notifications can be stale, we don't
 //!   resent/retransmit those"; a part whose state must arrive sends it again itself): each alone in one `Stream` frame
-//!   (kind `ONCE`), never sent again. One that does not fit a datagram is an error that ends the link (a part's bug:
-//!   the spec's datagram is never fragments).
+//!   (kind `ONCE`), never sent again. One that does not fit a datagram (a clipboard copy, a notification's text: the
+//!   spec's datagram is never fragments) goes on the ordered lane instead, as a call does: whole, once, late rather
+//!   than never (a receiver takes any envelope from an ordered stream, so this is no change on the wire).
 //! - **Resend**: once-notifications with a lifetime (spec mosh.md:33-34: a clipboard copy, a desktop notification
 //!   "we resend those, but ... time limit"): each alone in one `Stream` frame (kind `RESEND`, its offset the lanes' own
 //!   number, its data the lowest number still unacknowledged then the envelope), sent again when lost until its
@@ -103,11 +104,17 @@ struct Sending {
     classes: VecDeque<(u64, Class)>,
 }
 
+/// The most ordered streams a side numbers (a frame's `object` is a u16).
+const NUMBERS: usize = 1 << 16;
+
 /// The lanes over one way, without the socket: envelopes in, datagrams out, and back.
 pub struct Lanes {
     way: Way,
     out: Vec<Sending>,
     scopes: BTreeMap<Scope, u16>,
+    /// Stream numbers retired (`stream`), the next scopes' first; why an envelope found none (it ends the link).
+    free: BTreeSet<u16>,
+    failed: Option<io::Error>,
     inc: BTreeMap<u16, (Incoming, Vec<u8>)>,
     /// Calls made by us and by the peer, kept until their result, so cancels/results inherit the object's order.
     calls: [BTreeMap<(u64, u64), Scope>; 2],
@@ -146,6 +153,8 @@ impl Lanes {
             way,
             out: Vec::new(),
             scopes: BTreeMap::new(),
+            free: BTreeSet::new(),
+            failed: None,
             inc: BTreeMap::new(),
             calls: Default::default(),
             turn: 0,
@@ -256,18 +265,50 @@ impl Lanes {
             self.queue.push(envelope);
             return;
         }
+        self.order(envelope);
+    }
+
+    /// An envelope on the ordered lane: its scope's stream (a new scope takes one: `stream`).
+    fn order(&mut self, envelope: Envelope) {
         let scope = self.scope(&envelope, true);
-        let object = *self.scopes.entry(scope).or_insert_with(|| {
-            let id = u16::try_from(self.out.len()).expect("ordered stream numbers exhausted");
-            self.out.push(Sending::default());
-            id
-        });
+        let object = match self.scopes.get(&scope) {
+            Some(object) => *object,
+            None => match self.stream(scope) {
+                Ok(object) => object,
+                Err(error) => { self.failed.get_or_insert(error); return }
+            },
+        };
         let out = &mut self.out[usize::from(object)];
         let mut bytes = Vec::new();
         messages::wire::sized(&mut bytes, |out| envelope.write(out));
         let start = out.classes.back().map_or(out.bytes.floor(), |(end, _)| *end);
         out.classes.push_back((start + bytes.len() as u64, Class::of(&envelope)));
         out.bytes.push(&bytes);
+    }
+
+    /// A stream number for a new scope: a new one while there are, then one retired. Once all are numbered, every stream
+    /// whose bytes were all acknowledged retires (its scope's next envelope takes a number again: what it sent before was
+    /// delivered, so nothing overtakes it). A retired number's offsets go on from where its last scope's ended: a late
+    /// or repeated datagram of an earlier scope holds offsets the receiver handed on already (`Incoming` hands each
+    /// offset on once, ever), never bytes of the next one. None left (every stream has bytes in flight): an error,
+    /// which ends this link, not the helper.
+    fn stream(&mut self, scope: Scope) -> io::Result<u16> {
+        if self.free.is_empty() && self.out.len() >= NUMBERS {
+            let idle: BTreeSet<u16> = self.out.iter().enumerate().filter(|(_, out)| out.bytes.idle() && out.classes.is_empty())
+                .map(|(object, _)| u16::try_from(object).expect("stream numbers are u16")).collect();
+            self.scopes.retain(|_, object| !idle.contains(object));
+            self.free = idle;
+        }
+        let object = match self.free.pop_first() {
+            Some(object) => object,
+            None if self.out.len() < NUMBERS => {
+                self.out.push(Sending::default());
+                u16::try_from(self.out.len() - 1).expect("stream numbers are u16")
+            }
+            None => return Err(io::Error::other("ordered stream numbers exhausted: every stream has bytes in flight")),
+        };
+        self.scopes.insert(scope, object);
+        Ok(object)
     }
 
     fn settle(&mut self, items: Vec<Item>, delivered: bool) {
@@ -298,6 +339,7 @@ impl Lanes {
         if arrived.restart {
             self.out.clear();
             self.scopes.clear();
+            self.free.clear();
             self.inc.clear();
             self.calls.iter_mut().for_each(BTreeMap::clear);
             self.queue = Queue::default();
@@ -359,8 +401,9 @@ impl Lanes {
         if self.protected(now) { Some(self.cover_tick.max(now)) } else { due }
     }
 
-    /// The datagrams due now; an error naming a once-lane envelope no datagram holds.
+    /// The datagrams due now; an error once an envelope found no ordered stream (`stream`).
     pub fn datagrams(&mut self, now: u64) -> io::Result<Vec<Vec<u8>>> {
+        if let Some(error) = self.failed.take() { return Err(error) }
         if self.ending == Ending::Done { return Ok(Vec::new()); }
         let mut cover = self.protected(now);
         if cover {
@@ -460,10 +503,11 @@ impl Lanes {
             if self.ending != Ending::Open { break; }
             match (n, went) {
                 (0, true) => {} // only acks went: the next datagram has the room they took
-                // Nothing could go, a once-lane envelope first: too large for one datagram.
-                (0, false) if once && ordered == 0 && let Some(Envelope::Notify(n)) = self.queue.pop(Class::Notifications, Class::Files) => {
-                    let why = format!("notify {} of part {} does not fit one datagram", n.notify, n.part);
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+                // Nothing could go, a once-lane envelope first: too large for one datagram. It goes on the ordered lane,
+                // in pieces (the module's doc), and the next datagram carries them.
+                (0, false) if once && ordered == 0 && let Some(envelope @ Envelope::Notify(_)) = self.queue.pop(Class::Notifications, Class::Files) => {
+                    self.order(envelope);
+                    if let Some(error) = self.failed.take() { return Err(error) }
                 }
                 (0, false) => break,
                 _ => {}
@@ -477,7 +521,8 @@ impl Lanes {
         if self.ending != Ending::Open { return None; }
         self.ending = Ending::Ready;
         self.way.end();
-        self.datagrams(now).expect("close contains no application notification").pop()
+        // An envelope that found no stream (`stream`) ends the link anyway: its bye goes as any datagram would.
+        self.datagrams(now).ok()?.pop()
     }
 }
 

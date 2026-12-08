@@ -163,7 +163,7 @@ struct NewHostSheet: View {
                         MobileSectionHeader("Authentication")
                     } footer: {
                         if method == .key {
-                            Text("Private keys stay in the Keychain and unlock with Face ID; Secure Enclave keys are available for P-256.")
+                            Text("Private keys stay in the Keychain; Secure Enclave keys are available for P-256 and unlock with Face ID.")
                         }
                     }
                     if method == .key, let keyID, let key = sessions.keys.key(keyID) {
@@ -374,7 +374,8 @@ struct HostFeatureDraft: Equatable {
     var chat = true
     /// What Files & git is with the helper; kept while Helper is off.
     var files = true
-    var udp = true
+    /// Off until the user turns it on for this host (HostRecord.udp).
+    var udp = false
 
     init(_ record: HostRecord? = nil) {
         guard let record else { return }

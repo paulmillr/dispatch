@@ -29,7 +29,13 @@ impl Worker {
             let input=self.tape.call(&self.section,"panes",value::null().encoded(),||Ok(input()))?;
             if self.last.as_ref()!=Some(&input) {
                 if self.descriptor.is_none(){
-                    self.descriptor=Some(self.tape.descriptor(&format!("{}/resource",self.section),"open",Vec::new(),||{let worker=Executor::new(1,1)?;let fd=worker.as_raw_fd();self.worker=Some(worker);Ok(fd)})?);
+                    // A worker that cannot start now (descriptors or threads exhausted) scans on a later pass, never
+                    // this helper's end (a replay's error is its recording's).
+                    match self.tape.descriptor(&format!("{}/resource",self.section),"open",Vec::new(),||{let worker=Executor::new(1,1)?;let fd=worker.as_raw_fd();self.worker=Some(worker);Ok(fd)}){
+                        Ok(descriptor)=>self.descriptor=Some(descriptor),
+                        Err(error) if !self.tape.replaying()=>{crate::hooks::noted(&WORKER,&format!("dispatch-helper: a discovery worker did not start: {error}"));return Ok(done)}
+                        Err(error)=>return Err(error),
+                    }
                 }
                 self.last=Some(input.clone());self.requested=Some(input.clone());self.made=true;
                 if !self.tape.replaying() {
@@ -57,3 +63,6 @@ impl Worker {
         Ok(self.joined)
     }
 }
+
+/// A discovery worker did not start (said once a helper: hooks::noted).
+static WORKER:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);

@@ -344,12 +344,28 @@ impl Queues {
         self.serial = self.serial.checked_add(1).expect("queue job id exhausted");
         self.serial
     }
+    /// Whether the worker takes a job now: none while as many as it holds are out, and the operation waits for a
+    /// later pass; a worker that cannot start or refuses is that operation's error (`refuse`), never the helper's.
+    fn room(&mut self) -> io::Result<bool> {
+        Ok(self.worker()?.room())
+    }
+    /// The line's next operation failed before it ran (its worker refused it): answered so, the next goes on.
+    fn refuse(&mut self, key: &Key, error: io::Error) -> io::Result<()> {
+        self.settle(key, (Err(storage(error)), None))
+    }
     fn pump(&mut self, key: &Key) -> io::Result<()> {
         let line = &self.lines[key];
         if line.running || line.pending.is_empty() {
             return Ok(());
         }
-        if line.path.is_some() && self.owner.is_none() {
+        if line.path.is_some() {
+            match self.room() {
+                Ok(true) => {}
+                Ok(false) => return Ok(()),
+                Err(error) => return self.refuse(key, error),
+            }
+        }
+        if self.lines[key].path.is_some() && self.owner.is_none() {
             if self.preparing {
                 return Ok(());
             }
@@ -357,9 +373,11 @@ impl Queues {
             let tape = self.tape.clone();
             let section = format!("{}/prepare", self.section);
             let directory = self.storage.join(store::DIRECTORY);
-            self.worker()?.submit(id, move || {
+            if let Err(error) = self.worker().and_then(|worker| worker.submit(id, move || {
                 Work::Prepared(disk::prepare(&tape, &section, &directory))
-            })?;
+            })) {
+                return self.refuse(key, error);
+            }
             self.preparing = true;
             return Ok(());
         }
@@ -373,10 +391,12 @@ impl Queues {
             let id = self.job();
             let tape = self.tape.clone();
             let section = format!("{}/job/{id}", self.section);
-            let key = key.clone();
-            self.worker()?.submit(id, move || {
-                Work::Changed(key, disk::change(&tape, &section, path, empty, op))
-            })?;
+            let job = key.clone();
+            if let Err(error) = self.worker().and_then(|worker| worker.submit(id, move || {
+                Work::Changed(job, disk::change(&tape, &section, path, empty, op))
+            })) {
+                return self.refuse(key, error);
+            }
         } else {
             let mut next = line.record.clone().unwrap_or(empty);
             let answer = next.apply(&op);
@@ -451,6 +471,16 @@ impl Queues {
         }
         self.pump(key)
     }
+    /// The lines of chats this helper no longer has (`live` says which it has) go once nothing of theirs is in flight,
+    /// held or waiting (a line stayed for every conversation the helper ever saw, and each took a job of the
+    /// worker's at every change of the store); a chat that comes back binds its line again, from its stored record.
+    pub fn retire(&mut self, live: impl Fn(u32) -> bool) {
+        let flying: std::collections::BTreeSet<Key> = self.flights.values().map(|flight| match flight {
+            Flight::Direct(key) | Flight::Check(key, _) | Flight::Send(key, ..) => key.clone(),
+        }).collect();
+        self.lines.retain(|key, line| live(line.binding.chat) || line.running || !line.pending.is_empty() || line.sending
+            || line.checking || line.holder.is_some() || !line.edits.is_empty() || flying.contains(key));
+    }
     /// Physical walks and deferred commands belong to the same Backend as this line's sends.
     pub fn walking(&mut self, chats: &std::collections::BTreeSet<u32>) {
         for line in self.lines.values_mut() {
@@ -515,7 +545,8 @@ impl Queues {
                 Work::Changed(key, result) => self.settle(&key, result)?,
                 Work::Probed(key, owners) => {
                     if !owners.is_empty() {
-                        self.change(&key, Op::Release(owners), None)?;
+                        // A probe that outlived its line (retired meanwhile) has nothing to release.
+                        if self.lines.contains_key(&key) { self.change(&key, Op::Release(owners), None)?; }
                     }
                 }
             }
@@ -596,13 +627,14 @@ impl Queues {
                     || record.hold.is_some()
                 {
                     let owners = record.foreign(&me);
-                    if !owners.is_empty() && line.probed.is_none() {
+                    if !owners.is_empty() && line.probed.is_none() && self.room().unwrap_or(false) {
+                        let line = self.lines.get_mut(&key).unwrap();
                         line.probed = Some(now);
                         let id = self.job();
                         let tape = self.tape.clone();
                         let section = format!("{}/probe/{id}", self.section);
                         let key = key.clone();
-                        self.worker()?.submit(id, move || {
+                        let probe = self.worker().and_then(|worker| worker.submit(id, move || {
                             let observed = crate::process::observed::Observed::new(tape, section);
                             let ended = owners
                                 .into_iter()
@@ -621,7 +653,9 @@ impl Queues {
                                 })
                                 .collect();
                             Work::Probed(key, ended)
-                        })?;
+                        }));
+                        // A probe the worker refused is tried again after the probe's wait (`probed`).
+                        if let Err(error) = probe { note!("dispatch-helper: a queue owner probe was not started: {error}"); }
                     }
                     continue;
                 } else if first.pause.is_some() {

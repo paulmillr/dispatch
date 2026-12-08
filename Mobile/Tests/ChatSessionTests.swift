@@ -61,6 +61,35 @@ final class ChatSessionTests: RecordedCase {
         XCTAssertEqual(chat.route(steer: false), .outbox)
     }
 
+    /// A chat whose listing the helper could not send (larger than its link carries) pauses with the too-large message
+    /// and keeps what it showed, instead of showing an empty chat.
+    func testAListingTooLargeForTheLinkPausesWithTheMessage() async throws {
+        let helper = ScriptedHelper()
+        script(helper)
+        let chat = try await opened(helper, records: try ChatFixture.records("claude-thread"))
+        let shown = texts(chat)
+        XCTAssertFalse(shown.isEmpty)
+        helper.sendTooLargeListing()
+        try await TestSupport.eventually { chat.phase != .verified }
+        XCTAssertEqual(chat.phase, .paused(HelperFailure.tooLarge.message))
+        XCTAssertEqual(texts(chat), shown, "What it showed stays")
+    }
+
+    /// Records the helper could not send (larger than its link carries) end the open's wait with the too-large message
+    /// instead of loading forever.
+    func testRecordsTooLargeForTheLinkEndTheWaitWithTheMessage() async throws {
+        let helper = ScriptedHelper()
+        script(helper)
+        let chat = MobileChatSession.scripted(helper)
+        try await TestSupport.eventually { helper.subscription("chat.open") != nil }
+        helper.notify(helper.subscription("chat.open")!, "chat.history", ChatFixture.history(state: ChatFixture.state(busy: false), pending: true))
+        try await TestSupport.eventually(diagnostic: "The open records were never asked for") { helper.recordsOpen }
+        helper.sendTooLargeRecords()
+        try await TestSupport.eventually { if case .paused = chat.phase { return true }; return false }
+        XCTAssertEqual(chat.phase, .paused(HelperFailure.tooLarge.message))
+        XCTAssertFalse(chat.loadingHistory)
+    }
+
     func testAQueuedAttachmentMessageIsNotTakenForAnother() async throws {
         let key = ChatConversationKey(host: UUID(), node: ChatFixture.node)
         let gone = UUID()

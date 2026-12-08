@@ -1,3 +1,4 @@
+import CryptoKit
 import DispatchWire
 import Foundation
 import Observation
@@ -17,9 +18,9 @@ final class KnownHostStore {
         let key: Data
         let firstSeen: Date
         private var digest: String?
+        /// The helper's, once hydrated; before that the same SHA-256 computed here, so no screen depends on hydration.
         var fingerprint: String {
-            precondition(digest != nil, "Host key metadata must be loaded before presentation")
-            return digest!
+            digest ?? "SHA256:" + Data(SHA256.hash(data: key)).base64EncodedString().replacingOccurrences(of: "=", with: "")
         }
         init(algorithm: String, key: Data, firstSeen: Date, fingerprint: String? = nil) {
             self.algorithm = algorithm

@@ -134,7 +134,7 @@ impl Sampler {
                 let opened=Job::start(slot,self.local,deadline)?;
                 let fd=opened.output.as_ref().ok_or(io::ErrorKind::BrokenPipe)?.as_raw_fd();job=Some(opened);Ok(fd)
             });
-            let (descriptor,failure)=match descriptor{Ok(descriptor)=>(Some(descriptor),None),Err(error)if error.kind()==io::ErrorKind::Unsupported=>return Err(error),Err(error)=>(None,Some(error))};
+            let (descriptor,failure)=match descriptor{Ok(descriptor)=>(Some(descriptor),None),Err(error)if error.kind()==io::ErrorKind::Unsupported&&self.tape.replaying()=>return Err(error),Err(error)=>(None,Some(error))};
             self.tape.call("stats", "start", vec![slot as u8, u8::from(self.local)], || Ok(Vec::new()))?;
             let mut job=job.unwrap_or_else(||Job::waiting(deadline,failure));job.descriptor=descriptor;
             self.jobs[slot] = Some(job);

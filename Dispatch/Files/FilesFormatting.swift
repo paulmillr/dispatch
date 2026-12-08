@@ -47,6 +47,11 @@ enum FilesFormatting {
         entry.isDirectory ? none : size(entry.size)
     }
 
+    /// The line under a listing the helper cut (past its entry or size bound), so the rows shown are not taken for the whole folder.
+    static func truncated(_ shown: Int) -> String {
+        "showing the first \(count(shown)) · the folder holds more"
+    }
+
     /// "5,120": grouped the same way whatever the locale, in the footer, the preview header and the folder summary.
     static func count<Value: BinaryInteger>(_ value: Value) -> String {
         let digits = Array(String(value.magnitude))

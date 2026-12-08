@@ -229,6 +229,36 @@ final class HelperTests: XCTestCase {
         XCTAssertTrue(notified.isEmpty)
     }
 
+    /// A host's notification the app cannot read ends that host's route (closed, its calls `routeEnded`, an
+    /// ssh.ended heard), never the link, whose local calls and other routes go on.
+    func testAnUnreadableHostNotificationEndsOnlyItsRoute() async throws {
+        var peer = await Peer()
+        let helper = peer.helper
+        let remote = Task { try await helper.call(Api.Commands.StatsGet.self, Api.StatsGetParams(), route: 7) }
+        await peer.read()
+        let local = Task { try await helper.call(Api.Commands.StatsGet.self, Api.StatsGetParams()) }
+        await peer.read()
+        // A known pty.state with an unterminated varint, on host route 7.
+        peer.write([.notify(.init(route: 7, part: 2, notify: 0, data: [0x80])),
+                    .result(.init(route: 0, call: 2, outcome: .ok([])))])
+        let ended = await remote.result
+        XCTAssertEqual(failure(ended), "routeEnded")
+        try await local.value
+        await peer.read()
+        let later = Task { try await helper.call(Api.Commands.StatsGet.self, Api.StatsGetParams()) }
+        await peer.read()
+        peer.write([.result(.init(route: 0, call: 4, outcome: .ok([])))])
+        try await later.value
+        await helper.close()
+        await peer.read(last: true)
+        let close = Api.Commands.SshClose.command(Api.SshRoute(route: 7))
+        XCTAssertTrue(peer.written.contains(.call(.init(route: 0, call: 3, part: close.id.part, command: close.id.id, params: close.encoded()))),
+                      "The host's route was not closed: \(peer.written)")
+        let heard = Api.Notify.ssh(.ended(Api.SshEnded(route: 7, why: "The host sent a message Dispatch cannot read.")))
+        let notified = await peer.notified()
+        XCTAssertEqual(notified, [Noted(notify: heard, route: 0)])
+    }
+
     func testScripted() async throws {
         var peer = await Peer()
         let helper = peer.helper

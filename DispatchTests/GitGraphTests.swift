@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import DispatchWire
 #if canImport(AppKit)
 @testable import DispatchApp
 #else
@@ -20,6 +21,32 @@ final class GitGraphTests: RecordedCase {
             return GitCommit(hash: parts[0], parents: parents, subject: "Commit \(parts[0])", body: "", author: "Ivan",
                              email: "ivan@example.com", date: now.addingTimeInterval(Double(-index) * 3_600), refs: [])
         }
+    }
+
+    /// A host's log naming many parents per commit, and many refs per hash, lays out in time linear in the log:
+    /// parents and refs are capped where they are decoded, lanes are indexed, and past `laneLimit` a line is only counted.
+    func testAHostsParentsAndRefsLayOutInBoundedTime() {
+        let huge = Api.GitLogCommit(hash: "f", parents: (0..<10_000).map { "p\($0)" }, refs: (0..<10_000).map { Api.GitRef(name: "r\($0)") })
+        XCTAssertEqual(GitLink.commit(huge).parents.count, GitLink.parentLimit)
+        XCTAssertEqual(GitLink.commit(huge).refs.count, GitLink.refLimit)
+        // Each commit merges 64 branches no other commit names: every one opens a lane.
+        let commits = (0..<2_000).map { index in
+            GitCommit(hash: "c\(index)", parents: ["c\(index + 1)"] + (0..<GitLink.parentLimit - 1).map { "m\(index)-\($0)" }, subject: "", body: "",
+                      author: "Sam Example", email: "sam@example.com", date: now, refs: [])
+        }
+        let started = ContinuousClock.now
+        let graph = GitGraph.layout(commits, head: "c0")
+        XCTAssertLessThan(started.duration(to: .now), .seconds(10))
+        XCTAssertEqual(graph.rows.count, commits.count)
+        XCTAssertEqual(graph.rows.first?.lane, 0)
+        XCTAssertTrue(graph.rows.allSatisfy { $0.lines.allSatisfy { $0.from < GitGraph.maxLanes && $0.to < GitGraph.maxLanes } })
+        XCTAssertGreaterThan(graph.rows.last?.hidden ?? 0, 0, "the lanes past those drawn are counted")
+        // Many refs a host lists for one hash merge in linear time.
+        let records = (0..<20_000).map { GitRefRecord(refname: "refs/tags/t\($0)", hash: "c0", head: false) }
+        let merging = ContinuousClock.now
+        let merged = GitRefs.merge(Array(commits.prefix(1)), refs: records)
+        XCTAssertLessThan(merging.duration(to: .now), .seconds(10))
+        XCTAssertEqual(merged.first?.refs.count, 20_000)
     }
 
     private typealias Line = GitGraph.Line

@@ -258,7 +258,7 @@ struct ChatMessageDetails: View {
             Group {
                 if step.running {
                     ProgressView().controlSize(.mini)
-                } else if step.kind == .patch, step.additions + step.deletions > 0 {
+                } else if step.kind == .patch, step.additions.adding(saturating: step.deletions) > 0 {
                     Text("+\(step.additions)").foregroundStyle(ChatStep.added)
                     Text("−\(step.deletions)").foregroundStyle(ChatStep.removed)
                 } else if step.failed {

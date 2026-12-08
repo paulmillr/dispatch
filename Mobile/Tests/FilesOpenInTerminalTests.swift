@@ -14,6 +14,8 @@ final class FilesOpenInTerminalTests: RecordedCase {
         }
         var record = ResilienceFixture.host("studio")
         record.multiplexer = herdr ? .herdr : .tmux
+        // `pause` holds the host's UDP helper: UDP is the user's choice per host, off until chosen.
+        record.udp = true
         let hosts = try await TestSupport.fixtureSessions([record], active: true)
         let app = ResilienceFixture.composition(hosts)
         let session = try XCTUnwrap(hosts.session(record.id))

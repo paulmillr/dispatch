@@ -463,12 +463,16 @@ enum GitRefs {
         return detail
     }
 
+    private struct RefKey: Hashable { let name: String; let kind: GitRefKind }
+
     private static func refs(of commit: GitCommit, kinds: [String: GitRefKind], extra: [GitRef], current: String?) -> [GitRef] {
         var out: [GitRef] = commit.refs.map { ref in
             guard ref.kind == .branch, let kind = kinds[ref.name] else { return ref }
             return GitRef(name: ref.name, kind: kind, current: kind == .branch && (ref.current || ref.name == current))
         }
-        for ref in extra where !out.contains(where: { $0.name == ref.name && $0.kind == ref.kind }) {
+        // Linear in what a host lists for one hash: a set of what is there, not a scan per ref.
+        var have = Set(out.map { RefKey(name: $0.name, kind: $0.kind) })
+        for ref in extra where have.insert(RefKey(name: ref.name, kind: ref.kind)).inserted {
             out.append(ref)
         }
         return out
@@ -506,7 +510,12 @@ struct GitMarks: Hashable, Sendable {
         for path in status.ignored {
             if path.hasSuffix("/") { folders[String(path.dropLast())] = "!" } else { files[path] = "!" }
         }
+        lengths = Set(folders.keys.map(\.utf8.count))
     }
+
+    /// The UTF-8 lengths of `folders`' keys: a parent of a path is looked up only at a length some folder has (a
+    /// host's path of many slashes made a lookup per slash, each hashing the whole prefix).
+    private var lengths: Set<Int> = []
 
     var isEmpty: Bool { files.isEmpty && folders.isEmpty }
 
@@ -515,10 +524,11 @@ struct GitMarks: Hashable, Sendable {
         if !directory, let mark = files[path] { return mark }
         if let mark = folders[path] { return mark }
         guard !folders.isEmpty else { return nil }
-        var parent = path
-        while let slash = parent.lastIndex(of: "/") {
-            parent = String(parent[..<slash])
-            if let mark = folders[parent] { return mark }
+        let bytes = Array(path.utf8)
+        var end = bytes.count
+        while let slash = bytes[..<end].lastIndex(of: UInt8(ascii: "/")) {
+            if lengths.contains(slash), let mark = folders[String(decoding: bytes[..<slash], as: UTF8.self)] { return mark }
+            end = slash
         }
         return nil
     }

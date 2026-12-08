@@ -139,7 +139,7 @@ import XCTest
         XCTAssertTrue(window.firstResponder === editor)
         XCTAssertEqual(editor.selectedRange(), selection)
         XCTAssertEqual(editor.string, value)
-        side.permission = .init(title: "Allow?", operation: "{}", language: "json")
+        side.permission = .init(id: "fixture", title: "Allow?", operation: "{}", language: "json")
         try await TestSupport.eventually { editor.window == nil }
         XCTAssertNil(editor.caretTimer)
         side.permission = nil

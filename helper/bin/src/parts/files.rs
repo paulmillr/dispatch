@@ -71,11 +71,59 @@ impl Opened {
     }
 }
 
-/// One host object's listing state. Replies follow arrivals; whole SSH listings pass as they are.
+/// One host object's listing state. Replies follow arrivals; whole SSH listings pass as they are. Its recovery calls
+/// open (at most `relay::RECOVERIES`), and the newest reply waiting for one's answer.
 struct Incoming {
     key: api::FilesOpenParams,
     replica: Replica,
     sent: BTreeMap<Vec<Vec<u8>>, api::FilesListingUpdate>,
+    pending: usize,
+    queued: Option<filestates::state::Command>,
+}
+
+/// The most entries, and encoded bytes, one listing carries (a directory of a few hundred thousand entries made
+/// one notification past the envelope limit, and the app ends its link on it). Past either it is `truncated`: its first
+/// entries by name.
+pub(crate) const ENTRIES: usize = 100_000;
+const LISTING: usize = 4 << 20;
+
+/// `listing` within `ENTRIES` and `LISTING`, and whether it was cut to fit.
+fn bounded(mut listing: api::FilesListing) -> (api::FilesListing, bool) {
+    let mut size = 0usize;
+    let keep = listing.entries.iter().take(ENTRIES).position(|entry| { size += entry.encoded().len() + 8; size > LISTING })
+        .unwrap_or(listing.entries.len().min(ENTRIES));
+    let truncated = keep < listing.entries.len();
+    listing.entries.truncate(keep);
+    (listing, truncated)
+}
+
+/// What a host says of its files, checked once where it enters (parts/ssh.rs `hosted_notify`; the receiver for
+/// listings its pieces complete): a listing within `ENTRIES` and `LISTING`, sizes within a signed 64-bit size,
+/// progress within its count, versions below pty's `POSITION`. Err: why the host's route ends.
+pub(crate) fn hosted(notify: &notify::Files) -> Result<(), String> {
+    let version = |version: u64| if version < super::pty::POSITION { Ok(()) } else { Err(format!("version {version} is out of range")) };
+    match notify {
+        notify::Files::Listing(update) => hosted_listing(update),
+        notify::Files::Progress(p) if p.held > p.count || p.count >= super::pty::POSITION => Err("progress is past its count".into()),
+        notify::Files::Root(r) => { version(r.version)?; version(r.count) }
+        notify::Files::Gone(g) => version(g.version),
+        _ => Ok(()),
+    }
+}
+
+/// The longest name a directory entry has, bytes: macOS's `struct dirent` holds 1024 (`d_name`, MAXPATHLEN: an APFS name
+/// of 255 characters takes up to 765 bytes), Linux 255 (NAME_MAX).
+const NAME: usize = 1024;
+
+fn hosted_listing(update: &api::FilesListingUpdate) -> Result<(), String> {
+    let entries = &update.listing.entries;
+    if entries.len() > ENTRIES || entries.iter().map(|entry| entry.encoded().len() + 8).sum::<usize>() > LISTING { return Err("a listing is larger than any a helper sends".into()) }
+    if entries.iter().any(|entry| entry.size > i64::MAX as u64) { return Err("an entry's size is out of range".into()) }
+    // One path component, as a directory read gives it: no `/` or NUL, never `.` or `..` (read_dir skips them),
+    // at most NAME bytes.
+    if entries.iter().any(|entry| entry.name.is_empty() || entry.name.len() > NAME || entry.name.contains(&b'/') || entry.name.contains(&0)
+        || entry.name == b"." || entry.name == b"..") { return Err("an entry's name is not one path component".into()) }
+    Ok(())
 }
 
 /// A read filling the cache: the app's call and object, native file, one bounded window, typed revision, writer and
@@ -262,7 +310,8 @@ impl Files {
                 let answer = below.is_empty().then(|| open.answer.take()).flatten();
                 let update = result.and_then(|answer| {
                     let native::Answer::List(listed) = answer else { unreachable!("a list call returns a listing") };
-                    Ok(api::FilesListingUpdate { object, below:below.clone(), listing:listed, truncated:false })
+                    let (listing, truncated) = bounded(listed);
+                    Ok(api::FilesListingUpdate { object, below:below.clone(), listing, truncated })
                 });
                 let update = match update {
                     Ok(update) => update,
@@ -530,7 +579,7 @@ impl Part for Files {
                 let sent = old.as_ref().filter(|h| h.key == key).map(|h| h.sent.clone()).unwrap_or_default();
                 let replica = old.map(|h| h.replica).unwrap_or_default();
                 self.probes.retain(|(route, _), object| (*route, *object) != (c.route, key.object));
-                self.hosts.insert((c.route, key.object), Incoming { key, replica, sent });
+                self.hosts.insert((c.route, key.object), Incoming { key, replica, sent, pending: 0, queued: None });
             }
             if c.command == commands::FilesClose::ID && let Some(p) = api::FilesCloseParams::decode(&c.params) {
                 self.hosts.remove(&(c.route, p.object));
@@ -546,6 +595,15 @@ impl Part for Files {
             if !matches!(r.outcome, Outcome::Ok(_)) {
                 self.hosts.remove(&(route, object));
                 self.probes.retain(|(r, _), o| (*r, *o) != (route, object));
+            } else if let Some(host) = self.hosts.get_mut(&(route, object)) {
+                host.pending = host.pending.saturating_sub(1);
+                if let Some(request) = host.queued.take() {
+                    let request = api::Command::Files(filestates::request(request));
+                    let (part, command) = request.id();
+                    let call = out.call(route, part, command, request.encoded());
+                    host.pending += 1;
+                    self.probes.insert((route, call), object);
+                }
             }
             return Vec::new();
         }
@@ -562,10 +620,13 @@ impl Part for Files {
         let Some(host) = self.hosts.get_mut(&(route, object)) else { return Vec::new() };
         let complete = host.replica.apply(piece);
         if let Some(request) = host.replica.reply(object) {
-            let request = api::Command::Files(filestates::request(request));
-            let (part, command) = request.id();
-            let call = out.call(route, part, command, request.encoded());
-            self.probes.insert((route, call), object);
+            if host.pending >= crate::relay::RECOVERIES { host.queued = Some(request); } else {
+                let request = api::Command::Files(filestates::request(request));
+                let (part, command) = request.id();
+                let call = out.call(route, part, command, request.encoded());
+                host.pending += 1;
+                self.probes.insert((route, call), object);
+            }
         }
         // Gone can arrive after a re-open. Keep its version until the sender announces the current key.
         if host.replica.gone() { return Vec::new(); }
@@ -575,6 +636,10 @@ impl Part for Files {
         let Some(value) = api::FilesListings::decode(&host.replica.state().expect("a complete listing state").bytes()) else { return Vec::new() };
         // An unseen late root may be newer than the last one heard, but belong to the key since replaced.
         if value.key != host.key { return Vec::new(); }
+        if let Some(why) = value.listings.iter().find_map(|update| hosted_listing(update).err()) {
+            out.fault(route, format!("the host's listing: {why}"));
+            return Vec::new();
+        }
         let mut sent = BTreeMap::new();
         let mut delivered = Out::default();
         for update in value.listings {

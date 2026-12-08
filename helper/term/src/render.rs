@@ -293,7 +293,7 @@ impl Out<'_> {
         crate::prompt::pen(self, attr.style.semantic());
         if self.model.cursor.pen.link != attr.link {
             let text = match &attr.link {
-                Some(link) => format!("\x1b]8;{};{}\x1b\\", link.id.as_ref().map(|id| format!("id={id}")).unwrap_or_default(), link.uri),
+                Some(link) => format!("\x1b]8;{};{}\x1b\\", link.id.as_ref().map(|id| format!("id={}", osc_text(id))).unwrap_or_default(), osc_text(&link.uri)),
                 None => "\x1b]8;;\x1b\\".into(),
             };
             self.emit(text.as_bytes());
@@ -477,6 +477,20 @@ impl Out<'_> {
 
 /// The bytes that turn a terminal showing `a` (None: a new terminal of `b`'s size) into one showing `b` as the target
 /// can show it. `config`: the receiver's colors (for degrading to 16 colors).
+/// Text from a program or host as one field of an OSC string this renderer emits: without C0 and C1 controls (ESC,
+/// BEL, ST and the rest) and DEL, so it can neither end the string nor start another sequence in the terminal that
+/// reads it.
+pub fn osc_text(text: &str) -> std::borrow::Cow<'_, str> {
+    let control = |c: char| c < ' ' || ('\u{7f}'..='\u{9f}').contains(&c);
+    if text.contains(control) { text.chars().filter(|c| !control(*c)).collect::<String>().into() } else { text.into() }
+}
+
+/// An OSC 52 selection as a receiving terminal reads it: one of xterm's (`c`, `p`, `q`, `s`, `0`-`7`), else the
+/// clipboard.
+pub fn selection(location: u8) -> char {
+    if matches!(location, b'c' | b'p' | b'q' | b's' | b'0'..=b'7') { char::from(location) } else { 'c' }
+}
+
 pub fn render(a: Option<&Snapshot>, b: &Snapshot, target: &Target, config: &Config) -> Vec<u8> {
     let images = &b.images;
     let b = degraded(b, target, &config.colors.as_ref().map_or(Colors::default().palette, |colors| colors.palette));
@@ -549,12 +563,12 @@ impl Event {
     pub fn render(&self, replica: &Replica) -> Vec<u8> {
         match self {
             Event::Bell => b"\x07".to_vec(),
-            Event::Notify { title, body } => format!("\x1b]777;notify;{title};{body}\x1b\\").into_bytes(),
+            Event::Notify { title, body } => format!("\x1b]777;notify;{};{}\x1b\\", osc_text(title), osc_text(body)).into_bytes(),
             Event::Copy { location, contents } => {
                 let text = contents.iter().find(|content| content.mime == "text/plain").map(|content| replica.blob(&content.hash));
                 match text {
-                    None if contents.is_empty() => format!("\x1b]52;{};\x1b\\", char::from(*location)).into_bytes(),
-                    Some(Some(bytes)) => format!("\x1b]52;{};{}\x1b\\", char::from(*location), crate::base64::encode(&bytes)).into_bytes(),
+                    None if contents.is_empty() => format!("\x1b]52;{};\x1b\\", selection(*location)).into_bytes(),
+                    Some(Some(bytes)) => format!("\x1b]52;{};{}\x1b\\", selection(*location), crate::base64::encode(&bytes)).into_bytes(),
                     _ => Vec::new(),
                 }
             }
@@ -612,7 +626,7 @@ fn meta(out: &mut Out, want: &Meta) {
     let mut text = String::new();
     for (code, now, was) in [(2, &want.title, &have.title), (1, &want.icon, &have.icon), (7, &want.cwd, &have.cwd)] {
         if now != was {
-            text += &format!("\x1b]{code};{now}\x1b\\");
+            text += &format!("\x1b]{code};{}\x1b\\", osc_text(now));
         }
     }
     for (index, rgb) in &have.palette {

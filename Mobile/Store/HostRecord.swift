@@ -49,8 +49,9 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
     var files = true {
         didSet { if files, !helper { files = false } }
     }
-    /// UDP is the default carrier; off keeps the same helper features over SSH.
-    var udp = true
+    /// The helper's UDP carrier, which the user turns on per host (off: the same helper features over SSH). Off by
+    /// default and for hosts saved before the switch: no host gets UDP until the user chose it for that host.
+    var udp = false
     var order: Int = 0
     /// The user disconnected the host (Disconnect in its stats, `HostSession.park`): nothing connects it, also after a
     /// relaunch, until the user's Connect.
@@ -70,7 +71,7 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
     var osLabel: String?
 
     init(id: UUID = UUID(), name: String, address: String, port: Int = 22, user: String, auth: Auth,
-         multiplexer: MultiplexerPreference = .automatic, helper: Bool = true, chat: Bool = true, files: Bool = true, udp: Bool = true, order: Int = 0,
+         multiplexer: MultiplexerPreference = .automatic, helper: Bool = true, chat: Bool = true, files: Bool = true, udp: Bool = false, order: Int = 0,
          lastConnected: Date? = nil, tintSeed: String? = nil, system: HostSystem? = nil, osLabel: String? = nil) {
         self.id = id
         self.name = name
@@ -123,7 +124,7 @@ extension HostRecord {
         helper = try fields.decodeIfPresent(Bool.self, forKey: .helper) ?? true
         chat = try (fields.decodeIfPresent(Bool.self, forKey: .chat) ?? true) && helper
         files = try (fields.decodeIfPresent(Bool.self, forKey: .files) ?? true) && helper
-        udp = try fields.decodeIfPresent(Bool.self, forKey: .udp) ?? true
+        udp = try fields.decodeIfPresent(Bool.self, forKey: .udp) ?? false
         order = try fields.decodeIfPresent(Int.self, forKey: .order) ?? 0
         parked = try fields.decodeIfPresent(Bool.self, forKey: .parked) ?? false
         lastConnected = try fields.decodeIfPresent(Date.self, forKey: .lastConnected)

@@ -81,3 +81,21 @@ fn a_udp_views_history_follows_its_main_view_in_order() {
         assert_eq!(receiver.deadline(), None);
     }
 }
+
+/// What a host's state lists as its history is the host's to say: one block of a million rows is read `FILL`
+/// rows at a time, never asked for whole.
+#[test]
+fn a_fill_read_asks_for_a_bounded_range() {
+    let open = api::PtyOpenParams { object: 60000, pane: 1, grid: None, above: None };
+    let mut receiver = Receiver { fills: true, ..Default::default() };
+    receiver.relay(Envelope::Call(api::EnvelopeCall { route: 0, call: 1, part: PART, command: commands::PtyOpen::ID, params: open.encoded() }), 0);
+    let view = api::PtyState { cols: 4, rows: 1, lines: vec![api::PtyLine { cols: 4, ..Default::default() }], history_start: 0, history_end: 1 << 20,
+        history_blocks: vec![api::PtyHistoryRange { start: 0, end: 1 << 20 }], ..Default::default() };
+    let value = api::PtyValue { key: open, update: api::PtyUpdate { object: 60000, version: 7, state: Some(view), final_state: None, status: None }, history: None };
+    for e in sent(&value) { receiver.heard(0, e, 0); }
+    for now in 1..5 { receiver.recover(now, |_, _, _| 99); }
+    receiver.heard(0, Envelope::Result(api::EnvelopeResult { route: 0, call: 99, outcome: Outcome::Ok(Vec::new()) }), 5);
+    let mut asked = Vec::new();
+    receiver.fill(|_, command, params| { if command == commands::PtyHistory::ID { asked.push(api::PtyHistoryParams::decode(&params).unwrap().range); } 100 });
+    assert_eq!(asked, vec![api::PtyHistoryRange { start: 0, end: FILL }]);
+}

@@ -1040,7 +1040,7 @@ struct ChatStepLogRow: View {
     private var detailText: Text? {
         guard let step else { return nil }
         switch step.kind {
-        case .patch where step.additions + step.deletions > 0:
+        case .patch where step.additions.adding(saturating: step.deletions) > 0:
             return Text("+\(step.additions)").foregroundStyle(palette.monochrome ?? ChatStep.added) + Text(" ")
                 + Text("−\(step.deletions)").foregroundStyle(palette.monochrome ?? ChatStep.removed)
         case .run where step.failed:

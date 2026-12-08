@@ -701,7 +701,9 @@ done
         // The Native session leader must stay alive across OpenSSH's daemon fork.
         // Only the real master reply completes this command; exiting at the fork
         // would deliver SIGHUP to its not-yet-detached child.
-        let command=format!("/bin/sh -c {}",bootstrap::quote(&format!("{command}\nstatus=$?\nif [ \"$status\" -ne 0 ]; then exit \"$status\"; fi\n{check}")));
+        // Its SendEnv values reach ssh from a private file the script reads first, never from any process's arguments.
+        let environment=crate::ssh::environment_file(&named("environment"),&session_environment)?;
+        let command=format!("/bin/sh -c {}",bootstrap::quote(&format!("{environment}{command}\nstatus=$?\nif [ \"$status\" -ne 0 ]; then exit \"$status\"; fi\n{check}")));
         let request=|door:&mut view::Door,journal:&mut view::journal::Journal,part:u16,id:u16,params:Vec<u8>|->std::io::Result<u64>{
             if door.generation!=*generation || (part,id)!=(commands::MuxKill::PART,commands::MuxKill::ID) && !door.recovery.as_ref().is_some_and(|state|state.open.as_ref().is_some_and(|p|p.generation==*generation&&p.call.call==accepted.call)) {
                 return Err(std::io::ErrorKind::Interrupted.into())
@@ -714,7 +716,7 @@ done
             Ok(call)
         };
         let create=request(&mut door,&mut journal,commands::MuxCreate::PART,commands::MuxCreate::ID,messages::api::MuxCreateParams{
-            parent:0,axis:None,directory:std::env::current_dir().ok().map(|path|path.as_os_str().as_encoded_bytes().to_vec()),command:Some(crate::ssh::authentication_environment(command, &session_environment)),wait:true,login:None,detached:true,environment:None,
+            parent:0,axis:None,directory:std::env::current_dir().ok().map(|path|path.as_os_str().as_encoded_bytes().to_vec()),command:Some(command),wait:true,login:None,detached:true,environment:None,
         }.encoded())?;
         let (mut pane,mut view,mut retiring,mut failure)=(None,None,None,None);
         let authentication=Instant::now();
@@ -896,6 +898,10 @@ exit 0
             if let Some(port) = mosh.options.get("port") { environment.push((host::PORT, port)); }
             environment.push((host::BIND, mosh.options.get("bind-server").map(String::as_str).unwrap_or("ssh")));
         }
+        // What its wrapper (`native`, /bin/sh -c 'exec …') runs: the program its prefix names, as `exec` resolves it (its
+        // scope's executable; mosh's, the master's): the opening is marked as this helper's own (permission/ssh.rs
+        // `wrapping`), never an app's command, which is held to its scope as it is.
+        let invocation = vec![if mosh.is_some() { scope.executable.clone() } else { executable.clone().unwrap_or_else(|| scope.executable.clone()) }];
         // A failed bootstrap leaves the authenticated master available for the original SSH command. Both starts share
         // the first's setup deadline (bootstrap.rs `start`), its greeting included, as upstream's setup attempt did.
         let setup = std::cell::Cell::new(None);
@@ -924,13 +930,13 @@ exit 0
                 // Replacement bootstrap belongs to this accepted parent/open.
                 let (owner,ends)=std::os::unix::net::UnixStream::pair()?;
                 let (send,receive)=std::sync::mpsc::channel();
-                let workerparams=params.clone();let provider=provider.clone();let signal=notes.try_clone()?;
+                let workerparams=params.clone();let provider=provider.clone();let signal=notes.try_clone()?;let invocation=invocation.clone();
                 let env=environment.iter().map(|(k,v)|(k.to_string(),v.to_string())).collect::<Vec<_>>();
                 let by=setup.get();
                 let mut worker=crate::parts::SshTask::start("ssh.replacement",move||{
                     let env=env.iter().map(|(k,v)|(k.as_str(),v.as_str())).collect::<Vec<_>>();
                     let stop=crate::ssh::Stop(vec![signal,ends.into()]);
-                    let result=crate::parts::permission::ssh::start(&workerparams,crate::ssh::Ask::default(),provider,&env,&stop,by,Some("login"));
+                    let result=crate::parts::permission::ssh::wrapping(invocation,||crate::parts::permission::ssh::start(&workerparams,crate::ssh::Ask::default(),provider,&env,&stop,by,Some("login")));
                     let _=send.send(result);Ok(())
                 })?;
                 let waiting=(||->std::io::Result<crate::parts::permission::ssh::Host>{for _ in 0..{
@@ -946,7 +952,7 @@ exit 0
                 drop(owner);
                 let joined=worker.thread.take().expect("accepted bootstrap owns its worker").join().map_err(|_|std::io::Error::other("SSH bootstrap worker failed"))?;
                 joined?;waiting
-            }else{crate::parts::permission::ssh::start(&params,crate::ssh::Ask::default(),provider.clone(),&environment,&stop,setup.get(),Some("login"))};
+            }else{crate::parts::permission::ssh::wrapping(invocation.clone(),||crate::parts::permission::ssh::start(&params,crate::ssh::Ask::default(),provider.clone(),&environment,&stop,setup.get(),Some("login")))};
             // Only a failed bootstrap falls back. Authorization errors remain errors of the helper session.
             match started {
                 Ok(crate::parts::permission::ssh::Host::Helper(channel, took, capabilities, by)) => (relay::Remote::new(channel)?, took, capabilities, by),

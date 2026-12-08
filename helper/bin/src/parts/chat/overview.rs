@@ -77,7 +77,7 @@ fn classify(key:&Key,attachments:&Path)->Box<dyn FnMut(&[u8])->Line> {
         let mut out=Line::default();let Ok(root)=super::json::read(bytes)else{return out};
         let Some(payload)=root.get("payload").filter(|payload|matches!(payload,Json::Object(_)))else{return out};
         let stamp=text(&root,"timestamp").and_then(super::date::parse);
-        let seconds=|key|payload.get(key).and_then(Json::number).map(|seconds|seconds*1000).or(stamp);
+        let seconds=|key|payload.get(key).and_then(Json::number).and_then(super::date::seconds).or(stamp);
         let mut time=Some(stamp);
         match text(&root,"type") {
             Some("event_msg")=>match text(payload,"type").unwrap_or("") {

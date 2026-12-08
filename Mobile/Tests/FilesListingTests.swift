@@ -169,6 +169,8 @@ final class FilesListingTests: RecordedCase {
         XCTAssertEqual(browser.rows.map(\.name), ["Sidebar.tsx", "ThemeToggle.tsx"], "Opening shows the counted listing at once")
         XCTAssertEqual(FilesText.items(1), "1 item")
         XCTAssertEqual(FilesText.items(10_000, truncated: true), "10,000+ items")
+        XCTAssertEqual(FilesText.footer(3, truncated: false), "3 items")
+        XCTAssertEqual(FilesText.footer(100_000, truncated: true), "The first 100,000 items · the folder holds more")
     }
 
     /// The search filters the folder's rows by name, then walks below it (never into node_modules) for more.

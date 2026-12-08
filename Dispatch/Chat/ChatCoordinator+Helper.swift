@@ -934,7 +934,7 @@ extension ChatCoordinator {
             let questions = ClaudeQuestions(interaction.questions.map { question in
                 ClaudeQuestions.Question(text: question.text, header: question.header,
                                          options: question.options.map { .init(label: $0.label, description: $0.detail ?? "", preview: nil) },
-                                         multiple: question.multiple)
+                                         multiple: question.multiple, key: question.id)
             })
             let approval = PendingApproval(key: interaction.id, interaction: interaction.id, operation: interaction.questions.map(\.text).joined(separator: "\n"),
                                            turnID: interaction.turn, toolItemID: interaction.record, anchorTurnID: session.turns.last?.id,
@@ -1007,7 +1007,7 @@ extension ChatCoordinator {
         guard enabled, let helper = session.helper, session.active, session.showChat,
               session.sessionID == question.threadID, session.questions.contains(where: { $0 === question }),
               question.canSubmit(skip: skip) else { return }
-        let answers = skip ? Dictionary(uniqueKeysWithValues: question.questions.map { ($0.id, .skip) }) : question.answers ?? [:]
+        let answers = skip ? Dictionary(question.questions.map { ($0.id, .skip) }, uniquingKeysWith: { first, _ in first }) : question.answers ?? [:]
         question.submitted = true
         let id = System.uuid()
         session.nativeInputs.insert(id)

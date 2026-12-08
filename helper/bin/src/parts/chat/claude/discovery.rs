@@ -23,7 +23,12 @@ impl Discovery {
         let allowed=allowed&&!self.sealed;
         if !allowed{self.close()}
         if allowed&&!self.worker.resume()?{return Ok(None)}
-        if allowed&&self.watch.is_none(){self.watch=Some(crate::watch::Observer::new(self.tape.clone(),"chat/claude/registry-watch".into())?)}
+        // A watch it cannot make now (inotify instances or descriptors exhausted) is made on a later pass; meanwhile
+        // the registry is read when its panes change, never this helper's end.
+        if allowed&&self.watch.is_none(){match crate::watch::Observer::new(self.tape.clone(),"chat/claude/registry-watch".into()){
+            Ok(watch)=>self.watch=Some(watch),
+            Err(error)=>crate::hooks::noted(&WATCH,&format!("dispatch-helper: the Claude registry is not watched: {error}")),
+        }}
         if let Some(watch)=&self.watch&&!watch.borrow_mut().changed()?.is_empty(){self.revision=self.revision.checked_add(1).ok_or_else(invalid)?;}
         let query=||value::map(vec![("panes",value::bytes(&discovery::panes(&self.native.borrow(),|_|true))),("home",value::bytes(self.home.as_os_str().as_encoded_bytes())),("remote",value::boolean(self.remote)),("revision",value::unsigned(self.revision)),("known",value::list(self.known.values().map(|(process,_)|value::bytes(&process.encoded())).collect()))]).encoded();
         let complete=self.worker.step_with(query,|query,stop|{
@@ -93,4 +98,21 @@ impl Discovery {
         sessions.retain(|session|!ended.contains(&session.process));
         Ok(Some((query.get("revision").and_then(View::unsigned).ok_or_else(invalid)?,sessions,ended)))
     }
+}
+
+/// The registry watch could not be made (said once a helper: `hooks::noted`).
+static WATCH:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+
+/// A registry watch the platform refuses (out of watches or descriptors) leaves the registry unwatched for now: the pass
+/// goes on, and a later pass makes the watch (it was an error that ended the helper).
+#[test]
+fn a_registry_watch_that_cannot_be_made_is_made_later() {
+    if isolation::isolated(){return}
+    let helper=crate::parts::helper::Helper::fixture(false);let mut discovery=Discovery::new(&helper);
+    crate::watch::REFUSED.set(true);
+    let refused=(0..3).map(|_|discovery.step(true).map(drop)).collect::<io::Result<Vec<_>>>();
+    crate::watch::REFUSED.set(false);
+    refused.expect("a refused watch is not the helper's end");assert!(discovery.watch.is_none());
+    discovery.step(true).unwrap();assert!(discovery.watch.is_some(),"a later pass makes it");
+    discovery.close();
 }

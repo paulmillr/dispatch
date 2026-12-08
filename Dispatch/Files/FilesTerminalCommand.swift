@@ -13,31 +13,34 @@ enum FilesTerminalCommand {
         case noTerminal
         /// The path holds control characters, which a terminal paste strips or a line editor acts on.
         case unsafePath
+        /// The path holds a quote or a backslash, and the shell is not one whose quoting is known (`ShellPathTyping`).
+        case unquotable
 
         var message: String {
             switch self {
             case .busy: "The terminal is busy"
             case .noTerminal: "The terminal isn’t running"
             case .unsafePath: "This name has control characters; cd to it from the shell"
+            case .unquotable: "This shell may read this name’s quotes as commands; cd to it from the shell"
             }
         }
     }
 
-    /// `'path'` for any POSIX shell: single quotes keep everything literal, and an embedded quote closes the
-    /// string, adds an escaped quote and reopens it.
-    static func quote(_ path: String) -> String {
-        "'" + path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
-    }
+    /// `'path'` for a POSIX shell: single quotes keep everything literal, and an embedded quote closes the string,
+    /// adds an escaped quote and reopens it (`ShellPathTyping`: right only for paths it allows).
+    static func quote(_ path: String) -> String { ShellPathTyping.quoted(path) }
 
-    /// The line typed to change to `path`, or nil when the path cannot be typed safely.
-    static func command(changingTo path: String) -> String? {
-        guard !path.isEmpty, !hasControlCharacters(path) else { return nil }
+    /// The line typed to change to `path` in `shell` (the terminal's program; nil: not known), or nil when the path
+    /// cannot be typed there safely (`ShellPathTyping.typable`).
+    static func command(changingTo path: String, shell: String?) -> String? {
+        guard !path.isEmpty, ShellPathTyping.typable(path, shell: shell) else { return nil }
         return "cd " + quote(path)
     }
 
     /// Whether to type now. `busy`: the terminal is not at a shell prompt (`needsConfirmQuit`) or its input is parked.
-    static func refusal(path: String, hasTerminal: Bool, busy: Bool) -> Refusal? {
-        if command(changingTo: path) == nil { return .unsafePath }
+    static func refusal(path: String, shell: String?, hasTerminal: Bool, busy: Bool) -> Refusal? {
+        if path.isEmpty || ShellPathTyping.hasControlCharacters(path) { return .unsafePath }
+        if command(changingTo: path, shell: shell) == nil { return .unquotable }
         return terminalRefusal(hasTerminal: hasTerminal, busy: busy)
     }
 
@@ -54,9 +57,12 @@ enum FilesTerminalCommand {
     /// Types the command and a Return into the tab's terminal and shows the terminal, or posts why it did not.
     @MainActor @discardableResult
     static func changeDirectory(_ path: String, tab: UUID, files: FilesCoordinator) -> Refusal? {
-        guard let command = command(changingTo: path) else {
-            FilesTerminalNotices.shared.post(Refusal.unsafePath.message, tab: tab)
-            return .unsafePath
+        // The shell at the prompt is its terminal's foreground program, as its helper sees it.
+        let shell = helperTerminal(tab).flatMap { $0.helper.pane($0.node)?.foreground.first?.name }
+        guard let command = command(changingTo: path, shell: shell) else {
+            let refusal: Refusal = path.isEmpty || ShellPathTyping.hasControlCharacters(path) ? .unsafePath : .unquotable
+            FilesTerminalNotices.shared.post(refusal.message, tab: tab)
+            return refusal
         }
         return type(command, tab: tab, files: files)
     }

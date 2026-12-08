@@ -139,7 +139,7 @@ struct ChatUpload: Identifiable, Equatable, Sendable {
     /// Images kept; the oldest go first.
     static let capacity = 120
     /// Helper answers that will not change for the same path.
-    static let permanent: Set<String> = ["not_found", "invalid_request"]
+    static let permanent: Set<String> = ["not_found", "invalid_request", "too_large"]
 
     /// The wait before asking again after `failures` transient failures in a row: 5 s, doubling, at most 5 minutes.
     static func backoff(_ failures: Int) -> TimeInterval { min(300, 5 * pow(2, Double(max(0, failures - 1)))) }

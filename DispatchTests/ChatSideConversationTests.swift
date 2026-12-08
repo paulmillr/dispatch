@@ -40,7 +40,7 @@ final class ChatSideConversationTests: RecordedCase {
                 options: [.init(id: "allow", label: "Allow", detail: nil), .init(id: "deny", label: "Deny", detail: nil)],
                 multiple: false, custom: false, blocks: [.init(kind: "code", language: "json", text: operation, path: nil)])
             side.receive(.interaction(.init(id: id, key: nil, approval: true, blocking: true, questions: [question], turn: nil, record: nil)))
-            XCTAssertEqual(side.permission, .init(title: title, operation: operation, language: "json"))
+            XCTAssertEqual(side.permission, .init(id: id, title: title, operation: operation, language: "json"))
             side.receive(.interaction(.init(id: id, key: nil, approval: true, blocking: true, questions: [], turn: nil, record: nil)))
             XCTAssertNil(side.permission)
         }
@@ -49,6 +49,26 @@ final class ChatSideConversationTests: RecordedCase {
         side.receive(.interaction(.init(id: "missing", key: nil, approval: true, blocking: true, questions: [incomplete], turn: nil, record: nil)))
         XCTAssertNil(side.permission)
         side.close()
+    }
+
+    /// An answer names the request the user saw; one that replaced it under the tap is not answered by it.
+    func testAnAnswerGoesOnlyToTheRequestThatWasShown() throws {
+        let side = ChatSideConversation(mode: .side, parentID: "parent", agentID: "fixture", model: "fixture")
+        func request(_ id: String, _ text: String) -> HelperChat.Interaction {
+            .init(id: id, key: nil, approval: true, blocking: true,
+                  questions: [.init(id: "q-" + id, header: "Bash", text: text, secret: false,
+                                    options: [.init(id: "allow", label: "Allow", detail: nil), .init(id: "deny", label: "Deny", detail: nil)],
+                                    multiple: false, custom: false, blocks: nil)], turn: nil, record: nil)
+        }
+        side.receive(.interaction(request("first", "ls")))
+        let shown = try XCTUnwrap(side.permission)
+        XCTAssertEqual(shown.id, "first")
+        side.receive(.interaction(request("second", "rm -rf ~/fixture")))
+        side.resolvePermission(true, shown: shown.id)
+        XCTAssertEqual(side.permission?.id, "second", "the tap on the first request answered the second")
+        XCTAssertEqual(side.permission?.operation, "rm -rf ~/fixture")
+        side.resolvePermission(false, shown: "second")
+        XCTAssertNil(side.permission)
     }
 
     func testLateRepliesCannotReopenClosedSheetOrEnterParent() {

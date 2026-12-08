@@ -33,12 +33,15 @@ cd helper && cargo test --offline --features dispatch-helper/capture
 
 - **Debug builds validate the helper recordings in `replays/`** and fail on any mismatch. They reuse a passing
   result only while its helper and corpus are unchanged. A missing corpus emits a warning and leaves the helper
-  unchecked. Replay intentional changes before re-recording the affected cases ([replay](replay.md)); `replays/`
+  unchecked; a corpus an earlier helper recorded (content-keyed `<sha256>.rpl.zst` names) cannot be read and fails
+  the build ([replay](replay.md)). Replay intentional changes before re-recording the affected cases ([replay](replay.md)); `replays/`
   is its own git repository. Migrations are N/A for the moved helper.
 - **Replay first, record last.** After a change, replay the affected classes; the failures are exactly what changed.
   Record again only tests you changed on purpose and understand. Never re-record everything to make failures go away.
-- **Protocol definitions are append-only** (`helper/protocol/messages/api/`): keep published versions unchanged;
-  new fields, commands and notifications go in an inheriting version and generate both Rust and Swift types.
+- **Protocol definitions are append-only** (`helper/protocol/messages/api/<N>.json`): never edit a published version;
+  a change is a new complete `<N+1>.json` that `api::check` accepts (IDs, types and field order kept, members appended).
+- **`Dictionary(uniqueKeysWithValues:)` traps on a repeated key**: `test/xcode.py` refuses it in app sources unless the
+  line says why (`// unique-keys: <why>`); use `uniquingKeysWith:`.
 - **All I/O and machine facts go through `System`** (`Dispatch/Helper/System.swift`), waits through
   `TestSupport.eventually`, ids from `System.uuid()`; `test/xcode.py` refuses direct environment, home and bundle reads.
 - **tmux always gets `-S <private socket>`** under `env -u TMUX`: agent shells inherit the user's `$TMUX`. Never run a

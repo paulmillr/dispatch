@@ -229,7 +229,9 @@ impl Cache {
         entries.sort_by_key(|entry| (entry.used, entry.name.clone(), entry.partial));
         let mut result = Clean { bytes: 0, removed: Vec::new() };
         for entry in &entries { result.bytes = result.bytes.checked_add(entry.length).ok_or_else(|| error(io::ErrorKind::InvalidData, "cache byte count overflow"))?; }
-        // Partial cleanup is separate from LRU: active/recent partials are never evicted for size.
+        // Partial cleanup is separate from LRU: an active or recent partial is kept for its download to resume, and is
+        // evicted for size only last (below).
+        let mut resumable = Vec::new();
         for partial in [true, false] {
             for entry in entries.iter().filter(|entry| entry.partial == partial) {
                 // Zero disables retention, including empty entries whose byte count already meets the cap.
@@ -248,19 +250,41 @@ impl Cache {
                         Err(error) => return Err(error),
                     };
                     let activity = activity.max(file.metadata()?.modified()?);
-                    if !now.duration_since(activity).is_ok_and(|age| age >= GRACE) { continue; }
+                    if !now.duration_since(activity).is_ok_and(|age| age >= GRACE) { resumable.push((activity, entry)); continue; }
                 }
-                fs::remove_file(&entry.path)?;
-                for suffix in ["record", "record.new"] {
-                    let record = self.root.join(format!("{}.{suffix}", entry.name));
-                    match fs::remove_file(record) { Ok(()) => {}, Err(e) if e.kind() == io::ErrorKind::NotFound => {}, Err(e) => return Err(e) }
-                }
-                result.bytes -= entry.length;
-                result.removed.push(entry.path.clone());
+                self.remove(entry, &mut result)?;
+            }
+        }
+        // Still over the limit with what LRU could evict gone: the partials no download holds go too, the oldest first,
+        // so downloads left unfinished (a host's declared sizes, up to the read's bound) never hold the disk past the
+        // limit for their grace. One a writer holds stays (its lock).
+        if self.limit != 0 && result.bytes > self.limit {
+            resumable.sort_by_key(|(activity, entry)| (*activity, entry.name.clone()));
+            for (_, entry) in resumable {
+                if result.bytes <= self.limit { break }
+                let file = match lock(&entry.path, false, false) {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                    Err(error) => return Err(error),
+                };
+                same(&file, &entry.path)?;
+                self.remove(entry, &mut result)?;
             }
         }
         File::open(&self.root)?.sync_all()?;
         Ok(result)
+    }
+
+    /// Removes `entry` (its data and records), counted in `result`. The caller holds its lock and the cache's guard.
+    fn remove(&self, entry: &store::Entry, result: &mut Clean) -> io::Result<()> {
+        fs::remove_file(&entry.path)?;
+        for suffix in ["record", "record.new"] {
+            let record = self.root.join(format!("{}.{suffix}", entry.name));
+            match fs::remove_file(record) { Ok(()) => {}, Err(e) if e.kind() == io::ErrorKind::NotFound => {}, Err(e) => return Err(e) }
+        }
+        result.bytes -= entry.length;
+        result.removed.push(entry.path.clone());
+        Ok(())
     }
 }
 

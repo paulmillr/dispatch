@@ -183,6 +183,9 @@ impl std::hash::Hasher for Fnv {
     }
 }
 
+/// Node ids a stream's nodes always leave free for the host's own (`Keys::bounded`).
+pub const RESERVE: usize = 4096;
+
 impl Keys {
     pub fn id(&self, key: &str) -> Option<Id> {
         self.ids.get(key).copied()
@@ -202,16 +205,35 @@ impl Keys {
         key: &str,
         node: impl FnOnce() -> (String, Body),
     ) -> Id {
+        self.bounded(model, key, usize::MAX, node).expect("every node id is in use")
+    }
+    /// `node` as another program describes it (herdr's), with no count of its own: None once the model keeps only
+    /// `RESERVE` ids free, as a tmux stream's (`bounded`), never the model's last ids.
+    pub fn described(&mut self, model: &mut Model, key: &str, node: impl FnOnce() -> (String, Body)) -> Option<Id> {
+        self.bounded(model, key, usize::MAX - 1, node)
+    }
+    /// `node`, made only while these keys number fewer than `limit` and the model keeps `RESERVE` ids free (no limit:
+    /// as `Model::create`): a stream that names ever more nodes gets None, never the model's last ids.
+    pub fn bounded(
+        &mut self,
+        model: &mut Model,
+        key: &str,
+        limit: usize,
+        node: impl FnOnce() -> (String, Body),
+    ) -> Option<Id> {
         if let Some(id) = self.id(key).filter(|id| model.node(*id).is_some()) {
-            return id;
+            return Some(id);
+        }
+        if self.keys.len() >= limit {
+            return None;
         }
         let (name, body) = node();
-        let id = model.create(&name, body);
+        let id = if limit == usize::MAX { model.create(&name, body) } else { model.try_create(&name, body, RESERVE)? };
         if let Some(old) = self.ids.insert(key.to_owned(), id) {
             self.keys.remove(&old);
         }
         self.keys.insert(id, key.to_owned());
-        id
+        Some(id)
     }
     /// Forget keys whose nodes the model removed.
     pub fn prune(&mut self, model: &Model) {

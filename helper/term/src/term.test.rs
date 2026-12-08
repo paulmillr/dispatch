@@ -516,3 +516,102 @@ fn random_input_keeps_the_state_whole() {
 fn fractions_match_upstream() {
     upstream("fractions", Config::default());
 }
+
+/// A kitty clipboard write (OSC 5522) is a copy of at most 8 MiB, as an OSC 52 one: bytes past that, sent directly or
+/// as aliases of one type, fail the write (EFBIG) and copy nothing.
+#[test]
+fn a_kitty_clipboard_write_copies_at_most_eight_mib() {
+    use crate::base64::encode;
+    use crate::sync::{Event, Unit};
+    let osc = |metadata: &str, payload: &[u8]| format!("\x1b]5522;{metadata};{}\x1b\\", encode(payload)).into_bytes();
+    let copies = |term: &Term| term.events(0).filter_map(|unit| match unit { Unit::Event { event: Event::Copy { contents, .. }, .. } => Some(contents.iter().map(|c| c.length).sum::<u64>()), _ => None }).collect::<Vec<_>>();
+    let plain = encode(b"text/plain");
+    let chunk = vec![b'x'; 3 << 20];
+    // Directly: three packets of 3 MiB.
+    let mut term = Term::new(Config::default());
+    let mut replies = term.feed(b"\x1b]5522;type=write\x1b\\");
+    for _ in 0..3 { replies.extend(term.feed(&osc(&format!("type=wdata:mime={plain}"), &chunk))); }
+    replies.extend(term.feed(b"\x1b]5522;type=wdata\x1b\\"));
+    assert_eq!(copies(&term), Vec::<u64>::new());
+    assert!(String::from_utf8_lossy(&replies).contains("status=EFBIG"));
+    // As aliases: 1 MiB, then 63 other types naming it.
+    let mut term = Term::new(Config::default());
+    term.feed(b"\x1b]5522;type=write\x1b\\");
+    term.feed(&osc(&format!("type=wdata:mime={plain}"), &chunk[..1 << 20]));
+    let names = (0..63).map(|n| format!("text/x-alias-{n}")).collect::<Vec<_>>().join(" ");
+    term.feed(&osc(&format!("type=walias:mime={plain}"), names.as_bytes()));
+    term.feed(b"\x1b]5522;type=wdata\x1b\\");
+    assert_eq!(copies(&term), Vec::<u64>::new(), "aliases count against the write's bytes");
+    // Within the limit it is copied as before.
+    let mut term = Term::new(Config::default());
+    term.feed(b"\x1b]5522;type=write\x1b\\");
+    term.feed(&osc(&format!("type=wdata:mime={plain}"), &chunk[..1 << 20]));
+    term.feed(&osc(&format!("type=walias:mime={plain}"), b"text/x-one text/x-two"));
+    term.feed(b"\x1b]5522;type=wdata\x1b\\");
+    assert_eq!(copies(&term), vec![3 << 20]);
+}
+
+/// What one short sequence costs stays bounded by what the terminal holds, not by numbers or lengths the program names.
+mod bounded {
+    use crate::{Config, Term};
+    use std::time::{Duration, Instant};
+
+    /// A kitty delete by id range visits the images held in it, not each id it spans (2^32 from one command).
+    #[test]
+    fn a_kitty_range_delete_visits_only_held_images() {
+        let mut term = Term::new(Config { images: Config::IMAGES, ..Config::default() });
+        term.feed(b"\x1b_Ga=t,i=7,f=24,s=1,v=1;AAAA\x1b\\");
+        let start = Instant::now();
+        term.feed(b"\x1b_Ga=d,d=R,x=1,y=4294967295\x1b\\");
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        assert!(term.buffers[0].graphics.images.is_empty(), "the held image in the range went");
+    }
+
+    /// A grapheme cluster holds at most 32 code points: more combining marks are dropped, each joined in constant time.
+    #[test]
+    fn a_cluster_stops_growing() {
+        let mut term = Term::new(Config::default());
+        let mut bytes = b"e".to_vec();
+        for _ in 0..20_000 { bytes.extend("\u{301}".as_bytes()); }
+        bytes.extend(b"f");
+        term.feed(&bytes);
+        let line = &term.snapshot().buffers[0][0].line;
+        assert_eq!(line.text(line.cells[0]).chars().count(), 32);
+        assert_eq!(line.text(line.cells[1]), "f", "the next character is its own");
+    }
+
+    /// A chunked image transmission is refused once its bytes pass the image quota, as they arrive: no buffer holds up to
+    /// 400 MiB of chunks before the quota is looked at.
+    #[test]
+    fn chunks_past_the_image_quota_are_refused_as_they_come() {
+        let quota = 64 << 10;
+        let mut term = Term::new(Config { images: quota, ..Config::default() });
+        let chunk = crate::base64::encode(&vec![0u8; 3072]);
+        term.feed(format!("\x1b_Ga=t,i=9,f=24,s=1024,v=1024,m=1;{chunk}\x1b\\").as_bytes());
+        for _ in 0..40 { term.feed(format!("\x1b_Gm=1;{chunk}\x1b\\").as_bytes()); }
+        let held = term.buffers[0].graphics.loading.as_ref().map_or(0, |loading| loading.data.len());
+        assert!(held <= quota, "{held} bytes held for one image past a {quota}-byte quota");
+    }
+
+    /// A PNG's header is read through a bounded number of deflate blocks: a stream of empty ones is refused at once.
+    #[test]
+    fn a_png_header_is_read_through_few_blocks() {
+        // zlib header, then fixed-Huffman blocks holding only their end (BFINAL 0): 10 bits each, 4 to 5 bytes.
+        let mut data = vec![0x78, 0x01];
+        let mut bits = Vec::new();
+        for _ in 0..800_000 { bits.extend([0u8, 1, 0, 0, 0, 0, 0, 0, 0, 0]); }
+        for byte in bits.chunks(8) { data.push(byte.iter().enumerate().fold(0, |acc, (at, bit)| acc | bit << at)); }
+        let start = Instant::now();
+        assert_eq!(crate::image::inflate(&data, 24), None);
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    }
+
+    /// XTGETTCAP answers each capability once however often a request names it.
+    #[test]
+    fn a_capability_named_again_is_not_answered_again() {
+        let mut term = Term::new(Config::default());
+        let names = vec!["436F"; 10_000].join(";");
+        let reply = term.feed(format!("\x1bP+q{names}\x1b\\").as_bytes());
+        assert_eq!(reply, b"\x1bP1+r436F=323536\x1b\\");
+    }
+}

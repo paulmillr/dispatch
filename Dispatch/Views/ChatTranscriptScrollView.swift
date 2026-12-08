@@ -257,7 +257,8 @@ final class ChatTranscriptDocument: NSView {
         let anchor = keptAnchor(retaining: changedIDs ? Set(ids) : nil) ?? position.saved
         if changedIDs {
             self.ids = ids
-            indices = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+            // Row ids are unique by construction (ChatTranscriptRow, ToolOrchestration); a repeat keeps the first.
+            indices = Dictionary(ids.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
             heights = heights.filter { indices[$0.key] != nil }
             startsDirty = true
         }

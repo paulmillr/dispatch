@@ -406,9 +406,9 @@ enum StripSpaceMenu {
     /// The jump shortcuts of a list by a Settings › Keyboard group: the first eight get
     /// 1…8, the last 9; with the group unbound, none.
     static func shortcuts(_ order: [UUID], keys: KeyGroups, group: KeyPath<KeyGroups, NSEvent.ModifierFlags>) -> [UUID: String] {
-        Dictionary(uniqueKeysWithValues: order.enumerated().map { index, id in
+        Dictionary(order.enumerated().map { index, id in
             (id, (index < 8 ? keys.shortcut(group, String(index + 1)) : id == order.last ? keys.shortcut(group, "9") : nil) ?? "")
-        })
+        }, uniquingKeysWith: { first, _ in first })
     }
 }
 

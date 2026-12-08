@@ -234,6 +234,29 @@ extension PrefixKeysTests {
         XCTAssertEqual(ended, 5, "Every ended sequence is reported, so the server's table is read again")
     }
 
+    /// A binding the server lists is its text; one the helper would refuse as mux.command (shell command,
+    /// substitution, pipe or redirection characters, a list, a control) is refused here, so its key says so and nothing goes.
+    func testABindingWithShellTextIsRefusedBeforeItIsSent() throws {
+        for text in ["select-pane -t %1 && touch x", "select-pane $(touch x)", "select-pane `touch x`", "select-pane -t x | sh",
+                     "select-pane > x", "select-pane < x", "select-pane;touch x", "select-pane -t x;", "resize-pane -Z\ntouch x",
+                     "select-pane\u{7}", "send-prefix;", "{ select-pane }"] {
+            XCTAssertFalse(PrefixTable.sendable(text), text)
+            XCTAssertNil(PrefixTable.tmuxAction(text), text)
+        }
+        for text in ["select-pane -L", "resize-pane -Z", "select-window -t :=1", "select-layout even-horizontal", "send-prefix", "swap-pane -D"] {
+            XCTAssertTrue(PrefixTable.sendable(text), text)
+        }
+        let table = try XCTUnwrap(PrefixTable.tmux(prefix: "C-b", repeatTime: "500", keys: [
+            "bind-key -T prefix k select-pane -t x | sh", "bind-key -T prefix L select-pane -L"]))
+        XCTAssertEqual(table.rejected, [PrefixKey("k"): "select-pane -t x | sh"])
+        XCTAssertEqual(table.bindings[PrefixKey("L")]?.action, .tmux("select-pane -L"))
+        // Sent another way, the workspace refuses it too, in the user's words, before any helper is asked.
+        let workspace = HelperWorkspace(workspace: Workspace())
+        defer { workspace.stop() }
+        workspace.command(7, "select-pane;touch x")
+        XCTAssertEqual(workspace.error, "“select-pane;touch x” is a tmux command Dispatch can't run.")
+    }
+
     /// T5: a server binding maps to Dispatch's action only when it does what tmux would; operands Dispatch has no
     /// equivalent for (a name, a program, a size, a target) leave the key refused, never mapped to something else.
     func testTmuxActionsMapOnlyEquivalentCommands() {

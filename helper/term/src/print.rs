@@ -6,6 +6,9 @@ use crate::term::{Term, mode};
 use crate::unicode::{EXTENDED_PICTOGRAPHIC, breaks, props};
 
 /// DEC special graphics for 0x60..=0x7E (VT100 line drawing).
+/// Code points one grapheme cluster holds at most (`attach`).
+const CLUSTER_POINTS: usize = 32;
+
 const DEC: [u32; 31] = [
     0x25C6, 0x2592, 0x2409, 0x240C, 0x240D, 0x240A, 0x00B0, 0x00B1, 0x2424, 0x240B, 0x2518, 0x2510, 0x250C, 0x2514, 0x253C, 0x23BA,
     0x23BB, 0x2500, 0x23BC, 0x23BD, 0x251C, 0x2524, 0x2534, 0x252C, 0x2502, 0x2264, 0x2265, 0x03C0, 0x2260, 0x00A3, 0x00B7,
@@ -201,16 +204,16 @@ impl Term {
         } else {
             usize::from(x != cols - 1 || self.line(y).cells[x].text == 0)
         };
-        if self.line(y).cells[x - left].wide == Wide::Tail {
+        if x.checked_sub(left).is_some_and(|at| self.line(y).cells[at].wide == Wide::Tail) {
             left += 1;
         }
-        let at = x - left;
+        let Some(at) = x.checked_sub(left) else { return false };
         let cell = self.line(y).cells[at];
         if cell.text == 0 {
             return false;
         }
         // The cluster's last code point and the break state after it (a single code point: itself, state 0).
-        let (mut last, mut state) = (cell.text, 0);
+        let (mut last, mut state, mut points) = (cell.text, 0, 1);
         if cell.text & CLUSTER != 0 {
             let text = self.line(y).text(cell);
             let mut chars = text.chars().map(u32::from);
@@ -218,10 +221,17 @@ impl Term {
             for each in chars {
                 breaks(last, each, &mut state);
                 last = each;
+                points += 1;
             }
         }
         if breaks(last, point, &mut state) {
             return false;
+        }
+        // A cluster holds at most CLUSTER_POINTS code points (Unicode's stream-safe bound is 30 non-starters; the longest
+        // emoji sequences are far shorter): more that would join it are dropped, so no cluster grows (and is cloned and
+        // read again for every code point) without end.
+        if points >= CLUSTER_POINTS {
+            return true;
         }
         let mut target = (at, y);
         match effect(last, point) {

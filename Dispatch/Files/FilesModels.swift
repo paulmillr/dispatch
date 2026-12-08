@@ -36,7 +36,7 @@ struct FileEntry: Hashable, Sendable, Identifiable {
 struct FileListing: Hashable, Sendable {
     var path: String
     var entries: [FileEntry]
-    /// The 10,000-entry bound stopped the listing.
+    /// The helper's bound (100,000 entries or 4 MiB) cut the listing: `entries` are its first by name, not all.
     var truncated: Bool
     var identity: FileIdentity? = nil
 }
@@ -286,4 +286,33 @@ extension FilesSourceError {
         if let timeout = error as? HerdrFailure { return .other(code: "uncertain", message: timeout.message) }
         return FilesSourceFailure.map(error, path: path, context: .desktop(host: host))
     }
+}
+
+/// Whether a path may be typed or pasted into a shell as POSIX single-quoted text (`'…'`, an embedded quote as `'\''`),
+/// one rule for Open in Terminal (iPhone), cd Here and Copy scp Command (Mac). That quoting is right only for a POSIX
+/// shell; in fish a backslash escapes inside single quotes, so `'\''` does not close the string where meant, and nu,
+/// pwsh, elvish, xonsh and csh read quotes their own ways. So: a known POSIX shell takes any path without control
+/// characters; any other shell, or one not known, only a path with no `'` and no `\` either, which every one of them
+/// reads literally inside single quotes. A name a repository chose never becomes a command.
+enum ShellPathTyping {
+    /// The shells whose single quotes `quoted` is written for (a login shell's leading "-" aside).
+    static let posix: Set<String> = ["sh", "bash", "zsh", "dash", "ksh"]
+
+    static func isPOSIX(_ shell: String?) -> Bool {
+        guard var name = shell else { return false }
+        if name.hasPrefix("-") { name.removeFirst() }
+        return posix.contains((name as NSString).lastPathComponent)
+    }
+
+    /// C0 and C1 controls, DEL and the Unicode line separators: a line editor acts on them, a paste strips them.
+    static func hasControlCharacters(_ text: String) -> Bool {
+        text.unicodeScalars.contains { $0.value < 0x20 || (0x7F...0x9F).contains($0.value) || $0 == "\u{2028}" || $0 == "\u{2029}" }
+    }
+
+    /// Whether `path` may be typed into `shell` (its program's name; nil: not known) as `quoted(path)`.
+    static func typable(_ path: String, shell: String?) -> Bool {
+        !hasControlCharacters(path) && (isPOSIX(shell) || !path.contains(where: { $0 == "'" || $0 == "\\" }))
+    }
+
+    static func quoted(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
 }

@@ -130,8 +130,22 @@ extension Mux {
     let nodes: [UInt64: Node]
     let windows: [UInt64: Api.MuxWindow]
     let panes: [UInt64: Api.MuxPane]
+    /// Whether a view can take the tree, checked once here: every node id (sessions, windows, panes, and the backend's)
+    /// and every session's and pane's key appears once, so each parent chain ends at the backend and each pane is one tab
+    /// (a window's key may repeat: a window partly detached is also a detached window of the same tmux target, `@0`
+    /// twice); each window's layouts name only its
+    /// own panes, each once, at most `layoutLimit` of them. A tree that is not is a broken or hostile helper's (a host's helper
+    /// says what it likes), and its consumers drop it whole.
+    let valid: Bool
+    /// The most panes one window's layout names (tmux's own windows hold far fewer).
+    static let layoutLimit = 1024
+
+    /// The longest pane directory a tree keeps (a host's path of any length would be walked parent by parent); a longer
+    /// one is cut to it, as no file system names one longer (PATH_MAX).
+    static let directoryLimit = 4096
 
     init(_ tree: Api.MuxTree, backend: UInt16) {
+      let tree = Self.clipped(tree)
       self.tree = tree
       self.backend = UInt64(backend)
       var order: [Node] = [], windows: [UInt64: Api.MuxWindow] = [:], panes: [UInt64: Api.MuxPane] = [:]
@@ -153,10 +167,52 @@ extension Mux {
       for w in tree.detached { window(w, parent: nil) }
       (self.order, self.windows, self.panes) = (order, windows, panes)
       nodes = Dictionary(order.map { ($0.id, $0) }) { first, _ in first }
+      var ids: Set<UInt64> = [UInt64(backend)], keys: Set<String> = []
+      valid = order.allSatisfy { ids.insert($0.id).inserted && ($0.kind == .window || keys.insert($0.key).inserted) }
+        && (tree.sessions.flatMap(\.windows) + tree.detached).allSatisfy(Self.laidOut)
     }
 
-    /// Whether `node` is `root` or inside it.
-    func under(_ node: UInt64, _ root: UInt64) -> Bool { sequence(first: node) { nodes[$0]?.parent }.contains(root) }
+    /// `tree` with every pane's directory at most `directoryLimit` bytes (itself when none is longer).
+    private static func clipped(_ tree: Api.MuxTree) -> Api.MuxTree {
+      func long(_ w: Api.MuxWindow) -> Bool { w.panes.contains { ($0.directory?.count ?? 0) > directoryLimit } }
+      guard tree.sessions.contains(where: { $0.windows.contains(where: long) }) || tree.detached.contains(where: long) else { return tree }
+      func clip(_ w: Api.MuxWindow) -> Api.MuxWindow {
+        var w = w
+        for index in w.panes.indices where (w.panes[index].directory?.count ?? 0) > directoryLimit {
+          w.panes[index].directory = w.panes[index].directory.map { Array($0.prefix(directoryLimit)) }
+        }
+        return w
+      }
+      var tree = tree
+      for index in tree.sessions.indices { tree.sessions[index].windows = tree.sessions[index].windows.map(clip) }
+      tree.detached = tree.detached.map(clip)
+      return tree
+    }
+
+    /// Whether a window's layouts name only its own panes, each once, at most `layoutLimit` of them (walked without
+    /// recursion).
+    private static func laidOut(_ window: Api.MuxWindow) -> Bool {
+      let own = Set(window.panes.map(\.id))
+      for layout in [window.layout, window.visible].compactMap({ $0 }) {
+        var waiting = [layout], leaves: Set<UInt16> = []
+        while let next = waiting.popLast() {
+          switch next.cell {
+          case .pane(let pane):
+            guard own.contains(pane.id), leaves.insert(pane.id).inserted, leaves.count <= layoutLimit else { return false }
+          case .split(let split):
+            guard split.children.count <= layoutLimit else { return false }
+            waiting += split.children
+          default: break
+          }
+        }
+      }
+      return true
+    }
+
+    /// Whether `node` is `root` or inside it. Bounded by the tree's size whatever its parents say.
+    func under(_ node: UInt64, _ root: UInt64) -> Bool {
+      sequence(first: node) { nodes[$0]?.parent }.prefix(nodes.count + 2).contains(root)
+    }
     var focus: UInt64? { tree.focus.map(UInt64.init) }
     var key: String? { tree.key }
     /// The panes under `node`, in the tree's order.

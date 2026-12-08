@@ -109,6 +109,8 @@ struct Opened {
     again: Option<(SshOpenParams, bool)>,
     /// No helper there (ordinary consent, or none starts there): its route says no host.
     ordinary: bool,
+    /// Whether a notification of its host's was dropped (`hosted_notify`) and said so: once a route.
+    dropped: bool,
     /// The retained login this side's opening replaces until its launcher takes it over (replace.rs).
     #[cfg(feature = "local")] replaced: Option<replace::Replaced>,
 }
@@ -295,6 +297,9 @@ fn reaped(workers:&mut BTreeMap<u64,Worker>,tape:&crate::tape::Tape,section:&str
 pub struct Ssh {
     #[cfg(feature="local")] local:Option<(super::helper::Helper,std::rc::Rc<super::mux::Client>)>,
     provider: Provider,
+    /// The ssh invocation this helper's own wrapped command runs (replace.rs's `/bin/sh -c`), by the app's call it opens
+    /// for: its first start's, kept for the start that tries it again (`Try::Last`). Never from what the app sent.
+    wrapped: BTreeMap<u64, Vec<String>>,
     closing: bool,
     released: bool,
     workers: BTreeMap<u64,Worker>,
@@ -351,7 +356,7 @@ impl Ssh {
         let mut ssh = Self::new(provider, Default::default())?;
         ssh.next = route.checked_add(1).expect("remote routes fit the surface");
         ssh.hosts.insert(route, Opened { retained:None, client: None, remote: Remote::Replay(link), capabilities: Vec::new(), preflight: None, trying: None, host: None, transport:Some(messages::api::HostTransport::UDP), reason:None,
-            asked: 0, by: None, open: None, pane: None, given: true, failed: None, rtt: None , again: None, ordinary: false, #[cfg(feature = "local")] replaced: None });
+            asked: 0, by: None, open: None, pane: None, given: true, failed: None, rtt: None , again: None, ordinary: false, dropped: false, #[cfg(feature = "local")] replaced: None });
         Ok(ssh)
     }
 
@@ -362,7 +367,7 @@ impl Ssh {
         woken.set_nonblocking(true)?;
         let (done, started) = mpsc::channel();
         let (hosts, opening, tried) = (BTreeMap::new(), BTreeMap::new(), BTreeSet::new());
-        Ok(Ssh { #[cfg(feature="local")]local:None, provider, closing:false,released:false,workers:Default::default(),ordinary:Default::default(),retired:Default::default(),releases:Default::default(),#[cfg(feature="local")]exits:Default::default(),#[cfg(feature="local")]graces:Default::default(),errors:Default::default(),panes, next: 1, wake, woken, done, started, opening, hosts, exiting: Default::default(), ended: Default::default(), tried, scan: 0, #[cfg(feature="local")] looked: None, #[cfg(feature="local")] refused: false, polled: Vec::new(), watch_error:None, tape: Default::default(),inputs:crate::io::Inputs::new(Default::default()),
+        Ok(Ssh { #[cfg(feature="local")]local:None, provider, wrapped: BTreeMap::new(), closing:false,released:false,workers:Default::default(),ordinary:Default::default(),retired:Default::default(),releases:Default::default(),#[cfg(feature="local")]exits:Default::default(),#[cfg(feature="local")]graces:Default::default(),errors:Default::default(),panes, next: 1, wake, woken, done, started, opening, hosts, exiting: Default::default(), ended: Default::default(), tried, scan: 0, #[cfg(feature="local")] looked: None, #[cfg(feature="local")] refused: false, polled: Vec::new(), watch_error:None, tape: Default::default(),inputs:crate::io::Inputs::new(Default::default()),
             #[cfg(feature = "local")] watch: None })
     }
 
@@ -434,7 +439,7 @@ impl Ssh {
             self.tried.insert(pid);
             let pane = Pane { pid, launcher, shell: None, tty, scope: SshDestination::default(), consent: None, destination: String::new(), said: false, questions: BTreeMap::new(), terminal: None, master: None, hidden: None, handover: None };
             self.hosts.insert(route, Opened { retained:None, client: None, remote, capabilities: Vec::new(), preflight: None, trying: None, host: None, transport: None, reason: None,
-                asked: now, by: None, open: None, pane: Some(pane), given: false, failed: None, rtt: None , again: None, ordinary: false, #[cfg(feature = "local")] replaced: None });
+                asked: now, by: None, open: None, pane: Some(pane), given: false, failed: None, rtt: None , again: None, ordinary: false, dropped: false, #[cfg(feature = "local")] replaced: None });
             self.next = next;
         }
         #[cfg(feature = "local")]
@@ -509,6 +514,19 @@ impl Ssh {
         if self.closing {return Err(io::Error::new(io::ErrorKind::BrokenPipe,"SSH admission is closed"))}
         let route = self.next;
         let next = self.next.checked_add(1).ok_or_else(|| io::Error::other("SSH routes exhausted"))?;
+        // The helper's own wrapper (`check`: the command it stands for; or, tried again, its first start's): what its
+        // ssh is (permission/ssh.rs `wrapping`). An app's command has none and is held to its scope as it is; its first
+        // start forgets any wrapper an earlier call of that number had.
+        let retried = matches!(attempt, Try::Last(_));
+        let wrapped = match &check {
+            Some(check) => match &check.transport { api::SshTransport::Openssh(transport) => Some(transport.command.clone()), _ => None },
+            None => self.wrapped.remove(&call).filter(|_| retried),
+        };
+        if let Some(wrapped) = wrapped.as_ref().filter(|_| !retried) {
+            self.wrapped.insert(call, wrapped.clone());
+            // A few at a time at most (a Reconnect each): the oldest go.
+            while self.wrapped.len() > 64 { self.wrapped.pop_first(); }
+        }
         let (again, reason, by) = match attempt {
             Try::First => (Some((params.clone(), true)), None, None),
             Try::Last(by) => (Some((params.clone(), false)), None, Some(by)),
@@ -540,7 +558,10 @@ impl Ssh {
             Task::start("ssh.open",move || {
                 let stop = Stop(vec![ends.into()]);
                 let started = check.map_or(Ok(()), |check| super::permission::ssh::recheck_in(&check, &stop, &provider, &environment, directory.as_deref()))
-                    .and_then(|()| super::permission::ssh::start(&params, questions, provider, &[(HEARTBEAT, "1")], &stop, by, None));
+                    .and_then(|()| {
+                        let start = || super::permission::ssh::start(&params, questions, provider, &[(HEARTBEAT, "1")], &stop, by, None);
+                        match wrapped { Some(invocation) => super::permission::ssh::wrapping(invocation, start), None => start() }
+                    });
                 if done.send((route, started)).is_ok() {
                     let _ = wake.write(&[1]);
                 }
@@ -689,7 +710,9 @@ impl Opened {
     /// One pass at `now`: what came from the host, on `route` in `out`; UDP settled (the route given). Why it ended,
     /// once it did.
     fn step(&mut self, route: u64, now: u64, [ready, udp]: [&[(bool, bool)]; 2], tape: &crate::tape::Tape,inputs:&crate::io::Inputs, out: &mut Out) -> Option<String> {
-        out.numbers.entry(route).or_default().source(0);
+        let table = out.numbers.entry(route).or_default();
+        table.source(0);
+        table.at(now);
         if let Some(why) = self.failed.take() {
             #[cfg(feature="local")]
             if let Some(auth)=self.retained.as_mut().and_then(|r|r.auth.as_mut()) && let Some(pane)=auth.pane {
@@ -718,10 +741,13 @@ impl Opened {
                 for said in got {
                     let heard = match said {
                         crate::relay::Said::Launcher(envelope) => self.launcher(route, envelope, now, out),
-                        crate::relay::Said::Host(envelope) => self.hosted(route, envelope, now, tape, inputs, out),
+                        crate::relay::Said::Host(envelope) => { out.numbers.entry(route).or_default().heard(now); self.hosted(route, envelope, now, tape, inputs, out) }
                     };
                     if let Err(why) = heard { return Some(why) }
                 }
+                // A host that talks on and leaves one of this helper's own calls unanswered (a recovery a correct one
+                // answers at once) holds its route's budget: the route ends.
+                if out.numbers.get(&route).is_some_and(|table| table.overdue(surface::OWN_CALL)) { return Some("the host did not answer this helper's call in time".into()) }
             }
         }
         #[cfg(feature="local")]
@@ -862,8 +888,17 @@ impl Opened {
         if self.preflight.is_some() { return Ok(()) }
         match envelope {
             Envelope::Result(result) => self.result(route, result, now, out),
-            // A notification is its part's first.
-            Envelope::Notify(n) => { out.came(Some(n.part), surface::routed(Envelope::Notify(n), route)); Ok(()) }
+            // A notification is its part's first, once it reads and its values are ones a correct helper sends.
+            // A statistic out of range is dropped, never its route's end (what a wrong number costs is a figure on a
+            // screen; a route's end costs the host's native shells on the ssh channel): said once a route.
+            Envelope::Notify(n) => {
+                if let Some(why) = hosted_notify(n.part, n.notify, &n.data)? {
+                    if !self.dropped { self.dropped = true; note!("dispatch-helper: route {route}: {why}; dropped (said once a route)"); }
+                    return Ok(())
+                }
+                out.came(Some(n.part), surface::routed(Envelope::Notify(n), route));
+                Ok(())
+            }
             // A login typed on the host (ssh in its shell: nested) asks its consent through the host's helper, whose
             // call it is. No question of this side's (the app is asked nothing), and unanswered the login would wait
             // for it (ssh::CONSENT): answered here, ordinary, so it goes on as plain ssh from the host
@@ -892,6 +927,10 @@ impl Opened {
         // (a file's read, answered with this machine's copy of it) is pending under the link's numbers too, and a
         // result the host sends under its number is not its answer.
         if !out.numbers.get(&route).is_some_and(|table| table.asked(result.call)) { return Ok(()) }
+        // An answer reads as its call's result does, before anything of this helper's or the app reads it.
+        if let (Some((part, command)), Outcome::Ok(bytes)) = (out.numbers.get(&route).and_then(|table| table.kind(result.call)), &result.outcome) {
+            hosted_result(part, command, bytes)?;
+        }
         if let Some(handover) = self.pane.as_mut().and_then(|p| p.handover.as_mut()) { handover.due = true; }
         let table = out.numbers.entry(route).or_default();
         if table.owner(result.call).copied().flatten().is_some() {
@@ -952,6 +991,36 @@ impl Opened {
     fn ready(&self) -> bool {
         !self.retained.as_ref().is_some_and(|r|r.detached||r.selected.is_some()) && self.host.is_some() && !self.given && self.preflight.is_none() && self.trying.is_none() && self.transport.is_some()
     }
+}
+
+/// A host's notification, before any part of this helper reads it or the app hears it: one of a kind this helper
+/// knows reads whole (an unread one would end the app's link to this helper), and what it says is what a correct
+/// helper says (each part's `hosted`; the apps rely on it). A kind this helper does not
+/// know passes as it is (the app skips it). Err: why its route ends; Ok(Some): why it is dropped, its route going on
+/// (a statistic out of range: `stats::hosted`).
+pub(crate) fn hosted_notify(part: u16, id: u16, data: &[u8]) -> Result<Option<String>, String> {
+    if api::SCHEMA.notify((part, id)).is_none() { return Ok(None) }
+    let notify = Notify::read(part, id, data).ok_or_else(|| format!("the host's notification {part}.{id} does not read"))?;
+    if let Notify::Stats(n) = &notify { return Ok(super::stats::hosted(n).err().map(|why| format!("the host's statistics: {why}"))) }
+    match &notify {
+        Notify::Pty(n) => super::pty::hosted(n),
+        Notify::Mux(n) => super::mux::hosted(n),
+        Notify::Git(n) => super::git::hosted(n),
+        Notify::Files(n) => super::files::hosted(n),
+        Notify::Chat(n) => super::chat::hosted(n),
+        _ => Ok(()),
+    }.map(|()| None).map_err(|why| format!("the host's notification {part}.{id}: {why}"))
+}
+
+/// A host's answer to `(part, command)`, as `hosted_notify`: it reads as that command's result, and holds what a
+/// correct helper's does.
+pub(crate) fn hosted_result(part: u16, command: u16, bytes: &[u8]) -> Result<(), String> {
+    if api::Command::result_reads(part, command, bytes) == Some(false) { return Err(format!("the host's answer to {part}.{command} does not read")) }
+    if (part, command) == (commands::ChatAttachmentPut::PART, commands::ChatAttachmentPut::ID)
+        && commands::ChatAttachmentPut::read_result(bytes).is_some_and(|a| a.size > super::chat::SIZE) {
+        return Err("the host's attachment is larger than any it stores".into())
+    }
+    Ok(())
 }
 
 impl Part for Ssh {
@@ -1039,7 +1108,7 @@ impl Part for Ssh {
                             // This attaches to the offline launcher; resume greets the new authenticated carrier.
                             match self.attach(owner.pid,Some(owner)) {
                                 Ok(remote)=>{
-                                    self.hosts.insert(self.next,Opened{retained:Some(Retained{owed:0,detached:false,selected:Some((params,false)),joining:false,carrier:None,auth:None,replacing:None,master:None}),client:None,remote,capabilities:Vec::new(),preflight:None,trying:None,host:None,transport:None,reason:None,asked:now,by:None,open:Some(call),pane:Some(pane),given:false,failed:None,rtt:None,again:None,ordinary:false,#[cfg(feature="local")]replaced:None});
+                                    self.hosts.insert(self.next,Opened{retained:Some(Retained{owed:0,detached:false,selected:Some((params,false)),joining:false,carrier:None,auth:None,replacing:None,master:None}),client:None,remote,capabilities:Vec::new(),preflight:None,trying:None,host:None,transport:None,reason:None,asked:now,by:None,open:Some(call),pane:Some(pane),given:false,failed:None,rtt:None,again:None,ordinary:false,dropped:false,#[cfg(feature="local")]replaced:None});
                                     self.next=next;return
                                 },
                                 Err(error)=>{out.error(0,call,error.to_string());return},
@@ -1385,13 +1454,13 @@ impl Part for Ssh {
                 if ordinary {
                     self.ordinary.insert(route,worker.expect("an ordinary host owns its worker resource"));
                     return Ok(Opened { retained:None, client, remote, capabilities, preflight: None, trying: None, host: Some(SshHost::default()), transport: Some(HostTransport::SSH), reason: reason.or(fallback),
-                        asked: now, by: None, open: Some(call), pane: None, given: false, failed: None, rtt: None, again: None, ordinary, #[cfg(feature = "local")] replaced: None });
+                        asked: now, by: None, open: Some(call), pane: None, given: false, failed: None, rtt: None, again: None, ordinary, dropped: false, #[cfg(feature = "local")] replaced: None });
                 }
                 remote.ask(now)?;
                 let pipe = super::permission::pipe(&capabilities, pipe);
                 let peer = peer.ok_or_else(|| reason.unwrap_or_else(|| MULTIHOP.into()));
                 let preflight = Some((super::permission::ssh::Preflight::new(capabilities.clone()), took, pipe, peer));
-                Ok(Opened { retained:None, client, remote, capabilities, preflight, trying: None, host: None, transport: None, reason: None, asked: now, by: left.map(|left| now.saturating_add(left)), open: Some(call), pane: None, given: false, failed: None, rtt: None, again, ordinary, #[cfg(feature = "local")] replaced: None })
+                Ok(Opened { retained:None, client, remote, capabilities, preflight, trying: None, host: None, transport: None, reason: None, asked: now, by: left.map(|left| now.saturating_add(left)), open: Some(call), pane: None, given: false, failed: None, rtt: None, again, ordinary, dropped: false, #[cfg(feature = "local")] replaced: None })
             });
             match opened {
                 Ok(opened) => drop(self.hosts.insert(route, opened)),
@@ -1404,6 +1473,11 @@ impl Part for Ssh {
         if let Some((watch, token)) = &self.watch {
             at += 1;
             appeared = watch.borrow_mut().changed()?.contains(token);
+        }
+        // Hosts that said what no correct helper says (an answer whose objects do not read, a value a part refused:
+        // surface.rs `Out::fault`) end at their step below, as any failed route does.
+        for (route, why) in std::mem::take(&mut out.faulted) {
+            if let Some(host) = self.hosts.get_mut(&route) { host.failed.get_or_insert(why); }
         }
         let (mut ended, mut early, mut again) = (Vec::new(), Vec::new(), Vec::new());
         let mut resumed:Vec<(u64,u64,SshOpenParams)>=Vec::new();

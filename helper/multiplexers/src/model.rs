@@ -117,12 +117,35 @@ impl Model {
     pub fn nodes(&self) -> &BTreeMap<Id, Node> {
         &self.nodes
     }
+    /// Ids no node holds.
+    pub fn free(&self) -> usize {
+        usize::from(u16::MAX).saturating_sub(self.nodes.len())
+    }
     /// A new node no container holds yet, named `key`. Ids are handed out in turn and come back after 65535 others.
+    /// For the host's own nodes (its backends, the app's terminals); what another program describes goes through
+    /// `try_create`.
+    ///
+    /// Why its `expect` is unreachable: what a program describes (a tmux stream's nodes: `Keys::bounded`; herdr's:
+    /// `Keys::described`) is made only while `RESERVE` (4096) ids stay free. Of the host's own, a native terminal (3
+    /// nodes) is made only while `native::ROOM` more stay free after it (the helper's `Native::create`, before its
+    /// PTY opens), whoever asks and however many of them ended; what is left to come from the reserve is one backend
+    /// per tmux stream, herdr server or tmux socket followed (each a live PTY, process or socket this helper holds:
+    /// the descriptor limit bounds them) and one retained view per tmux selection
+    /// a client hid, made only while `ROOM / 2` stay free (tmux/retained.rs `try_create`). No client or host route makes
+    /// nodes here any other way: a host's trees are relayed, not built in this model.
     pub fn create(&mut self, key: &str, body: Body) -> Id {
+        self.try_create(key, body, 0).expect("every node id is in use")
+    }
+    /// `create` while more than `reserve` ids stay free after it, else None: nodes a multiplexer's stream describes
+    /// (`Keys::node`) leave room for the host's own, so no stream can take the last ids.
+    pub fn try_create(&mut self, key: &str, body: Body, reserve: usize) -> Option<Id> {
+        // The root's id is not one of the 65535.
+        if self.nodes.len() + reserve > usize::from(u16::MAX) {
+            return None;
+        }
         let id = (0..u32::from(u16::MAX))
             .map(|step| ((u32::from(self.next) + step) % u32::from(u16::MAX) + 1) as Id)
-            .find(|id| !self.nodes.contains_key(id))
-            .expect("every node id is in use");
+            .find(|id| !self.nodes.contains_key(id))?;
         self.next = id;
         // New, even where a node of this id went in the same step.
         self.staged.insert(id, None);
@@ -136,7 +159,7 @@ impl Model {
             },
         );
         self.settle(id, Vec::new(), None);
-        id
+        Some(id)
     }
     /// A backend the host runs or reaches, named by its identity (`key`), in the root after the others; in front when
     /// none is.

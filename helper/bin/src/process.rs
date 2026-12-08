@@ -209,11 +209,13 @@ mod platform {
         for pid in pids()? {
             stat.clear();
             let read=fs::File::open(format!("/proc/{pid}/stat")).and_then(|file|file.take(8193).read_to_string(&mut stat));
-            match read {Ok(_)=>{},Err(error) if matches!(error.kind(),io::ErrorKind::NotFound|io::ErrorKind::PermissionDenied)=>continue,Err(error)=>return Err(error)}
-            if stat.len()>8192{return Err(invalid())}
-            let (_,tail)=stat.rsplit_once(") ").ok_or_else(invalid)?;let fields=tail.split_whitespace().take(5).collect::<Vec<_>>();
-            if fields.len()!=5{return Err(invalid())}
-            rows.push(Row{pid,parent:fields[1].parse().map_err(|_|invalid())?,tty:fields[4].parse::<i64>().map_err(|_|invalid())? as u32 as u64});
+            // A process gone meanwhile (its stat empty or unreadable, ESRCH) is skipped, as is a stat that does not read:
+            // one process never fails the table.
+            if read.is_err()||stat.len()>8192{continue}
+            let Some((_,tail))=stat.rsplit_once(") ") else{continue};let fields=tail.split_whitespace().take(5).collect::<Vec<_>>();
+            if fields.len()!=5{continue}
+            let (Ok(parent),Ok(tty))=(fields[1].parse(),fields[4].parse::<i64>()) else{continue};
+            rows.push(Row{pid,parent,tty:tty as u32 as u64});
         }
         Ok(rows)
     }

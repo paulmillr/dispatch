@@ -39,7 +39,7 @@ final class TabActivityStore {
         dates[host, default: [:]][key] = date
         if let entries = dates[host], entries.count > limit {
             let kept = entries.sorted { $0.value > $1.value }.prefix(limit)
-            dates[host] = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+            dates[host] = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) }) // unique-keys: the entries of a dictionary
         }
         schedule()
     }

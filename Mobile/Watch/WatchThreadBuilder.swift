@@ -101,8 +101,8 @@ enum WatchThreadBuilder {
         for item in summary.steps {
             let step = ChatStep(item, directory: directory)
             guard step.kind == .patch, !step.failed else { continue }
-            additions += step.additions
-            deletions += step.deletions
+            additions = additions.adding(saturating: step.additions)
+            deletions = deletions.adding(saturating: step.deletions)
             files.formUnion(ToolPresentation(item).documents.map(\.path))
         }
         return WatchTurnSummary(steps: summary.steps.count, seconds: summary.duration, files: files.count, additions: additions,

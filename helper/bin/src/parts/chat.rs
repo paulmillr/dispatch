@@ -98,8 +98,77 @@ pub struct Chat {
     #[cfg(feature="local")]
     needs:BTreeMap<u16,String>,
     udp: udp::Udp,
+    /// Its recovery calls on hosts' routes, by object: how many are open (at most `relay::RECOVERIES`) and the newest
+    /// reply waiting for one's answer; and each open call's object.
+    recovering: std::collections::BTreeMap<(u64, u32), (usize, Option<api::Command>)>,
+    recoveries: std::collections::BTreeMap<u64, (u64, u32)>,
     #[cfg(feature = "local")]
     projects: projects::Projects,
+}
+
+/// The largest attachment size a host may state (the apps convert it to a native integer).
+pub(crate) const SIZE: u64 = 1 << 53;
+/// The furthest time from the epoch, either way, a host may state in milliseconds: well inside what the apps convert
+/// to and from a date (a time near `Int64.max` traps the iPhone at every connection).
+pub(crate) const TIME: i64 = 1 << 53;
+/// The most bytes of a tool's output or a diff told whole (well inside the link's 12 MB).
+const TEXT: usize = 8 << 20;
+/// The most added or deleted lines a host may state for one patch.
+const COUNT: u64 = 1 << 31;
+/// The most queued messages a host may state for one chat: what the apps take. A helper's own queue holds at most 50
+/// (queue/store.rs `ITEMS`), a Codex queue it reads at most 1,000 rows (codex/native.rs `Pages`).
+pub(crate) const QUEUED: usize = 1000;
+
+/// What a host says of its chats, checked once where it enters (parts/ssh.rs `hosted_notify`; the receiver for values
+/// its pieces complete): versions below pty's `POSITION`, chat ids unique in a list, times within `TIME`, and in each
+/// open interaction its questions' ids and their texts unique (either repeated crashes the Mac app, the
+/// first the iPhone too). Err: why the host's route ends.
+pub(crate) fn hosted(notify: &api::notify::Chat) -> Result<(), String> {
+    use api::notify::Chat as N;
+    let version = |version: u64| if version < super::pty::POSITION { Ok(()) } else { Err(format!("version {version} is out of range")) };
+    let time = |ms: Option<i64>| if ms.is_none_or(|ms| (-TIME..=TIME).contains(&ms)) { Ok(()) } else { Err("a time is out of range".to_string()) };
+    match notify {
+        N::List(v) => {
+            version(v.version)?;
+            let mut chats = std::collections::BTreeSet::new();
+            for row in v.list.iter().flat_map(|list| &list.chats) {
+                if !chats.insert(row.chat) { return Err(format!("chat {} repeats", row.chat)) }
+                time(row.time_ms)?; time(row.reply_ms)?;
+            }
+            Ok(())
+        }
+        N::Records(v) => {
+            version(v.version)?;
+            // Every record, its subagents' records too, iteratively (the wire's nesting bounds how deep they go).
+            let mut records: Vec<&api::ChatRecord> = v.records.iter().flat_map(|records| &records.records).collect();
+            while let Some(record) = records.pop() {
+                time(record.time_ms)?; time(record.activity_ms)?;
+                // The apps sum a patch's counts; this helper counts them as lines of the patch's text, which a
+                // transcript line holds whole (at most tens of MiB), so far below COUNT.
+                if let Some(tool) = &record.tool {
+                    if tool.additions > COUNT || tool.deletions > COUNT { return Err("a patch's line counts are out of range".into()) }
+                    records.extend(&tool.children);
+                }
+            }
+            Ok(())
+        }
+        N::Listing(v) => {
+            version(v.version)?;
+            if v.listing.as_ref().is_some_and(|listing| listing.value.queue.len() > QUEUED) { return Err(format!("more than {QUEUED} queued messages")) }
+            for interaction in v.listing.iter().flat_map(|listing| &listing.value.interactions) {
+                let (mut ids, mut texts) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+                if interaction.questions.iter().any(|question| !ids.insert(&question.id) || !texts.insert(&question.text)) {
+                    return Err("an interaction repeats a question".into())
+                }
+            }
+            Ok(())
+        }
+        N::Catalog(v) => version(v.version),
+        N::Text(v) => version(v.version),
+        N::Root(r) => { version(r.version)?; version(r.count) }
+        N::Gone(g) => version(g.version),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(feature="local")]
@@ -142,7 +211,7 @@ impl Chat {
         let transcripts=transcript::Manager::new(helper.io(),attachments::root(&helper.storage()),helper.tape(),format!("chat/{client}/transcripts/watch"));
         let uploads=attachments::Uploads::new(attachments::root(&helper.storage()),helper.tape(),format!("chat/{client}/uploads"));
         Self { backend, helper, opened:BTreeMap::new(),version:0,client,closing:false,failure:None,
-            installer,installing:BTreeMap::new(),cancelled:BTreeSet::new(),reduction:None,transcripts,uploads,uploading:Default::default(),uploadreduction:None,needs:BTreeMap::new(),udp:Default::default(),projects }
+            installer,installing:BTreeMap::new(),cancelled:BTreeSet::new(),reduction:None,transcripts,uploads,uploading:Default::default(),uploadreduction:None,needs:BTreeMap::new(),udp:Default::default(),recovering:BTreeMap::new(),recoveries:BTreeMap::new(),projects }
     }
 
     fn incoming(&mut self,now:u64)->std::io::Result<()> {
@@ -304,7 +373,12 @@ impl Chat {
         match live.sender.state(&child).and_then(|state| chat::value(&child, state)) {
             Some(chat::Value::Listing(value)) => (true, Some(value.encoded())),
             Some(chat::Value::Records(value)) => (true, Some(value.encoded())),
-            Some(chat::Value::Text(value)) => (true, Some(value.into_bytes())),
+            // A tool's output or a diff at most `TEXT` bytes, cut where a character ends (a whole one larger than
+            // the link carries left the app waiting for it).
+            Some(chat::Value::Text(mut value)) => {
+                if value.len() > TEXT { let mut at = TEXT; while !value.is_char_boundary(at) { at -= 1 } value.truncate(at); value.push_str("\n[cut: larger than Dispatch shows]"); }
+                (true, Some(value.into_bytes()))
+            }
             None => (false, None),
         }
     }
@@ -467,18 +541,53 @@ impl Part for Chat {
         self.changed(now,out);
     }
     fn relay(&mut self, envelope: api::Envelope, _now: u64, _out: &mut Out) -> Option<api::Envelope> {
-        self.udp.relay(&envelope).then_some(envelope)
+        let keep = self.udp.relay(&envelope);
+        // The app's own call on an object (an open, a cancel, a close), or a reply of ours its pause drops: the object's
+        // recovery starts afresh.
+        if let api::Envelope::Call(c) = &envelope && c.route != 0 && c.part == PART && (!keep || c.call < crate::relay::RESERVED)
+            && let Some(object) = api::Command::object(c.part, c.command, &c.params) {
+            self.recovering.remove(&(c.route, object));
+            self.recoveries.retain(|_, id| *id != (c.route, object));
+        }
+        keep.then_some(envelope)
     }
 
     fn heard(&mut self, route: u64, envelope: api::Envelope, _now: u64, out: &mut Out) -> Vec<api::Envelope> {
-        // Results here belong to our own recovery calls; app call results bypass the part.
-        if matches!(envelope, api::Envelope::Result(_)) { return Vec::new() }
+        // Results here belong to our own recovery calls; app call results bypass the part. Answered, the object's newest
+        // reply that waited goes.
+        if let api::Envelope::Result(r) = &envelope {
+            if let Some(id) = self.recoveries.remove(&r.call) && let Some((open, queued)) = self.recovering.get_mut(&id) {
+                *open = open.saturating_sub(1);
+                if let Some(command) = queued.take() {
+                    let call = out.call(route, PART, command.id().1, command.encoded());
+                    *open += 1;
+                    self.recoveries.insert(call, id);
+                }
+            }
+            return Vec::new()
+        }
         let api::Envelope::Notify(n) = &envelope else { return vec![envelope] };
         let Some(api::Notify::Chat(value)) = api::Notify::read(n.part, n.notify, &n.data) else { return vec![envelope] };
         let Some(piece) = udp::carried(value) else { return vec![envelope] };
         let update = self.udp.receive(route, piece);
-        for (route, command) in self.udp.reply() { out.call(route, PART, command.id().1, command.encoded()); }
-        update.and_then(udp::notification).into_iter().map(|value| {
+        for (route, command) in self.udp.reply() {
+            let (part, id) = command.id();
+            let Some(object) = api::Command::object(part, id, &command.encoded()) else { continue };
+            let (open, queued) = self.recovering.entry((route, object)).or_default();
+            if *open >= crate::relay::RECOVERIES { *queued = Some(command); } else {
+                let call = out.call(route, PART, id, command.encoded());
+                *open += 1;
+                self.recoveries.insert(call, (route, object));
+            }
+        }
+        let update = match update.and_then(udp::notification) {
+            Some(value) => match hosted(&value) {
+                Ok(()) => Some(value),
+                Err(why) => { out.fault(route, format!("the host's chat value: {why}")); None }
+            },
+            None => None,
+        };
+        update.into_iter().map(|value| {
             let value = api::Notify::Chat(value);
             let (part, notify) = value.id();
             api::Envelope::Notify(api::EnvelopeNotify { route, part, notify, data: value.encoded() })

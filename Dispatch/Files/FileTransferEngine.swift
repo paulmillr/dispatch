@@ -586,7 +586,8 @@ import Observation
                 }
                 // Folders, and symlinks (copied as links), need the archive.
                 guard entry.kind == .file else { return nil }
-                bytes += entry.size
+                // A listing's size is a host's number: any up to UInt64.max.
+                bytes = bytes.adding(saturating: entry.size)
                 if bytes > limits.bytes { return nil }
             }
         }
@@ -686,17 +687,17 @@ import Observation
                     try await source.pack(transfer: transfer, base: group.base, paths: group.items.map(\.path))
                 }
                 try check(run)
-                entries += packed.entries
-                total += packed.size
+                entries = entries.adding(saturating: packed.entries)
+                total = total.adding(saturating: packed.size)
                 update(run) {
                     $0.entries = entries
                     $0.bytesTotal = total
                 }
                 do {
                     _ = try await retryingBusy(run) {
-                        let replacements = Dictionary(uniqueKeysWithValues: group.items.compactMap { item in
+                        let replacements = Dictionary(group.items.compactMap { item in
                             item.replacement.map { (item.name, $0) }
-                        })
+                        }, uniquingKeysWith: { first, _ in first })
                         _ = try await target.openUnpack(transfer: transfer, target: run.directory, policy: group.policy,
                                                        names: group.items.map(\.name), parent: parent,
                                                        replacements: replacements)
@@ -723,9 +724,9 @@ import Observation
                     _ = try await target.writeUnpack(transfer: transfer, data: window.data)
                     try check(run)
                     offset += UInt64(window.data.count)
-                    sample(run, sentBefore + offset)
+                    sample(run, sentBefore.adding(saturating: offset))
                 }
-                sentBefore += packed.size
+                sentBefore = sentBefore.adding(saturating: packed.size)
                 // One helper call extracts beside the target and moves the entries in: Cancel is gone from here, and
                 // the call runs to its end even if this task is cancelled, since the target must not be left half
                 // moved. Until it answers, what arrived is unknown.
@@ -744,8 +745,8 @@ import Observation
                     }
                 }
                 run.respelling = []
-                arrived += result.entries
-                skipped += result.skipped
+                arrived = arrived.adding(saturating: result.entries)
+                skipped = skipped.adding(saturating: result.skipped)
                 update(run) {
                     $0.uncertain = false
                     $0.entriesDone = arrived
@@ -1138,5 +1139,13 @@ import Observation
     private func abandon(_ ticket: Int) {
         guard let index = waiters.firstIndex(where: { $0.ticket == ticket }) else { return }
         waiters.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+}
+
+private extension UInt64 {
+    /// `self + other`, held at the end: what a host's helper reports packing and unpacking can be any number.
+    func adding(saturating other: UInt64) -> UInt64 {
+        let (sum, overflow) = addingReportingOverflow(other)
+        return overflow ? .max : sum
     }
 }

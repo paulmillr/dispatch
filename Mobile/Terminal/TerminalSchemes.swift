@@ -43,7 +43,7 @@ enum TerminalSchemes {
 
     /// Dispatch's own, first in the list in this order, by their titles (SchemeGroup.titles).
     static let own = ["dispatch-black", "dispatch-night", "dispatch-darkroom"]
-    static let dispatch = Dictionary(uniqueKeysWithValues: own.map { ($0, SchemeGroup.title($0)) })
+    static let dispatch = Dictionary(uniqueKeysWithValues: own.map { ($0, SchemeGroup.title($0)) }) // unique-keys: a fixed list of distinct names
     /// Dispatch Gray (`dispatch`): the Mac's, no longer the phone's. A phone that chose it shows Dispatch.
     static let retired = ["dispatch"]
 

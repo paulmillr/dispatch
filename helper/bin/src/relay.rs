@@ -21,7 +21,12 @@ pub struct Table<T> {
     serial: u64,
     object: u32,
     calls: BTreeMap<(u64, T, u64), u64>,
-    pending: BTreeMap<u64, (u64, T, u64, u16, u16, bool)>,
+    /// Each pending call: its source, owner and number there, its part and command, whether its objects are the
+    /// source's (`send`; else this helper's own: `call`), and when it was made (`at`'s clock).
+    pending: BTreeMap<u64, (u64, T, u64, u16, u16, bool, u64)>,
+    clock: u64,
+    /// When the link's other end last said something (`heard`).
+    heard: u64,
     objects: BTreeMap<(u64, u32), u32>,
     owners: BTreeMap<u32, (u64, u32)>,
     sources: BTreeSet<u64>,
@@ -29,12 +34,22 @@ pub struct Table<T> {
     /// this helper took instead (a host file's read: parts/files/stream.rs `relay`) is pending here too, and is
     /// answered here alone.
     asked: BTreeSet<u64>,
+    /// The pending close calls (`RELEASES`) and the link object each closes: its number is forgotten once the close is
+    /// answered, so the maps keep only open objects (one entry per open would otherwise stay for the link's life).
+    releasing: BTreeMap<u64, u32>,
 }
+
+/// The commands that close an object: once one is answered, its object's number on the link is forgotten.
+const RELEASES: [(u16, u16); 5] = [
+    (commands::PtyClose::PART, commands::PtyClose::ID), (commands::MuxClose::PART, commands::MuxClose::ID),
+    (commands::FilesClose::PART, commands::FilesClose::ID), (commands::GitClose::PART, commands::GitClose::ID),
+    (commands::ChatClose::PART, commands::ChatClose::ID),
+];
 
 impl<T> Default for Table<T> {
     fn default() -> Self {
-        Self { serial: 0, object: 0, calls: BTreeMap::new(), pending: BTreeMap::new(),
-            objects: BTreeMap::new(), owners: BTreeMap::new(), sources: BTreeSet::new(), asked: BTreeSet::new() }
+        Self { serial: 0, object: 0, calls: BTreeMap::new(), pending: BTreeMap::new(), clock: 0, heard: 0,
+            objects: BTreeMap::new(), owners: BTreeMap::new(), sources: BTreeSet::new(), asked: BTreeSet::new(), releasing: BTreeMap::new() }
     }
 }
 
@@ -47,8 +62,28 @@ impl<T: Clone + Ord> Table<T> {
     pub fn pending(&self) -> Vec<u64> { self.pending.keys().copied().collect() }
 
     /// Those calls with what each asked (its part and command): what a carrier taking the link over answers.
-    pub fn carried(&self) -> Vec<(u64, u16, u16)> { self.pending.iter().map(|(&number, &(_, _, _, part, command, _))| (number, part, command)).collect() }
+    pub fn carried(&self) -> Vec<(u64, u16, u16)> { self.pending.iter().map(|(&number, &(_, _, _, part, command, ..))| (number, part, command)).collect() }
     pub(crate) fn pending_count(&self) -> usize { self.pending.len() }
+    /// Its maps' sizes, for tests: pending calls, their callers' numbers, those the link was asked, objects (the larger of
+    /// its two maps of them).
+    #[cfg(test)]
+    pub(crate) fn sizes(&self) -> [usize; 4] { [self.pending.len(), self.calls.len(), self.asked.len(), self.objects.len().max(self.owners.len())] }
+
+    /// The link's clock now (ms): calls made from here on are made then (`due`).
+    pub(crate) fn at(&mut self, now: u64) { self.clock = now; }
+
+    /// What pending call `call` asked: its part and command (how its result reads).
+    pub(crate) fn kind(&self, call: u64) -> Option<(u16, u16)> { self.pending.get(&call).map(|&(_, _, _, part, command, ..)| (part, command)) }
+
+    /// The link's other end said something at `now` (an envelope of its own came).
+    pub(crate) fn heard(&mut self, now: u64) { self.heard = self.heard.max(now); }
+
+    /// Whether the other end went on talking for `limit` ms past one of this helper's own calls (`call`: a recovery,
+    /// which a correct host answers at once) without answering it. A silent link (a laptop asleep, a network gone) is
+    /// its transport's to time out, never this. The app's own calls have no such bound: some take long.
+    pub(crate) fn overdue(&self, limit: u64) -> bool {
+        self.pending.values().any(|(.., translate, made)| !translate && self.heard >= made.saturating_add(limit))
+    }
 
     /// Its pending call `call` (this link's number) goes to the link now.
     pub(crate) fn went(&mut self, call: u64) { if self.pending.contains_key(&call) { self.asked.insert(call); } }
@@ -60,21 +95,32 @@ impl<T: Clone + Ord> Table<T> {
     /// Forward a source's call or cancel. Call and object numbers belong solely to this outgoing link.
     pub fn send(&mut self, source: u64, owner: T, envelope: Envelope) -> io::Result<Option<Envelope>> {
         let broken = || io::Error::new(io::ErrorKind::InvalidData, "forwarded object references do not read");
+        let mut closed = None;
         let envelope = match envelope {
             Envelope::Call(mut call) => {
                 messages::api::Command::objects(call.part, call.command, &call.params, &mut |_| {}).ok_or_else(broken)?;
+                let closes = RELEASES.contains(&(call.part, call.command));
                 call.params = messages::api::Command::objects_mut(call.part, call.command, &call.params, &mut |object| {
-                    *self.objects.entry((source, object)).or_insert_with(|| {
+                    let number = *self.objects.entry((source, object)).or_insert_with(|| {
                         self.object = self.object.checked_add(1).expect("link object numbers exhausted");
                         self.owners.insert(self.object, (source, object));
                         self.object
-                    })
+                    });
+                    if closes { closed = Some((object, number)); }
+                    number
                 }).ok_or_else(broken)?;
                 Envelope::Call(call)
             }
             envelope => envelope,
         };
-        self.number(source, owner, envelope, true)
+        let sent = self.number(source, owner, envelope, true)?;
+        // A close: the source's object no longer names this number (an open of it again gets a new one); the number
+        // still finds the source until the close is answered.
+        if let (Some((object, number)), Some(Envelope::Call(call))) = (closed, &sent) {
+            self.objects.remove(&(source, object));
+            self.releasing.insert(call.call, number);
+        }
+        Ok(sent)
     }
 
     /// A local recovery caller already uses this link's object namespace; only its call number changes.
@@ -90,7 +136,7 @@ impl<T: Clone + Ord> Table<T> {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "forwarded call is already pending"));
                 }
                 self.serial = self.serial.checked_add(1).expect("link call numbers exhausted");
-                self.pending.insert(self.serial, (source, owner, call.call, call.part, call.command, translate));
+                self.pending.insert(self.serial, (source, owner, call.call, call.part, call.command, translate, self.clock));
                 self.calls.insert(key, self.serial);
                 call.call = self.serial;
                 Envelope::Call(call)
@@ -99,6 +145,7 @@ impl<T: Clone + Ord> Table<T> {
                 let Some(number) = self.calls.remove(&(source, owner, cancel.call)) else { return Ok(None) };
                 self.pending.remove(&number).expect("forwarded cancel has its pending call");
                 self.asked.remove(&number);
+                self.releasing.remove(&number);
                 cancel.call = number;
                 Envelope::Cancel(cancel)
             }
@@ -114,8 +161,10 @@ impl<T: Clone + Ord> Table<T> {
         let broken = || io::Error::new(io::ErrorKind::InvalidData, "returned object references do not read");
         match envelope {
             Envelope::Result(mut result) => {
-                let Some((source, owner, number, part, command, translate)) = self.pending.remove(&result.call) else { return Ok(Vec::new()) };
+                let Some((source, owner, number, part, command, translate, _)) = self.pending.remove(&result.call) else { return Ok(Vec::new()) };
                 self.asked.remove(&result.call);
+                // An object closed: what comes for its number from now on has no recipient.
+                if let Some(object) = self.releasing.remove(&result.call) && matches!(result.outcome, Outcome::Ok(_)) { self.owners.remove(&object); }
                 self.calls.remove(&(source, owner.clone(), number)).expect("returned call has its source number");
                 if let Outcome::Ok(bytes) = &mut result.outcome && translate {
                     let mut valid = true;
@@ -150,7 +199,7 @@ impl<T: Clone + Ord> Table<T> {
     pub fn forget(&mut self, source: u64) -> Vec<Envelope> {
         self.sources.remove(&source);
         let calls: Vec<_> = self.pending.iter().filter(|(_, (s, ..))| *s == source).map(|(call, _)| *call).collect();
-        calls.iter().for_each(|call| { self.pending.remove(call); self.asked.remove(call); });
+        calls.iter().for_each(|call| { self.pending.remove(call); self.asked.remove(call); self.releasing.remove(call); });
         self.calls.retain(|(s, ..), _| *s != source);
         self.objects.retain(|(s, _), _| *s != source);
         self.owners.retain(|_, (s, _)| *s != source);
@@ -166,6 +215,11 @@ impl<T: Clone + Ord> Table<T> {
         calls.into_iter().flat_map(|call| self.receive(Envelope::Result(EnvelopeResult { route: 0, call, outcome: Outcome::Error("lost".into()) })).expect("lost has no object references")).collect()
     }
 }
+
+/// The most recovery calls (state have, get_hashes) a part keeps open on a host's link for one object (each
+/// root a host sent made one, without bound): a request and its acknowledgement with room for a walk; past it the
+/// newest waits for an answer, replacing one waiting before.
+pub const RECOVERIES: usize = 8;
 
 /// Call numbers on a host's link from here up are this helper's own (its parts', surface.rs `Out::call`, then the
 /// relay's): the app's are below.
@@ -550,7 +604,9 @@ pub(crate) fn connect(server: &UdpServer, peer: IpAddr) -> io::Result<udp::Strea
 fn stream(server: &UdpServer, peer: IpAddr, (tape, section): &(crate::tape::Tape, String),inputs:&crate::io::Inputs) -> io::Result<udp::Stream> {
     let key = Key(server.key.as_slice().try_into().map_err(|_| io::Error::other("bad key"))?);
     let peer = SocketAddr::new(peer, server.port);
-    let way = Way::udp(key, Role::Client, conn::VIEWER, Some(server.epoch.unwrap_or(1))).map_err(|_| io::Error::other("no AES instructions"))?;
+    // A server that names no epoch would have this side start at one again under the same key: its nonces again.
+    let epoch = server.epoch.ok_or_else(|| io::Error::other("udp.open's server names no epoch"))?;
+    let way = Way::udp(key, Role::Client, conn::VIEWER, Some(epoch)).map_err(|_| io::Error::other("no AES instructions"))?;
     let address=SocketAddr::new(crate::udp::bind::listen(peer.ip()),0);
     let link=crate::udp::socket::Link::udp_on(tape.clone(),section.clone(),crate::value::text(&address.to_string()).encoded(),Some(peer),||std::net::UdpSocket::bind(address))?;
     let mut stream=udp::Stream::new(link,way,false)?;

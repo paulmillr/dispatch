@@ -85,8 +85,13 @@ fn symbol(bits: &mut Bits, table: &[u16]) -> Option<u16> {
     Some(entry & 0x1FF)
 }
 
+/// Deflate blocks `inflate` reads at most.
+const BLOCKS: usize = 64;
+
 /// The first `limit` bytes zlib data (RFC 1950: a deflate stream without a preset dictionary) inflates to (all of them
-/// when it holds fewer), read no further than that: None when the data ends, or is not deflate, before them.
+/// when it holds fewer), read no further than that and through at most `BLOCKS` blocks: None when the data ends, or is
+/// not deflate, before them.
+
 pub fn inflate(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     let (method, flags) = (*data.first()?, *data.get(1)?);
     if method & 0x0F != 8 || method >> 4 > 7 || (u16::from(method) << 8 | u16::from(flags)) % 31 != 0 || flags & 0x20 != 0 {
@@ -94,12 +99,19 @@ pub fn inflate(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     }
     let mut bits = Bits { data: &data[2..], at: 0, buffer: 0, count: 0 };
     let mut out = Vec::new();
+    // What reaching `limit` may take: a header's bytes come in the first blocks, so a stream of empty ones (each a table
+    // to build) ends the read rather than holding the terminal for each of up to a megabyte of them.
+    let mut blocks = 0;
     const BASES: [u16; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
     const DISTANCES: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
     loop {
         if out.len() >= limit {
             out.truncate(limit);
             return Some(out);
+        }
+        blocks += 1;
+        if blocks > BLOCKS {
+            return None;
         }
         let last = bits.take(1)?;
         match bits.take(2)? {

@@ -17,6 +17,9 @@ enum ChatSideMode: String {
 }
 
 struct ChatSidePermission: Equatable {
+    /// The request it shows (`HelperChat.Interaction.id`): an answer names it, so a request that replaced it under the
+    /// user's tap is never the one answered.
+    let id: String
     let title: String
     let operation: String
     let language: String
@@ -87,11 +90,13 @@ final class ChatSideConversation: Identifiable {
         questions.removeAll()
     }
 
-    func resolvePermission(_ allow: Bool) {
-        guard let helper, let interaction, let question = interaction.questions.first else { return }
+    /// Answers the request the user saw (`shown`, `ChatSidePermission.id`); nothing when another has replaced it since.
+    func resolvePermission(_ allow: Bool, shown: String?) {
+        guard let interaction, interaction.id == shown, let question = interaction.questions.first else { return }
+        clearPermission()
+        guard let helper else { return }
         // Read-only side chats never allow; option 0 allows, 1 denies.
         let answers: [String: HelperChat.Answer] = [question.id: .options([allow && !mode.readOnly ? 0 : 1])], session = helper.route.session
-        clearPermission()
         perform { try await $0.answer(interaction.id, answers: answers, session: session) }
     }
 
@@ -205,7 +210,7 @@ extension ChatSideConversation {
     private func answerHelper(_ question: ChatSideQuestion, skip: Bool) {
         guard !closed, ready, let helper, questions.contains(where: { $0 === question }),
               !question.submitted, skip || question.complete else { return }
-        let answers = skip ? Dictionary(uniqueKeysWithValues: question.questions.map { ($0.id, .skip) }) : question.answers ?? [:]
+        let answers = skip ? Dictionary(question.questions.map { ($0.id, .skip) }, uniquingKeysWith: { first, _ in first }) : question.answers ?? [:]
         let session = helper.route.session
         question.submitted = true
         messages.append(.init(id: System.uuid().uuidString, user: true, text: question.summary(skip: skip)))

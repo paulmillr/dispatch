@@ -118,7 +118,7 @@ enum FilesOpenAction: Hashable, Sendable {
                 if base.isEmpty { out += placeholder(.empty, FilesFormatting.empty(hidden: hidden)) }
                 if listing.truncated {
                     out.append(FilesRow(id: FilesRow.placeholderID(.truncated, in: folder), parent: folder, depth: depth,
-                                        kind: .truncated, entry: nil, title: "showing the first 10,000", modified: "",
+                                        kind: .truncated, entry: nil, title: FilesFormatting.truncated(base.count), modified: "",
                                         size: ""))
                 }
                 // A refresh that failed after a good listing: the rows stay, the reason shows under them.

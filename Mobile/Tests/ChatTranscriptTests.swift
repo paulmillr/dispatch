@@ -49,6 +49,36 @@ final class ChatTranscriptTests: RecordedCase {
         XCTAssertNil(HelperChat.Record.shellInput("<bash-input>ls"), "Not markup: shown as written")
     }
 
+    /// A host's patch line counts at Int's end (an earlier decode clamped them to Int.max) never trap a step, a
+    /// turn's summary or the Watch's card: sums hold at the end, and the counts a helper sends are clamped to what a file
+    /// can have.
+    @MainActor func testPatchCountsPastAnyFileNeverTrap() throws {
+        func patch(_ id: String, additions: Int, deletions: Int) -> [String: Any] {
+            var value = ChatFixture.record(id, "tool", turn: "t1")
+            value["tool"] = ["kind": "patch", "title": "Edit", "symbol": "pencil", "summary": "", "input": "", "language": "",
+                             "directory": NSNull(), "failed": false, "read": NSNull(), "search": NSNull(), "shell": NSNull(),
+                             "orchestration": false, "patch": true, "confirmed_result": NSNull(), "additions": additions,
+                             "deletions": deletions, "children": []] as [String: Any]
+            return value
+        }
+        var transcript = MobileTranscript()
+        transcript.apply(try records([ChatFixture.record("t1:started", "turn_started", turn: "t1"),
+                                      patch("p1", additions: .max, deletions: 1), patch("p2", additions: 5, deletions: .max)]), historical: true)
+        let turn = try XCTUnwrap(transcript.turns.first)
+        let summary = ChatTurnSummary(turn)
+        let steps = summary.steps.map { ChatStep($0, directory: nil) }
+        XCTAssertEqual(steps.map(\.kind), [.patch, .patch])
+        XCTAssertEqual(steps.first?.detail, "+\(Int.max) −1")
+        XCTAssertEqual(summary.additions, .max)
+        XCTAssertEqual(summary.deletions, .max)
+        let card = WatchThreadBuilder.summary(summary, directory: nil)
+        XCTAssertEqual(card.additions, .max)
+        XCTAssertEqual(ChatLink.lines(.max), Int(Int32.max), "a helper's count is clamped where it is decoded")
+        XCTAssertEqual(ChatLink.lines(7), 7)
+        XCTAssertEqual(Int.max.adding(saturating: 1), .max)
+        XCTAssertEqual(Int.min.adding(saturating: -1), .min)
+    }
+
     func testElapsedTextMatchesTheMac() {
         XCTAssertEqual(ChatTurnSummary.elapsed(0), "0s")
         XCTAssertEqual(ChatTurnSummary.elapsed(52.9), "52s")

@@ -84,6 +84,26 @@ struct Plain {
 }
 
 /// Serves the route on `stream` until its near end closes (or the connection ends): then its terminals end with it.
+/// The remote command that starts `command` (none: the login shell, as a login) in `directory`. The host's login shell
+/// parses it, whichever shell that is (POSIX, fish, csh, nushell...), and the directory is the host's own report (OSC 7
+/// from what the pane showed): so no directory byte is ever shell text. The line is `exec /bin/sh -c '<constant>' sh
+/// <digits> [<digits>]`, quoted only with characters every shell reads literally in single quotes (no `'`, no `\\`
+/// pair, no `\\'`), the directory and the command each passed as the octal digits of its bytes, turned back into bytes by
+/// that constant POSIX script with printf, and the command then given to the login shell (`$SHELL -c`) as before.
+fn in_directory(directory: &[u8], command: Option<&str>) -> String {
+    const SCRIPT: &str = concat!(
+        "b=$(printf \"\\134\");",
+        "u(){ o=$1;f=;while [ -n \"$o\" ];do r=${o#???};f=$f$b${o%\"$r\"};o=$r;done;printf \"$f/\"; };",
+        "d=$(u \"$1\") && cd \"$d\" || exit;",
+        "if [ $# -gt 1 ];then c=$(u \"$2\");exec \"${SHELL:-/bin/sh}\" -c \"${c%/}\";fi;",
+        "exec \"${SHELL:-/bin/sh}\" -l",
+    );
+    let octal = |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:03o}")).collect::<String>();
+    let mut line = format!("exec /bin/sh -c '{SCRIPT}' sh {}", octal(directory));
+    if let Some(command) = command { line += &format!(" {}", octal(command.as_bytes())); }
+    line
+}
+
 pub fn serve(connection: Connection, destination: String, stream: UnixStream) -> io::Result<()> {
     let (wake, woken) = UnixStream::pair()?;
     for s in [&wake, &woken] { s.set_nonblocking(true)?; }
@@ -195,10 +215,7 @@ impl Plain {
                 if ![BACKEND, SESSION].contains(&p.parent) { return Err("a terminal of an ordinary SSH host is a window of its own".into()) }
                 let command = match (p.directory, p.command) {
                     (None, command) => command,
-                    (Some(directory), command) => {
-                        let directory = crate::bootstrap::quote(&String::from_utf8_lossy(&directory));
-                        Some(format!("cd {directory} && exec {}", command.unwrap_or_else(|| "\"${SHELL:-/bin/sh}\" -l".into())))
-                    }
+                    (Some(directory), command) => Some(in_directory(&directory, command.as_deref())),
                 };
                 self.opening.push((call, (self.connection.open)(TERM, SIZE.0, SIZE.1, command)));
                 self.opened();
@@ -461,3 +478,7 @@ impl Pane {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "plain.test.rs"]
+mod tests;

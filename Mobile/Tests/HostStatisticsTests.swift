@@ -256,6 +256,18 @@ final class HostStatisticsTests: RecordedCase {
         let gapped = history.filter { $0.cpu != 10 && $0.cpu != 11 }
         XCTAssertNil(HostStatistics.bars(gapped, metric: .cpu, at: now)[21], "90 s without a sample is a gap")
     }
+
+    /// A host's percentages and totals past any real value never trap the formatting.
+    func testFormatsTakeAnyHostValue() {
+        XCTAssertEqual(HostStatsFormat.percent(1e300), "1000000000")
+        XCTAssertEqual(HostStatsFormat.percent(-1e300), "-1000000000")
+        XCTAssertEqual(HostStatsFormat.percent(.nan), "—")
+        XCTAssertEqual(HostStatsFormat.share(.max, percent: 100), .max)
+        XCTAssertEqual(HostStatsFormat.share(1_000, percent: 1e300), 1_000)
+        XCTAssertEqual(HostStatsFormat.share(1_000, percent: -5), 0)
+        XCTAssertEqual(HostStatsFormat.share(1_000, percent: .nan), 0)
+        XCTAssertEqual(HostStatsFormat.share(1_000, percent: 50), 500)
+    }
 }
 
 extension HostStatisticsTests {

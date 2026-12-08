@@ -213,17 +213,36 @@ pub(crate) fn happened(e: term::Event, term: &term::Term) -> Option<api::PtyHapp
     })
 }
 
+/// The most rewrapped ranges a terminal keeps apart (`Reflow::resize`).
+const REFLOWS: usize = 1024;
+
 /// A terminal's view state beside its `term`: the history ranges a resize rewrapped (the app drops what it kept of them).
 #[derive(Default)]
 pub(crate) struct Reflow(Vec<api::PtyHistoryRange>);
 
 impl Reflow {
     /// `term` at `cols` x `rows`; what the program is answered.
+    /// At most `GRID` a side (parts/pty.rs `grid`). Its ranges are kept as they come up to `REFLOWS` (a resize each),
+    /// then joined where they overlap (the same rows; a state lists at most what a host's may: pty.rs `hosted_update`).
     pub(crate) fn resize(&mut self, term: &mut term::Term, cols: u16, rows: u16) -> Vec<u8> {
+        let (cols, rows) = super::grid(cols, rows);
         let reply = term.resize(cols, rows);
         let (start, end) = term.frame().scrollback;
         self.0.push(api::PtyHistoryRange { start, end });
         self.0.retain(|range| range.end > start);
+        if self.0.len() > REFLOWS {
+            self.0.sort_by_key(|range| range.start);
+            let mut joined: Vec<api::PtyHistoryRange> = Vec::new();
+            for range in self.0.drain(..) {
+                match joined.last_mut() {
+                    Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+                    _ => joined.push(range),
+                }
+            }
+            // Ranges that do not overlap are rows a resize rewrapped apart from each other: one range over them all.
+            if joined.len() > REFLOWS { joined = vec![api::PtyHistoryRange { start: joined[0].start, end: joined.iter().map(|r| r.end).max().unwrap_or(0) }]; }
+            self.0 = joined;
+        }
         reply
     }
 

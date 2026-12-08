@@ -74,7 +74,9 @@ extension FilesCoordinator {
     func scpCommand(_ id: UUID, paths: [String]) -> String? {
         guard let session = existing(id), session.source?.endpoint.isLocal == false,
               let destination = Self.sshDestination(for: id) else { return nil }
-        return FilesScpCommand.make(destination: destination, paths: paths, folders: paths.contains { session.isDirectory($0) })
+        // Pasted into a terminal here, most likely this Mac's login shell's.
+        return FilesScpCommand.make(destination: destination, paths: paths, folders: paths.contains { session.isDirectory($0) },
+                                    shell: System.machine.shell)
     }
 
     func copyScpCommand(_ id: UUID, paths: [String]) {

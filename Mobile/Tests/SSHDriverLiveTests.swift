@@ -107,7 +107,8 @@ extension SSHDriverLiveTests {
     /// Disconnect is explicit (user 19264): the host's helper ends (ssh.close), its UDP port with it, as on the Mac
     /// (HostDisconnectTests.testDisconnectEndsTheHostsHelper). Only a lost connection keeps it for a reconnect.
     func testDisconnectEndsTheHostsUDPHelper() async throws {
-        let record = ResilienceFixture.host("this-mac")
+        var record = ResilienceFixture.host("this-mac")
+        record.udp = true // UDP is the user's choice per host, off until chosen.
         let before = try await TestSupport.udpHelpers()
         let sessions = try await TestSupport.fixtureSessions([record], active: true)
         let session = try XCTUnwrap(sessions.session(record.id))

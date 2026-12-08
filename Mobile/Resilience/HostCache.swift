@@ -94,7 +94,7 @@ struct HostCacheEntry: Codable, Equatable, Sendable {
         set { backends = Data(Api.MuxBackends(multiplexers: newValue).encoded()) }
     }
     var topology: Mux.Tree? {
-        get { backend.flatMap { backend in tree.flatMap { Api.MuxTree.decode(Array($0)) }.map { Mux.Tree($0, backend: backend) } } }
+        get { backend.flatMap { backend in tree.flatMap { Api.MuxTree.decode(Array($0)) }.map { Mux.Tree($0, backend: backend) } }.flatMap { $0.valid ? $0 : nil } }
         set { (tree, backend) = (newValue.map { Data($0.tree.encoded()) }, newValue.map { UInt16($0.backend) }) }
     }
 }
@@ -240,7 +240,7 @@ final class HostCache {
 
     private func save() {
         guard let url else { return }
-        let hosts = Dictionary(uniqueKeysWithValues: entries.map { ($0.key.uuidString, $0.value) })
+        let hosts = Dictionary(uniqueKeysWithValues: entries.map { ($0.key.uuidString, $0.value) }) // unique-keys: a dictionary keyed by UUID, its uuidString
         try? MobileFiles.write(Document(hosts: hosts), to: url)
     }
 }

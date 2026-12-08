@@ -196,7 +196,7 @@ final class SSHConsentIntegrationTests: RecordedCase {
         try controls(app.window)
         try click("Connect", in: app.window)
         let updated = await next.value
-        XCTAssertEqual(updated?.selectedFeatures, Set(SSHIntegrationFeature.allCases))
+        XCTAssertEqual(updated?.selectedFeatures, SSHIntegrationDraft.defaultFeatures, "the sheet's defaults: no UDP until chosen")
         XCTAssertEqual(store.remembered(target)?.profile, .ordinary)
         XCTAssertEqual(store.remembered(changed), updated)
     }

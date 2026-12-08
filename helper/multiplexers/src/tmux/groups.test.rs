@@ -55,7 +55,7 @@ fn window_groups_follow_their_windows_creation_not_their_keys() {
     };
     // @9 first, @10 second (numerically, not as text); the first one's group key sorts after the second one's.
     for (window, group) in [("@9", "E726179D-F39C-48FB-95B0-0480A7589F90"), ("@10", "DF71C892-D259-418E-8192-F88F7F5BEFA8")] {
-        let id = tmux.window(&mut model, window);
+        let id = tmux.window(&mut model, window).unwrap();
         tmux.groups.windows.insert(id, affinity(group));
     }
     tmux.group(&mut model);

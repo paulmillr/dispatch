@@ -5,6 +5,9 @@ use filestates::state::{Answer, Cached, Command, Disk, Notify, Object, Replica, 
 use messages::api::{self, Call, Envelope, Outcome, commands, notify};
 use std::{collections::{BTreeMap, VecDeque}, io, os::fd::{AsRawFd, RawFd}, path::{Path, PathBuf}};
 
+/// The largest file a host's read may declare (1 TiB): its cache entry and the cache's byte count stay in range.
+pub(crate) const SIZE: u64 = 1 << 40;
+
 struct Send { lease: u64, path: Vec<u8>, disk: Option<Disk>, resend: Resend, runs: Runs, at: u64, header: Option<Notify>, active: bool }
 impl Send {
     fn announce(&self, object: u32) -> Notify {
@@ -219,7 +222,8 @@ impl Stream {
             let Some(key) = self.receive.iter().find(|(key,r)| key.0 == route && r.own == result.call).map(|(&key,_)|key) else { return false };
             let info = match &result.outcome { Outcome::Ok(bytes) => commands::FilesRead::read_result(bytes), _ => None };
             let params = &self.receive[&key].params;
-            let valid = info.as_ref().is_some_and(|i| {
+            // A size past `SIZE` is no file a host serves (the cache's byte count overflowed on one).
+            let valid = info.as_ref().filter(|i| i.size <= SIZE).is_some_and(|i| {
                 // An image has no revision: its window is at most the length asked for.
                 let revision = if params.blob.is_some() { i.revision.is_none() && i.size <= params.length.unwrap_or(u64::MAX) }
                 else { i.revision.as_ref().map_or(params.offset == 0 && params.length.is_none() && params.revision.is_none(), |r| {

@@ -231,7 +231,7 @@ def main():
     built = build_xctest(command, platform, log)
     if built:
         return finish(ran, selectors, allowed, cases, suite, built, log,
-                      log.read_text(errors='replace'), name=name)
+                      log.read_text(errors='replace'), name=name, build_failed=True)
     command.append('test-without-building')
     shutil.rmtree(JOURNAL, ignore_errors=True)
     JOURNAL.mkdir(mode=0o700)
@@ -253,7 +253,7 @@ def main():
     outcome = re.compile(r"Test Case '-\[" + TARGET + r"\.(\w+) (\w+)\]' (passed|failed|skipped)")
     for match in outcome.finditer(text):
         ran[f'{TARGET}/{match[1]}/{match[2]}'] = match[3]
-    return finish(ran, selectors, allowed, cases, suite, status, log, text, started, name, left)
+    return finish(ran, selectors, allowed, cases, suite, status, log, text, started, name, left, xctest=True)
 
 
 def replays(args, platform):
@@ -399,14 +399,39 @@ def live_fixture(selectors, corpus, extra, *, readback=None):
     return dict(environment, TEST_RUNNER_DISPATCH_LIVE_FIXTURE=f'{root}/live.json'), stop
 
 
-def finish(ran, selectors, allowed, cases, suite, status, log, text, started=None, name='iPhone', left=()):
+def build_errors(text, limit=40):
+    """The compiler's and linker's error lines of a failed build's log, each once, then xcodebuild's list of the build
+    commands that failed."""
+    errors = []
+    for line in text.splitlines():
+        line = line.rstrip()
+        if re.search(r'(^|: )(fatal )?error: ', line) and not line.lstrip().startswith(('|', '`-')) and line not in errors:
+            errors.append(line)
+    marker = 'The following build commands failed:'
+    failed = text[text.rfind(marker):].splitlines() if marker in text else []
+    return errors[:limit] + ([f'... {len(errors) - limit} more'] if len(errors) > limit else []) + failed
+
+
+def finish(ran, selectors, allowed, cases, suite, status, log, text, started=None, name='iPhone', left=(), build_failed=False,
+           xctest=False):
+    """Prints the run's outcome and returns its exit status: non-zero for a failed build, a failed or missing case, a
+    test run that executed no XCTest case, or anything the run left changed. The last line says FAILED for each of
+    them, so output cut to its tail still tells."""
     failed = sorted(case for case, result in ran.items() if result == 'failed')
     problems = list(left)
-    for selector in selectors:
-        if not any(case == selector or case.startswith(selector + '/') for case in ran):
-            problems.append('selected but did not run: ' + selector)
-    if suite in ('full', 'exhaustive'):
-        problems += ['classified but did not run: ' + case for case in sorted(allowed - set(ran))]
+    missing = [selector for selector in selectors if not any(case == selector or case.startswith(selector + '/') for case in ran)]
+    if build_failed:
+        # Nothing of the bundle ran: the build's errors are the run's outcome, not every selected case on its own line.
+        print(f'{name} test build failed (xcodebuild exit status {status}):')
+        for line in build_errors(text):
+            print('  ' + line)
+        problems.append(f'the test build failed; {len(missing)} selected cases did not run')
+    else:
+        problems += ['selected but did not run: ' + selector for selector in missing]
+        if xctest and not any(case.split('/')[0] == TARGET for case in ran):
+            problems.append(f'no {TARGET} case ran')
+        if suite in ('full', 'exhaustive'):
+            problems += ['classified but did not run: ' + case for case in sorted(allowed - set(ran))]
     unclassified = sorted(set(ran) - set(cases))
     if suite == 'fast':
         problems += ['ran but is not in test/suites.json: ' + case for case in unclassified]
@@ -417,15 +442,22 @@ def finish(ran, selectors, allowed, cases, suite, status, log, text, started=Non
     counts = {result: list(ran.values()).count(result) for result in ('passed', 'failed', 'skipped')}
     python = sum(case.split('/')[0] == SCRIPTS for case in ran)
     timing = f' in {time.monotonic() - started:.0f}s' if started is not None else ''
-    print(f"{name} tests: {len(ran)} cases ({len(ran) - python} XCTest, {python} Python), {counts['passed']} passed, "
-          f"{counts['failed']} failed, {counts['skipped']} skipped{timing}"
-          + (f'; {len(unclassified)} unclassified' if unclassified else ''), flush=True)
     if log is not None:
         print(f'Log: {os.path.relpath(log)}')
-    if status and not ran:
+    if status and not ran and not build_failed:
         for line in text.splitlines()[-15:]:
             print('  ' + line)
-    return 1 if status or failed or problems else 0
+    code = 1 if status or failed or problems else 0
+    if build_failed:
+        verdict = 'FAILED: the test build failed'
+    elif code:
+        verdict = 'FAILED' + (f' (xcodebuild exit status {status})' if status else '') + (f', {len(problems)} problems' if problems else '')
+    else:
+        verdict = 'OK'
+    print(f"{name} tests: {len(ran)} cases ({len(ran) - python} XCTest, {python} Python), {counts['passed']} passed, "
+          f"{counts['failed']} failed, {counts['skipped']} skipped{timing}"
+          + (f'; {len(unclassified)} unclassified' if unclassified else '') + f'; {verdict}', flush=True)
+    return code
 
 
 if __name__ == '__main__':

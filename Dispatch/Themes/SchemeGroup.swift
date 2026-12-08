@@ -59,7 +59,7 @@ enum SchemeGroup: String, CaseIterable, Sendable {
                      "Patina Stellar"],
             .fun: ["Hot Dog Stand (Mustard)", "Cotton Candy"],
         ]
-        return Dictionary(uniqueKeysWithValues: [dark, light].flatMap { table in
+        return Dictionary(uniqueKeysWithValues: [dark, light].flatMap { table in // unique-keys: fixed tables, each scheme listed once
             table.flatMap { group, names in names.map { ($0, group) } }
         })
     }()

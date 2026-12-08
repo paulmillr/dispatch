@@ -29,6 +29,8 @@ mod local;
 pub(crate) mod permission;
 #[path = "parts/files/work.rs"]
 pub(crate) mod work;
+/// The longest working directory a pane is told with (mux.rs `DIRECTORY`).
+pub(crate) const MUX_DIRECTORY: usize = mux::DIRECTORY;
 
 /// Revocation drains controllers before the resources they control are released.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

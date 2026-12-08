@@ -197,6 +197,12 @@ VM runs requiring Linux include pairing and relay cleanup in `wall_seconds` and
 retain `guest_workflow_seconds` for comparison with older reports that omitted
 those outer phases.
 
+Before anything builds it refuses, and lists the lines of, sources that read machine facts directly or run processes
+themselves ([replay](../docs/replay.md#writing-tests-that-replay)), and any `Dictionary(uniqueKeysWithValues:` in
+`Dispatch/` without a reason on the same line (`// unique-keys: <why>`): a repeated key traps, and the app's keys often
+come from a helper, a host or a transcript, so use `uniquingKeysWith:`. Test sources are not checked; `xcode.test.py`
+checks `Mobile/` too.
+
 ```sh
 python3 test/xcode.py ChatFormattingTests --recheck
 python3 test/xcode.py --skip DispatchTests/HostLinuxIntegrationTests
@@ -253,7 +259,7 @@ from `DISPATCH_VM`, then local inventory, then `dispatch-tests`.
 
 - `setup`: creates/reuses the VM and prepares its tools; `--image` overrides the image.
 - `rust`: copies and verifies the prepared host Rust toolchain into an existing VM.
-- `test`: defaults to fast checks; accepts `--suite fast|full|exhaustive`, explicit classes/cases, `--list`, `--skip`, `--recheck`, `--failed`, and `--shards auto|1|2` (default `auto`: two VMs only when a shard VM exists, host memory allows it and it saves time; see [parallel VM shards](../docs/vm_testing.md#parallel-vm-shards)). Tests run this Mac's Debug build-for-testing (built once per run, reused when unchanged) copied into each guest; `--guest-build` builds in each guest with its Xcode instead.
+- `test`: defaults to fast checks; accepts `--suite fast|full|exhaustive`, explicit classes/cases, `--list`, `--skip`, `--recheck`, `--failed`, and `--shards auto|1|2` (default `auto`: two VMs only when a shard VM exists, host memory allows it and it saves time; see [parallel VM shards](../docs/vm_testing.md#parallel-vm-shards)). Tests run this Mac's Debug build-for-testing (built once per run, reused when unchanged) copied into each guest; `--guest-build` builds in each guest with its Xcode instead. Each run first copies the tree's sources into the guest (`SOURCES` in `vm.py`: `Dispatch`, `DispatchTests`, `Mobile`, `Packages`, `helper`, `Vendor`, `ThirdPartyLicenses`, `scripts`, `test`, `extras`, the project specs and `build.sh`; `Mobile` only so that no stale copy stays there, since the guest builds no iPhone app) and `replays/` when the host has one.
 - `linux`: pairs an archived Linux SSH server with the macOS client.
 - `clone-shard`: clones the prepared VM as the second VM for sharded tests (briefly stops the VM; refuses hosts without memory for both; `--shard-vm NAME` overrides `NAME-2`).
 - `stop`: stops the VM and releases its resources.
@@ -328,6 +334,51 @@ is needed; a Metal device is required. The algorithm and cache are documented in
 ```sh
 xcrun swift test/contrast.swift
 ```
+
+### Hostile values and seeded tests
+
+These feed what a compromised host's helper, or a program in a terminal, could send, made from a fixed seed
+(xorshift64*): integers at their edges (0, 1, the type's maximum, powers of two and one either side), empty and very
+long strings and lists, repeated ids, and in the Rust ones also malformed, cut and bit-flipped input. The same seed
+gives the same cases every run, and a failure names its seed, case and step, so it repeats exactly.
+
+- **The hostile host** (`helper/bin/src/parts/ssh.fixture.test.rs`, six tests named `a_hostile_hosts_…`): every
+  notification kind and every command result kind the schema has (`api::SCHEMA`, iterated, so a kind added later is
+  covered), sent by a host on route 8 beside an honest host on route 7: values the schema's shapes allow, counts that
+  do not match their data, unknown tags, values naming objects and routes it was not given, answers to calls never
+  asked, truncated and bit-flipped encodings and floods of 256. After every batch it asserts that the helper's loop
+  neither failed nor panicked, that route 0 and the honest host still answer, that the hostile route answers or ended
+  with a reason, that the relay's tables stay small, and that everything the app heard from the hostile host passes
+  the helper's own checks (`hosted_notify`, `hosted_result`). It needs the `local` feature (the default). A default run sends one batch per kind from one seed and takes a few
+  seconds; `DISPATCH_HOSTILE_SEEDS=<n>` runs every batch for n seeds (minutes). One of the tests sends mux, pty and
+  files states as the pieces a UDP link carries (a root and chunks, some lost or repeated).
+- **Seeded streams.** The tmux control stream (`helper/multiplexers/src/tmux/fuzz.test.rs`: valid and broken
+  `%begin`/`%end` blocks, notifications, layouts and ids, following and driving: no panic, nodes and buffers within
+  their caps), the terminal (`helper/term/src/fuzz.test.rs`: every escape-sequence family, kitty graphics and
+  clipboard, cut sequences, wide text, with resizes: no panic, replies, scrollback, images and events within their
+  budgets, a consistent snapshot), JSON (`helper/protocol/codegen/src/json.test.rs`: nesting past the 512 limit is an
+  error on a 2 MiB stack, never an overflow; random documents read back) and transcripts
+  (`helper/bin/src/parts/chat/overview.test.rs` `random_transcripts_never_panic_and_state_times_in_range`: Claude,
+  Codex and Pi lines at their edges, read on a 2 MiB stack, with every time in the range a receiving helper takes).
+- **The apps' consumers** (`DispatchTests/HostileValues.swift`, the generator, and `HostileValueTests.swift`, both
+  compiled into the Mac and the iPhone tests; `HostileMacValueTests.swift`; `Mobile/Tests/HostileMobileValueTests.swift`):
+  multiplexer trees, terminal states and history, diff text, git states, logs and listings, chat values and records,
+  statistics, fed through the apps' real decoding and model code (`HelperWorkspace.heard`, `MobileWorkspace.apply`, the
+  transcript, the graph layout). A case logs its seed and index before it runs, so a trap, which ends the test
+  process, names the case that made it. They are in the fast suites.
+
+```sh
+cd helper && cargo test --offline -p dispatch-helper --lib a_hostile_hosts
+cd helper && cargo test --offline -p dispatch-helper --lib random_transcripts
+cd helper && cargo test --offline -p dispatch-protocol-mux --lib random_control_streams
+cd helper && cargo test --offline -p dispatch-protocol-term --lib random_terminal_input
+cd helper && cargo test --offline -p dispatch-protocol-codegen --lib json
+python3 test/vm.py --vm <vm> test HostileValueTests HostileMacValueTests
+test/run.sh --platform ios HostileValueTests HostileMobileValueTests
+```
+
+A plain `cargo test` in `helper` tests only the workspace's default member (`bin`, `dispatch-helper`): name the other
+crates with `-p` (or use `--workspace`).
 
 ## Agent chat fixtures
 
@@ -519,7 +570,7 @@ Replay rules (I/O through `System`, waits, ids, teardown) are in
   tmux client uses the socket named there unless `-S`/`-L` is given: `TMUX_TMPDIR` is no isolation while `$TMUX` is
   set. Fixtures run `env -u TMUX tmux -S <private socket> …`. Never run a bare `tmux kill-server`, and never
   `pkill`/`killall` tmux, herdr, ssh or sshd: end only the pids the fixture started and recorded. The helper already
-  strips `TMUX` and passes `-S` (`helper/multiplexers/tmux/src/backend.rs`).
+  strips `TMUX` and passes `-S` (`helper/bin/src/native/tmux/find.rs`).
 - **Typing into an agent over SSH.** A command and its Return sent as one burst arrive as a paste, and agents do not
   submit a paste. Type the command, wait until the screen echoes it, then press Return.
 - **Accessibility ids inside a chat bubble.** On the Mac a bubble's `chat-message-<row>` identifier is what every
@@ -575,6 +626,10 @@ ledger keeps the first). A patch adding protocol fields carries its new inheriti
 | Codex fixtures exit at once (IsADirectoryError) | `TEST_RUNNER_DISPATCH_TEST_FIXTURES` names a ledger *file* the fixtures append to, not a folder. Leave it to `xcode.py`. |
 | iPhone keyboard assertions fail while `app.keyboards.firstMatch` exists | An earlier `typeKey` made the simulator minimize the software keyboard (its frame sits below the window). `xcrun simctl spawn <udid> defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool NO`, then shut down and boot the simulator. |
 | iPhone UI test starts from earlier choices | The app's settings persist in the simulator: terminate the app, then `xcrun simctl spawn <udid> defaults delete <data container>/Library/Preferences/yachts.dispatch.mobile <key>` (a full path without `.plist`). |
+| `test/ios.py` ends with `FAILED` and compiler errors | The iPhone test build failed: the runner prints the build's `error:` lines and the commands that failed, counts a run in which no `DispatchMobileTests` case ran as a failure, and ends its output with `OK` or `FAILED…`, so a tail of the output still says the outcome. |
+| iPhone `HostSessionTests/testNoMultiplexerSaysNone` fails with a tmux version instead of "none" | The Mac running the simulator has a tmux on the fixture's `PATH`. The case passes on a Mac without one. |
+| `vm.py test` refuses `SSHHostIsolationIntegrationTests` or `SSHProcessStatisticsIntegrationTests` | They need a Linux server: start one first with `vm.py linux` (above). |
+| An iPhone build fails while `swift test` runs in `helper/protocol/swift` | Both apps take that folder as a local Swift package (`project-shared.yml`), so the iPhone build and `swift test` there work on the same package at once. Run `swift test` in `helper/protocol/swift` only while no iPhone build or `test/ios.py` run is going. |
 | `xcodebuild test` of `DispatchMobileUITests` never returns after the result | It hangs archiving logs: bound it (`perl -e 'alarm 595; exec @ARGV' xcodebuild …`); the test's own result line counts. The xcresult's attachments (`xcrun xcresulttool export attachments`) include a screen recording, more reliable than hierarchy dumps, which list views hidden under a sheet. |
 
 ## Capture and replay runs

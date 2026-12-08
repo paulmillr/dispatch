@@ -1,15 +1,18 @@
 # Dispatch for iPhone and iPad
 
 A thin client for SSH hosts. The device has no shell and starts no processes: the Rust helper on each host does the
-work, and the app speaks the helper protocol (`helper/protocol/messages/README.md`) over one in-process SSH connection per host.
+work, and the app speaks the helper protocol (`helper/protocol/messages/README.md`) over one in-process SSH connection per host (UDP once a host's UDP transport is on: [security](security.md#udp-transport)).
 iOS and iPadOS 26+, one app for iPhone and iPad ([iPad](#ipad)), with local device installs and Ad Hoc
 releases to registered devices ([releasing](releasing.md#iphone)). Sources are in `Mobile/`; privacy, trust, keys and the helper's
 grant are in [security](security.md#dispatch-for-iphone); the Apple Watch companion in [watch](watch.md).
 
 **Hosts need** SSH (password, key or keyboard-interactive), macOS 14+ on Apple silicon or Linux arm64/x86-64, and
 tmux 3.7+ or herdr 0.9.3+ ([installing](integrations.md#tmux-and-herdr)). Shells and agents live in tmux windows or
-herdr tabs so they outlive the connection; the app installs nothing but its helper. tmux before 3.7 has no
-bracketed-paste state: Chat to a bound agent works, other typing is refused. Linux with systemd-logind
+herdr tabs so they outlive the connection; the app installs nothing but its helper and, with Chat on, the agents'
+hooks ([security](security.md#dispatch-for-iphone)). tmux before 3.7 has no
+bracketed-paste state: New space shows a warning for such a server ("This tmux server cannot report bracketed-paste
+state. Use the terminal to send input."), and nothing else refuses or changes typing there; Chat's sends fall back
+as on the Mac ([integrations](integrations.md#tmux-and-herdr)). Linux with systemd-logind
 `KillUserProcesses=yes` kills servers at logout unless the user runs `loginctl enable-linger $USER`. A host without
 the helper ([Plain SSH](#plain-ssh)) needs only SSH and a login shell.
 
@@ -152,7 +155,7 @@ Mac views built on the Mac chat stack are ported, not shared.
 | Resilience, Settings, Watch | `Mobile/Resilience`, `Settings`, `Watch` | Network watching, launch cache, background refresh, notifications; Settings; the phone's side of the watch link |
 
 - `HostSession` is the one object the UI observes per host. Other areas get a `HelperClient` and `HelperTopology`
-  from it (on a plain SSH connection a `ShellOpener` instead, `Mobile/Hosts/ShellChannel.swift`) and never see SSH: only `Mobile/Transport/Integration` opens a host (the helper's `ssh.open`). Every connection-state mapping is in `HostLinkMapping.swift`.
+  from it (on a plain SSH connection a `ShellOpener` instead, `Mobile/Hosts/ShellOpener.swift`) and never see SSH: only `Mobile/Transport/Integration` opens a host (the helper's `ssh.open`). Every connection-state mapping is in `HostLinkMapping.swift`.
 - `MobileComposition` is the root: on every `HostSessions.changed` (same main-actor turn) it feeds `MobileTabs.sync`
   and `ChatConversations.update`; Chat's urgency flows back into Spaces' dots. One `NavigationStack` holds the tab bar.
   Its bar cannot find the tabs' lists through the tab bar controller, so each section's list hands its scroll view to
@@ -186,8 +189,10 @@ change to upstream's engine: a session tells the address it reached (`SSHSession
 UDP route to a named host needs. The Mac app keeps the system `ssh`. Third-party Rust in the phone's helper: the
 RustCrypto crates `ssh-key` and `signature` (key inspection, `THIRD_PARTY_NOTICES.md`).
 
-- Keys made on the phone sign in Swift (CryptoKit, Secure Enclave) when the helper asks (`ssh.sign`) and never leave
-  it; imported key files are parsed by the Swift engine (`parse_key`, `SSHEngine/Keys`) and sign there. RSA signs
+- Each login hands the phone's own helper (linked into the app, never one on a host) its key as material, in
+  `ssh.open` (`MobileHostSessionDriver.login`): an ED25519 seed, a Secure Enclave key's reference, or an imported file
+  and its passphrase; the Swift engine in the app signs with it (CryptoKit, the Secure Enclave) and parses imported
+  files (`parse_key`, `SSHEngine/Keys`). No key leaves the phone. RSA signs
   `rsa-sha2-512/256`, never `ssh-rsa`.
 - The host key is asked as `ssh.trust`, answered later, so the trust sheet can wait; the handshake deadline pauses
   meanwhile. Rekeys never ask: each must present the first exchange's key and algorithm, or the connection ends ("The
@@ -259,22 +264,25 @@ login, and a helper that cannot be installed, started or used leaves the connect
   asking for more) never go direct.
 - **Which multiplexer.** Connecting never starts a server. herdr's `backends.open` starts one, so herdr is followed
   only while its server runs. Automatic prefers running herdr, otherwise tmux; an explicit herdr preference waits
-  for its server without opening it. Discovery and failed follows retry (`MultiplexerFollower`: `multiplexers.list`,
-  `backends.open`, `backends.list`; the host runs `tmux -V` and a server probe) after 2 s, doubling with each round in
-  a row that finds no server up to 60 s; the backoff starts over after a followed server goes away, and New space (its
-  `backends.create` answered), pull to refresh, foregrounding (`HostSession.rediscover`) and a preference change look at
-  once. A preference change switches
+  for its server without opening it. Discovery and failed follows are tried again every 2 s, a fixed interval
+  (`MobileMux.follow`: the helper's backends catalog, `mux.find` for a server not yet listed, then the tree), and at
+  once when the helper's catalog changes or the preference changes; a followed server that goes away is looked for
+  the same way. A preference change switches
   live without reconnecting; until the new one answers the host's spaces are unknown (`switchingMultiplexer`). The
   exec channel names no herdr socket, so the helper uses herdr's own default, as `herdr` typed in a shell does; only
   variables the login shell's `-c` exports (`.zshenv`) reach it.
 
 ## Helper contract
 
-The phone runs, on an exec channel with no PTY and no `env` requests:
+The phone runs, on an exec channel with no PTY and no `env` requests, through the checks below:
 
 ```sh
-exec "$HOME/.dispatch/bin/versions/<sha256>/dispatch-helper" --remote --capabilities <HelperGrant> --stdio
+export DISPATCH_HELPER_HEARTBEAT='1'
+exec "$HOME/.dispatch/bin/versions/<sha256>/dispatch-helper" local
 ```
+
+The helper starts with no grant; once its `ssh.host` answer names the machine and account, the phone's helper gives
+it `HelperGrant` with `permission.set` (`helper/bin/src/parts/permission/ssh.rs`).
 
 **From the cache.** Each connection first sends `HelperBootstrap.cachedLaunchCommand` (`SSHBootstrapScript.cachedLaunch`):
 one `/bin/sh` script carrying every bundled helper's size and SHA-256 (`HelperBootstrap.bundled`, expanded and hashed
@@ -307,15 +315,17 @@ folder proved unable to run programs, for grants without agent hooks ([security]
 
 **The grant** is the Mac's full profile with hooks less file writes (`HelperGrant`: never `file.write`). Two per-host
 switches narrow it: Chat off drops `hooks.configure` and `agent.*`, Files & git off drops `git.read`. Turning either
-off sends `permissions.reduce` to the running helper (a reconnect when that fails); turning either on reconnects, as a
-grant only shrinks. The protocol the phone speaks is specified in `helper/protocol/messages/README.md`; what
+off sends `permission.set` to the running helper, which only ever narrows a grant (a reconnect when that fails);
+turning either on reconnects. A third, **UDP transport** (`HostRecord.udp`, off for new hosts and for hosts saved
+before it), adds `udp`, the carrier only ([security](security.md#udp-transport)); changing it reconnects. The protocol the phone speaks is specified in `helper/protocol/messages/README.md`; what
 they let the helper do on the host is in [security](security.md#dispatch-for-iphone). The client must:
 
 - **Liveness.** The phone sends no ping: the link's heartbeats keep it (Connection, above). A drop can reach the
   host late, so a reconnect may briefly meet the old helper. During a flood of terminal output the helper still reads
   keystrokes and cancels even though their replies wait behind the output.
 - **Host screens.** `chat.send`, `queue.start` and typed answers are verified against the terminal's screen, which
-  the helper reads only while a client attaches the terminal; without a screen they fail with `terminal_unavailable`.
+  the helper reads only while a client attaches the terminal. The phone still handles the `terminal_unavailable`
+  refusal of earlier helpers ("Not sent: the terminal was not attached."), which this tree's helper never sends.
   So a conversation keeps its terminal attached (`TerminalPresence`) even when only Chat shows. The phone names
   `screens.host`, as the Mac does: an accepting helper reads the screens of the tmux and herdr terminals the phone
   attaches from the multiplexer itself, and the phone publishes nothing for them (`HelperTerminalFeed.hostsScreens`;
@@ -359,7 +369,9 @@ they let the helper do on the host is in [security](security.md#dispatch-for-iph
   subscription got (other clients, the Mac's, get every one); one an older helper repeats changes nothing on the phone
   (`HostSession` sets neither `updated` nor calls `changed`).
 - **Plan limits.** The hello names `chat.limits`: the unfolded working row reads the agent's usage windows
-  (`ChatLimitsReader`, Chats); a helper that does not accept it gets no read and the row shows no limits.
+  (`ChatLimitsReader`, Chats) whenever the conversation is connected and verified (`limitsAvailable`); the phone does
+  not check that the helper accepted the feature, so with one that did not, the read fails and the row offers Retry
+  limits.
 - **Reattach by key**, not id: after reconnecting, `backends.open`, find terminals by topology key, then `chat.open`
   and `terminals.attach` again.
 - **Follow binding changes.** A Codex conversation gets its thread id with the first prompt; reopen `chat.open` on a
@@ -398,7 +410,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   phone is locked; only a Secure Enclave key asks Face ID (the enclave's access control, at each signature) and never
   signs unattended. Software keys older builds kept behind `biometryCurrentSet` move once, at their first use in the
   foreground, with one Face ID prompt for all of them (`KeyStore.moveFaceIDKeys`, copy first so a cut-short move loses
-  nothing). A new host takes the colour the fewest hosts show and keeps it until Edit host's Color picks another
+  nothing). A key record an older build saved without the details the helper reads from the key shows its kind's
+  label (`KeyRecord.typeLabel`) until it is read, record by record, so Edit host and the key screens never wait on it. A new host takes the colour the fewest hosts show and keeps it until Edit host's Color picks another
   (Automatic gives back the free one); colours are drawn per machine (`HostColorStore`). Two hosts reaching one machine and account show its spaces and agents once,
   under the first in the list (`sameMachine`), as the Mac keys a host by machine and uid.
 - **Windows.** A window at least 600 points both ways (the unfolded iPhone Duo) or an iPad window from 655.5 points
@@ -531,7 +544,9 @@ The policies below are the ones a change must keep; the screens themselves are d
   `#{window_activity}`) are not used: any resize redraws a window, and one control client sizing one window resizes
   its siblings, so every tab beside the one just opened read "now".
 - **Files, Review and Commits** read only, through `MobileFilesSource` and `ReviewGitReader` (never `file.write`),
-  only with a connected helper and the Files & git grant; their exact commands, bounds and cadences are the ones
+  only with a connected helper and the host's Files & git switch on (off takes only `git.read` from the grant: the
+  helper would still answer listings and reads, `file.text` and `file.read`, which the phone then does not ask for);
+  their exact commands, bounds and cadences are the ones
   [security](security.md#dispatch-for-iphone) lists, and the Mac's shared parsers and placement rules apply. Files'
   listing row has Search, the sort menu (its own button: Name, Date or Size, then which way in its words, A to Z or Z
   to A, Oldest or Newest first, Smallest or Largest first; another sort starts at its usual way, Finder's; folders
@@ -650,11 +665,14 @@ The policies below are the ones a change must keep; the screens themselves are d
   of an idle queue). Queued messages belong to the agent process they were typed for; Stop pauses the device's own
   until Resume, and Send now refuses paused or uncertain ones. Remove and Send now take the row out at once
   (`leaving`), back if the helper refuses. Side conversations (`/btw`, `/side`) are forks the
-  helper lists; a lost link ends one on the phone and the next verified connection closes the orphaned fork
-  (`closeOrphanedSides`). Background shells the agent reports (`State.shells`, Claude Code) show as a line over the
+  helper lists; a lost link ends one on the phone and the next verified connection of that conversation closes the
+  orphaned fork (`closeOrphanedSides`; the list is the session's, in memory: a fork left when the app quits or the
+  conversation's session goes is not closed by the phone). Background shells the agent reports (`State.shells`, Claude Code) show as a line over the
   composer while any runs (one names what it does, more say how many); a tap opens a sheet with each shell's
-  description, command and running time, which closes with the last shell. Attachments are offered only while the helper accepted `chat.attachments` and the
-  conversation is verified; images lose their metadata before upload, uploads are session state, and a queued
+  description, command and running time, which closes with the last shell. Attachments are offered while the host is connected and the
+  conversation is verified (`attachmentsAvailable`; whether the helper accepted `chat.attachments` is not checked,
+  so with one that did not, the upload fails); images lose their metadata before upload as on the Mac
+  ([security](security.md#agent-chat)), uploads are session state, and a queued
   message counts as delivered after a reconnect only with as many attachments. Times stay out of the bubbles' corners
   and appear on a swipe (`ChatReveal`, below). A turn's last reply shows its step count above its time; changed files
   and line counts stay in message details (an agent's message tapped, or Info in any message's long press: a user's
@@ -885,7 +903,9 @@ The policies below are the ones a change must keep; the screens themselves are d
 - **Background refresh.** A `BGAppRefreshTask` (`<bundle id>.refresh`), off by default. It connects hosts with Chat
   and the helper on through a session that asks nothing (Secure Enclave key hosts, a key an older build left behind
   Face ID, and parked hosts are skipped), reads
-  `chat.list`, notifies as Settings allows (`AgentAlerts`), sets the badge, and ends within 25 s. It never touches
+  `chat.list`, notifies as Settings allows (`AgentAlerts`) and sets the badge. Connecting waits at most 25 s
+  (`BackgroundRefresh.budget`); the `chat.list` read after it has no deadline of its own, so a host that connected
+  but does not answer holds the run until iOS ends the task, which cancels it. It never touches
   seen markers.
 - **Notifications** (`AgentAlerts`). Events between two looks at a conversation: newly needs you, Finished (was busy,
   now idle and not waiting), Failed or disconnected (was busy, and its agent left the terminal or the terminal closed
@@ -900,7 +920,7 @@ The policies below are the ones a change must keep; the screens themselves are d
   vision, Color-code hosts, unsafe pastes; not the font lists, colour schemes, dictation or background refresh, which need live lists or a permission
   prompt). What it changes arrives as `UserDefaults.didChangeNotification` when the app is back and goes through the
   setters (`MobileSettings.reload`), so terminals restyle and notifications follow; `SettingsTests` keeps the page's
-  values and defaults equal to the models'. Per host (Edit host, not Settings): Chat, Files & git, multiplexer. Unsafe
+  values and defaults equal to the models'. Per host (Edit host, not Settings): Helper, Chat, Files & git, UDP transport, multiplexer. Unsafe
   pastes sit under Hosts. Terminal
   font (`TerminalFont.all`: the Mac's list in its order, Source Code Pro, Menlo, then every font the Mac bundles, in
   `TermFonts`), Ligatures (on, the Mac's `fontLigatures`: off writes `font-feature = -calt, -liga, -dlig`), colour scheme (Ghostty's bundled
@@ -1226,7 +1246,7 @@ Release build on a real iPhone, by hand. Nothing below has been run on a device 
 
 ## Known limitations
 
-- mosh deferred past v1; push notifications (need a relay) out of scope; iCloud never.
+- Stock mosh is not offered (a host's UDP transport is the helper's own); push notifications (need a relay) out of scope; iCloud never.
 - iPad: one window only (multi-window needs per-scene compositions and host sessions); no Mac Catalyst and no
   "Designed for iPad" on the Mac. Esc does not go back.
 - The iOS 26 New-button fallback (`.search` tab role) is untested: only the iOS 27 runtime has been used.

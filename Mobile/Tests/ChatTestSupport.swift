@@ -343,6 +343,22 @@ final class ScriptedHelper {
                      timeMs: raw["time_ms"] as? Int64)
     }
 
+    /// What the helper sends in place of a chat's listing larger than its link carries: the listing with its error.
+    func sendTooLargeListing() {
+        guard let listing else { return }
+        serial += 1
+        let replaced = Api.ChatListing(error: "too_large: the value is larger than the link carries (12000000 bytes)")
+        emit(.chat(.listing(.init(object: listing, version: serial, listing: replaced))))
+    }
+    /// Whether the chat's open records are asked for.
+    var recordsOpen: Bool { rows != nil }
+    /// What the helper sends in place of a chat's open records larger than its link carries: the records absent.
+    func sendTooLargeRecords() {
+        guard let rows else { return }
+        serial += 1
+        emit(.chat(.records(.init(object: rows, version: serial, records: nil))))
+    }
+
     private func publishListing() {
         guard let listing else { return }
         serial += 1

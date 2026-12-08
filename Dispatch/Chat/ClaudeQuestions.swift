@@ -14,7 +14,9 @@ struct ClaudeQuestions: Equatable {
         let header: String
         let options: [Option]
         let multiple: Bool
-        var id: String { text }
+        /// The helper's id for the question: a form may ask the same text twice, and each keeps its own answer.
+        var key: String? = nil
+        var id: String { key ?? text }
     }
     let questions: [Question]
 
@@ -63,7 +65,9 @@ final class ClaudeQuestionDraft {
         let labels = question.options.filter { selected[question.id, default: []].contains($0.label) }.map(\.label)
         return labels.isEmpty ? nil : labels.joined(separator: ", ")
     }
+    /// The answers by question text (what the card shows); a text asked twice shows its first answer. The helper gets
+    /// each question's own (`replySnapshot`).
     var answers: [String: String] {
-        Dictionary(uniqueKeysWithValues: questionnaire.questions.compactMap { question in answer(question).map { (question.text, $0) } })
+        Dictionary(questionnaire.questions.compactMap { question in answer(question).map { (question.text, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 }

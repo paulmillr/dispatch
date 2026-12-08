@@ -25,12 +25,7 @@ enum GitLink {
       opened = true
       for await update in values {
         guard let update else { throw LinkError.lost }
-        if let error = update.error { throw GitError.failed(error) }
-        if case .failure(let failure)? = update.state {
-          if let code = failure.code { throw HelperFailure(code: code, message: failure.message) }
-          throw failure.kind == .notRepository ? GitError.notRepository : GitError.failed(failure.message)
-        }
-        result = .success(update.state)
+        result = .success(try value(update))
         break
       }
     } catch {
@@ -44,6 +39,18 @@ enum GitLink {
       AppHelper.objects.close(object)
     }
     return try result.get()
+  }
+
+  /// A key's state as the app takes it: git's failure as GitError or the helper's code; a state the helper replaced with
+  /// its error because it was larger than its link carries is `HelperFailure.tooLarge`.
+  static func value(_ update: Api.GitUpdate) throws -> Api.GitState? {
+    if let error = update.error { throw HelperFailure.isTooLarge(error) ? HelperFailure.tooLarge : GitError.failed(error) }
+    if case .failure(let failure)? = update.state {
+      if failure.code == "too_large" || HelperFailure.isTooLarge(failure.message) { throw HelperFailure.tooLarge }
+      if let code = failure.code { throw HelperFailure(code: code, message: failure.message) }
+      throw failure.kind == .notRepository ? GitError.notRepository : GitError.failed(failure.message)
+    }
+    return update.state
   }
 
   /// A page of the log, newest first from `skip`: the part's pages (oldest-based) that hold it, cut to the window.
@@ -91,10 +98,14 @@ enum GitLink {
     GitDiff(path: d.path, oldPath: d.oldPath, text: d.text, binary: d.binary, oldSize: d.oldSize, newSize: d.newSize, truncated: d.truncated)
   }
 
+  /// The most parents and refs one commit keeps: git's largest real merges have a few dozen parents; a host's
+  /// list past these would make the graph and the ref merge slow, not more right.
+  static let parentLimit = 64, refLimit = 256
+
   static func commit(_ c: Api.GitLogCommit) -> GitCommit {
     let kinds: [GitRefKind] = [.head, .branch, .remote, .tag]
-    let refs = c.refs.compactMap { r in nth(kinds, r.kind.rawValue).map { GitRef(name: r.name, kind: $0, current: r.current) } }
-    return GitCommit(hash: c.hash, parents: c.parents, subject: c.subject, body: c.body, author: c.author, email: c.email,
+    let refs = c.refs.prefix(refLimit).compactMap { r in nth(kinds, r.kind.rawValue).map { GitRef(name: r.name, kind: $0, current: r.current) } }
+    return GitCommit(hash: c.hash, parents: Array(c.parents.prefix(parentLimit)), subject: c.subject, body: c.body, author: c.author, email: c.email,
                      date: Date(timeIntervalSince1970: TimeInterval(c.date)), refs: refs, signature: c.signature.flatMap(signature),
                      zone: c.zone, committer: c.committer.map { GitPerson(name: $0.name, email: $0.email,
                                                                          date: Date(timeIntervalSince1970: TimeInterval($0.date)), zone: $0.zone) })

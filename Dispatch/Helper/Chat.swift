@@ -243,7 +243,9 @@ final class ChatLink {
     if let source { return try await follow(source) }
     _ = try await open(.list) { [weak self] notify in
       guard let self, case .chat(.list(let state)) = notify else { return }
-      guard let row = state.list?.chats.first(where: { $0.terminal == self.pane }) else { return }
+      // A list the helper could not send (larger than its link carries) cannot name the pane's chat: said, not waited on.
+      guard let list = state.list else { self.failed?(HelperFailure.tooLarge); return }
+      guard let row = list.chats.first(where: { $0.terminal == self.pane }) else { return }
       if row.chat == self.chat {
         if let pending = self.following, self.opening === pending.watch, pending.source != .chat(row.chat) {
           self.following = nil
@@ -269,10 +271,7 @@ final class ChatLink {
   private func follow(_ source: Source) async throws {
     if let pending = following, pending.source == source, opening === pending.watch,
        pending.watch.epoch == AppHelper.objects.epoch {
-      let state = try await wait(pending.watch) { notify -> Api.ChatListingState? in
-        guard case .chat(.listing(let state)) = notify else { return nil }
-        return state
-      }
+      let state = try await wait(pending.watch, Self.listing)
       if state.listing != nil { _ = try await wait(pending.rows, Self.records) }
       try Task.checkCancellation()
       guard following?.watch === pending.watch, state.listing == nil || identified?.source == source else { throw CancellationError() }
@@ -353,19 +352,29 @@ final class ChatLink {
         guard let self, !self.closed, epoch == AppHelper.objects.epoch,
               (committed ? self.source == source : self.following?.watch === watch),
               case .chat(.listing(let state)) = notify else { return }
+        // A listing the helper replaced (larger than its link carries) has no value to show: the shown one stays and
+        // the chat says why it stopped; before the first one, the wait below fails with it.
+        if let listing = state.listing, Self.tooLarge(listing) {
+          if committed { self.failed?(HelperFailure.tooLarge) }
+          return
+        }
         header = state
         if committed { listing(self, state) } else { commit(self); pend(self, state) }
       }
       _ = try await open(source.key(.open), watch: rows) { [weak self] notify in
         guard let self, !self.closed, epoch == AppHelper.objects.epoch,
-              (committed ? self.source == source : self.following?.watch === watch),
-              let items = Self.records(notify) else { return }
+              (committed ? self.source == source : self.following?.watch === watch) else { return }
+        let items: [Api.ChatRecord]?
+        do { items = try Self.records(notify) } catch {
+          // Records gone while the listing still names the chat were too large to send; with the chat gone, the
+          // listing's end already said so.
+          if committed, self.identified != nil { self.failed?(error) }
+          return
+        }
+        guard let items else { return }
         arrived(self, items)
       }
-      let state = try await wait(watch) { notify -> Api.ChatListingState? in
-        guard case .chat(.listing(let state)) = notify else { return nil }
-        return state
-      }
+      let state = try await wait(watch, Self.listing)
       if state.listing != nil { _ = try await wait(rows, Self.records) }
       try Task.checkCancellation()
       guard committed else { throw CancellationError() }
@@ -381,7 +390,7 @@ final class ChatLink {
   /// The first listing with records is the chat's history; later values its state, queue and new interactions.
   /// An archived page: its records with its title and state, on each change; a failed read shows its error.
   private func publish(before: Api.ChatValue?) {
-    if case .transcript? = source, let error = listing?.error { failed?(HelperFailure(code: "unavailable", message: error)); return }
+    if case .transcript? = source, let failure = listing.flatMap(Self.failure) { failed?(failure); return }
     guard let source, let value, let records else { return }
     guard case .chat(let chat) = source else {
       if !shown || listing?.generation != generation { fresh = true }
@@ -396,7 +405,7 @@ final class ChatLink {
       // binding is provisional (""), so its drafts and presentation stay its own, not every unnamed chat's with this number.
       published = converted(records)
       receive?(.history(Self.history(value, pane: pane, records: converted(records), earlier: earlier, pending: false)))
-      receive?(.queue(value.queue.map(Self.queued), value.queueError.map { HelperFailure(code: "queue", message: $0) }))
+      receive?(.queue(Self.queue(value), value.queueError.map { HelperFailure(code: "queue", message: $0) }))
       interactions(value)
       return
     }
@@ -406,7 +415,7 @@ final class ChatLink {
         pendingIdle = value
       } else { receive?(.state(Self.state(value))) }
     }
-    if before?.queue != value.queue || before?.queueError != value.queueError { receive?(.queue(value.queue.map(Self.queued), value.queueError.map { HelperFailure(code: "queue", message: $0) })) }
+    if before?.queue != value.queue || before?.queueError != value.queueError { receive?(.queue(Self.queue(value), value.queueError.map { HelperFailure(code: "queue", message: $0) })) }
     interactions(value)
   }
 
@@ -417,7 +426,7 @@ final class ChatLink {
     if let pane { source = .chat(UInt32(pane)) }
     (self.value, shown, published) = (value, true, records)
     receive?(.history(Self.history(value, pane: pane, records: records, earlier: nil, pending: false)))
-    receive?(.queue(value.queue.map(Self.queued), nil))
+    receive?(.queue(Self.queue(value), nil))
     interactions(value)
   }
 
@@ -496,7 +505,10 @@ final class ChatLink {
       asked.remove(id)
       receive?(.interaction(.init(id: id, key: nil, approval: false, blocking: false, questions: [], turn: nil, record: nil)))
     }
-    for interaction in value.interactions where asked.insert(interaction.id).inserted {
+    // One whose questions repeat an id is a broken or hostile helper's (an honest one refuses such a form): never asked,
+    // since its answers are keyed by question id.
+    for interaction in value.interactions where Set(interaction.questions.map(\.id)).count == interaction.questions.count
+      && asked.insert(interaction.id).inserted {
       receive?(.interaction(Self.interaction(interaction)))
     }
   }
@@ -525,7 +537,12 @@ final class ChatLink {
     showing = operations.run(owner: self) { [self] in
       guard let listing, let open = records else { return }
       for (index, root) in listing.blocks.enumerated() where sealed[root] == nil {
-        guard let block = try? await first(source.key(.block(.init(index: UInt32(index)))), Self.records) else { return }
+        let block: [Api.ChatRecord]
+        do { block = try await first(source.key(.block(.init(index: UInt32(index)))), Self.records) } catch {
+          // A block the helper could not send (larger than its link carries) is said; a closed or ended read is not.
+          if let failure = error as? HelperFailure, !Task.isCancelled, self.source == source { failed?(failure) }
+          return
+        }
         sealed[root] = block
       }
       let all = listing.blocks.compactMap { sealed[$0] }.flatMap { $0 } + open
@@ -566,7 +583,7 @@ final class ChatLink {
     await withTaskCancellationHandler {
       for read in reads {
         let (name, text) = await read.value
-        if let text { texts[name] = text ?? "" }
+        if let text { texts[name] = Self.shown(text ?? "") }
       }
     } onCancel: {
       for read in reads { read.cancel() }
@@ -590,7 +607,7 @@ final class ChatLink {
     operations.run(owner: self) { [self] in
       let object = try? await open(key) { [weak self] notify in
         guard let self, self.source == source, case .chat(.text(let state)) = notify, let text = state.text else { return }
-        self.texts[name] = text
+        self.texts[name] = Self.shown(text)
         self.replace()
         // Records and their text travel independently. Apply the filled records before releasing their idle state.
         if let idle = self.pendingIdle, idle == self.value, self.waiting == nil,
@@ -638,7 +655,7 @@ final class ChatLink {
       }
     }
     try validate()
-    if let error = listing.error { throw HelperFailure(code: "unavailable", message: error) }
+    if let failure = Self.failure(listing) { throw failure }
     var records: [Api.ChatRecord] = []
     for index in listing.blocks.indices { records += try await first(page.key(.block(.init(index: UInt32(index)))), Self.records) }
     records += try await first(page.key(.open), Self.records)
@@ -653,11 +670,12 @@ final class ChatLink {
   }
 
   /// The first value `pick` finds on `key`'s object, which closes then.
-  private func first<T: Sendable>(_ key: Api.ChatKey, _ pick: @escaping @Sendable (Api.Notify) -> T?) async throws -> T {
+  private func first<T: Sendable>(_ key: Api.ChatKey, _ pick: @escaping @Sendable (Api.Notify) throws -> T?) async throws -> T {
     try await wait(Watch(epoch: AppHelper.objects.epoch, temporary: true), opening: key, pick)
   }
 
-  private func wait<T: Sendable>(_ watch: Watch, opening: Api.ChatKey? = nil, _ pick: @escaping @Sendable (Api.Notify) -> T?) async throws -> T {
+  /// The first value `pick` finds on `watch`; a value `pick` refuses (throws) fails the wait with its error.
+  private func wait<T: Sendable>(_ watch: Watch, opening: Api.ChatKey? = nil, _ pick: @escaping @Sendable (Api.Notify) throws -> T?) async throws -> T {
     let (values, more) = AsyncThrowingStream<T, any Error>.makeStream()
     let task = operations.run(owner: self) { [weak self] in
       var object: AppHelper.Objects.Key?
@@ -674,7 +692,7 @@ final class ChatLink {
         watch.waiters[id] = continuation
         if let value = watch.value { switch value { case .success(let value): continuation.yield(value); case .failure(let error): continuation.finish(throwing: error) } }
         var found: T?
-        for try await update in updates { if let value = pick(update) { found = value; break } }
+        for try await update in updates { if let value = try pick(update) { found = value; break } }
         guard let found else { throw CancellationError() }
         result = .success(found)
       } catch { result = .failure(error) }
@@ -698,10 +716,55 @@ final class ChatLink {
     } onCancel: { task.cancel() }
   }
 
-  nonisolated static func records(_ notify: Api.Notify) -> [Api.ChatRecord]? {
+  // MARK: values the helper replaced because they were larger than its link carries
+  //
+  // The helper never drops such a value: a listing gets its error, a text becomes the helper's sentence, records, a list
+  // or a catalog arrive as absent. Each reads here as `HelperFailure.tooLarge`, never as an empty chat, a wait that
+  // never ends, or the helper's sentence shown as a tool's output.
+
+  /// The open records or a block a records value carries; absent records (larger than the link carries, or the chat
+  /// gone) fail with `HelperFailure.tooLarge`, so a wait for them ends.
+  nonisolated static func records(_ notify: Api.Notify) throws -> [Api.ChatRecord]? {
     guard case .chat(.records(let state)) = notify else { return nil }
-    return state.records?.records
+    guard let records = state.records else { throw HelperFailure.tooLarge }
+    return records.records
   }
+
+  /// A listing state; one whose listing the helper replaced fails with `HelperFailure.tooLarge`.
+  nonisolated static func listing(_ notify: Api.Notify) throws -> Api.ChatListingState? {
+    guard case .chat(.listing(let state)) = notify else { return nil }
+    if let listing = state.listing, tooLarge(listing) { throw HelperFailure.tooLarge }
+    return state
+  }
+
+  /// The host's chat list; an absent one (an honest helper always has one) was too large to send.
+  nonisolated static func list(_ notify: Api.Notify) throws -> Api.ChatList? {
+    guard case .chat(.list(let state)) = notify else { return nil }
+    guard let list = state.list else { throw HelperFailure.tooLarge }
+    return list
+  }
+
+  /// A models or efforts menu; an absent one (the helper sends none before it has one) was too large to send.
+  nonisolated static func catalog(_ notify: Api.Notify) throws -> Api.ChatCatalog? {
+    guard case .chat(.catalog(let state)) = notify else { return nil }
+    guard let catalog = state.catalog else { throw HelperFailure.tooLarge }
+    return catalog
+  }
+
+  /// Whether the helper replaced this listing's value with its error because it was larger than its link carries.
+  nonisolated static func tooLarge(_ listing: Api.ChatListing) -> Bool { listing.error.map(HelperFailure.isTooLarge) ?? false }
+
+  /// What a listing's error says to the app: `HelperFailure.tooLarge` for one the helper replaced, else its words.
+  nonisolated static func failure(_ listing: Api.ChatListing) -> HelperFailure? {
+    guard let error = listing.error else { return nil }
+    return HelperFailure.isTooLarge(error) ? .tooLarge : HelperFailure(code: "unavailable", message: error)
+  }
+
+  /// The sentence the helper sends in place of a tool's output or a diff larger than its link carries.
+  nonisolated static let tooLargeText = "too_large: the value is larger than the link carries"
+
+  /// A tool's output or a diff as the chat shows it: the helper's replacement reads as `HelperFailure.tooLarge`'s message.
+  nonisolated static func shown(_ text: String) -> String { text.hasPrefix(tooLargeText) ? HelperFailure.tooLarge.message : text }
 
   @discardableResult
   private func end(_ object: AppHelper.Objects.Key, error: any Error = LinkError.lost) -> Task<Void, Never>? {
@@ -763,11 +826,8 @@ final class ChatLink {
     var selected: UInt32?
     if chat == nil, let pane {
       if objects.isEmpty { try await open() }
-      let list = try await first(.list) { notify -> Api.ChatListState? in
-        guard case .chat(.list(let state)) = notify else { return nil }
-        return state
-      }
-      guard let row = list.list?.chats.first(where: { $0.terminal == pane }) else {
+      let list = try await first(.list, Self.list)
+      guard let row = list.chats.first(where: { $0.terminal == pane }) else {
         throw HelperFailure(code: "unavailable", message: "No chat is bound in this terminal yet.")
       }
       guard !closed, AppHelper.objects.epoch == epoch else { throw LinkError.lost }
@@ -775,10 +835,7 @@ final class ChatLink {
       if chat != row.chat { try await follow(.chat(row.chat)) }
     }
     if identified == nil, let following, following.source == source, following.watch.epoch == epoch {
-      let state = try await wait(following.watch) { notify -> Api.ChatListingState? in
-        guard case .chat(.listing(let state)) = notify else { return nil }
-        return state
-      }
+      let state = try await wait(following.watch, Self.listing)
       guard let listing = state.listing else {
         throw HelperFailure(code: "unavailable", message: "No chat is bound in this terminal yet.")
       }
@@ -908,7 +965,7 @@ final class ChatLink {
   }
 
   /// The queue as the chat's newest value has it.
-  var queued: [HelperChat.Queued] { (value?.queue ?? []).map(Self.queued) }
+  var queued: [HelperChat.Queued] { value.map(Self.queue) ?? [] }
 
   func resume(session: String?) async throws {
     let target = try await self.target(session)
@@ -937,7 +994,7 @@ final class ChatLink {
         return state.text
       }
       guard let text else { throw HelperFailure(code: "unavailable", message: "This tool output is no longer available.") }
-      texts["output/" + record.id] = text
+      texts["output/" + record.id] = Self.shown(text)
     }
     return self.record(record)
   }
@@ -967,10 +1024,7 @@ final class ChatLink {
   /// The models menu, or `model`'s efforts menu; a menu the harness could not read fails.
   private func catalog(model: String? = nil) async throws -> Api.ChatCatalog {
     guard let chat else { throw HelperFailure(code: "unavailable", message: "No chat is bound in this terminal yet.") }
-    let catalog = try await first(.catalog(.init(chat: chat, model: model))) { notify -> Api.ChatCatalog? in
-      guard case .chat(.catalog(let state)) = notify else { return nil }
-      return state.catalog
-    }
+    let catalog = try await first(.catalog(.init(chat: chat, model: model)), Self.catalog)
     if let error = catalog.error { throw HelperFailure(code: "unavailable", message: error) }
     return catalog
   }
@@ -1032,13 +1086,17 @@ final class ChatLink {
                  documents: documents, tool: r.tool.map(tool), inline_reasoning: r.inlineReasoning, activity_ms: r.activityMs)
   }
 
+  /// A count of a file's lines a host says (a patch's additions, a read's lines): no file has more than Int32.max, so
+  /// sums and line numbers built on it never overflow.
+  nonisolated static func lines(_ count: UInt64) -> Int { Int(min(count, UInt64(Int32.max))) }
+
   func tool(_ t: Api.ChatTool) -> HelperChat.Tool {
     typealias Selection = HelperChat.Tool.Read.Selection
     let read = t.read.map { read -> HelperChat.Tool.Read in
       let selection: Selection = switch read.selection {
-      case .lines(let l): .init(kind: "lines", start: Int(clamping: l.start), end: Int(clamping: l.end), count: nil)
-      case .first(let f): .init(kind: "first", start: nil, end: nil, count: Int(clamping: f.count))
-      case .last(let l): .init(kind: "last", start: nil, end: nil, count: Int(clamping: l.count))
+      case .lines(let l): .init(kind: "lines", start: Self.lines(l.start), end: Self.lines(l.end), count: nil)
+      case .first(let f): .init(kind: "first", start: nil, end: nil, count: Self.lines(f.count))
+      case .last(let l): .init(kind: "last", start: nil, end: nil, count: Self.lines(l.count))
       default: .init(kind: "all", start: nil, end: nil, count: nil)
       }
       return .init(path: Self.text(read.path), selection: selection, source: read.source)
@@ -1048,8 +1106,15 @@ final class ChatLink {
                  search: t.search.map { .init(pattern: $0.pattern, paths: $0.paths, filters: $0.filters, standard_input: $0.standardInput) },
                  shell: t.shell.map { .init(command: $0.command, kind: $0.kind, swift_tests: $0.swiftTests) },
                  children: t.children.map(record), orchestration: t.orchestration, patch: t.patch, confirmed_result: t.confirmedResult,
-                 additions: Int(clamping: t.additions), deletions: Int(clamping: t.deletions))
+                 additions: Self.lines(t.additions), deletions: Self.lines(t.deletions))
   }
+
+  /// The most queued messages the apps take from one chat value: far past a helper's own queue (50) or an agent's,
+  /// so that a host's queue of hundreds of thousands never reaches the views, which match each row against the last.
+  nonisolated static let queueLimit = 1_000
+
+  /// A chat value's queue as the apps show it: at most `queueLimit` rows, the first ones.
+  nonisolated static func queue(_ value: Api.ChatValue) -> [HelperChat.Queued] { value.queue.prefix(queueLimit).map(queued) }
 
   nonisolated static func queued(_ q: Api.ChatQueued) -> HelperChat.Queued {
     let preview = q.preview.map { p -> HelperChat.Queued.Preview in

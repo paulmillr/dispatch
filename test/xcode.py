@@ -45,6 +45,10 @@ MACHINE = re.compile(r'ProcessInfo\.processInfo\.environment|NSHomeDirectory\(|h
 SYSTEM = {'Dispatch/Helper/System.swift', 'Dispatch/Helper/AppReplay.swift', 'Vendor/Term/Sources/TermApple/Launch.swift',
           'Vendor/Term/Sources/TermApple/Theme.swift', 'Vendor/Term/Sources/TermApple/TerminalView.swift',
           'Vendor/Term/Sources/TermApple/KittyMedia.swift'}
+# A repeated key traps `Dictionary(uniqueKeysWithValues:)`, and the app's keys often come from a helper, a host, a model or
+# a transcript, any of which may repeat one: app sources use `uniquingKeysWith:`, or say on the line why the keys are
+# unique (`// unique-keys: <why>`). Test sources are not checked.
+UNIQUE = re.compile(r'Dictionary\(uniqueKeysWithValues:(?!.*// unique-keys: \S)')
 # A process a test runs or waits for itself: replay neither records it nor sees it run (its watchdog calls the app
 # idle meanwhile). Tests run processes through TestSupport.live (to its end) or start (beside the test).
 PROCESS = re.compile(r'\.run\(\)|\.waitUntilExit\(\)')
@@ -60,6 +64,15 @@ def direct(root, pattern, folders, exempt):
 def machine(root):
     """Lines of app and test sources outside System that read a machine fact, as file:line."""
     return direct(root, MACHINE, ('Dispatch', 'DispatchTests', 'Vendor/Term/Sources'), SYSTEM)
+
+
+def unique_keys(root, folders=('Dispatch', 'Mobile')):
+    """Lines of app sources that build a dictionary that traps on a repeated key, without saying why it cannot, as file:line.
+    A run checks the Mac app's sources; xcode.test.py checks both apps'."""
+    return [f'{path.relative_to(root)}:{number}' for folder in folders
+            for path in sorted((root / folder).rglob('*.swift'))
+            if 'Tests' not in path.relative_to(root).parts and 'UITests' not in path.relative_to(root).parts and path.is_file()
+            for number, line in enumerate(path.read_text().splitlines(), 1) if UNIQUE.search(line)]
 
 
 def processes(root):
@@ -265,6 +278,9 @@ def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=No
     if found := processes(root):
         raise ValueError('Test processes run through TestSupport.live or start (docs/replay.md); run directly at:\n  '
                          + '\n  '.join(found))
+    if found := unique_keys(root, ('Dispatch',)):
+        raise ValueError('Dictionary(uniqueKeysWithValues:) traps on a repeated key: use uniquingKeysWith:, or say why the keys '
+                         'are unique on the line (// unique-keys: <why>), at:\n  ' + '\n  '.join(found))
     selection = selection or resolve(tests, skips, benchmarks=benchmarks, root=root)
     tests = selection["selected"]
     build = output or root / "build"

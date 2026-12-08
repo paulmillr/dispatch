@@ -16,9 +16,9 @@ fn a_clients_chosen_pane_survives_another_clients_selection() {
     use super::format::{Field, Record as Fields};
     let mut model = Model::new();
     let mut tmux = Tmux::new(false, backend(&mut model, "tmux"));
-    let window = tmux.window(&mut model, "@1");
-    let first = tmux.pane(&mut model, "%1");
-    let second = tmux.pane(&mut model, "%2");
+    let window = tmux.window(&mut model, "@1").unwrap();
+    let first = tmux.pane(&mut model, "%1").unwrap();
+    let second = tmux.pane(&mut model, "%2").unwrap();
     let leaf = |pane| Layout { x:0, y:0, cols:40, rows:24, cell:Cell::Pane(pane) };
     model.edit(window, |w:&mut Window| {
         w.layout = Some(Layout { x:0, y:0, cols:81, rows:24, cell:Cell::Split(Axis::Columns,vec![leaf(first),leaf(second)]) });

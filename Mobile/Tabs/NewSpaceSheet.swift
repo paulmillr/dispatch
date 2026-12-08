@@ -394,8 +394,8 @@ struct NewSpaceSheet: View {
         for tab in workspace.tabs {
             for pane in tab.panes {
                 guard var path = workspace.host.abbreviate(pane.cwd) else { continue }
-                while !path.isEmpty, path != "/", path != "~" {
-                    known.insert(path)
+                // A path already known has its parents known too (otherwise every pane's every parent would be walked).
+                while !path.isEmpty, path != "/", path != "~", known.insert(path).inserted {
                     guard let slash = path.lastIndex(of: "/") else { break }
                     path = String(path[..<slash])
                 }

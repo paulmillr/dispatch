@@ -9,14 +9,18 @@ impl Tmux {
             .iter().any(|prefix| line.starts_with(prefix.as_bytes()))
     }
 
+    /// The client's session is now `id` (`$N`; anything else is not tmux's and changes nothing).
     pub(super) fn session(&mut self, model: &mut Model, id: &str, text: String) {
+        if !super::identity(id, '$') {
+            return;
+        }
         if self.session.is_none() || self.keys.id(id) != self.session {
             if let Some(old) = self.session.take() {
                 model.remove(old);
                 self.prune(model);
             }
             let session = Body::Session(Session::default());
-            let session = self.keys.node(model, id, || (id.to_owned(), session));
+            let Some(session) = self.keys.bounded(model, id, super::NODES, || (id.to_owned(), session)) else { return };
             model.edit(self.backend, |backend: &mut Backend| {
                 backend.sessions.push(session);
                 backend.active = Some(session);
@@ -51,11 +55,11 @@ impl Tmux {
         match verb {
             b"%extended-output" => {
                 let data = simd::splitn(rest, 3, b' ').nth(2).ok_or(Error::Malformed)?;
-                let pane = self.pane(model, id);
+                let pane = self.pane(model, id).ok_or(Error::Malformed)?;
                 simd::unescape(data, model.output(pane))?;
             }
             b"%layout-change" => {
-                let window = self.window(model, id);
+                let window = self.window(model, id).ok_or(Error::Malformed)?;
                 let mut parts = simd::splitn(rest, usize::MAX, b' ');
                 let (full, visible) = (
                     parts.next().ok_or(Error::Malformed)?,
@@ -65,7 +69,7 @@ impl Tmux {
                 Self::flags(model, window, parts.next().unwrap_or_default());
             }
             b"%window-add" => {
-                self.window(model, id);
+                self.window(model, id).ok_or(Error::Malformed)?;
             }
             b"%unlinked-window-close" => {
                 if let Some(window) = known {

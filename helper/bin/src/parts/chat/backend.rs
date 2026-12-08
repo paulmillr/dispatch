@@ -424,7 +424,10 @@ impl Backend {
             if let Some(connection)=self.questions.iter().find_map(|(&connection,(chat,interaction))|
                 (*chat==params.chat&&interaction.id==params.interaction).then_some(connection)) {
             let native=self.native.as_ref().ok_or(std::io::ErrorKind::NotConnected)?;
-            native.borrow_mut().hooks.reply(connection,Outcome::Ok(api::ChatIngested{answers:Some(params.answers.clone())}.encoded()))?;
+            let answer=api::ChatIngested{answers:Some(params.answers.clone())}.encoded();
+            // An answer the hook connection cannot carry fails this call; the question stays for a shorter one.
+            if answer.len()>crate::hooks::LIMIT-64{return Err(std::io::Error::other("too_large: the answer is larger than a hook connection carries"))}
+            native.borrow_mut().hooks.reply(connection,Outcome::Ok(answer))?;
             self.questions.remove(&connection);
             self.answered.insert(connection,Some((client,call)));
             self.rebuild_questions(params.chat);
@@ -882,7 +885,10 @@ impl Backend {
                 let own_usage=self.controls.get(&chat).is_some_and(|control|control.state.walk.reading_usage());
                 value.attention=value.dialog.as_deref().filter(|_|self.guards.get(&chat)==Some(&None)&&!own_usage).and_then(|reason|match reason{
                     "permission prompt"=>Some("Claude needs permission in Terminal."),"input needed"=>Some("Claude is waiting for an answer in Terminal."),"dialog open"=>Some("Claude has a dialog open in Terminal."),_=>None}).map(str::to_owned);
-                self.bind(crate::chat::Binding{chat,terminal:session.pane,process:session.process,session:Some(session.registration.session),transcript:Some(session.registration.transcript),directory:session.registration.directory},value,now)?;
+                // A binding that fails is that chat's failure, as Codex's is (never this helper's end).
+                if let Err(error)=self.bind(crate::chat::Binding{chat,terminal:session.pane,process:session.process,session:Some(session.registration.session),transcript:Some(session.registration.transcript),directory:session.registration.directory},value,now){
+                    if self.live.contains_key(&chat){self.fail(chat,error.to_string());}continue
+                }
                 self.live.get_mut(&chat).unwrap().started_ms=started;
                 current.insert(chat,self.live[&chat].binding.clone());
             }
@@ -958,7 +964,8 @@ impl Backend {
             if !history_allowed {summaries.close();}
             let keys:BTreeSet<_>=self.live.values().filter(|live|listed&&history_allowed&&!live.retired&&live.binding.terminal!=0&&matches!(live.value.key.as_str(),"claude"|"codex")).filter_map(transcript_key).collect();
             if history_allowed&&summaries.resume()? {
-                for key in &keys {summaries.select(&api::ChatKeyTranscript{key:key.harness.clone(),path:key.path.clone(),session:key.session.clone(),earlier:None,child:api::ChatChild::Open},None)?;}
+                // A summary that cannot be read (its file, a watch it cannot make) is that chat's to miss.
+                for key in &keys {if let Err(error)=summaries.select(&api::ChatKeyTranscript{key:key.harness.clone(),path:key.path.clone(),session:key.session.clone(),earlier:None,child:api::ChatChild::Open},None){crate::hooks::noted(&SUMMARY,&format!("dispatch-helper: a chat summary was not read: {error}"));}}
             }
             summaries.retain(&keys);summaries.step(now)?;
         }
@@ -1128,7 +1135,9 @@ impl Backend {
             let allowed=!self.closing&&!self.clients.is_empty()&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
             let mut grants=if allowed&&self.enabled("claude"){self.hooked.iter().filter(|binding|self.live.get(&binding.chat).is_some_and(|live|!live.retired&&live.binding==**binding)).map(|binding|crate::hooks::Grant{harness:"claude".into(),binding:binding.clone(),sources:vec![binding.process.clone()]}).collect::<Vec<_>>()}else{Vec::new()};
             if allowed&&self.enabled("codex"){grants.extend(self.owners());}
-            let mut native=native.borrow_mut();grants.retain(|grant|native.panes.get(&grant.binding.terminal).is_some_and(|pane|!pane.eof&&pane.ended.is_none()));native.hooks.publish(grants)?;
+            let mut native=native.borrow_mut();grants.retain(|grant|native.panes.get(&grant.binding.terminal).is_some_and(|pane|!pane.eof&&pane.ended.is_none()));// What it cannot publish now (its record's directory, its identity) it publishes on a later pass; the
+            // helper goes on without hooks meanwhile.
+            if let Err(error)=native.hooks.publish(grants){crate::hooks::noted(&PUBLISH,&format!("dispatch-helper: agent hooks were not published: {error}"));}
         }
         self.queues_step(now)?;
         Ok(())
@@ -1202,7 +1211,7 @@ impl Backend {
     fn queues_step(&mut self,now:u64)->std::io::Result<()> {
         let walking=self.controls.keys().copied().chain(self.written.values().map(|write|write.chat))
             .chain(self.queued.iter().filter_map(|(&chat,commands)|(!commands.is_empty()).then_some(chat))).collect();
-        if let Some(queues)=&mut self.queues{queues.walking(&walking);queues.step(now)?;}self.queue_events(now)
+        if let Some(queues)=&mut self.queues{queues.walking(&walking);queues.retire(|chat|self.live.contains_key(&chat));queues.step(now)?;}self.queue_events(now)
     }
     fn queue_events(&mut self,now:u64)->std::io::Result<()> {
         for event in self.queues.as_mut().map_or(Vec::new(),super::queue::Queues::events) {
@@ -1440,7 +1449,7 @@ impl Backend {
         let keys=self.live.values().filter(|live|!live.retired&&live.binding.terminal!=0&&matches!(live.value.key.as_str(),"claude"|"codex"))
             .filter_map(transcript_key).collect::<Vec<_>>();
         if let Some(summaries)=&mut self.summaries&&summaries.resume()? {
-            for key in keys {summaries.select(&api::ChatKeyTranscript{key:key.harness,path:key.path,session:key.session,earlier:None,child:api::ChatChild::Listing},None)?;}
+            for key in keys {if let Err(error)=summaries.select(&api::ChatKeyTranscript{key:key.harness,path:key.path,session:key.session,earlier:None,child:api::ChatChild::Listing},None){crate::hooks::noted(&SUMMARY,&format!("dispatch-helper: a chat summary was not read: {error}"));}}
         }
         Ok(())
     }
@@ -1773,3 +1782,8 @@ pub(crate) fn terminal_draft(agent: &str, text: &str) -> String {
     let more = if text.chars().nth(DRAFT_QUOTE).is_some() { "…" } else { "" };
     format!("terminal_draft: {agent}'s prompt in Terminal already has “{quote}{more}”. Clear it or send it there first.")
 }
+
+/// The hook registry's publish failed (said once a helper: `hooks::noted`).
+static PUBLISH:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+/// A transcript summary could not be read (said once a helper).
+static SUMMARY:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);

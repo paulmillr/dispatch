@@ -48,7 +48,7 @@ enum DemoScenario {
 
         /// By terminal id, as the helper's requests name them.
         var terminals: [UInt64: Content] {
-            Dictionary(uniqueKeysWithValues: sketch.ids.compactMap { key, id in content[key].map { (id, $0) } })
+            Dictionary(uniqueKeysWithValues: sketch.ids.compactMap { key, id in content[key].map { (id, $0) } }) // unique-keys: a demo's own fixed ids
         }
     }
 

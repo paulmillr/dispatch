@@ -53,10 +53,26 @@ struct KeyRecord: Identifiable, Equatable, Codable, Sendable {
 
     var blob: Data? { detail?.blob }
 
-    /// The key UI is presented only after its records have been hydrated.
-    var typeLabel: String {
-        precondition(detail != nil, "Key metadata must be loaded before presentation")
-        return detail!.label
+    /// The helper's label once the record was hydrated; before that (a record 0.1.11 saved, one the helper could not
+    /// read) its kind's, so no screen depends on hydration.
+    var typeLabel: String { detail?.label ?? Self.typeLabel(kind) }
+
+    static func typeLabel(_ kind: Kind) -> String {
+        switch kind {
+        case .ed25519: "ED25519"
+        case .secureEnclaveP256: "ECDSA P-256"
+        case .imported(let algorithm):
+            switch algorithm {
+            case "ssh-ed25519": "ED25519"
+            case "ssh-rsa": "RSA"
+            case "ecdsa-sha2-nistp256": "ECDSA P-256"
+            case "ecdsa-sha2-nistp384": "ECDSA P-384"
+            case "ecdsa-sha2-nistp521": "ECDSA P-521"
+            case "sk-ssh-ed25519@openssh.com": "ED25519-SK"
+            case "sk-ecdsa-sha2-nistp256@openssh.com": "ECDSA-SK"
+            default: algorithm.isEmpty ? "Key" : algorithm
+            }
+        }
     }
 
     var isSecureEnclave: Bool { kind == .secureEnclaveP256 }

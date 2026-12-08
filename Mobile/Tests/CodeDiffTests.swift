@@ -187,4 +187,24 @@ final class CodeDiffTests: RecordedCase {
         XCTAssertEqual(DiffMetrics(size: 12).numberWidth, 34)
         XCTAssertEqual(DiffMetrics(size: 24).line, 40)
     }
+    /// Hunk numbers and sizes a host chose at and past the integer limits never trap: a number past Int32.max (no
+    /// file has more lines) numbers nothing, a size past Int64 clamps. A too-large answer says so.
+    func testHostNumbersAndSizesPastTheLimitsNeverTrap() {
+        let top = Int(Int32.max)
+        let file = DiffFile(path: "/tmp/a.ts", title: "a.ts", base: nil, diff: "@@ -\(top),1 +\(top),2 @@\n same\n+new\n")
+        XCTAssertEqual(file.lines.map(\.number), [nil, top, top + 1])
+        _ = WholeFile(file: file, text: "same\nnew\n")
+        for number in [String(top + 1), String(Int.max), String(UInt64.max), "99999999999999999999999", "-1", ""] {
+            let past = DiffFile(path: "/tmp/a.ts", title: "a.ts", base: nil, diff: "@@ -\(number) +\(number),\(number) @@\n same\n-old\n+new\n")
+            XCTAssertEqual(past.lines.compactMap(\.number), [], number)
+            _ = WholeFile(file: past, text: "same\nnew\n")
+            _ = CommitFileRows.diff(GitDiff(path: "a.ts", text: past.diff), path: "a.ts")
+        }
+        for size in [UInt64.max, UInt64(Int64.max) + 1, UInt64(Int64.max)] {
+            let rows = CommitFileRows.diff(GitDiff(path: "a.bin", text: "", binary: true, oldSize: size, newSize: size), path: "a.bin")
+            guard case .note(let note)? = rows.first else { return XCTFail("\(rows)") }
+            XCTAssertTrue(note.hasPrefix("Binary file · "), note)
+        }
+        XCTAssertEqual(DiffViewModel.explain(HelperFailure.tooLarge, file: file, host: "mba2"), HelperFailure.tooLarge.message)
+    }
 }

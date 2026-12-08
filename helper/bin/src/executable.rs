@@ -336,7 +336,8 @@ fn entries(directory: &Path) -> Vec<(String, PathBuf)> {
 /// 0.1.9's, a starting helper makes its folder without the storage lock (native/startup.rs `get`): one younger than
 /// a minute may not hold its lock yet, and stays.
 fn run(path: &Path) -> io::Result<()> {
-    let m = fs::symlink_metadata(path)?;
+    let anchor = native::pinned(path)?;
+    let m = anchor.metadata()?;
     if !m.is_dir() || m.uid() != unsafe { getuid() } || m.mode() & 0o077 != 0 { return Err(io::ErrorKind::PermissionDenied.into()) }
     if m.modified()?.elapsed().map_or(true, |age| age < Duration::from_secs(60)) { return Ok(()) }
     let lock = fs::File::open(path.join("lock"))?;
@@ -349,6 +350,14 @@ fn run(path: &Path) -> io::Result<()> {
         if !known || m.uid() != unsafe { getuid() } || m.mode() & 0o077 != 0 { return Err(io::ErrorKind::InvalidData.into()) }
     }
     // Never follows links; the folder holds only what the helper put there.
+    anchored(path, &anchor)
+}
+
+/// `path` removed whole only while it still names the folder `anchor` holds open (0.1.11 storage.rs `same`), the one
+/// checked above: a folder put in its place meanwhile is never the one removed.
+fn anchored(path: &Path, anchor: &fs::File) -> io::Result<()> {
+    let (now, held) = (fs::symlink_metadata(path)?, anchor.metadata()?);
+    if !now.is_dir() || (now.dev(), now.ino()) != (held.dev(), held.ino()) { return Err(io::ErrorKind::PermissionDenied.into()) }
     fs::remove_dir_all(path)
 }
 
@@ -387,7 +396,8 @@ pub(crate) fn collect() {
 
 /// Removes a private build folder of ours nothing changed for `RECENT` and no running helper holds (0.1.9 `unused`).
 fn unused(path: &Path) -> io::Result<()> {
-    let m = fs::symlink_metadata(path)?;
+    let anchor = native::pinned(path)?;
+    let m = anchor.metadata()?;
     if !m.is_dir() || m.uid() != unsafe { getuid() } || m.mode() & 0o077 != 0 { return Err(io::ErrorKind::PermissionDenied.into()) }
     let mut newest = m.modified()?;
     for entry in fs::read_dir(path)? { newest = newest.max(entry?.path().symlink_metadata()?.modified()?); }
@@ -399,7 +409,7 @@ fn unused(path: &Path) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     if lock.as_ref().is_some_and(|file| unsafe { flock(file.as_raw_fd(), 2 | 4) } != 0) { return Ok(()) }
-    fs::remove_dir_all(path)
+    anchored(path, &anchor)
 }
 
 /// 0.1.9 hooks/storage.rs `version`: a helper running from a stored build holds its folder's `lock` shared for its

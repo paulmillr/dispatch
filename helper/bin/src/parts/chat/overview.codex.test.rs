@@ -38,3 +38,18 @@ fn rollout_lines_give_a_row_what_the_page_would(){
 
     assert_eq!(line("not json"),Line::default());
 }
+
+/// A rollout's turn times are numbers in the file: one past the furthest a chat states (chat.rs `TIME`, which a host's
+/// receiving helper holds it to) or past i64 when made milliseconds is no time (the line's own stamp stands), never a
+/// panic (`seconds*1000` overflowed) or a value that ends the host's route.
+#[test]
+fn rollout_turn_times_out_of_range_are_no_times(){
+    let stamp="2026-10-20T12:00:00.000Z";
+    for seconds in ["9999999999999","9223372036854775807","-9223372036854775808"] {
+        let started=line(&format!(r#"{{"timestamp":"{stamp}","type":"event_msg","payload":{{"type":"task_started","turn_id":"t1","started_at":{seconds}}}}}"#));
+        assert_eq!(started.started,at(stamp),"started_at {seconds}");
+    }
+    assert_eq!(super::super::date::bounded(1<<53),Some(1<<53));
+    assert_eq!(super::super::date::bounded((1<<53)+1),None);
+    assert_eq!(super::super::date::seconds(i64::MAX),None);
+}

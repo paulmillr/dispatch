@@ -129,7 +129,7 @@ extension ClaudeQuestionDraft {
         let display = answers
         guard questionnaire.accepts(display) else { return nil }
         let responses: [HelperChat.Answer] = questionnaire.questions.map { question in
-            if usingCustom.contains(question.id) { return .text(display[question.text] ?? "") }
+            if usingCustom.contains(question.id) { return .text(answer(question) ?? "") }
             let indices = question.options.indices.filter {
                 selected[question.id, default: []].contains(question.options[$0].label)
             }

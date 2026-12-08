@@ -295,6 +295,8 @@ targets:
       - DispatchTests/TerminalRendererPrewarmTests.swift
       - DispatchTests/ChatPresentationPolicyTests.swift
       - DispatchTests/AppCase.swift
+      - DispatchTests/HostileValues.swift
+      - DispatchTests/HostileValueTests.swift
     dependencies:
       - target: DispatchMobile
       - target: TermMobile

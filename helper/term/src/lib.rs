@@ -40,7 +40,7 @@ pub use degrade::degrade;
 pub use graphics::{At, Format, Image, Placement};
 pub use notes::{Note, Scanner};
 pub use hash::{Hash, hash};
-pub use render::{Target, render};
+pub use render::{Target, osc_text, render, selection};
 pub use sync::{Activity, Ask, Click, Content, Display, Drops, Event, Frame, Meta, Need, Operation, Paste, Pointer, Progress, Record, Replica, Row, STATUS, Shape, Snapshot, Status, Step, Unit, View};
 pub use term::{Answers, Colors, Config, Profile, Term};
 
@@ -50,3 +50,7 @@ mod fixture;
 #[cfg(test)]
 #[path = "ingestion.test.rs"]
 mod ingestion_tests;
+
+#[cfg(test)]
+#[path = "fuzz.test.rs"]
+mod fuzz_tests;

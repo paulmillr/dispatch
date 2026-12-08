@@ -269,6 +269,46 @@ final class TabsWorkspaceTests: RecordedCase {
         XCTAssertEqual(host.expand("~"), "/Users/alex")
         XCTAssertEqual(host.expand("/srv"), "/srv")
     }
+
+    /// A tree no view can take (a pane id repeated across windows, which `Carriers` and the tab list key by) changes
+    /// nothing: the last good one stays.
+    func testATreeRepeatingIdsIsDropped() {
+        let workspace = MobileWorkspace(host: TabsFixtures.host, activity: TabActivityStore(url: nil), now: { Date() })
+        let good = TabsFixtures.app().topology
+        workspace.apply(good)
+        let shown = workspace.spaces.map(\.name)
+        XCTAssertFalse(shown.isEmpty)
+        var tree = good.tree
+        let pane = Api.MuxPane(id: 900, title: "twin")
+        for session in tree.sessions.indices {
+            for window in tree.sessions[session].windows.indices { tree.sessions[session].windows[window].panes.append(pane) }
+        }
+        let broken = Mux.Tree(tree, backend: UInt16(good.backend))
+        XCTAssertFalse(broken.valid)
+        workspace.apply(broken)
+        XCTAssertEqual(workspace.spaces.map(\.name), shown)
+        XCTAssertNil(workspace.tab(containing: 900))
+    }
+
+    /// A pane's directory as long as a host likes is cut to 4,096 bytes where the tree is taken, and New space's
+    /// completion walks each parent once however many panes share it.
+    func testAPanesLongDirectoryIsCutAndCompletesQuickly() {
+        let workspace = MobileWorkspace(host: TabsFixtures.host, activity: TabActivityStore(url: nil), now: { Date() })
+        var tree = TabsFixtures.app().topology.tree
+        let deep = Array(String(repeating: "/d", count: 200_000).utf8)
+        for session in tree.sessions.indices {
+            for window in tree.sessions[session].windows.indices {
+                for pane in tree.sessions[session].windows[window].panes.indices { tree.sessions[session].windows[window].panes[pane].directory = deep }
+            }
+        }
+        let topology = Mux.Tree(tree, backend: 9)
+        XCTAssertTrue(topology.valid)
+        XCTAssertTrue(topology.panes.values.allSatisfy { ($0.directory?.count ?? 0) <= Mux.Tree.directoryLimit })
+        workspace.apply(topology)
+        let started = ContinuousClock.now
+        _ = NewSpaceSheet.complete("/d", in: workspace)
+        XCTAssertLessThan(started.duration(to: .now), .seconds(5))
+    }
 }
 
 private final class Invalidations: @unchecked Sendable {

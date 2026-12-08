@@ -405,7 +405,7 @@ final class HostRegistry {
         if let key = keys[host] { return key }
         let key = keys[host.machine] ?? System.uuid(for: "host-key")
         keys[host] = key
-        defaults?.set(Dictionary(uniqueKeysWithValues: keys.map { ($0.key.rawValue, $0.value.uuidString) }), forKey: Self.keysKey)
+        defaults?.set(Dictionary(uniqueKeysWithValues: keys.map { ($0.key.rawValue, $0.value.uuidString) }), forKey: Self.keysKey) // unique-keys: the keys of a dictionary keyed by HostID, its rawValue
         return key
     }
 

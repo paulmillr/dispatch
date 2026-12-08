@@ -30,6 +30,11 @@ enum FilesText {
         "\(FilesFormatting.count(count))\(truncated ? "+" : "") \(count == 1 && !truncated ? "item" : "items")"
     }
 
+    /// A listing's footer: "3 items"; for a listing the helper cut, that the folder holds more than is shown.
+    static func footer(_ count: Int, truncated: Bool) -> String {
+        truncated ? "The first \(items(count)) · the folder holds more" : items(count)
+    }
+
     /// A row's second line: "3 items · 4m" for a folder (its age alone until its count is read), "2.4 KB · 2d" for a
     /// file, "→ folder" for a link.
     static func detail(_ entry: FileEntry, count: (count: Int, truncated: Bool)?, now: Date) -> String {
@@ -287,7 +292,7 @@ struct FilesListingView: View {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, entry in
                     row(entry, last: index == rows.count - 1, now: now)
                 }
-                Text(listing.truncated ? "The first \(FilesText.items(listing.entries.count))" : FilesText.items(listing.entries.count))
+                Text(FilesText.footer(listing.entries.count, truncated: listing.truncated))
                     .font(.footnote)
                     .foregroundStyle(.tertiary)
                     .padding(.top, 14)

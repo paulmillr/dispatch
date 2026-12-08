@@ -136,7 +136,8 @@ subsequent begin/finish calls. Drop a cancelled `Writer` to release its lock. Ap
 Copy a file out of the cache before sharing it outside the app.
 
 Call `clean()` after reads/releases and periodically. It removes unlocked partials after 24 hours without a request
-or new block write, then unleased final files in persistent LRU order. Activity is explicitly synced in the transfer
+or new block write, then unleased final files in persistent LRU order, and, when the cache is still over its limit,
+partials no writer holds, oldest first (a held partial stays; a limit of 0 changes nothing). Activity is explicitly synced in the transfer
 record's modified timestamp; restart never resets it. A valid busy request also refreshes it; duplicate/corrupt blocks
 that write no data do not. Clock rollback cannot rewind activity. `open_with` accepts an injected clock for tests.
 The version1 record body and resume hashes remain unchanged; older records use their last persisted write time.
@@ -259,8 +260,6 @@ On the corpus of 3695 recordings in 150 test classes (1,117,881 old-wire message
   and which they hold that are not carried); an unknown error code comes back.
 - `serve`: a viewer's calls through the request layer to the in-process helper: each record, read with the bridge, is
   what a second helper answers over its own wire.
-- `unrecorded`: the methods the corpus never recorded, with synthetic params (from `helper/PROTOCOL.md`), through the
-  bridge to a live helper: its params rules take every one (no `invalid_input`), and every answer comes back the same.
 - `local` (the binary as a process of its own): the native backend opened, a terminal created and typed into, its echo
   shown, a call that writes to the terminal made between two typed commands (the shell reads them in the typed
   order), a file read, over the protocol; stdin calls share one bootstrap, finish while stdin stays open, and keep
@@ -308,6 +307,40 @@ Archive packs hold at most two transfers or 64 GiB per client and eight transfer
 its byte budget before starting; only one pack runs at a time. An idle archive expires after ten minutes. Cancelling,
 dropping or departing releases its reservation after the physical worker has cleaned it up; another client cannot
 drop that client's archive.
+
+Sizes this helper makes and takes:
+
+- Its terminals are at most 4,096 cells a side (`parts/pty.rs` `GRID`): a larger size asked (a client's resize, a tmux
+  window of up to 10,000) makes a terminal of 4,096, so a tmux pane larger than that shows cut at 4,096. A host's
+  state past it ends that host's route, and the viewer (`view.rs`) builds no terminal for one.
+- A native terminal (3 nodes) is refused ("too many terminals are open here") unless 1,027 of the model's 65,535 node
+  ids are free, so 1,024 stay free after it; what a tmux stream or herdr server describes is made only while 4,096
+  stay free.
+- A chat's tool output or diff is cut at 8 MiB where it is built, with a last line saying so.
+- Nothing larger than the link carries (12,000,013 bytes) is sent. A result that large becomes a `too_large:` error. A
+  notification that large becomes its object's `too_large:` error where its value has one (a git state, a chat
+  listing, a chat's text), its value told as absent (chat records, the chat list, the model catalog) or an empty files
+  listing marked `truncated`; only pushes no waiter waits on (a terminal's events, a piece of a state) are dropped,
+  and logged.
+- One item's failure is that item's, never the helper's loop: a watch or registry watch that cannot be made or set again,
+  a worker that cannot start (transcript reader, discovery, UDP, a file job), a process table that cannot be read on
+  a pass (the panes keep the last one), a hook endpoint that cannot be published or a connection it cannot accept, a
+  git run the executor refuses, a Codex candidate whose process reads twice or not at all, a mosh view whose link or
+  accept fails, an answer too large for its hook (over 1 MiB: that hook's `too_large` error), a Claude side
+  conversation whose close fails, a thread the system refuses (the login shell's PATH search then gives only the known
+  folders; a UDP server's waiter fails that `udp.open`): each is logged once a helper and retried on a later pass, or
+  fails only its own call, view or chat.
+- A stock mosh view that ends, however it ends (its peer gone, a receive or send error, a failed accept, its opening
+  client closing), is closed as a reset of that view alone, over later passes: the helper's tmux clients, native
+  terminals and hook endpoint are not touched. A close that fails or takes more than 5 s is abandoned; a new
+  `mosh.open` is refused while a view is still ending.
+- A host's terminal state is refused past 256 status records, an id over 128 bytes or of more than 8 parts (what
+  `term` itself makes at most); a host's chat listing past 1,000 queued messages. A stored queue record with more
+  than 50 items (the most a queue takes) is read as corrupt: that operation fails, nothing is deleted.
+- The relay frees an app's object when its close (pty, mux, files, git or chat) is sent and forgets its link number
+  once the close is answered; a host's notification for it after that is dropped.
+  The chat queue's worker takes at most 256 jobs at once: past that an operation waits for a later pass, a job it
+  refuses fails only that operation, and the lines of chats this helper no longer has go once idle.
 
 - A call that writes to a terminal releases the pane's later keys at the helper's final record of the call: right
   after the keys on the typed path, but after the agent's own channel answered on the native path (nothing typed; on

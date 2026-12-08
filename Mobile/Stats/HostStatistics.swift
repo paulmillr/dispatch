@@ -222,7 +222,8 @@ final class HostStatistics {
             apply(sample, at: date)
         }
         if let rows = pushed?.processes {
-            let next = rows.rows.map { Process(id: $0.pid, name: $0.name, cpu: $0.cpu, memory: $0.rss ?? 0) }
+            // A process's CPU passes 100 % on several cores, but no real one is near a million percent.
+            let next = rows.rows.map { Process(id: $0.pid, name: $0.name, cpu: $0.cpu.flatMap { $0.isFinite ? min(max($0, 0), 1e6) : nil }, memory: $0.rss ?? 0) }
             if processes != next { processes = next }
             if processesPartial != rows.truncated { processesPartial = rows.truncated }
         }
@@ -354,7 +355,16 @@ enum HostStatsFormat {
     /// "34" (whole percent), "—" without one.
     static func percent(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "—" }
-        return String(Int(value.rounded()))
+        // A host's number past any real percentage would trap the conversion.
+        return String(Int(min(max(value, -1e9), 1e9).rounded()))
+    }
+
+    /// `percent` of `total` bytes, as a whole count: the share clamped to 0-100 and the result to UInt64's range (a
+    /// host's peak or total can be any number).
+    static func share(_ total: UInt64, percent: Double) -> UInt64 {
+        guard percent.isFinite else { return 0 }
+        let bytes = Double(total) * min(max(percent, 0), 100) / 100
+        return bytes < 0x1p64 ? UInt64(bytes) : .max
     }
 
     /// Bytes as a number and its unit (binary, as the Mac's stats): "11" "GB", "7.4" "GB", "1.2" "TB", "512" "MB".

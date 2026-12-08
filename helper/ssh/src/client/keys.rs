@@ -16,6 +16,7 @@ pub fn inspect(params: &messages::api::SshKeyParams) -> std::io::Result<messages
     use messages::api::{SshKeyMaterial as Material, SshKeySource as Source};
     let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "malformed_key: This key file is damaged");
     let mut encrypted = false;
+    let mut verified = false;
     let mut seed = None;
     let mut public = match &params.source {
         Source::PublicBlob(value) => PublicKey::from_bytes(&value.data).map_err(|_| invalid())?,
@@ -44,8 +45,16 @@ pub fn inspect(params: &messages::api::SshKeyParams) -> std::io::Result<messages
                 let key = PrivateKey::from_openssh(text).map_err(|_| invalid())?;
                 encrypted = key.is_encrypted();
                 if encrypted {
-                    if value.passphrase.as_ref().is_none_or(|p| p.is_empty()) {
+                    let Some(passphrase) = value.passphrase.as_deref().filter(|p| !p.is_empty()) else {
                         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "passphrase_required: This key is protected by a passphrase"));
+                    };
+                    // ssh-key here reads only the public half: the app's engine, which decrypts it for every login,
+                    // checks the passphrase, so a mistyped one is refused at import, not at the next login (0.1.11's
+                    // import verified it). Without an engine (the helper's own tests) it stays unverified.
+                    if let Some(engine) = super::engine::Engine::registered() {
+                        engine.parse_key(&value.file, Some(passphrase))
+                            .map_err(|_| std::io::Error::new(std::io::ErrorKind::PermissionDenied, "passphrase_incorrect: The passphrase is incorrect"))?;
+                        verified = true;
                     }
                 } else {
                     validate(&key).map_err(|_| invalid())?;
@@ -83,7 +92,7 @@ pub fn inspect(params: &messages::api::SshKeyParams) -> std::io::Result<messages
         public_key: public.to_bytes().map_err(|_| invalid())?,
         public_line: public.to_openssh().map_err(|_| invalid())?,
         fingerprint: public.fingerprint(HashAlg::Sha256).to_string(),
-        comment: public.comment().as_str().map_err(|_| invalid())?.to_owned(), encrypted, passphrase_verified: !encrypted, ed25519_seed: seed,
+        comment: public.comment().as_str().map_err(|_| invalid())?.to_owned(), encrypted, passphrase_verified: !encrypted || verified, ed25519_seed: seed,
     })
 }
 

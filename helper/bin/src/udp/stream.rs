@@ -123,6 +123,9 @@ impl Outgoing {
 
     pub fn pending(&self) -> usize { self.ledger.todo().map(|(s, e)| (e - s) as usize).sum() }
 
+    /// Every byte pushed was acknowledged (none to send, none in flight).
+    pub fn idle(&self) -> bool { self.data.is_empty() }
+
     fn bytes(&self, start: u64, end: u64) -> Vec<u8> {
         let floor = self.ledger.floor();
         self.data.range((start - floor) as usize..(end - floor) as usize).copied().collect()

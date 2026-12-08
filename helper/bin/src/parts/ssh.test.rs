@@ -231,7 +231,7 @@ fn calls_held_while_a_route_is_taken_over_from_its_login_are_lost_when_it_ends_f
         let pane = Pane { pid: std::process::id(), launcher: None, shell: None, tty: 0, scope: SshDestination::default(), consent: None, destination: String::new(), said: true,
             questions: BTreeMap::new(), terminal: Some(1), master: None, hidden: None, handover: None };
         ssh.hosts.insert(7, Opened { retained: None, client: None, remote: Remote::Attached(surface::pipe(stream).unwrap()), capabilities: Vec::new(), preflight: None, trying: None,
-            host: None, transport: Some(HostTransport::UDP), reason: None, asked: 0, by: None, open: None, pane: Some(pane), given: true, failed: None, rtt: None, again: None, ordinary: false, #[cfg(feature = "local")] replaced: None });
+            host: None, transport: Some(HostTransport::UDP), reason: None, asked: 0, by: None, open: None, pane: Some(pane), given: true, failed: None, rtt: None, again: None, ordinary: false, dropped: false, #[cfg(feature = "local")] replaced: None });
         let reactor = surface::Reactor::new(vec![Box::new(Caller { calls: calls.clone(), heard: heard.clone() }), Box::new(ssh)], surface::Peer::App);
         (reactor, login, calls, heard)
     };
@@ -301,7 +301,7 @@ fn a_takeover_waits_for_earlier_calls_only_a_few_round_trips_and_they_still_answ
     let pane = Pane { pid: std::process::id(), launcher: None, shell: None, tty: 0, scope, consent: None, destination: String::new(), said: true,
         questions: BTreeMap::new(), terminal: Some(1), master: None, hidden: None, handover: None };
     ssh.hosts.insert(7, Opened { retained: None, client: None, remote: Remote::Attached(surface::pipe(stream).unwrap()), capabilities: Vec::new(), preflight: None, trying: None,
-        host: None, transport: Some(HostTransport::UDP), reason: None, asked: 0, by: None, open: None, pane: Some(pane), given: true, failed: None, rtt: Some(100), again: None, ordinary: false, #[cfg(feature = "local")] replaced: None });
+        host: None, transport: Some(HostTransport::UDP), reason: None, asked: 0, by: None, open: None, pane: Some(pane), given: true, failed: None, rtt: Some(100), again: None, ordinary: false, dropped: false, #[cfg(feature = "local")] replaced: None });
     let mut reactor = surface::Reactor::new(vec![Box::new(Caller { calls: calls.clone(), heard: heard.clone() }), Box::new(ssh)], surface::Peer::App);
     let mut step = |now: u64| { let ready = crate::io::wait_on(&reactor.descriptors().iter().map(|(fd, r, w)| Ok((fd.host()?, *r, *w))).collect::<io::Result<Vec<_>>>().unwrap(), Some(0)); reactor.step(now, Vec::new(), &ready, |_| usize::MAX).unwrap() };
     let ended = Notify::Ssh(notify::Ssh::Opened(SshOpened { route: 0, terminal: None, transport: HostTransport::UDP, ..Default::default() }));
@@ -334,7 +334,7 @@ impl Login {
         let pane = Pane { pid: std::process::id(), launcher: None, shell: None, tty: 0, scope: SshDestination::default(), consent: None, destination: String::new(), said: true,
             questions: BTreeMap::new(), terminal: Some(1), master: None, hidden: None, handover: None };
         ssh.hosts.insert(7, Opened { retained, client: None, remote: Remote::Attached(surface::pipe(stream).unwrap()), capabilities: Vec::new(), preflight: None, trying: None,
-            host: None, transport: Some(HostTransport::UDP), reason: None, asked: 0, by: None, open: None, pane: Some(pane), given: true, failed: None, rtt: None, again: None, ordinary: false, #[cfg(feature = "local")] replaced: None });
+            host: None, transport: Some(HostTransport::UDP), reason: None, asked: 0, by: None, open: None, pane: Some(pane), given: true, failed: None, rtt: None, again: None, ordinary: false, dropped: false, #[cfg(feature = "local")] replaced: None });
         Login { reactor: surface::Reactor::new(vec![Box::new(ssh)], surface::Peer::App), login }
     }
     fn settle(&mut self, now: u64, envelopes: Vec<Envelope>) -> Vec<Envelope> {
@@ -505,7 +505,7 @@ fn a_connection_ended_for_good_before_the_greeting_refuses_the_open() {
         let params = SshOpenParams { destination: "host".into(), ..Default::default() };
         ssh.hosts.insert(7, Opened { retained: None, client: None, remote: Remote::Channel(surface::Pipe::new(input, output, Some(lease), true).unwrap()),
             capabilities: Vec::new(), preflight: None, trying: None, host: None, transport: None, reason: None, asked: 0, by: Some(60_000), open: Some(3),
-            pane: None, given: false, failed: None, rtt: None, again: Some((params, true)), ordinary: false, #[cfg(feature = "local")] replaced: None });
+            pane: None, given: false, failed: None, rtt: None, again: Some((params, true)), ordinary: false, dropped: false, #[cfg(feature = "local")] replaced: None });
         ssh.next = 8;
         let mut out = Out::default();
         let fds = ssh.descriptors().into_iter().map(|(fd, r, w)| (fd.host().unwrap(), r, w)).collect::<Vec<_>>();
@@ -540,7 +540,7 @@ fn review_f3_final_loss_with_buffered_invalid_greeting_refuses_the_open() {
     let params = SshOpenParams { destination: "host".into(), ..Default::default() };
     ssh.hosts.insert(7, Opened { retained: None, client: None, remote: Remote::Channel(surface::Pipe::new(input, output, Some(lease), true).unwrap()),
         capabilities: Vec::new(), preflight: None, trying: None, host: None, transport: None, reason: None, asked: 0, by: Some(60_000), open: Some(3),
-        pane: None, given: false, failed: None, rtt: None, again: Some((params, true)), ordinary: false, #[cfg(feature = "local")] replaced: None });
+        pane: None, given: false, failed: None, rtt: None, again: Some((params, true)), ordinary: false, dropped: false, #[cfg(feature = "local")] replaced: None });
     ssh.next = 8;
     let mut out = Out::default();
     let fds = ssh.descriptors().into_iter().map(|(fd, r, w)| (fd.host().unwrap(), r, w)).collect::<Vec<_>>();
@@ -581,7 +581,7 @@ fn a_greeting_cut_by_the_connections_end_is_that_end() {
         let params = SshOpenParams { destination: "host".into(), ..Default::default() };
         ssh.hosts.insert(7, Opened { retained: None, client: None, remote: Remote::Channel(surface::Pipe::new(input, output, Some(lease), true).unwrap()),
             capabilities: Vec::new(), preflight: None, trying: None, host: None, transport: None, reason: None, asked: 0, by: Some(60_000), open: Some(3),
-            pane: None, given: false, failed: None, rtt: None, again: Some((params, true)), ordinary: false, #[cfg(feature = "local")] replaced: None });
+            pane: None, given: false, failed: None, rtt: None, again: Some((params, true)), ordinary: false, dropped: false, #[cfg(feature = "local")] replaced: None });
         ssh.next = 8;
         let mut out = Out::default();
         let fds = ssh.descriptors().into_iter().map(|(fd, r, w)| (fd.host().unwrap(), r, w)).collect::<Vec<_>>();
@@ -610,7 +610,7 @@ fn review_f3_final_completion_on_next_turn_must_not_have_opened_plain_ssh() {
     let params = SshOpenParams { destination: "host".into(), ..Default::default() };
     ssh.hosts.insert(7, Opened { retained: None, client: None, remote: Remote::Channel(surface::Pipe::new(input, output, Some(lease), true).unwrap()),
         capabilities: Vec::new(), preflight: None, trying: None, host: None, transport: None, reason: None, asked: 0, by: Some(60_000), open: Some(3),
-        pane: None, given: false, failed: None, rtt: None, again: Some((params, true)), ordinary: false, #[cfg(feature = "local")] replaced: None });
+        pane: None, given: false, failed: None, rtt: None, again: Some((params, true)), ordinary: false, dropped: false, #[cfg(feature = "local")] replaced: None });
     ssh.next = 8;
     let mut out = Out::default();
     let fds = ssh.descriptors().into_iter().map(|(fd, r, w)| (fd.host().unwrap(), r, w)).collect::<Vec<_>>();
@@ -666,7 +666,7 @@ fn a_greeting_that_does_not_read_waits_for_ssh_to_end() {
         let params = SshOpenParams { destination: "host".into(), ..Default::default() };
         ssh.hosts.insert(7, Opened { retained: None, client: None, remote: Remote::Channel(surface::Pipe::new(input, output, Some(lease), true).unwrap()),
             capabilities: Vec::new(), preflight: None, trying: None, host: None, transport: None, reason: None, asked: 0, by: Some(60_000), open: Some(3),
-            pane: None, given: false, failed: None, rtt: None, again: Some((params, true)), ordinary: false, #[cfg(feature = "local")] replaced: None });
+            pane: None, given: false, failed: None, rtt: None, again: Some((params, true)), ordinary: false, dropped: false, #[cfg(feature = "local")] replaced: None });
         ssh.next = 8;
         let mut out = Out::default();
         let mut pass = |ssh: &mut Ssh, now: u64, timeout: u64| {

@@ -92,3 +92,11 @@ fn a_stream_that_breaks_while_udp_comes_up_falls_back_or_is_the_error() {
     let why = "the link's envelopes do not read";
     assert_eq!([Mode::Auto, Mode::Udp].map(settled), [Ok(Some(why.to_string())), Err(format!("UDP required: {why}"))]);
 }
+
+/// A server that names no epoch would have this side start at epoch one again under the same key (its nonces
+/// again): it is refused, never dialled.
+#[test]
+fn a_server_without_an_epoch_is_refused() {
+    let server = UdpServer { port: 9, key: vec![7; 16], epoch: None };
+    assert!(connect(&server, IpAddr::from(Ipv4Addr::LOCALHOST)).is_err_and(|error| error.to_string().contains("epoch")));
+}

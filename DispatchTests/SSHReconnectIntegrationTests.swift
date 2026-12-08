@@ -357,7 +357,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
         let first = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
-        XCTAssertEqual(first.grant.selectedFeatures, [.statistics, .udp])
+        XCTAssertEqual(first.grant.selectedFeatures, [.statistics], "a stats profile has no UDP")
         try await TestSupport.eventually {
             NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
             NSApp.activate(ignoringOtherApps: true)
@@ -717,7 +717,8 @@ final class SSHReconnectIntegrationTests: RecordedCase {
 
     private func replacementShellStartup(interruption: StartupInterruption) async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
+        // A host on UDP, whose replacement goes on while its launcher is stopped (UDP is chosen per host).
+        let server = try await SSHTestServer(grant: .init(helperEnabled: true, features: [.statistics, .udp])); defer { await AppReplay.retire { await server.stop() } }
         let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
         let initial = try await connect(app, server: server, surface: surface)
         let launcher = try XCTUnwrap(initial.launch.origin)
@@ -810,7 +811,8 @@ final class SSHReconnectIntegrationTests: RecordedCase {
     /// reaches its shell once packets flow again (mosh.md:366-367, net loss keeps all).
     func testANetworkLossOverUDPKeepsTheSessionAndItsInputGoesOn() async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
-        let server = try await SSHTestServer(grant: .init(profile: .statistics)); defer { await AppReplay.retire { await server.stop() } }
+        // UDP is the user's choice per host: this host's grant has it.
+        let server = try await SSHTestServer(grant: .init(helperEnabled: true, features: [.statistics, .udp])); defer { await AppReplay.retire { await server.stop() } }
         let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
         let link = try await connect(app, server: server, surface: surface)
         let view = try XCTUnwrap(app.runtime.views[surface])

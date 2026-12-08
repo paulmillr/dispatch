@@ -61,7 +61,11 @@ final class SSHTestServer {
     /// `accepting`: variables sshd takes from a client's `SendEnv` (`AcceptEnv`); none by default. `passwords`: sshd also
     /// takes the account's password (through PAM) and the keys in `authorizedKeys`, which a test can empty to make a later
     /// login fall back to the password.
-    init(grant: SSHIntegrationGrant = .init(profile: .full, hooks: true), transportOnly: Bool = false, accepting: [String] = [],
+    /// The tests' host grant: every feature and UDP, which a user turns on per host (a profile grant has no UDP), so
+    /// the tests' logins take the carrier they took before UDP became a choice.
+    static let everything = SSHIntegrationGrant(helperEnabled: true, features: Set(SSHIntegrationFeature.allCases))
+
+    init(grant: SSHIntegrationGrant = SSHTestServer.everything, transportOnly: Bool = false, accepting: [String] = [],
          passwords: Bool = false) async throws {
         self.transportOnly = transportOnly
         privileged = !transportOnly && System.environment("DISPATCH_UNPRIVILEGED_SSHD") != "1"
@@ -167,14 +171,14 @@ final class SSHTestServer {
     /// configuration, including its ephemeral key/known-hosts files and port.
     /// Production's ordinary-SSH default and consent presenter remain untouched.
     @discardableResult
-    func authorize(_ grant: SSHIntegrationGrant = .init(profile: .full, hooks: true),
+    func authorize(_ grant: SSHIntegrationGrant = SSHTestServer.everything,
                    arguments: [String]? = nil, directory: String? = nil) async throws -> SSHIntegrationScope {
         try await Self.authorize(arguments: arguments ?? options + [destination], grant: grant, directory: directory)
     }
 
     @discardableResult
     static func authorize(arguments: [String], executable: String = "/usr/bin/ssh",
-                          grant: SSHIntegrationGrant = .init(profile: .full, hooks: true), directory: String? = nil) async throws -> SSHIntegrationScope {
+                          grant: SSHIntegrationGrant = SSHTestServer.everything, directory: String? = nil) async throws -> SSHIntegrationScope {
         let invocation = try XCTUnwrap(SSHInvocation.parse(arguments, isTerminal: true), "The test must use an enhanced SSH invocation")
         // Resolve the real configuration live. Record its consent identity, not private endpoint/configuration text.
         struct Resolution: Codable { let scope: SSHIntegrationScope; let roots: [String] }

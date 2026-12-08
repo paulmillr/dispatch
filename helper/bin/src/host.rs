@@ -17,9 +17,10 @@ pub(crate) const PORT: &str = "DISPATCH_PROTOCOL_UDP_PORT";
 pub(crate) const BIND: &str = "DISPATCH_PROTOCOL_UDP_BIND";
 pub(crate) const PREDICT: &str = "MOSH_PREDICTION_DISPLAY";
 
-/// udp.open's server (spec "helper interfaces"): a socket bound on every address (udp/bind.rs), and this executable
-/// started again as `udp`, detached, the socket its standard input and the key in its environment, so it outlives the
-/// link and the ssh that asked. Its process (ended when no viewer came: the call cancelled), its port and key.
+/// udp.open's server (spec "helper interfaces"): a socket bound where this host's ssh arrived (udp/bind.rs), and this
+/// executable started again as `udp`, detached, the socket its standard input and the key in its environment, so it
+/// outlives the link and the ssh that asked. Its process (ended when no viewer came: the call cancelled), its port
+/// and key.
 #[cfg(feature = "local")]
 pub(crate) fn udp(params: api::UdpOpenParams,tape:crate::tape::Tape,section:String,inputs:Inputs) -> io::Result<api::UdpServer> {
     let outcome = exchange(params.client.as_deref(), EnvelopeCall { route:0,call:1,part:commands::UdpOpen::PART,command:commands::UdpOpen::ID,params:params.encoded() },tape,section,inputs)?;
@@ -191,7 +192,9 @@ fn exchange(client:Option<&str>,call:EnvelopeCall,tape:crate::tape::Tape,section
         connection.close(||{})?;parent.close(||{})?;
         match surface::envelopes(&mut bytes)?.pop(){Some(Envelope::Result(result))=>{owner=None;socket=None;
             if let Some(child)=&mut child{
-                tape.fact(&section,"handoff",value::unsigned(pid.ok_or(io::ErrorKind::NotConnected)?).encoded(),||{let mut physical=child.physical.take().ok_or(io::ErrorKind::NotConnected)?;std::thread::spawn(move||{let _=physical.wait();});Ok(Vec::new())},unit)?;
+                // Its exit is waited for on a thread; one the system refuses fails this opening, never the helper (the
+                // server, whose answer the app then never gets, ends with no viewer).
+                tape.fact(&section,"handoff",value::unsigned(pid.ok_or(io::ErrorKind::NotConnected)?).encoded(),||{let mut physical=child.physical.take().ok_or(io::ErrorKind::NotConnected)?;std::thread::Builder::new().name("udp-server-exit".into()).spawn(move||{let _=physical.wait();})?;Ok(Vec::new())},unit)?;
                 child.close(||{})?;
             }
             Ok(result.outcome)

@@ -696,7 +696,9 @@ final class SSHCoordinator {
         typing[route] = entry
         guard choosing[route] != epoch else { return }
         let runtime = TerminalRuntime.shared
-        guard let (terminal, link, login) = entry.pane, let tab = runtime.tab(of: terminal, route: link) else { return }
+        // The pane must be this Mac's (its own helper's tree, route 0): a host's tree names routes in its own numbering
+        // and options of its own choosing, which never become a login run here.
+        guard let (terminal, link, login) = entry.pane, link == 0, let tab = runtime.tab(of: terminal, route: link) else { return }
         guard entry.host != nil else {
             // A bare destination advertises the launcher so its helper can ask for consent.
             // Keep the terminal local until it reports the resolved login during authentication.
@@ -741,11 +743,15 @@ final class SSHCoordinator {
                 guard let pid = pid_t(exactly: process.pid) else { return nil }
                 return AgentProcess(executable: process.executable, pid: pid, startedSeconds: process.seconds, startedMicroseconds: process.microseconds)
             }
+            // The launcher's ssh as this Mac's own helper saw it in the pane (route 0 above: never a host's tree). The
+            // consent scope names the executable too but no options (its fingerprint covers them), and the helper checks
+            // the command against that scope before it runs (permission/ssh.rs).
+            let executable = login.executable
             var request = SSHLaunchRequest(tabID: tab, token: "", connectionID: id, credential: "",
                                            // Its master: the pane's `dispatch-helper ssh`'s, reachable here only for a pane of this Mac.
-                                           master: link == 0 ? notice.master.map { SSHMaster(executable: login.executable, controlPath: $0, destination: destination) } : nil,
-                                           shell: SSHShell(destination: destination, options: login.options, executable: login.executable,
-                                                           directory: link == 0 ? origin?.directory : nil))
+                                           master: notice.master.map { SSHMaster(executable: executable, controlPath: $0, destination: destination) },
+                                           shell: SSHShell(destination: destination, options: login.options, executable: executable,
+                                                           directory: origin?.directory))
             request.integrationScope = scope
             request.origin = origin
             // A restored recipe's origin tab runs its shell again under a new generation (resumeRestoredShells), so it is
@@ -1064,6 +1070,7 @@ final class SSHCoordinator {
         guard enter() else { throw CancellationError() }
         defer { leave() }
         let runtime = TerminalRuntime.shared
+        guard runtime.preferences.enableHostDetection else { throw Self.helperOff }
         guard let workspace = runtime.workspace else { throw CancellationError() }
         // What the entries may name: what the workspace holding them keeps while Dispatch runs; after a relaunch no
         // workspace holds them, and the saved recipe they came with is their authority, as upstream's restore took them
@@ -1093,7 +1100,8 @@ final class SSHCoordinator {
         let id = SSHConnectionID(try AppReplay.identity(kind: "ssh.connection", value: UUID()))
         // Its consent: the helper asks (permission.ask) with the scope it resolves, and consent() answers the remembered grant.
         runtime.hosts.reconnect.step(saved.host, "logging in: ssh " + shell.destination)
-        let opened = try await open(shell, client: id)
+        // The scope the grant was given for, as a reconnect's open names it: the helper refuses another.
+        let opened = try await open(shell, client: id, expected: scope)
         do {
             try Task.checkCancellation()
             guard retained() else { throw CancellationError() }
@@ -1106,6 +1114,8 @@ final class SSHCoordinator {
             guard let identity = opened.host?.identity, let account = opened.host?.account else {
                 throw SSHSetupFailure.fallback(opened.host?.identity == nil ? opened.reason : nil)
             }
+            // The same host, account and boot as the saved recipe's, as a reconnect checks (`recover`).
+            try saved.verify(machine: identity.host, uid: account.uid, boot: identity.boot)
             let greeting = SSHGreeting(version: 4, host: identity.host, boot: identity.boot, uid: account.uid, home: account.home,
                                        capabilities: [], hostname: identity.hostname, os: identity.os,
                                        distribution: identity.distribution, osName: identity.osName, profile: grant.profile)
@@ -1184,6 +1194,11 @@ final class SSHCoordinator {
     }
 
     /// An automatic attempt shows nothing: no consent sheet, no login prompt, keys and the agent only.
+    /// A reconnect with Settings' Remote helper off: it starts no helper (docs/security.md, Consent).
+    static let helperOff = HerdrFailure("The remote helper is off in Settings. Open a new connection to use plain SSH.")
+    /// A reconnect that found the host restarted since (another boot ID): its sessions are gone.
+    static let restarted = HerdrFailure("The host restarted since this connection was made. Open a new connection.")
+
     func recover(_ recipe: SSHReconnectController.Recipe, automatic: Bool = false) async throws {
         guard enter() else { throw CancellationError() }
         defer { leave() }
@@ -1233,6 +1248,9 @@ final class SSHCoordinator {
             runtime.files.restoreViews(present: recipe.surfaces.intersection(runtime.workspace?.allTabIDs ?? []))
             return
         }
+        // Remote helper off (Settings › Features): nothing below starts a helper. A restored tab's own ssh (above) asks
+        // consent, which answers plain SSH then.
+        guard runtime.preferences.enableHostDetection else { throw Self.helperOff }
         // A typed login whose route to its host is still open (a grant change withdrew some of its parts): the grant goes
         // back over that route (spec "Small things": permission.set, the whole set, last one wins) and the withdrawn spaces
         // reopen there, as upstream's replacement helper rebound them; nothing logs in again.
@@ -1350,6 +1368,7 @@ final class SSHCoordinator {
                       recipe.isLogin(machine: machine, uid: uid) else {
                     throw HerdrFailure("The authenticated host or account changed. Open a new connection.")
                 }
+                guard recipe.sameBoot(opened.host?.identity?.boot) else { throw Self.restarted }
                 let deadline = ContinuousClock.now.advanced(by: SSHLinkTimeout.restore(for: recipe.host))
                 for _ in 0... {
                     try Task.checkCancellation()
@@ -1461,6 +1480,7 @@ final class SSHCoordinator {
                   runtime.hosts.reconnect.contains(recipe.connection.rawValue) else {
                 throw HerdrFailure("The authenticated host changed or the retained tabs were closed.")
             }
+            guard recipe.sameBoot(identity.boot) else { throw Self.restarted }
             guard activeRequest(recipe.connection) != nil, permissions.remembered(scope) == grant else { throw CancellationError() }
             guard let old, HostProcessWatcher.alive(recipe.launcher) else { throw HerdrFailure("The original SSH launcher closed during authentication.") }
             connections[id]?.workspace = connections[recipe.connection]?.workspace
@@ -1484,6 +1504,7 @@ final class SSHCoordinator {
                   permissions.remembered(scope) == grant else {
                 throw SSHRecoveryIncomplete("The replacement SSH shell did not start. Retry to reconnect.")
             }
+            guard recipe.sameBoot(greeting.boot) else { throw Self.restarted }
             // Authentication does not make retained renderers writable: their original
             // spaces must be published and rebound by the replacement helper first.
             if !spaces.isEmpty { runtime.hosts.reconnect.step(recipe.host, "restoring spaces") }

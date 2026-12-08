@@ -47,13 +47,22 @@ fn view(term: &Term) -> View {
     term.snapshot().view()
 }
 
+/// A state as a receiver can be told it: its title, icon name and folder without the controls `osc_text` keeps out of
+/// every string the renderer emits (a C1 code point the program put in its title does not reach the receiver).
+fn told(mut view: View) -> View {
+    for text in [&mut view.meta.title, &mut view.meta.icon, &mut view.meta.cwd] {
+        *text = osc_text(text).into_owned();
+    }
+    view
+}
+
 /// From a new terminal, each state is drawn whole: the receiver shows exactly it.
 #[test]
 fn a_new_terminal_shows_each_state() {
     let (mut got, mut want) = (Vec::new(), Vec::new());
     for (name, state) in states() {
         got.push((name, view(&receiver(&state, &Target::FULL))));
-        want.push((name, state.view()));
+        want.push((name, told(state.view())));
     }
     assert_eq!(got, want);
 }
@@ -73,7 +82,7 @@ fn any_state_turns_into_any_other() {
             term.resize(size.0, size.1);
             term.feed(&render(Some(&a), b, &Target::FULL, &Config::default()));
             got.push((index, *other, view(&term)));
-            want.push((index, *other, b.view()));
+            want.push((index, *other, told(b.view())));
         }
     }
     assert_eq!(got, want);
@@ -121,7 +130,7 @@ fn a_lesser_target_shows_the_degraded_state() {
             term.resize(b.frame.display.cols, b.frame.display.rows);
             term.feed(&render(Some(&a), b, target, &Config::default()));
             got.push((kind, pair[0].0, view(&term)));
-            want.push((kind, pair[0].0, degrade(b, target, &palette).view()));
+            want.push((kind, pair[0].0, told(degrade(b, target, &palette).view())));
         }
     }
     assert_eq!(got, want);
@@ -331,4 +340,25 @@ fn events_reach_a_receiver() {
     }
     done(&term.unwrap());
     assert_eq!((want.iter().flatten().count() > 10, got), (true, want));
+}
+
+/// A host's or program's text in a string this renderer emits (titles, a notification, a link) carries no control into
+/// the terminal that reads it: what spelled another sequence (here an embedded clipboard write after an ESC or a C1)
+/// stays text, and an OSC 52 selection is one of xterm's.
+#[test]
+fn text_in_emitted_strings_never_starts_a_sequence() {
+    use crate::sync::{Event, Replica, Unit};
+    let forged = "a\x1b]52;c;ZXZpbA==\x07b\u{9d}52;c;ZXZpbA==\u{9c}c";
+    let mut state = Term::new(Config::default()).snapshot();
+    (state.meta.title, state.meta.icon, state.meta.cwd) = (forged.into(), forged.into(), forged.into());
+    let mut receiver = Term::new(Config::default());
+    receiver.feed(&render(None, &state, &Target::FULL, &Config::default()));
+    let copies = |term: &Term| term.events(0).filter(|unit| matches!(unit, Unit::Event { event: Event::Copy { .. }, .. })).count();
+    assert_eq!(copies(&receiver), 0, "no clipboard write came out of a title");
+    assert_eq!(receiver.snapshot().meta.title, "a]52;c;ZXZpbA==b52;c;ZXZpbA==c");
+    let notify = Event::Notify { title: forged.into(), body: forged.into() }.render(&Replica::new());
+    assert_eq!(notify.iter().filter(|byte| matches!(byte, 0x1b | 0x07)).count(), 2, "only its own OSC and ST");
+    receiver.feed(&notify);
+    assert_eq!(copies(&receiver), 0);
+    assert_eq!(Event::Copy { location: b';', contents: Vec::new() }.render(&Replica::new()), b"\x1b]52;c;\x1b\\");
 }

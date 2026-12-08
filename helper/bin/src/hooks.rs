@@ -36,8 +36,12 @@ impl Hub {
     pub fn new(root:std::rc::Rc<crate::native::Startup>)->Self{let origin=Instant::now();Self{observations:Default::default(),origin,current:origin,accepting:true,root,panes:BTreeMap::new(),pending:BTreeMap::new(),peers:BTreeMap::new(),serial:0,incoming:VecDeque::new(),delivered:Vec::new(),leases:Vec::new(),publisher:None,identity:None,publishing:false,dirty:false,shared:std::cell::OnceCell::new()}}
     pub fn taped(&mut self,tape:crate::tape::Tape){assert!(self.panes.is_empty()&&self.peers.is_empty()&&self.pending.is_empty());self.observations.tape=tape;}
     pub fn resume(&mut self){self.accepting=true;}
+    #[cfg(test)]
+    pub(crate) fn accepting(&self)->bool{self.accepting}
     pub fn pause(&mut self){self.accepting=false;self.pending.clear();let idle=self.peers.iter().filter_map(|(&id,p)|(p.call.is_none()&&!p.replying).then_some(id)).collect::<Vec<_>>();for id in idle{self.close(id)}}
     pub fn reserve(&self)->io::Result<Reservation>{
+        #[cfg(test)]
+        if RESERVE_REFUSED.get(){return Err(io::Error::other("no endpoint can be made"))}
         let mut live=None;
         let bytes=self.observations.tape.call("native/hooks","reserve",value::null().encoded(),||{
             let mut capability=vec![0;16];File::open("/dev/urandom")?.read_exact(&mut capability)?;
@@ -87,14 +91,19 @@ impl Hub {
     pub fn clear(&mut self){let panes=self.panes.keys().copied().collect::<Vec<_>>();for pane in panes{self.remove(pane)}if !self.leases.is_empty(){self.leases.clear();self.dirty=true;}self.pending.clear();let closed=self.peers.keys().copied().collect::<Vec<_>>();for id in closed{self.close(id)}self.incoming.clear();self.shared.take();}
     pub fn reply(&mut self,connection:u64,outcome:Outcome)->io::Result<()>{
         let peer=self.peers.get_mut(&connection).ok_or(io::ErrorKind::NotFound)?;let call=peer.call.ok_or(io::ErrorKind::InvalidInput)?;
-        let envelope=Envelope::Result(EnvelopeResult{route:0,call,outcome});
+        let mut envelope=Envelope::Result(EnvelopeResult{route:0,call,outcome});
         let mut bytes=Vec::new();envelope.write(&mut bytes);
+        // An answer larger than a hook connection carries is that hook's error, told in its place: the hook is answered
+        // and nothing else ends.
+        if bytes.len()>LIMIT{
+            envelope=Envelope::Result(EnvelopeResult{route:0,call,outcome:Outcome::Error("too_large: the answer is larger than a hook connection carries".into())});
+            bytes.clear();envelope.write(&mut bytes);
+        }
         if self.observations.tape.recording()||self.observations.tape.replaying(){
             #[cfg(feature="capture")]
             {let public=captures::public_envelope(&envelope,peer.command)?;let mut projected=Vec::new();public.write(&mut projected);if projected!=bytes{return Err(io::Error::new(io::ErrorKind::InvalidData,"hook response contains secret fields; raw write lengths cannot be recorded"))}}
             self.observations.tape.call(&format!("native/hooks/peer/{connection}"),"reply",value::bytes(&bytes).encoded(),||Ok(value::null().encoded()))?;
         }
-        if bytes.len()>LIMIT{return Err(io::ErrorKind::InvalidData.into())}
         let mut frame=Vec::new();messages::wire::varint(&mut frame,bytes.len() as u64);frame.extend(bytes);peer.output.extend(frame);peer.call=None;peer.replying=true;peer.deadline=self.current+Duration::from_secs(30);Ok(())
     }
     pub fn step(&mut self,owners:&[(u16,api::SshProcess)])->io::Result<()>{
@@ -111,7 +120,9 @@ impl Hub {
                 let listener=reservation.listener.physical.as_ref()?;
                 match listener.accept(){Ok((socket,_))=>{accepted=Some(socket);Some((value::null().encoded(),Ok(value::null().encoded())))},Err(e) if matches!(e.kind(),io::ErrorKind::WouldBlock|io::ErrorKind::Interrupted)=>None,Err(e)=>Some((value::null().encoded(),Err(e)))}
             })?;
-            let Some((_,event))=event else{break};event?;
+            // An accept that fails (descriptors exhausted, the peer gone) leaves that connection for a later pass: the
+            // endpoint stays (its end pauses every pane's hooks: native.rs). A replay's error is its recording's.
+            let Some((_,event))=event else{break};if let Err(error)=event{if obs.tape.replaying(){return Err(error)}crate::hooks::noted(&ACCEPT,&format!("dispatch-helper: a hook connection was not taken: {error}"));break}
             self.serial=self.serial.checked_add(1).ok_or(io::ErrorKind::OutOfMemory)?;
             let section=format!("native/hooks/peer/{}",self.serial);
             let socket=Resource::open(obs.tape.clone(),format!("{section}/resource"),accepted)?;
@@ -226,6 +237,13 @@ impl Owner {
  }).collect::<io::Result<Vec<_>>>()?;Ok(Self{helper,uid,bindings})
  }
 }
+/// Says `text` the first time only (`once`): what fails again on every pass is said once a helper.
+pub(crate) fn noted(once:&std::sync::atomic::AtomicBool,text:&str){if !once.swap(true,std::sync::atomic::Ordering::Relaxed){note!("{text}");}}
+/// Tests: every hook endpoint this thread makes next is refused, as when descriptors are exhausted.
+#[cfg(test)]
+thread_local!{pub(crate) static RESERVE_REFUSED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+static RESERVE:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+static ACCEPT:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 #[derive(Debug)]
 struct Rejected;
 impl std::fmt::Display for Rejected{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str("hook context does not match its verified owner")}}
@@ -270,7 +288,12 @@ impl Hub {
             self.pending.retain(|_,peer|peer.grant.as_ref().is_none_or(|grant|grants.contains(grant)));
             for id in expired{self.incoming.retain(|request|request.connection!=id);self.close(id)}
             self.leases.retain(|lease|grants.contains(&lease.grant));
-            for grant in grants {if !self.leases.iter().any(|lease|lease.grant==grant){let reservation=self.reserve()?;self.leases.push(Lease{grant,reservation});}}
+            // A grant whose endpoint cannot be made now (descriptors exhausted) has no hooks until a later publish
+            // makes it; never this helper's end.
+            for grant in grants {if !self.leases.iter().any(|lease|lease.grant==grant){match self.reserve(){
+                Ok(reservation)=>self.leases.push(Lease{grant,reservation}),
+                Err(error)=>noted(&RESERVE,&format!("dispatch-helper: a hook endpoint could not be made: {error}")),
+            }}}
             self.dirty=true;
         }
         if !self.dirty&&!self.publishing{return Ok(())}

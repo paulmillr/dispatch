@@ -562,3 +562,24 @@ fn a_recorded_queues_tape_rows_are_ones_a_capture_takes() {
         .map(|error| format!("{} {}: {error}", row.section, row.op))).collect::<Vec<_>>();
     assert_eq!(refused, Vec::<String>::new());
 }
+
+/// More conversations than the worker holds jobs (256), each with an operation at once (a change of the store
+/// reads every line): the ones past its room wait for a later pass, and none ends the queue's step (whose error ended the
+/// helper and every terminal). A line whose chat this helper no longer has goes once it is idle.
+#[test]
+fn more_lines_than_the_worker_holds_wait_their_turn_and_ended_chats_retire() {
+    let root = Directory::new();
+    let mut queues = Queues::new(root.0.clone(), Tape::default(), "queue-test".into());
+    let many = 300u32;
+    let bound = |chat: u32| crate::chat::Binding { chat, session: Some(format!("s-{chat}")), ..binding(true) };
+    for chat in 0..many { queues.bind("claude", &bound(chat), "tmux", &format!("tmux:server:501:1:2:socket:$1:%{chat}")).unwrap(); }
+    for chat in 0..many { queues.open(&bound(chat)).unwrap(); }
+    settle(&mut queues);
+    for chat in 0..many { queues.change(&Queues::key(&bound(chat)), add(&format!("q-{chat}"), "hello", true), Some(Done::Reply(9, u64::from(chat)))).unwrap(); }
+    settle(&mut queues);
+    let answered = queues.events().into_iter().filter(|event| matches!(event, Event::Reply(9, _, api::Outcome::Ok(_)))).count();
+    assert_eq!(answered, many as usize, "every line's operation ran");
+    queues.retire(|chat| chat < 10);
+    assert_eq!(queues.lines.len(), 10, "the lines of chats that ended went");
+    end(&mut queues);
+}

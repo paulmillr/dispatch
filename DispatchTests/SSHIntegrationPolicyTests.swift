@@ -3,24 +3,41 @@ import DispatchWire
 @testable import DispatchApp
 
 final class SSHIntegrationPolicyTests: RecordedCase {
-    func testFullGrantUsesTheRegistryAndUDPOptOutKeepsEveryOtherFeature() {
+    /// UDP is a per-host choice. A full profile is every capability but UDP; choosing UDP adds it.
+    func testFullGrantUsesTheRegistryAndUDPIsTheUsersChoice() {
         let full = SSHIntegrationGrant(profile: .full, hooks: true)
         let selected = SSHIntegrationGrant(helperEnabled: true, features: Set(SSHIntegrationFeature.allCases))
         let without = SSHIntegrationGrant(helperEnabled: true, features: selected.selectedFeatures.subtracting([.udp]))
-        let all = Set(Api.PermissionCapabilityNames.all)
-        XCTAssertEqual([full.capabilities, selected.capabilities, without.capabilities],
-                       [all, all, all.subtracting([Api.PermissionCapabilityNames.udp])])
+        let all = Set(Api.PermissionCapabilityNames.all), noUDP = all.subtracting([Api.PermissionCapabilityNames.udp])
+        XCTAssertEqual([full.capabilities, selected.capabilities, without.capabilities], [noUDP, all, noUDP])
+        XCTAssertFalse(full.selectedFeatures.contains(.udp))
+        XCTAssertFalse(SSHIntegrationGrant(profile: .statistics).capabilities.contains(Api.PermissionCapabilityNames.udp))
+        XCTAssertTrue(selected.isCurrent, "a grant whose user turned UDP on stays current")
+        XCTAssertFalse(SSHIntegrationDraft(current: nil, agents: [:]).features.contains(.udp), "a new host's sheet starts without UDP")
+        XCTAssertTrue(SSHIntegrationDraft(current: nil, agents: [:]).isDefault)
     }
 
-    func testOlderFeatureChoicesGainOnlyUDPAndExplicitUDPOptOutPersists() throws {
-        let off = SSHIntegrationGrant(helperEnabled: true, features: [.statistics, .files])
-        let data = try JSONEncoder().encode(off)
-        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        old["revision"] = 1
-        let migrated = try JSONDecoder().decode(SSHIntegrationGrant.self, from: JSONSerialization.data(withJSONObject: old))
-        let saved = try JSONDecoder().decode(SSHIntegrationGrant.self, from: data)
-        XCTAssertEqual([migrated, saved],
-                       [.init(helperEnabled: true, features: [.statistics, .files, .udp]), off])
+    /// A grant 0.1.11 saved (revision 1, which had no UDP) gains none, and is current, so no sheet asks again.
+    func testOlderGrantsGainNoUDP() throws {
+        func migrated(_ grant: SSHIntegrationGrant) throws -> SSHIntegrationGrant {
+            var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(grant)) as? [String: Any])
+            old["revision"] = 1
+            if var capabilities = old["capabilities"] as? [String] {
+                capabilities.removeAll { $0 == Api.PermissionCapabilityNames.udp }
+                old["capabilities"] = capabilities
+            }
+            return try JSONDecoder().decode(SSHIntegrationGrant.self, from: JSONSerialization.data(withJSONObject: old))
+        }
+        let chosen = SSHIntegrationGrant(helperEnabled: true, features: [.statistics, .files])
+        XCTAssertEqual(try migrated(chosen), chosen)
+        for profile in [SSHIntegrationGrant(profile: .full, hooks: true), SSHIntegrationGrant(profile: .statistics)] {
+            let old = try migrated(profile)
+            XCTAssertFalse(old.capabilities.contains(Api.PermissionCapabilityNames.udp))
+            XCTAssertFalse(old.selectedFeatures.contains(.udp))
+            XCTAssertTrue(old.isCurrent, "\(profile.profile)")
+        }
+        let saved = try JSONDecoder().decode(SSHIntegrationGrant.self, from: JSONEncoder().encode(chosen))
+        XCTAssertEqual(saved, chosen)
     }
     @MainActor
     func testAgentSetupChoicesPersistBothAnswersWithoutTreatingAbsenceAsRefusal() async throws {
@@ -164,7 +181,8 @@ final class SSHIntegrationPolicyTests: RecordedCase {
             XCTAssertEqual(grant.capabilities.contains("file.write"), selected.contains(.filesWrite))
             XCTAssertEqual(grant.hooks, selected.contains(.hooks))
             let reduced = SSHIntegrationGrant(profile: .full, hooks: true).reduced(to: grant)
-            XCTAssertEqual(reduced, grant)
+            // A full profile has no UDP (the user's choice per host), and a reduction adds none.
+            XCTAssertEqual(reduced, SSHIntegrationGrant(helperEnabled: true, features: selected.subtracting([.udp])))
             XCTAssertTrue(grant.reduced(to: .init(profile: .full, hooks: true)).capabilities.isSubset(of: grant.capabilities))
         }
         let plain = SSHIntegrationGrant(helperEnabled: false, features: Set(SSHIntegrationFeature.allCases))

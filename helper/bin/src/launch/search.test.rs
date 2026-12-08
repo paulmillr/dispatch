@@ -64,3 +64,23 @@ fn the_login_shell_also_says_its_home() {
     let (_, home) = environment(relative.as_os_str(), &std::env::temp_dir(), Duration::from_secs(5)).unwrap();
     assert_eq!(home, None, "only an absolute HOME");
 }
+
+/// A known directory another account could write to is never appended: one group- or other-writable, or under a
+/// folder that is (a shared Linuxbrew prefix another user owns would be). This account's own private folders are.
+#[test]
+fn a_known_directory_another_account_could_write_is_not_trusted() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("search-trust-{}", std::process::id()));
+    let (own, open, under) = (root.join("own/bin"), root.join("open/bin"), root.join("open/inner/bin"));
+    for folder in [&own, &open, &under] { std::fs::create_dir_all(folder).unwrap(); }
+    std::fs::set_permissions(root.join("open"), std::fs::Permissions::from_mode(0o777)).unwrap();
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The test's own root must itself be trusted for its private folder to be (TMPDIR is this account's).
+    let base = trusted(&root);
+    assert_eq!((trusted(&own), trusted(&open), trusted(&under)), (base, false, false));
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o775)).unwrap();
+    assert!(!trusted(&own) || cfg!(target_os = "macos") && std::fs::metadata(&own).map(|m| std::os::unix::fs::MetadataExt::gid(&m) == 80).unwrap_or(false));
+    assert!(!trusted(&root.join("missing")));
+    std::fs::set_permissions(root.join("open"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+}

@@ -230,15 +230,23 @@ final class FilesDropTests: RecordedCase {
     /// Copy scp Command: the destination the tab's ssh started with, its port as `-P`, `-r` for folders, every path in
     /// single quotes for the shell it is pasted into.
     func testScpCommandsQuotePathsAndCarryThePort() {
-        XCTAssertEqual(FilesScpCommand.make(destination: "dev@build-box", paths: ["/srv/app/release notes.md"], folders: false),
+        XCTAssertEqual(FilesScpCommand.make(destination: "dev@build-box", paths: ["/srv/app/release notes.md"], folders: false, shell: "/bin/zsh"),
                        "scp dev@build-box:'/srv/app/release notes.md' .")
-        XCTAssertEqual(FilesScpCommand.make(destination: "ssh://dev@build-box:2222", paths: ["/srv/logs", "/srv/it's.txt"], folders: true),
+        XCTAssertEqual(FilesScpCommand.make(destination: "ssh://dev@build-box:2222", paths: ["/srv/logs", "/srv/it's.txt"], folders: true, shell: "/bin/zsh"),
                        #"scp -r -P 2222 dev@build-box:'/srv/logs' dev@build-box:'/srv/it'\''s.txt' ."#)
-        XCTAssertEqual(FilesScpCommand.make(destination: "ssh://[fd00::12]:2200/", paths: ["/x"], folders: false),
+        XCTAssertEqual(FilesScpCommand.make(destination: "ssh://[fd00::12]:2200/", paths: ["/x"], folders: false, shell: "/bin/zsh"),
                        "scp -P 2200 [fd00::12]:'/x' .")
-        XCTAssertEqual(FilesScpCommand.make(destination: "build box", paths: ["/x"], folders: false), "scp 'build box':'/x' .")
-        XCTAssertNil(FilesScpCommand.make(destination: "ssh://", paths: ["/x"], folders: false))
-        XCTAssertNil(FilesScpCommand.make(destination: "dev@build-box", paths: [], folders: false))
+        XCTAssertEqual(FilesScpCommand.make(destination: "build box", paths: ["/x"], folders: false, shell: "/bin/zsh"), "scp 'build box':'/x' .")
+        XCTAssertNil(FilesScpCommand.make(destination: "ssh://", paths: ["/x"], folders: false, shell: "/bin/zsh"))
+        XCTAssertNil(FilesScpCommand.make(destination: "dev@build-box", paths: [], folders: false, shell: "/bin/zsh"))
+        // POSIX quotes only for a POSIX shell; pasted into fish (or a shell not known) a name with a quote or a
+        // backslash is not offered, and a plain one still is.
+        for shell in ["/opt/homebrew/bin/fish", nil] as [String?] {
+            XCTAssertNil(FilesScpCommand.make(destination: "dev@build-box", paths: [#"/srv/x\'; echo INJECTED; '"#], folders: false, shell: shell))
+            XCTAssertNil(FilesScpCommand.make(destination: "it's box", paths: ["/x"], folders: false, shell: shell))
+            XCTAssertEqual(FilesScpCommand.make(destination: "dev@build-box", paths: ["/srv/notes.md"], folders: false, shell: shell),
+                           "scp dev@build-box:'/srv/notes.md' .")
+        }
     }
 
     func testPasteRefusesWhatADropWould() throws {

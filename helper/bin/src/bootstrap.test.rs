@@ -602,3 +602,14 @@ fn payload_aliases_do_not_repeat_identity_work() {
     assert_eq!([aliases, changed, restamped, IDENTITY_WORK.get()], [1, 2, 3, 4],
         "one expansion+hash for aliases; new work for changed bytes, mtime and decoding format");
 }
+
+/// The start script's variables are plain text: a name that is a shell name and a value with no quote, backslash or
+/// control character export as they are; anything else is refused, never spliced into the script.
+#[test]
+fn start_variables_are_plain_text_or_refused() {
+    assert_eq!(exported("DISPATCH_HEARTBEAT", "1").unwrap(), "export DISPATCH_HEARTBEAT='1'\n");
+    assert_eq!(exported("_X1", "a b/c:d").unwrap(), "export _X1='a b/c:d'\n");
+    for (name, value) in [("A", "it's"), ("A", "back\\slash"), ("A", "line\nbreak"), ("A", "\x1b"), ("1A", "x"), ("A B", "x"), ("A;B", "x"), ("", "x")] {
+        assert_eq!(exported(name, value).map_err(|e| e.kind()), Err(io::ErrorKind::InvalidInput), "{name:?}={value:?}");
+    }
+}

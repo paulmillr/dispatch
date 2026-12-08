@@ -132,10 +132,9 @@ struct HostStatsView: View {
         // Materialize once per update. Each label and chart then reads the same
         // snapshot without repeatedly copying an hour of history.
         HostStatsPresentation(host: host, sample: store.snapshot(source), source: source, accounts: accounts,
-            accountLabels: Dictionary(uniqueKeysWithValues: accounts.map { key in
-                let scope = store.remote.series[key]!.scope
-                return (key, "\(scope.account) · \(scope.destination)")
-            }), selected: $selected, showsIdentity: showsIdentity)
+            accountLabels: Dictionary(accounts.compactMap { key in
+                store.remote.series[key].map { (key, "\($0.scope.account) · \($0.scope.destination)") }
+            }, uniquingKeysWith: { first, _ in first }), selected: $selected, showsIdentity: showsIdentity)
         .onChange(of: source, initial: true) { _, source in sourceChanged?(source) }
         .background(WindowShownReader { onScreen = $0 })
         .task(id: Sampling(source: source, onScreen: onScreen)) {

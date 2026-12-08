@@ -1598,6 +1598,20 @@ pub(crate) mod sides {
             let bytes=Json::Object(vec![("type".into(),Json::Text("user".into())),("message".into(),Json::Object(vec![("role".into(),Json::Text("user".into())),("content".into(),Json::Text(question.into()))])),("session_id".into(),Json::Text(self.parent.session.clone().ok_or(io::ErrorKind::InvalidData)?)),("parent_tool_use_id".into(),Json::Null)]).write().into_bytes();
             self.write(bytes,call,None,open)?;self.value.busy=true;self.value.attention=None;Ok(())
         }
+        /// A closing side's cleanup, one pass: its worker joined and its process reaped, it ends.
+        fn wind(&mut self,chat:u32,events:&mut Vec<Event>)->io::Result<()> {
+            if !self.closing||self.opening||!self.worker.finish()?{return Ok(())}
+            let joined=if let Some(channel)=&mut self.channel{channel.begin_close()?;if channel.finished()?{channel.end()?;true}else{false}}else{true};
+            if joined{self.end(chat,events);}Ok(())
+        }
+        /// It has ended: its calls are answered with the reason, and its value says it.
+        fn end(&mut self,chat:u32,events:&mut Vec<Event>){
+            self.ended=true;self.channel=None;let reason=self.failure.take().unwrap_or_else(||"Side closed.".into());
+            if let Some(call)=self.call.take(){events.push(Event::Reply{call,outcome:Outcome::Error(reason.clone())});}
+            for (_,sent) in std::mem::take(&mut self.writes){if let Some(call)=sent.call{events.push(Event::Reply{call,outcome:Outcome::Ok(api::ChatSent{written:false,uncertain:sent.partial,reason:Some(reason.clone())}.encoded())});}}
+            for call in self.close.drain(..){events.push(Event::Reply{call,outcome:Outcome::Ok(Vec::new())});}
+            self.requests.clear();self.value.busy=false;self.value.process=None;self.value.owner.clear();self.value.attention=Some(reason);if self.binding.is_some(){self.publish(chat,events);}
+        }
         fn stop(&mut self,reason:String)->io::Result<()> {
             self.closing=true;if !self.submitted{self.opening=false;}self.until=None;self.failure.get_or_insert(reason);self.worker.close()?;
             if let Some(channel)=&mut self.channel{channel.begin_close()?;}Ok(())
@@ -1643,9 +1657,10 @@ pub(crate) mod sides {
         pub fn refresh_needed(&self)->bool{self.forks.values().any(|side|side.spawned.is_some()&&!side.closing&&side.required.is_none())}
         pub fn refresh(&mut self,revision:u64){for side in self.forks.values_mut().filter(|side|side.spawned.is_some()&&!side.closing&&side.required.is_none()){side.required=Some(revision);}}
         pub fn deadline(&self)->Option<u64>{self.forks.values().filter_map(|side|side.until).min()}
-        pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.forks.values().flat_map(|side|side.worker.descriptor().into_iter().chain(side.channel.as_ref().into_iter().flat_map(Channel::descriptors))).collect()}
+        pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.forks.values().filter(|side|!side.ended).flat_map(|side|side.worker.descriptor().into_iter().chain(side.channel.as_ref().into_iter().flat_map(Channel::descriptors))).collect()}
         pub fn cancel(&mut self,call:u64)->io::Result<bool>{for side in self.forks.values_mut(){if side.call==Some(call){side.call=None;side.stop("Side opening was canceled.".into())?;return Ok(true)}}Ok(false)}
-        pub fn close(&mut self)->io::Result<()>{for side in self.forks.values_mut().filter(|side|!side.ended&&!side.closing){side.stop("Side authority was withdrawn.".into())?;}Ok(())}
+        /// Every side stops; one whose stop fails does not keep the others running (it ends at the next step).
+        pub fn close(&mut self)->io::Result<()>{let mut failed=Ok(());for side in self.forks.values_mut().filter(|side|!side.ended&&!side.closing){if let Err(error)=side.stop("Side authority was withdrawn.".into()){failed=failed.and(Err(error));}}failed}
         pub fn call(&mut self,call:u64,command:&api::command::Chat,allowed:bool)->io::Result<bool> {
             use api::command::Chat as C;
             let chat=match command{C::Get(p)|C::Stop(p)|C::SideClose(p)=>p.chat,C::Send(p)=>p.chat,C::Answer(p)=>p.chat,C::Command(p)=>p.chat,C::Model(p)=>p.chat,C::Side(p)=>p.chat,_=>return Ok(false)};
@@ -1713,19 +1728,21 @@ pub(crate) mod sides {
                     side.publish(chat,&mut events);
                 }
                 Ok(())})();
-                if let Err(error)=advanced{side.stop(error.to_string())?;}
-                if side.closing&&!side.opening&&side.worker.finish()? {
-                    let joined=if let Some(channel)=&mut side.channel{channel.begin_close()?;if channel.finished()?{channel.end()?;true}else{false}}else{true};
-                    if joined {
-                        side.ended=true;side.channel=None;let reason=side.failure.take().unwrap_or_else(||"Side closed.".into());
-                        if let Some(call)=side.call.take(){events.push(Event::Reply{call,outcome:Outcome::Error(reason.clone())});}
-                        for (_,sent) in std::mem::take(&mut side.writes){if let Some(call)=sent.call{events.push(Event::Reply{call,outcome:Outcome::Ok(api::ChatSent{written:false,uncertain:sent.partial,reason:Some(reason.clone())}.encoded())});}}
-                        for call in side.close.drain(..){events.push(Event::Reply{call,outcome:Outcome::Ok(Vec::new())});}
-                        side.requests.clear();side.value.busy=false;side.value.process=None;side.value.owner.clear();side.value.attention=Some(reason);if side.binding.is_some(){side.publish(chat,&mut events);}
-                    }
+                // A side's own failure, its teardown's included (its worker, its process's signal, close or reap), ends
+                // that side alone: its process is dropped where it is and its calls are answered (a replay's error is
+                // its recording's).
+                let wound=advanced.or_else(|error|side.stop(error.to_string())).and_then(|()|side.wind(chat,&mut events));
+                if let Err(error)=wound{
+                    if side.tape.replaying(){return Err(error)}
+                    note!("dispatch-helper: a Claude side conversation did not close cleanly: {error}");
+                    side.failure.get_or_insert_with(||format!("The side conversation ended: {error}"));
+                    side.closing=true;side.opening=false;side.channel=None;side.spawned=None;side.end(chat,&mut events);
                 }
             }Ok(events)
         }
         pub fn finished(&self)->bool{self.forks.values().all(|side|side.ended)}
+        /// Puts `channel` under side `chat` as its opened process, for tests.
+        #[cfg(test)]
+        pub(crate) fn opened(&mut self,chat:u32,channel:Channel){let side=self.forks.get_mut(&chat).expect("an open side");side.opening=false;side.channel=Some(channel);}
     }
 }

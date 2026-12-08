@@ -341,6 +341,8 @@ final class TerminalRuntime {
         // A new helper process: the dead one's ids name nothing there (native panes ended with it; tmux and herdr spaces
         // are matched again by the backend's own identity, mux `target`, which is not wired yet: a known gap).
         helper.forgetIDs()
+        // Its panes ended with it: their tabs name no node a new helper might number the same.
+        helper.endTabs()
         let next = HelperWorkspace(workspace: workspace, previous: helper)
         helpers[.local] = next
         // As the old app showed its helper's end (its tabs kept their last screen): the panes that helper ran ended.

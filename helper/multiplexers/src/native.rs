@@ -5,6 +5,10 @@ use crate::{
     Window,
 };
 
+/// Ids a native terminal leaves free after its own three (the caller checks before it starts one: `Model::create`): for
+/// the backends and retained views that come after.
+pub const ROOM: usize = 1024;
+
 #[derive(Debug)]
 pub struct Native {
     backend: Id,

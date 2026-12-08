@@ -95,7 +95,7 @@ struct Project {
 
 fn modified(path: &Path) -> Option<i64> {
     let time = fs::metadata(path).ok()?.modified().ok()?;
-    i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
+    i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok().and_then(super::date::bounded)
 }
 
 /// Regular `*.jsonl` files directly under `directory`, newest first, at most `limit`.

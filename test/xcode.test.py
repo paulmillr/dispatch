@@ -187,6 +187,38 @@ class Processes(unittest.TestCase):
                 '  DispatchTests/Fixture.swift:2\n  DispatchTests/Fixture.swift:4', []))
 
 
+class UniqueKeys(unittest.TestCase):
+    def test_dictionaries_that_trap_on_a_repeated_key_stop_the_run_before_building(self):
+        parent = Path(__file__).resolve().parent.parent / 'build/runner-tests'
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=parent) as directory:
+            root = Path(directory)
+            sources = {'Dispatch/Chat/Form.swift': 'let a = Dictionary(uniqueKeysWithValues: questions.map { ($0.id, $0) })\n'
+                                                   'let b = Dictionary(questions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })\n'
+                                                   'let c = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, 1) }) // unique-keys: an enum\'s cases\n'
+                                                   'let d = Dictionary(uniqueKeysWithValues: x) // unique-keys:\n',
+                       'Mobile/Tabs/Rows.swift': 'let e = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })\n',
+                       'Mobile/Tests/RowsTests.swift': 'let f = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })\n',
+                       'Mobile/Transport/Tests/EngineTests.swift': 'let g = Dictionary(uniqueKeysWithValues: rows)\n',
+                       'DispatchTests/FormTests.swift': 'let h = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })\n'}
+            for name, text in sources.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            self.assertEqual(xcode.unique_keys(root), ['Dispatch/Chat/Form.swift:1', 'Dispatch/Chat/Form.swift:4', 'Mobile/Tabs/Rows.swift:1'])
+            found = ['Dispatch/Chat/Form.swift:1', 'Dispatch/Chat/Form.swift:4']
+            events = []
+            with patch.object(xcode, 'ensure_build', side_effect=lambda *a, **k: events.append('build')), \
+                 patch.object(xcode, 'JOURNAL', str(root / 'dt')):
+                with self.assertRaises(ValueError) as raised:
+                    xcode.execute(root, ['DispatchTests/Example/test'])
+            self.assertEqual((str(raised.exception), events), (
+                'Dictionary(uniqueKeysWithValues:) traps on a repeated key: use uniquingKeysWith:, or say why the keys are '
+                'unique on the line (// unique-keys: <why>), at:\n  ' + '\n  '.join(found), []))
+
+    def test_the_app_sources_build_no_dictionary_that_traps_on_a_repeated_key(self):
+        self.assertEqual(xcode.unique_keys(Path(__file__).resolve().parent.parent), [])
+
+
 class Results(unittest.TestCase):
     def test_missing_failure_timing_preserves_all_outcomes(self):
         nodes = [dict(nodeType='Test Case', nodeIdentifier='Example/testPass()', result='Passed', durationInSeconds=1.5),

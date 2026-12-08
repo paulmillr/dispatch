@@ -173,9 +173,9 @@ struct ChatSideScreen: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                ChatChip(title: "Deny", hint: "Refuses the side conversation’s request") { side.answer(allow: false) }
+                ChatChip(title: "Deny", hint: "Refuses the side conversation’s request") { side.answer(allow: false, shown: permission.id) }
                 if !side.readOnly {
-                    ChatChip(title: "Allow", prominent: true, hint: "Allows the side conversation’s request") { side.answer(allow: true) }
+                    ChatChip(title: "Allow", prominent: true, hint: "Allows the side conversation’s request") { side.answer(allow: true, shown: permission.id) }
                 }
             }
         }

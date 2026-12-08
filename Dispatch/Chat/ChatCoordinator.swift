@@ -912,8 +912,8 @@ extension ChatCoordinator {
     @discardableResult
     func answerPermission(_ session: ChatSession, allow: Bool) -> Bool {
         guard session.showChat else { return false }
-        if let side = session.sideConversation, side.permission != nil {
-            side.resolvePermission(allow); return true
+        if let side = session.sideConversation, let shown = side.permission {
+            side.resolvePermission(allow, shown: shown.id); return true
         }
         guard let approval = keyedApproval(session) else { return false }
         approval.resolve(allow ? .allow : .deny)

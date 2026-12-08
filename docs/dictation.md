@@ -58,7 +58,7 @@ voice note over the window, until clicked or for 10 s on the Mac (`dictationErro
   merely supported until the process makes an asset installation request (a reservation), which the test makes
   without downloading. Older Macs need speech-recognition authorization and an available on-device recognizer.
 
-The speech tests feed `say` recordings through `Dictation.input`. The Mac app's side is `DispatchTests/DictationTests`.
+The speech tests feed `say` recordings through `Dictation.input`. The Mac app's side is `DispatchTests/DictationTests.swift`.
 
 **Parity with whisper.cpp.** WhisperEngine was checked against whisper.cpp 1.9.5 itself (all three test models, tiny
 f16, tiny q8_0 and small q8_0, on both backends) while whisper.cpp was still vendored as a C target. To repeat that

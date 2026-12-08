@@ -288,23 +288,40 @@ final class FilePreviewTests: RecordedCase {
     // MARK: Open in Terminal
 
     func testAskAndTerminalWords() {
-        XCTAssertEqual(FilesAsk.typing("/Users/sam/src/web", bracketed: false), Data("\u{15}cd '/Users/sam/src/web'\r".utf8),
+        XCTAssertEqual(FilesAsk.typing("/Users/sam/src/web", bracketed: false, shell: "fish"), Data("\u{15}cd '/Users/sam/src/web'\r".utf8),
                        "The line cleared, the cd, Return")
-        XCTAssertEqual(FilesAsk.typing("/tmp/it's here", bracketed: false), Data("\u{15}cd '/tmp/it'\\''s here'\r".utf8))
-        XCTAssertEqual(FilesAsk.typing("/w", bracketed: true), Data("\u{15}\u{1B}[200~cd '/w'\u{1B}[201~\r".utf8),
+        XCTAssertEqual(FilesAsk.typing("/tmp/it's here", bracketed: false, shell: "-zsh"), Data("\u{15}cd '/tmp/it'\\''s here'\r".utf8))
+        XCTAssertEqual(FilesAsk.typing("/w", bracketed: true, shell: nil), Data("\u{15}\u{1B}[200~cd '/w'\u{1B}[201~\r".utf8),
                        "A bracketed paste when the shell asked for one")
+    }
+
+    /// POSIX quoting is typed only into a POSIX shell. In fish a backslash escapes inside single quotes, so a folder
+    /// named `x\'; echo INJECTED; '` closes its quotes where the app did not mean to and the rest runs: a name with `'` or
+    /// `\` is typed into sh, bash, zsh, dash and ksh only, never into fish, nu, pwsh or a shell not known.
+    func testOpenInTerminalQuotesOnlyForPOSIXShells() {
+        let crafted = "/tmp/x\\'; echo INJECTED; '"
+        for shell in ["sh", "bash", "-zsh", "dash", "ksh"] {
+            XCTAssertTrue(FilesAsk.typable(crafted, shell: shell), shell)
+            XCTAssertNotNil(FilesAsk.typing(crafted, bracketed: false, shell: shell), shell)
+        }
+        for shell in ["fish", "-fish", "nu", "pwsh", "elvish", "xonsh", "tcsh", "csh", nil] as [String?] {
+            XCTAssertFalse(FilesAsk.typable(crafted, shell: shell), shell ?? "unknown")
+            XCTAssertNil(FilesAsk.typing(crafted, bracketed: true, shell: shell), shell ?? "unknown")
+            XCTAssertFalse(FilesAsk.typable("/tmp/it's", shell: shell), shell ?? "unknown")
+            XCTAssertTrue(FilesAsk.typable("/tmp/plain folder/ünïcode ✓", shell: shell), shell ?? "unknown")
+        }
     }
 
     /// A folder name with control characters is never typed: a ^C and a Return in it would run a command through the
     /// shell's line editor, quotes or not.
     func testOpenInTerminalRefusesControlCharacters() {
         let injected = "/tmp/x\u{03}echo INJECTED\rz"
-        XCTAssertFalse(FilesAsk.typable(injected))
-        XCTAssertNil(FilesAsk.typing(injected, bracketed: true), "Not even bracketed")
+        XCTAssertFalse(FilesAsk.typable(injected, shell: "zsh"))
+        XCTAssertNil(FilesAsk.typing(injected, bracketed: true, shell: "zsh"), "Not even bracketed")
         for name in ["/tmp/a\nb", "/tmp/\u{1B}[201~", "/tmp/\u{9B}x", "/tmp/del\u{7F}", "/tmp/tab\tb", "/tmp/\u{2028}"] {
-            XCTAssertFalse(FilesAsk.typable(name), name.debugDescription)
+            XCTAssertFalse(FilesAsk.typable(name, shell: "zsh"), name.debugDescription)
         }
-        XCTAssertTrue(FilesAsk.typable("/tmp/plain folder/it's ünïcode ✓"))
+        XCTAssertTrue(FilesAsk.typable("/tmp/plain folder/it's ünïcode ✓", shell: "zsh"))
     }
 
     /// Typing goes only into a shell at its prompt: not into an agent's pane, another program, or a full-screen one.

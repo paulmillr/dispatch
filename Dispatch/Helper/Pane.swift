@@ -42,6 +42,14 @@ final class PaneBackend: TerminalBackend {
   /// one local terminal did; `continued` until that pane's first state says how many of them its screen still shows.
   private var above: [Api.PtyLine]?
   private var continued: [Api.PtyLine]?
+  /// This Mac's rows behind `above`, which holds only blank rows of their widths: the host never gets this Mac's text
+  /// (docs/security.md). Until that pane's first state places them (`overlay`).
+  private var own: [Api.PtyLine]?
+  /// This Mac's rows the view draws over the host's blank rows given in their place, by the host pane's row number: a
+  /// typed login goes on below the local lines on the screen, as 0.1.9's one local terminal did, while the host holds
+  /// blanks there. A row the host writes on is its own from then on; one pushed into the scrollback goes there as this
+  /// Mac's; all go when the host's history starts past them (its scrollback cleared).
+  private var overlay: (start: UInt64, rows: [UInt64: Api.PtyLine])?
   /// The view's scrollback above this pane's screen is another pane's (`kept` went there): none of this pane's history is
   /// in it, this pane follows from its newest row.
   private var followed = false
@@ -235,7 +243,8 @@ final class PaneBackend: TerminalBackend {
       let earlierOpening = old.flatMap { Self.openings[$0] }
       let earlierFlight = old.flatMap { Self.flights[$0] }
       let earlierReplies = earlierFlight?.replies ?? []
-      above = self.route == 0 && route != 0 ? state.flatMap(Self.shown) : nil
+      above = Self.above(state, from: self.route, to: route)
+      (own, overlay) = (above == nil ? nil : state.flatMap(Self.shown), nil)
       let returning = self.route != 0 && route == 0
       release()
       self.route = route
@@ -299,7 +308,7 @@ final class PaneBackend: TerminalBackend {
   private func receive(_ value: Api.Notify?) {
     // The helper ended: the next one's tree opens the pane again, under a new object, its versions from the start.
     guard let value else {
-      (pane, state, version, asked, queue, history, filled, historyStarted, followed) = (nil, nil, 0, nil, [], [:], nil, nil, false)
+      (pane, state, version, asked, queue, history, filled, historyStarted, followed, overlay) = (nil, nil, 0, nil, [], [:], nil, nil, false, nil)
       scrolled()
       if detached { end(); return }
       if !closed { register() }
@@ -307,11 +316,12 @@ final class PaneBackend: TerminalBackend {
     }
     if case .pty(.event(let event)) = value { return happened(event.what, at: event.position) }
     if case .pty(.history(let pushed)) = value {
-      guard state != nil, pushed.version >= since else { return }
+      guard state != nil, pushed.version >= since, MobileDrawing.admits(pushed.history) else { return }
       history[pushed.history.range.start] = pushed.history
       return draw()
     }
-    guard case .pty(.state(let update)) = value, update.version > version else { return }
+    // A state the view cannot draw (`MobileDrawing.admits`: a broken or hostile helper's numbers) is dropped whole.
+    guard case .pty(.state(let update)) = value, update.version > version, update.state.map(MobileDrawing.admits) != false else { return }
     version = update.version
     // No state: the pane ended; its tab goes with the next tree.
     guard let state = update.state else { if detached { end() }; return }
@@ -394,15 +404,20 @@ final class PaneBackend: TerminalBackend {
   /// row in it is this pane's, once. A pane with no history yet changes nothing there. A view that went on from
   /// another pane keeps what it showed (`kept`) and follows this one from its newest row.
   private func show() {
-    guard let state else { return }
+    guard var state else { return }
     var at = filled ?? 0, rows: [Api.PtyLine] = []
     if let lines = kept {
       // What the view showed stays: its rows scroll into the scrollback; this pane follows from its newest row. Rows
-      // this pane's terminal took (`above`) are on its screen: only those that scrolled off it since go up, and the
-      // pane is followed from the first row after them.
+      // this pane's terminal took (`above`, blank: never this Mac's text) hold their place on its screen: only those
+      // that scrolled off it since go up, the view draws its own rows over the blank ones still there (`overlay`), and
+      // the pane is followed from the first row after those that scrolled off.
       let off = continued.flatMap { Self.scrolled($0, in: state) }
       session.locked { session.surface.terminal.scrollUp(off ?? lines) }
-      (kept, continued, at, followed) = (nil, nil, off.map { state.historyStart + UInt64($0) } ?? state.historyEnd, true)
+      if let off, let own, own.count > off {
+        overlay = (state.historyStart, Dictionary(own.indices.dropFirst(off).map { (state.historyStart + UInt64($0), own[$0]) },
+                                                  uniquingKeysWith: { first, _ in first }))
+      }
+      (kept, continued, own, at, followed) = (nil, nil, nil, off.map { state.historyStart + UInt64($0) } ?? state.historyEnd, true)
     } else if filled == nil || at < state.historyStart || (at == state.historyStart && historyStarted != state.historyStart) {
       session.locked { session.surface.terminal.eraseDisplay(.scrollback, protected: false) }
       (at, followed) = (state.historyStart, false)
@@ -412,6 +427,17 @@ final class PaneBackend: TerminalBackend {
       guard block.range.start <= at else { break }
       rows += block.lines.dropFirst(Int(at - min(at, block.range.start)))
       at = max(at, block.range.end)
+    }
+    if let start = overlay?.start {
+      if state.historyStart > start || overlay?.rows.isEmpty == true {
+        overlay = nil
+      } else {
+        rows = rows.enumerated().map { overlaid($1, at: first + UInt64($0)) }
+        // Screen rows are numbered after the history only on the primary screen, unscrolled.
+        if !state.flags.alt, state.top == nil {
+          state.lines = state.lines.enumerated().map { overlaid($1, at: state.historyEnd + UInt64($0)) }
+        }
+      }
     }
     // History goes onto the scrollback a screenful at a time, for at most half a frame: the rest the next frame (a
     // 23 MB burst's history pushed at once held the main queue for over a second).
@@ -426,6 +452,8 @@ final class PaneBackend: TerminalBackend {
       images.draw(state.images, blobs: imageData, on: session.surface)
     }
     at = pushed < rows.count ? first + UInt64(pushed) : at
+    // Rows pushed into the scrollback are there for good, this Mac's among them.
+    if let kept = overlay?.rows.filter({ $0.key >= at }) { overlay?.rows = kept }
     (filled, historyStarted, history) = (at, state.historyStart, history.filter { $0.value.range.end > at })
     scrolled()
     session.refresh()
@@ -438,6 +466,24 @@ final class PaneBackend: TerminalBackend {
     guard !state.flags.alt, state.top == nil, let cursor = state.cursor else { return nil }
     let count = Int(cursor.y) + (cursor.x > 0 ? 1 : 0)
     return count > 0 && count <= state.lines.count ? Array(state.lines.prefix(count)) : nil
+  }
+
+  /// The rows a pane opened on `to` starts with when the view showed `state` on `from`: none but for a typed login (this
+  /// Mac's pane going to a host's), whose host gets as many rows as the tab showed, blank. The remote screen's geometry
+  /// is the same, and what the tab showed before the session stays on this Mac (drawn over those blanks here:
+  /// `overlay`), never sent to the host (as 0.1.11 sent only blank rows for them).
+  static func above(_ state: Api.PtyState?, from: UInt64, to: UInt64) -> [Api.PtyLine]? {
+    guard from == 0, to != 0 else { return nil }
+    return state.flatMap(shown).map { $0.map { Api.PtyLine(cols: $0.cols) } }
+  }
+
+  /// The host's row numbered `position` as the view shows it: this Mac's own row (`overlay`) while the host still has the
+  /// blank row given in its place; a row the host wrote on is the host's from then on.
+  private func overlaid(_ line: Api.PtyLine, at position: UInt64) -> Api.PtyLine {
+    guard let mine = overlay?.rows[position] else { return line }
+    if line.text.allSatisfy({ $0 == 0 || $0 == 0x20 }) { return mine }
+    overlay?.rows[position] = nil
+    return line
   }
 
   /// How many of `rows` (given to this pane's terminal with its open) scrolled off its screen into its history, when
@@ -493,7 +539,10 @@ final class PaneBackend: TerminalBackend {
   /// The state's OSC 7501 records as the tab's program status, as the old engine listed them (ProgramStatusRecords.all):
   /// a record with no app takes its nearest ancestor's (ids are /-separated paths, "" the root), root first, then by
   /// id, each with its report counter (pty_record.serial: the old ProgramStatus.serial).
-  private static func programs(_ records: [Api.PtyRecord]) -> [ProgramStatus] {
+  /// Only records a terminal can make count: at most 256, each id at most 128 bytes in at most 8 parts (the helper's
+  /// terminal keeps no other). A host's state may carry any, and an id of millions of parts made this quadratic.
+  static func programs(_ all: [Api.PtyRecord]) -> [ProgramStatus] {
+    let records = all.prefix(256).filter { $0.id.utf8.count <= 128 && $0.id.utf8.lazy.filter { $0 == UInt8(ascii: "/") }.count < 8 }
     let apps = Dictionary(records.map { ($0.id, $0.app) }, uniquingKeysWith: { first, _ in first })
     let text = { (s: String) in s.isEmpty ? nil : s }
     return records.compactMap { r in
@@ -586,6 +635,10 @@ final class PaneBackend: TerminalBackend {
   private func carry<C: Api.Call>(_ command: C.Type, _ params: @escaping @Sendable (UInt32) -> C.Params) where C: SendableMetatype, C.Params: Sendable {
     carried.append { $0.input(command, params) }
   }
+
+  /// Its pane's helper ended: what was typed for a pane and held goes, never to whatever pane a new helper numbers
+  /// the same.
+  func dropHeld() { (carried, queue) = ([], []) }
 
   /// The cells the view can show are the pane's size. Never the grid drawn: that is the tree's (another client can
   /// hold it smaller), and asking for it back turned every tree into another request (two queued sizes alternated).
@@ -787,15 +840,50 @@ final class PaneBackend: TerminalBackend {
   }
   func bindingAction(_ action: String) -> Bool {
     if action.hasPrefix("paste_") {
-      text(TerminalClipboard.read())
+      paste(TerminalClipboard.read())
       return true
     }
     if !local, action.hasPrefix("scroll_to_row:"), let row = Int64(action.dropFirst("scroll_to_row:".count)), let state {
-      scroll(Int64(clamping: state.historyStart) + row)
+      let (target, over) = Int64(clamping: state.historyStart).addingReportingOverflow(row)
+      scroll(over ? (row < 0 ? .min : .max) : target)
       return true
     }
     defer { session.pump() }
     return session.locked { session.surface.bindingAction(Array(action.utf8)) }
+  }
+
+  /// Whether pasting `text` cannot run anything by itself: with bracketed paste on, it holds no end marker; off, no
+  /// line break either (`Paste.isSafe`; the iPhone's `MobilePaneFeed.safe` is the same rule).
+  static func pasteIsSafe(_ text: String, bracketed: Bool) -> Bool {
+    let bytes = Array(text.utf8)
+    return bracketed ? bytes.firstRange(of: Array("\u{1B}[201~".utf8)) == nil : Paste.isSafe(bytes)
+  }
+
+  /// The sheet a paste of `text` asks with before it goes (Cancel first, Paste second); nil: it goes at once (safe, or
+  /// Settings `approves` unsafe pastes automatically).
+  static func pasteConfirmation(_ text: String, bracketed: Bool, approves: Bool) -> NSAlert? {
+    guard !pasteIsSafe(text, bracketed: bracketed), !approves else { return nil }
+    let alert = NSAlert()
+    alert.messageText = "Paste text that could run commands?"
+    alert.informativeText = "This paste contains line breaks or terminal control sequences that could execute commands immediately."
+    alert.addButton(withTitle: "Cancel")
+    alert.addButton(withTitle: "Paste")
+    return alert
+  }
+
+  /// A paste from the clipboard (Edit › Paste, ⌘V, the terminal's menu): text that could run commands asks first, as the
+  /// old engine's paste did (SwiftBackend.clipboardRequest), unless Settings approves unsafe pastes automatically.
+  private func paste(_ text: String) {
+    guard let alert = Self.pasteConfirmation(text, bracketed: state?.bracketedPaste ?? false,
+                                             approves: TerminalRuntime.shared.autoApprovesUnsafePastes) else {
+      return self.text(text)
+    }
+    guard let window = view?.window, window.attachedSheet == nil else { return }
+    let (pane, route) = (self.pane, self.route)
+    alert.beginSheetModal(for: window) { [weak self] response in
+      guard response == .alertSecondButtonReturn, let self, !self.closed, self.pane == pane, self.route == route else { return }
+      self.text(text)
+    }
   }
 
   func readText(_ region: PointTag) -> String { session.locked { String(decoding: session.surface.readText(region), as: UTF8.self) } }

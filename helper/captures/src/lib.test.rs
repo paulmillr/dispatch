@@ -181,7 +181,8 @@ fn capture_file_is_locked_until_its_writer_finishes() {
 /// random bytes, helper/bin/src/parts/chat/claude.rs, `session`), and the facts read about a process (an SshProcess):
 /// its arguments wherever they are observed (process/observed.rs `arguments`, a Codex side's spawn among them), a Codex
 /// spawn's directory and declared names, its restarts' as well (codex/connection.rs `directory`, `declared`), a
-/// reconnect launcher's directory and session environment (ssh/replace.rs `directory`, `environment`).
+/// reconnect launcher's directory and session environment (ssh/replace.rs `directory`, `environment`), a Herdr launcher
+/// release's client and a Pi transcript's head.
 #[test]
 fn records_as_the_helper_writes_them_read_back() {
     let owner = messages::api::SshProcess { pid: 7, executable: "/usr/bin/ssh".into(), seconds: 1, microseconds: 2 }.encoded();
@@ -195,7 +196,11 @@ fn records_as_the_helper_writes_them_read_back() {
         // A restarted connection's spawn is numbered by its generation (codex/connection.rs `spawn.{generation}`).
         ("chat/codex/5/owned/spawn", "directory", owner.clone(), path.clone()), ("chat/codex/5/owned/spawn.1", "directory", owner.clone(), path.clone()),
         ("chat/codex/5/owned/spawn.12", "declared", owner.clone(), list.clone()),
-        ("ssh/reconnect.4/configuration", "directory", owner.clone(), path), ("ssh/reconnect.4/configuration/master", "environment", owner.clone(), environment)] {
+        ("ssh/reconnect.4/configuration", "directory", owner.clone(), path.clone()), ("ssh/reconnect.4/configuration/master", "environment", owner.clone(), environment),
+        // A Herdr launcher release names its client (native/herdr/controller.rs `release_launcher`); an unnamed Pi
+        // session's transcript head is raw file bytes, not UTF-8 or a value (chat/pi.rs `first`).
+        ("native/herdr/release/2/reply-ownership", "suppress", owner.clone(), Vec::new()),
+        ("chat/pi/first", "read", path, b"{\"type\":\"session\"\n\xff".to_vec())] {
         records::validate(section, op, &args, &output, false).unwrap_or_else(|error| panic!("{section} {op}: {error}"));
     }
 }

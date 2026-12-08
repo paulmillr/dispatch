@@ -70,13 +70,15 @@ impl Askpass {
         Ok(askpass)
     }
 
-    /// A whole question (its asker shut its side) goes to the app.
-    fn step(&mut self, tape: &crate::tape::Tape, section: &str, open: u64, out: &mut Out) -> io::Result<()> {
+    /// A whole question (its asker shut its side) goes to the app. Only from the asker `verified` admits (`root`: the
+    /// authentication terminal's process, `ssh`: the login's ssh executable); another connection is closed unheard.
+    fn step(&mut self, tape: &crate::tape::Tape, section: &str, open: u64, root: Option<u32>, ssh: &str, out: &mut Out) -> io::Result<()> {
         use std::io::Read;
         if self.call.is_some() { return Ok(()) }
         let (listener, asker) = (&self.listener, &mut self.asker);
         let asked = tape.ready(section, "asked", || {
             if asker.is_none() && let Ok((stream, _)) = listener.as_ref()?.accept() {
+                if !verified(&stream, root, ssh) { return None }
                 if let Err(error) = stream.set_nonblocking(true) { return Some((Vec::new(), Err(error))) }
                 *asker = Some((stream, Vec::new()));
             }
@@ -131,6 +133,30 @@ impl Askpass {
     }
 }
 
+/// Whether the process on the other end of an askpass connection is this Reconnect's own asker (docs/security.md,
+/// reconnect askpass; the Mac's SSHAskpass `hasValidRequester`): this account's, running this helper's executable (the
+/// askpass program execs it), and a direct child of an ssh, the login's executable (`ssh`: by path when it is one, else
+/// by name), that runs in the authentication terminal (`root` its process). A ProxyCommand's or another process that
+/// learned the socket's path is not; it is closed unanswered.
+pub(super) fn verified(stream: &std::os::unix::net::UnixStream, root: Option<u32>, ssh: &str) -> bool {
+    use std::os::fd::AsRawFd;
+    (|| -> io::Result<bool> {
+        let peer = crate::process::credentials(stream.as_raw_fd())?;
+        let (asker, root) = (crate::process::raw(peer.pid)?, crate::process::raw(root.ok_or(io::ErrorKind::NotFound)?)?);
+        let parent = crate::process::raw(asker.parent)?;
+        let own = std::env::current_exe()?.canonicalize()?;
+        let canonical = |path: &str| std::fs::canonicalize(path).ok();
+        let expected = std::path::Path::new(ssh);
+        let from_ssh = if expected.is_absolute() { canonical(&parent.process.executable).is_some_and(|path| Some(path) == canonical(ssh)) }
+            else { std::path::Path::new(&parent.process.executable).file_name() == expected.file_name() };
+        let account = crate::process::uid();
+        Ok(peer.uid == account && asker.uid == account && parent.uid == account && root.uid == account && from_ssh
+            && canonical(&asker.process.executable).as_deref() == Some(own.as_path())
+            && crate::process::descendant(&parent.process, &root.process)?
+            && crate::process::raw(peer.pid)?.same(&asker) && crate::process::raw(parent.process.pid)?.same(&parent))
+    })().unwrap_or(false)
+}
+
 /// The retained route an opening replaces until its launcher takes it over, and where that udp.open is.
 pub(super) struct Replaced { route: u64, take: Take }
 enum Take { No, Waiting(api::EnvelopeCall), Asked(u64), Took(EnvelopeResult) }
@@ -153,6 +179,13 @@ pub(super) fn ended(reply: &Out) -> Option<Option<i32>> {
 /// once authenticated), then the master asked whether it runs; its status is the authentication's.
 fn arguments(words: &[String], master: &str, destination: &str) -> Vec<String> {
     words.iter().cloned().chain(["-oControlMaster=yes", "-oControlPersist=yes", "-S", master, "-N", "-f", destination].map(String::from)).collect()
+}
+
+/// A Reconnect's authentication terminal: its login's command, in `directory`, with its session and askpass environment
+/// as the terminal's own environment (native.rs `create`), never in the command's arguments.
+fn authentication(words: &[String], master: &str, destination: &str, directory: Option<&std::path::Path>, environment: &BTreeMap<String, String>) -> api::MuxCreateParams {
+    api::MuxCreateParams { parent: 0, directory: directory.map(|path| path.as_os_str().as_encoded_bytes().to_vec()), command: Some(command(words, master, destination)),
+        environment: Some(environment.iter().map(|(name, value)| format!("{name}={value}")).collect()), wait: true, detached: true, ..Default::default() }
 }
 
 fn command(words: &[String], master: &str, destination: &str) -> String {
@@ -373,7 +406,7 @@ impl Ssh {
                     // Its ssh asks through this helper (`Askpass`), never on the terminal.
                     let mut environment = replacing.environment.clone();
                     environment.extend(Askpass::environment(&replacing.master));
-                    let create = api::MuxCreateParams { parent: 0, directory: replacing.directory.as_ref().map(|path| path.as_os_str().as_encoded_bytes().to_vec()), command: Some(crate::ssh::authentication_environment(command(&transport.command, &replacing.master, &replacing.params.destination), &environment)), wait: true, detached: true, ..Default::default() };
+                    let create = authentication(&transport.command, &replacing.master, &replacing.params.destination, replacing.directory.as_deref(), &environment);
                     let created = match auth.create(create, replacing.call, out) {
                         Ok(created) => created,
                         Err(why) => {
@@ -389,7 +422,9 @@ impl Ssh {
                     replacing.status = auth.ended;
                 }
                 let Some(pane) = auth.pane else { continue };
-                if let Err(error) = replacing.askpass.step(&tape, &format!("ssh/reconnect.{}/askpass", replacing.call), replacing.call, out) {
+                let root = auth.helper.native().borrow().panes.get(&pane).and_then(|pane| pane.pid());
+                let api::SshTransport::Openssh(transport) = &replacing.params.transport else { unreachable!("checked when it began") };
+                if let Err(error) = replacing.askpass.step(&tape, &format!("ssh/reconnect.{}/askpass", replacing.call), replacing.call, root, &transport.command[0], out) {
                     auth.failure.get_or_insert(error.to_string());
                 }
                 if replacing.status.is_none() {

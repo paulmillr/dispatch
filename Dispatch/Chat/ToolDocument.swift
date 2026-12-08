@@ -133,8 +133,10 @@ struct ToolDocument: Identifiable, Hashable, Codable, Sendable {
             if line.hasPrefix("@@ ") {
                 let fields = line.split(separator: " ")
                 if fields.count >= 3 {
-                    old = fields[1].dropFirst().split(separator: ",").first.flatMap { Int($0) }
-                    new = fields[2].dropFirst().split(separator: ",").first.flatMap { Int($0) }
+                    // A number no file has (a hostile or broken patch's) numbers nothing: counting on would overflow.
+                    let number = { (field: Substring) in field.dropFirst().split(separator: ",").first.flatMap { Int($0) }.flatMap { (0...Int(Int32.max)).contains($0) ? $0 : nil } }
+                    old = number(fields[1])
+                    new = number(fields[2])
                 }
                 return nil
             }

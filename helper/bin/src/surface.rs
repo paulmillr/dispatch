@@ -27,10 +27,32 @@ use std::{
 /// on every leaf and codegen derives the largest legitimate envelope from them (FIXME port-link-2 report).
 pub const LIMIT: u64 = 12_000_013;
 
-/// Per-link bounds, above what the apps keep. Other helpers enforce their own link's bounds.
-struct Limits { pending: usize, objects: usize }
+/// Per-link bounds, above what the apps keep. Other helpers enforce their own link's bounds. `pending` bounds the
+/// app's calls on route 0; each host route has its own `route` (its calls and this helper's own on it), so a host that
+/// does not answer fills only its own.
+struct Limits { pending: usize, objects: usize, route: usize }
 impl Default for Limits {
-    fn default() -> Self { Self { pending: 16_384, objects: 8_192 } }
+    fn default() -> Self { Self { pending: 16_384, objects: 8_192, route: 4_096 } }
+}
+
+/// How long (ms) a host that goes on talking has to answer one of this helper's own calls on its route (a recovery, a
+/// history read: a correct helper answers at once); past it, the route ends (relay.rs `Table::overdue`).
+pub(crate) const OWN_CALL: u64 = 120_000;
+
+/// Whether `envelope`, framed, is within `limit` bytes (a link's: `Peer::limit`); its payload's size first, framed only
+/// when that is near the limit.
+fn fits(envelope: &Envelope, limit: u64) -> bool {
+    let payload = match envelope {
+        Envelope::Notify(n) => n.data.len(),
+        Envelope::Result(EnvelopeResult { outcome: Outcome::Ok(bytes), .. }) => bytes.len(),
+        Envelope::Result(EnvelopeResult { outcome: Outcome::Error(why), .. }) => why.len(),
+        Envelope::Call(c) => c.params.len(),
+        _ => 0,
+    };
+    if (payload as u64).saturating_add(64) <= limit { return true }
+    let mut bytes = Vec::new();
+    messages::wire::sized(&mut bytes, |out| envelope.write(out));
+    bytes.len() as u64 <= limit
 }
 
 /// The whole envelopes at `buffer`'s start, taken from it (the rest is an envelope cut, kept for the next read); an
@@ -68,6 +90,30 @@ pub fn bounded(buffer: &mut Vec<u8>, limit: u64) -> io::Result<Vec<Envelope>> {
 }
 
 /// An envelope's route (none for a kind this helper does not know).
+/// What tells the app that object's value is larger than the link carries (`Out::take`): the value's own error
+/// where it has one (git state, a chat listing), else the value as gone (the other chat values) or empty and cut
+/// (a files listing); none for kinds no waiter waits on (a terminal's event, a state's piece), which are dropped.
+fn too_large(n: &messages::api::EnvelopeNotify, limit: u64) -> Option<Envelope> {
+    use messages::api::{Notify, notify};
+    let why = format!("too_large: the value is larger than the link carries ({limit} bytes)");
+    let replaced = match Notify::read(n.part, n.notify, &n.data)? {
+        Notify::Git(notify::Git::State(update)) => Notify::Git(notify::Git::State(messages::api::GitUpdate { state: None, error: Some(why), ..update })),
+        Notify::Chat(notify::Chat::Listing(mut state)) => {
+            state.listing = state.listing.map(|listing| messages::api::ChatListing { blocks: listing.blocks, open: listing.open, generation: listing.generation, error: Some(why), ..Default::default() });
+            Notify::Chat(notify::Chat::Listing(state))
+        }
+        Notify::Chat(notify::Chat::Text(state)) => Notify::Chat(notify::Chat::Text(messages::api::ChatTextState { text: Some(why), ..state })),
+        Notify::Chat(notify::Chat::Records(state)) => Notify::Chat(notify::Chat::Records(messages::api::ChatRecordsState { records: None, ..state })),
+        Notify::Chat(notify::Chat::List(state)) => Notify::Chat(notify::Chat::List(messages::api::ChatListState { list: None, ..state })),
+        Notify::Chat(notify::Chat::Catalog(state)) => Notify::Chat(notify::Chat::Catalog(messages::api::ChatCatalogState { catalog: None, ..state })),
+        Notify::Files(notify::Files::Listing(update)) => Notify::Files(notify::Files::Listing(messages::api::FilesListingUpdate {
+            listing: messages::api::FilesListing { entries: Vec::new(), identity: update.listing.identity }, truncated: true, ..update })),
+        _ => return None,
+    };
+    let (part, id) = replaced.id();
+    Some(Envelope::Notify(messages::api::EnvelopeNotify { route: n.route, part, notify: id, data: replaced.encoded() }))
+}
+
 /// The host route of what came from it, which its numbers read (`Out::take`).
 fn hosted(envelope: &Envelope) -> Option<u64> {
     route(envelope).filter(|route| *route != 0 && matches!(envelope, Envelope::Notify(_) | Envelope::Result(_)))
@@ -925,6 +971,9 @@ pub struct Out {
     pub(crate) busy: std::collections::BTreeSet<Stream>,
     /// Host routes ended in this pass, each with what the app hears of its end (`end`, `finish`).
     ending: Vec<(u64, Option<Envelope>)>,
+    /// Host routes whose host said what no correct helper says (an answer whose objects do not read, a value a part
+    /// refused: `fault`), each with why: the ssh part ends each at its next step (parts/ssh.rs), nothing else does.
+    pub(crate) faulted: std::collections::BTreeMap<u64, String>,
     /// The client's pacing requests of this pass (chat.pace, chat.background, a chat object closed), for the reactor.
     #[cfg(feature = "local")]
     pub(crate) pace: Vec<crate::pacing::Pace>,
@@ -944,7 +993,16 @@ impl Out {
     /// The parts' own calls on host routes, for a part's tests.
     #[cfg(test)]
     pub(crate) fn test_calls(&mut self) -> Vec<Envelope> { std::mem::take(&mut self.calls) }
-    /// Finish the forwarding boundary after parts have consumed or rebuilt whole values and results.
+    /// Host `route` said what no correct helper says (`why`): it ends at the ssh part's next step, alone (never
+    /// this helper, whose other routes and local terminals go on). The first reason is kept.
+    pub(crate) fn fault(&mut self, route: u64, why: impl Into<String>) {
+        if route != 0 { self.faulted.entry(route).or_insert_with(|| why.into()); }
+    }
+
+    /// Finish the forwarding boundary after parts have consumed or rebuilt whole values and results. Never an error
+    /// from what a host sent: an answer whose objects do not read ends its route (`fault`), not this helper. What is
+    /// larger than the link carries (`Peer::limit`, which its other end enforces by ending the link) never
+    /// goes: a result becomes an error, a notification is dropped and logged.
     fn take(&mut self) -> io::Result<Vec<Envelope>> {
         // Routes that ended where no settle followed (a close's parts): their parts' lost answers are not looked at.
         self.finish();
@@ -953,7 +1011,10 @@ impl Out {
             match hosted(&envelope) {
                 Some(route) => {
                     if let Some(table) = self.numbers.get_mut(&route) {
-                        envelopes.extend(table.receive(envelope)?.into_iter().map(|(_, _, envelope)| envelope));
+                        match table.receive(envelope) {
+                            Ok(got) => envelopes.extend(got.into_iter().map(|(_, _, envelope)| envelope)),
+                            Err(error) => self.fault(route, format!("the host's answer did not read: {error}")),
+                        }
                     }
                 }
                 _ => envelopes.push(envelope),
@@ -964,6 +1025,24 @@ impl Out {
             for envelope in &envelopes { if let Envelope::Result(r) = envelope && r.route == 0 { admitted.remove(&r.call); } }
         }
         envelopes.append(&mut self.refused);
+        let limit = self.peer.limit();
+        for envelope in &mut envelopes {
+            let oversize = matches!(envelope, Envelope::Result(_)) && !fits(envelope, limit);
+            if oversize && let Envelope::Result(result) = envelope {
+                result.outcome = Outcome::Error(format!("too_large: the answer is larger than the link carries ({limit} bytes)"));
+            }
+        }
+        // A notification that large is its object's error where its value has one, else its object's value told as
+        // gone or empty, so the app's waiter is answered; only one no waiter waits for is dropped (logged).
+        for envelope in &mut envelopes {
+            if fits(envelope, limit) { continue }
+            let Envelope::Notify(n) = &*envelope else { continue };
+            match too_large(n, limit).filter(|replaced| fits(replaced, limit)) {
+                Some(replaced) => *envelope = replaced,
+                None => note!("dispatch-helper: notification {} of part {} on route {} is larger than the link carries ({limit} bytes); dropped", n.notify, n.part, n.route),
+            }
+        }
+        envelopes.retain(|envelope| fits(envelope, limit));
         Ok(envelopes)
     }
     /// The caller of a part's queued request, while it is forwarded. App numbers never identify their owner.
@@ -1197,6 +1276,11 @@ pub struct Reactor {
 }
 
 impl Reactor {
+    /// Each host route's relay table's sizes (relay.rs `Table::sizes`), and the app's admitted calls, for tests.
+    #[cfg(test)]
+    pub(crate) fn test_tables(&self) -> (Vec<(u64, [usize; 4])>, usize) {
+        (self.out.numbers.iter().map(|(route, table)| (*route, table.sizes())).collect(), self.out.admitted.as_ref().map_or(0, |calls| calls.len()))
+    }
     pub fn new(parts: Vec<Box<dyn Part>>, peer: Peer) -> Self {
         let timing = parts.iter().find_map(|p| p.timing()).unwrap_or_default();
         let permissions = parts.iter().find_map(|p| p.permissions()).unwrap_or_default();
@@ -1231,7 +1315,8 @@ impl Reactor {
     }
 
     pub fn deadline(&mut self, now: u64) -> Option<u64> {
-        let parts = self.parts.iter().filter_map(|part| part.deadline(now)).min();
+        // A route a host faulted ends at the next step.
+        let parts = self.parts.iter().filter_map(|part| part.deadline(now)).chain((!self.out.faulted.is_empty()).then_some(now)).min();
         #[cfg(feature = "local")]
         let parts = parts.into_iter().chain(self.pacing.deadline()).min();
         parts
@@ -1388,6 +1473,16 @@ impl Reactor {
         self.out.take().expect("final part output has valid forwarding references")
     }
 
+    /// Ends a reactor nested in a part (a view the helper serves inside itself) whose close failed or did not finish:
+    /// every part's `end` runs once, what it says is dropped, and nothing asserts, since that nested reactor's end must
+    /// never end the helper around it.
+    pub(crate) fn abandon(&mut self, now: u64) {
+        if self.ended { return }
+        self.ended = true;
+        self.parts.iter_mut().for_each(|part| part.end(now));
+        let _ = self.out.take();
+    }
+
     pub fn finish(&self) -> io::Result<()> {
         if let Some(error)=self.closing.as_ref().and_then(|closing|closing.error.as_ref()) { return Err(io::Error::other(error.clone())) }
         self.parts.iter().try_for_each(|part| part.certify())
@@ -1485,11 +1580,12 @@ fn pass(link: &mut impl Link, reactor: &mut Reactor, start: std::time::Instant,
 /// its own questions too: their answers return only to the part that asked.
 fn take(parts: &mut [Box<dyn Part>], envelope: Envelope, now: u64, out: &mut Out) {
     if let Envelope::Call(call) = &envelope {
-        let pending = out.admitted.as_ref().map_or(0, |calls| calls.len())
-            + out.numbers.values().map(crate::relay::Table::pending_count).sum::<usize>();
+        // The app's own on route 0, or the calls open on the host's route: each route its own budget.
+        let (pending, limit) = if call.route == 0 { (out.admitted.as_ref().map_or(0, |calls| calls.len()), out.limits.pending) }
+            else { (out.numbers.get(&call.route).map_or(0, crate::relay::Table::pending_count), out.limits.route) };
         let refusal = if call.route == 0 && out.admitted.as_ref().is_some_and(|calls| calls.contains_key(&call.call)) {
             Some("busy: this request number is already open on this connection".into())
-        } else if pending >= out.limits.pending {
+        } else if pending >= limit {
             Some(format!("busy: {pending} requests are open on this connection; this one did not run"))
         } else if call.route == 0 && parts.iter().any(|part| part.id() == call.part && part.new_object(call.command, &call.params)) {
             let objects = parts.iter().map(|part| part.objects()).sum::<usize>();

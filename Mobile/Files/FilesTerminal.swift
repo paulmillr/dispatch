@@ -62,7 +62,7 @@ enum FilesTerminalTyping {
     /// `ready` (the pane's program is a shell, no agent: `FilesAsk.ready`; the screen still shown) still holds. Nil when
     /// the helper took it, else why not. A cancelled caller types nothing once cancelled (a send already going is
     /// cancelled too, its outcome unknown).
-    static func type(_ folder: String, into presence: TerminalPresence, ready: () -> Bool,
+    static func type(_ folder: String, shell: String? = nil, into presence: TerminalPresence, ready: () -> Bool,
                      send: @escaping @MainActor (Data) async throws -> Void, timeout: Duration = timeout,
                      limit: Duration = limit, step: Duration = .milliseconds(20)) async -> String? {
         let start = ContinuousClock.now
@@ -76,7 +76,7 @@ enum FilesTerminalTyping {
         guard !Task.isCancelled else { return stopped }
         // Read and built in the turn the send starts in: what is typed matches the screen it was checked on.
         let state = presence.filesTypingState
-        guard ready(), !state.alternate, let bytes = FilesAsk.typing(folder, bracketed: state.bracketed) else { return busy }
+        guard ready(), !state.alternate, let bytes = FilesAsk.typing(folder, bracketed: state.bracketed, shell: shell) else { return busy }
         let sending = Task { @MainActor in try await send(bytes) }
         let bound = start + limit
         let timer = Task {

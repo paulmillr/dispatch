@@ -573,3 +573,25 @@ fn a_home_repositorys_status_leaves_out_its_guarded_folders() {
     let Read::Run(sent) = read_in(&GitItem::Status, &[], &[]) else { panic!() };
     assert_eq!(sent, plain, "nothing left out: the plain status");
 }
+
+/// A binary file's sizes are git's own last field of its stat line: a name that spells one before it, or a size past
+/// a signed 64-bit one, gives none.
+#[test]
+fn a_binary_diffs_sizes_are_gits_own_and_in_range() {
+    assert_eq!(crate::parse::diff_sizes(" logo.png | Bin 10 -> 20 bytes\n"), Some((10, 20)));
+    assert_eq!(crate::parse::diff_sizes(" a | Bin 9223372036854775808 -> 1 b | Bin 3 -> 4 bytes\n"), Some((3, 4)));
+    assert_eq!(crate::parse::diff_sizes(" a | Bin 9223372036854775808 -> 1 bytes\n"), None);
+    assert_eq!(crate::parse::diff_sizes(" a | Bin 9223372036854775807 -> 1 bytes\n"), Some((i64::MAX as u64, 1)));
+}
+
+/// A commit is read with at most `PARENTS` parents and `REFS` refs, what a receiving helper takes.
+#[test]
+fn a_commit_is_read_with_bounded_parents_and_refs() {
+    let hash = |n: usize| format!("{n:040x}");
+    let parents = (1..=300).map(hash).collect::<Vec<_>>().join(" ");
+    let refs = (0..5000).map(|n| format!("tag: v{n}")).collect::<Vec<_>>().join(", ");
+    let record = format!("{}\x1f{parents}\x1fAuthor\x1fauthor@example.invalid\x1f1700000000\x1f{refs}\x1fSubject\x1fBody\0", hash(0));
+    let commits = crate::parse::log(&record);
+    assert_eq!(commits.len(), 1);
+    assert_eq!((commits[0].parents.len(), commits[0].refs.len()), (crate::parse::PARENTS, crate::parse::REFS));
+}

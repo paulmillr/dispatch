@@ -430,8 +430,10 @@ final class HostCoordinator {
     /// A pane's SSH login as its helper tells it: connecting while a typed route authenticates, otherwise unverified.
     /// Its end (nil) ends that provisional binding. A login the app made
     /// (integrated) stays its own. to delete: the probe (poll, HostProcessWatcher) and this file's process tracking.
+    /// Only this Mac's helper (route 0) tells a login run here: a host's values never make a binding, so never the
+    /// command a new space runs (`machine(for:)`) or a saved recipe.
     func observed(_ terminal: UInt64, route: UInt64, ssh: Api.SshDestination?, process: Api.SshProcess? = nil, state: HostConnectionState = .unverified) {
-        guard let runtime, let tab = runtime.tab(of: terminal, route: route) else { return }
+        guard route == 0, let runtime, let tab = runtime.tab(of: terminal, route: route) else { return }
         let shell = ssh.map { SSHShell(destination: $0.destination, options: $0.options, executable: $0.executable) }
         let scope = ssh.flatMap { ssh in
             ssh.account.flatMap { account in
@@ -474,13 +476,13 @@ final class HostCoordinator {
         let count = min(16, all.count)
         let batch = (0..<count).map { all[(cursor + $0) % all.count] }
         cursor = (cursor + count) % all.count
-        let owners = Dictionary(uniqueKeysWithValues: batch.compactMap { target in
+        let owners = Dictionary(uniqueKeysWithValues: batch.compactMap { target in // unique-keys: a batch of distinct targets, one per terminal
             owner(target.terminal).map { (target.terminal, $0) }
         })
-        let terminals = Dictionary(uniqueKeysWithValues: batch.compactMap { target in
+        let terminals = Dictionary(uniqueKeysWithValues: batch.compactMap { target in // unique-keys: a batch of distinct targets, one per terminal
             owners[target.terminal]?.terminal(of: target.terminal).map { (target.terminal, $0) }
         })
-        let generations = Dictionary(uniqueKeysWithValues: batch.compactMap { target in
+        let generations = Dictionary(uniqueKeysWithValues: batch.compactMap { target in // unique-keys: a batch of distinct targets, one per terminal
             bindings[target.terminal].map { (target.terminal, $0.generation) }
         })
         let probed = await watcher.probe(batch)
@@ -494,7 +496,7 @@ final class HostCoordinator {
                         && batch.contains { $0.terminal == target.terminal && $0.source == target.source }
                 }
         }
-        let next = Dictionary(uniqueKeysWithValues: observations.map { ($0.terminal, System.uuid()) })
+        let next = Dictionary(uniqueKeysWithValues: observations.map { ($0.terminal, System.uuid()) }) // unique-keys: one observation per target terminal
         for observation in observations {
             apply(observation, generation: generations[observation.terminal], next: next[observation.terminal]!)
         }

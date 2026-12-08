@@ -33,7 +33,7 @@ python3 scripts/benchmark.py run --suite full --environment vm --desktop --label
 - `compare` prints median changes. The JSON adds p95 only at ≥20 observations and p99 at ≥1,000, and omits percent change for zero or negative baselines.
 - `compare` rejects mismatched environment, configuration, SSH backend, suite version, duration, repetitions, metrics/units, or fixed sample counts. Never pool hardware and VM runs. Keep display, power, and tools fixed, and alternate before/after runs to probe noise.
 
-**Adding a workload:** exercise production code and assert correct output. Keep fixture setup and compilation outside timed sections. Register UI workloads in `QUICK`/`FULL` and their reports in `EXPECTED`, and bump `VERSION` whenever fixtures, measurement boundaries, or semantics change. The helper's terminal latency and throughput, headless, are `cargo bench -p dispatch-helper --bench terminals` (`helper/bin/benches`). Harness self-tests: `python3 test/benchmark.py`.
+**Adding a workload:** exercise production code and assert correct output. Keep fixture setup and compilation outside timed sections. Register UI workloads in `QUICK`/`FULL` and their reports in `EXPECTED`, and bump `VERSION` whenever fixtures, measurement boundaries, or semantics change. The helper's terminal engine is measured headless on recorded streams by `cargo bench --offline --bench bench` and `--bench wire` in `helper/term` ([its README](../helper/term/README.md)); `helper/bin` has no benchmarks of its own. Harness self-tests: `python3 test/benchmark.py`.
 
 ## Specialized scripts
 

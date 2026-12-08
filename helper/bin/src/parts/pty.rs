@@ -8,6 +8,78 @@ mod prediction;
 pub(crate) mod view;
 use view::*;
 const PART:u16=commands::PtyOpen::PART;
+
+/// The largest terminal a host's state may describe, columns and rows (herdr's bound: native/herdr/controller.rs), and
+/// the largest this helper makes (`grid`): a size asked past it (a client's mux.resize, a tmux window of up to 10000
+/// cells a side) makes a terminal of this size, so an honest helper's states never pass it.
+pub(crate) const GRID: u16 = 4096;
+/// `cols` x `rows` as this helper's terminals take them: at most `GRID` a side.
+pub(crate) fn grid(cols: u16, rows: u16) -> (u16, u16) { (cols.min(GRID), rows.min(GRID)) }
+/// The highest version, history position or chunk count a host may name: far past what any helper counts to, far below
+/// where arithmetic on it overflows here or in the apps.
+pub(crate) const POSITION: u64 = 1 << 62;
+/// The most rows one history notification may carry, and the most rewrapped ranges one state may list (this helper
+/// keeps at most view.rs `REFLOWS`). Its history blocks are not counted: an honest helper with unlimited scrollback
+/// lists one per 16 KiB block without bound, and the link's limit bounds what one state carries.
+const HISTORY: u64 = 1 << 20;
+const BLOCKS: usize = 1 << 16;
+/// The most rows one fill read asks for, and the most a view's fill takes in all (the host lists the blocks).
+const FILL: u64 = 4096;
+const FILLED: u64 = 1 << 20;
+
+/// What a host says of a terminal, checked once where it enters (parts/ssh.rs `hosted_notify` for whole values; the
+/// receiver for values its pieces complete): sizes within `GRID`, the cursor and the prediction inside the grid, one
+/// line per row, versions and history positions below `POSITION`, history bounds and blocks ordered. This helper's
+/// local echo (prediction.rs builds a terminal of the state's size) and the apps (Pane.swift,
+/// MobileDrawing.swift) rely on it. Err: why the host's route ends.
+pub(crate) fn hosted(notify: &notify::Pty) -> Result<(), String> {
+    match notify {
+        notify::Pty::State(update) => hosted_update(update),
+        notify::Pty::History(update) => { position(update.version, "version")?; hosted_history(&update.history) }
+        notify::Pty::Root(root) => { position(root.version, "version")?; position(root.count, "chunk count") }
+        notify::Pty::Gone(gone) => position(gone.version, "version"),
+        notify::Pty::Event(_) | notify::Pty::Chunk(_) | notify::Pty::Hashes(_) => Ok(()),
+    }
+}
+
+fn position(value: u64, what: &str) -> Result<(), String> {
+    if value < POSITION { Ok(()) } else { Err(format!("{what} {value} is out of range")) }
+}
+
+pub(crate) fn hosted_update(update: &api::PtyUpdate) -> Result<(), String> {
+    position(update.version, "version")?;
+    for s in [&update.state, &update.final_state].into_iter().flatten() {
+        if s.cols > GRID || s.rows > GRID { return Err(format!("a {}x{} terminal is larger than {GRID}", s.cols, s.rows)) }
+        if s.lines.len() != usize::from(s.rows) { return Err(format!("{} lines for {} rows", s.lines.len(), s.rows)) }
+        if s.lines.iter().any(|line| line.cols > GRID) { return Err("a line is wider than any terminal".into()) }
+        if s.cursor.as_ref().is_some_and(|c| c.x >= s.cols || c.y >= s.rows) { return Err("the cursor is outside the terminal".into()) }
+        if let Some(p) = &s.prediction && (p.ids.len() != s.lines.len() || p.column >= s.cols || p.row >= s.rows) { return Err("the prediction does not match the terminal".into()) }
+        position(s.history_end, "history end")?;
+        if s.history_start > s.history_end || s.top.is_some_and(|top| top < s.history_start || top > s.history_end) { return Err("history bounds are out of order".into()) }
+        if s.history_reflow.len() > BLOCKS { return Err("too many rewrapped ranges".into()) }
+        // Status records as a terminal keeps them (term status.rs: at most `term::STATUS`, ids of at most 128 bytes in at
+        // most 8 `/`-separated parts).
+        if s.status.records.len() > term::STATUS { return Err(format!("more than {} status records", term::STATUS)) }
+        if s.status.records.iter().any(|record| record.id.len() > 128 || record.id.split('/').count() > 8) { return Err("a status record's id is longer than a terminal makes".into()) }
+        let mut at = s.history_start;
+        for block in &s.history_blocks {
+            if block.start < at || block.end < block.start || block.end > s.history_end { return Err("history blocks are out of order".into()) }
+            at = block.end;
+        }
+        if s.history_reflow.iter().any(|range| range.start > range.end || range.end >= POSITION) { return Err("a reflowed range is out of order".into()) }
+    }
+    Ok(())
+}
+
+fn hosted_history(history: &api::PtyHistory) -> Result<(), String> {
+    let range = &history.range;
+    position(range.end, "history position")?;
+    if range.start > range.end || range.end - range.start > HISTORY || history.lines.len() as u64 != range.end - range.start {
+        return Err("history rows do not match their range".into())
+    }
+    if history.lines.iter().any(|line| line.cols > GRID) { return Err("a line is wider than any terminal".into()) }
+    Ok(())
+}
 /// This connection's views whose app shows kitty images (pty.settings `images`), by object: their panes. Its files part
 /// reads an image one of them shows by its hash (files.read's blob source; spec mosh.md "kitty images": the state names
 /// the image, its bytes go by the files stream).
@@ -131,6 +203,8 @@ struct Fill {
     version: u64,
     used: u64,
     failed: Option<u64>,
+    /// Rows its reads took so far (at most `FILLED`).
+    rows: u64,
 }
 
 /// A history read on its own object (pty.history) for a view's fill, one per route at a time.
@@ -158,6 +232,9 @@ pub struct Receiver {
     /// The last of this receiver's own history objects: numbered down from below a viewer's own objects (`relay::VIEWER`:
     /// on a host typed in a pane its viewer shares the link), apart from the app's (numbered up).
     object: u32,
+    /// Routes whose host completed a value no correct helper sends (`hosted`), with why: the part ends them
+    /// (surface.rs `Out::fault`).
+    pub(crate) faults: Vec<(u64, String)>,
 }
 
 impl Receiver {
@@ -260,6 +337,10 @@ impl Receiver {
         // A host's word: bytes its root vouches for that are no value of this part are shown to nobody (never a panic
         // of this helper: its local panes and its other hosts are on it).
         let Some(value) = api::PtyValue::decode(&h.replica.state().expect("a completed pty replica holds its value").bytes()) else { return Vec::new() };
+        if let Err(why) = hosted_update(&value.update).and_then(|()| value.history.as_ref().map_or(Ok(()), hosted_history)) {
+            self.faults.push((route, format!("the host's terminal state: {why}")));
+            return Vec::new();
+        }
         if value.update.object != object || value.history.is_some() && value.update.state.is_some() { return Vec::new() }
         if value.key != h.key || value.history.as_ref().map(|h| &h.range) != h.history.as_ref() { return Vec::new(); }
         if h.history.is_none() {
@@ -278,6 +359,7 @@ impl Receiver {
             let Some(history) = value.history else { return Vec::new() };
             let Some(view) = self.hosts.get_mut(&(route, filling.view)) else { return Vec::new() };
             view.fill.next = Some(history.range.end);
+            view.fill.rows = view.fill.rows.saturating_add(history.range.end - history.range.start);
             let value = api::Notify::Pty(notify::Pty::History(api::PtyHistoryUpdate { object: filling.view, version: view.fill.version, history }));
             let (part, notify) = value.id();
             return vec![Envelope::Notify(EnvelopeNotify { route, part, notify, data: value.encoded() })];
@@ -320,12 +402,14 @@ impl Receiver {
             if self.filling.contains_key(&route) { continue }
             let mut views = self.hosts.range((route, 0)..=(route, u32::MAX));
             if views.clone().any(|(_, h)| h.reply.is_some() || h.pending.is_some()) { continue }
-            let next = views.by_ref().filter(|(_, h)| h.history.is_none() && !h.paused && h.fill.failed != Some(h.fill.version))
+            // At most `FILL` rows a read, `FILLED` a view: what the host lists is the host's to say.
+            let next = views.by_ref().filter(|(_, h)| h.history.is_none() && !h.paused && h.fill.failed != Some(h.fill.version) && h.fill.rows < FILLED)
                 .filter_map(|(&(_, view), h)| {
                     let fill = &h.fill;
                     let next = fill.next?.max(fill.start);
                     let block = fill.blocks.iter().find(|block| block.end > next)?;
-                    Some((fill.used, view, h.key.pane, api::PtyHistoryRange { start: next.max(block.start), end: block.end }))
+                    let start = next.max(block.start);
+                    Some((fill.used, view, h.key.pane, api::PtyHistoryRange { start, end: block.end.min(start.saturating_add(FILL)) }))
                 }).max_by_key(|(used, view, ..)| (*used, *view));
             let Some((_, view, pane, range)) = next else { continue };
             self.object = if self.object == 0 { crate::relay::VIEWER - 1 } else { self.object - 1 };
@@ -595,7 +679,7 @@ impl Part for Pty {
         self.values(now,out);if result.is_err()||!self.pastes.contains_key(&call){out.result(0,call,result.map_or_else(Outcome::Error,|()|Outcome::Ok(Vec::new())));}
     }
     fn relay(&mut self,e:Envelope,now:u64,out:&mut Out)->Option<Envelope>{self.receiver.silent=out.peer!=Peer::App;self.receiver.fills=out.peer==Peer::App;let e=self.receiver.relay(e,now);out.password_routes=self.receiver.password_routes();out.envelopes.extend(self.receiver.draw(now));e}
-    fn heard(&mut self,route:u64,e:Envelope,now:u64,out:&mut Out)->Vec<Envelope>{let heard=self.receiver.heard(route,e,now);out.password_routes=self.receiver.password_routes();heard.into_iter().filter(|e|!matches!(e,Envelope::Result(_))).collect()}
+    fn heard(&mut self,route:u64,e:Envelope,now:u64,out:&mut Out)->Vec<Envelope>{let heard=self.receiver.heard(route,e,now);for (route,why) in std::mem::take(&mut self.receiver.faults){out.fault(route,why);}out.password_routes=self.receiver.password_routes();heard.into_iter().filter(|e|!matches!(e,Envelope::Result(_))).collect()}
     #[cfg(feature="local")] fn descriptors(&mut self)->Vec<(crate::io::Descriptor,bool,bool)>{ self.helper.native().borrow().descriptors() }
     fn deadline(&self,now:u64)->Option<u64>{
         #[cfg(feature="local")] {

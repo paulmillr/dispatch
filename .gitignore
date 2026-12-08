@@ -9,6 +9,8 @@ __pycache__/
 *.py[cod]
 DispatchTests/LocalToolAudit/
 /offline-chat-state/
+# Cargo's output and the Rust tests' scratch homes (helper/.cargo/config.toml CARGO_TARGET_DIR)
+/helper/target/
 /Mobile/Transport/.build/
 /Mobile/Transport/.swiftpm/
 /Packages/Dictation/.build/

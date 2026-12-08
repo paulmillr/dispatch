@@ -22,7 +22,7 @@ struct FileMarkdownReader: View {
     var body: some View {
         let page = FileMarkdownPage(typography: typography, scale: scale)
         let shown = document.shown(folded: folded, searching: false)
-        let headings = Dictionary(uniqueKeysWithValues: document.headings.enumerated().map { ($1.block, (number: $0, heading: $1)) })
+        let headings = Dictionary(uniqueKeysWithValues: document.headings.enumerated().map { ($1.block, (number: $0, heading: $1)) }) // unique-keys: one heading per block
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {

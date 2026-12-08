@@ -11,6 +11,13 @@ struct HelperFailure: Codable, Error, Equatable, Sendable, LocalizedError {
   var errorDescription: String? {
     code == "uncertain" ? message + " Its outcome may be uncertain; it was not retried." : message
   }
+
+  /// The helper's answer to a call whose result is larger than the link carries ("too_large: …"), told in the
+  /// user's words wherever it shows, instead of the link's.
+  static let tooLarge = HelperFailure(code: "too_large", message: "This is too large to show: it is more than the helper’s link carries (12 MB).")
+
+  /// `text` is the helper's too-large refusal (a result's error, or a state's error text).
+  static func isTooLarge(_ text: String) -> Bool { text.hasPrefix("too_large:") }
 }
 
 /// The app's local helper: one `dispatch-helper local` process, or on the iPhone the helper linked into the app (spec
@@ -299,11 +306,12 @@ actor AppHelper {
     }
   }
 
-  private static func failure(_ outcome: Api.Outcome, command: String) -> HelperFailure {
+  static func failure(_ outcome: Api.Outcome, command: String) -> HelperFailure {
     switch outcome {
     case .error(let message):
       let parts = message.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
       guard parts.count == 2, !parts[0].isEmpty, parts[0].allSatisfy({ $0.isLowercase || $0 == "_" }) else { return HelperFailure(code: "helper", message: message) }
+      if parts[0] == "too_large" { return .tooLarge }
       return HelperFailure(code: String(parts[0]), message: parts[1].trimmingCharacters(in: .whitespaces))
     case .gone: return HelperFailure(code: "expired", message: command + ": what it names has ended.")
     default: return HelperFailure(code: "unsupported", message: command + " is not served.")

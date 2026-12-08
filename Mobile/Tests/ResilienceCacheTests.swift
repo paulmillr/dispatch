@@ -100,7 +100,8 @@ final class ResilienceCacheTests: RecordedCase {
         let studio = ResilienceFixture.host("studio")
         let cache = HostCache(url: nil)
         cache.replace(ResilienceFixture.entry(), for: studio.id)
-        let live = ResilienceFixture.topology(backend: 9)
+        // A backend id no node of the tree has (a helper's ids are one space): 9 is a window's in the fixture.
+        let live = ResilienceFixture.topology(backend: 99)
         let driver = ScriptedHostSessionDriver { _ in
             [.event(.link(.connecting)), .sleep(.milliseconds(50)),
              .ready(machine: ResilienceFixture.machine(), backends: HostFixture.backends(["tmux"], versions: ["tmux": "3.7"]),
@@ -115,7 +116,7 @@ final class ResilienceCacheTests: RecordedCase {
         try await TestSupport.eventually { workspace.host.state == .connected }
         XCTAssertEqual(workspace.tabs.map(ObjectIdentifier.init), before, "the same rows, now live")
         XCTAssertEqual(workspace.spaces.map(ObjectIdentifier.init), spaces)
-        XCTAssertEqual(workspace.spaces.first?.backend, 9)
+        XCTAssertEqual(workspace.spaces.first?.backend, 99)
         XCTAssertEqual(cache.entry(studio.id)?.topology, live, "the live snapshot is cached")
     }
 
@@ -130,7 +131,7 @@ final class ResilienceCacheTests: RecordedCase {
         XCTAssertEqual(conversations.conversations.map(\.key.node), [ResilienceFixture.docsAgent, ResilienceFixture.billingAgent])
         XCTAssertTrue(conversations.conversations.allSatisfy(\.stale))
         conversations.update(ChatHostSnapshot(id: host, name: "studio", link: .connected, route: 1,
-                                              topology: ResilienceFixture.topology(backend: 9)))
+                                              topology: ResilienceFixture.topology(backend: 99)))
         try await TestSupport.eventually { !conversations.conversations.contains(where: \.stale) }
         XCTAssertEqual(conversations.conversations.map(\.key.node), [ResilienceFixture.docsAgent, ResilienceFixture.billingAgent])
         XCTAssertEqual(conversations.conversations.first?.summary.preview, "Docs are rebuilt.")

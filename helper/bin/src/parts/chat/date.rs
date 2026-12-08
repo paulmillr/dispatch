@@ -1,3 +1,14 @@
+/// A time a transcript states as a number, in epoch milliseconds: none past the furthest a chat states either way
+/// (parts/chat.rs `hosted`, ±2^53 ms; the iPhone traps near `Int64.max`), so a helper never sends one its peer
+/// refuses (its host route would end).
+pub fn bounded(ms: i64) -> Option<i64> {
+    (-crate::parts::chat::TIME..=crate::parts::chat::TIME).contains(&ms).then_some(ms)
+}
+/// `seconds` since the epoch as `bounded` milliseconds.
+pub fn seconds(seconds: i64) -> Option<i64> {
+    seconds.checked_mul(1000).and_then(bounded)
+}
+
 /// Native four-digit-year ISO-8601 timestamps, in epoch milliseconds.
 /// Calendar overflow and conversion through Foundation's 2001 epoch preserve
 /// c1654cc TranscriptReader.date. Record fallback policy belongs to the caller.

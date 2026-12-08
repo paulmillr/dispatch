@@ -66,3 +66,56 @@ fn a_message_written_twice_answers_when_first_written(){
     let user="{\"timestamp\":\"2026-10-20T12:00:20.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Again\"}}\n";
     let (said,_)=Source::new(&(answer("Done.",10)+user+&answer("Done.",30))).row("codex",None);assert_eq!(said.reply_ms,at(30));
 }
+
+/// Seeded random transcripts for each harness's reader (Claude, Codex, Pi lines with fields at their edges,
+/// deep nesting, lines cut mid-token, a huge line, invalid UTF-8), read on a worker's 2 MiB stack: no panic, no stack
+/// overflow, and every time the row states within what a receiving helper takes (chat.rs `TIME`). A failure names the
+/// seed and the case.
+#[test]
+fn random_transcripts_never_panic_and_state_times_in_range(){
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self)->u64{self.0^=self.0>>12;self.0^=self.0<<25;self.0^=self.0>>27;self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)}
+        fn below(&mut self,n:u64)->u64{if n==0{0}else{self.next()%n}}
+        fn pick<'a>(&mut self,items:&[&'a str])->&'a str{items[self.below(items.len() as u64) as usize]}
+    }
+    fn line(rng:&mut Rng)->Vec<u8>{
+        let n=|rng:&mut Rng|rng.pick(&["0","1","-1","1792411200","9999999999999","9223372036854775807","-9223372036854775808","1e300","\"x\"","null"]).to_string();
+        let stamp=|rng:&mut Rng|rng.pick(&["2026-10-20T12:00:00.000Z","9999-12-31T23:59:59.999Z","0000-01-01T00:00:00Z","2026-13-40T99:99:99Z","x",""]).to_string();
+        let text=match rng.below(12){
+            0=>format!(r#"{{"timestamp":"{}","type":"event_msg","payload":{{"type":"{}","turn_id":"t1","started_at":{},"completed_at":{},"message":"m"}}}}"#,stamp(rng),rng.pick(&["task_started","task_complete","turn_aborted","agent_message","token_count"]),n(rng),n(rng)),
+            1=>format!(r#"{{"timestamp":"{}","type":"response_item","payload":{{"type":"{}","role":"assistant","content":[{{"type":"output_text","text":"{}"}}],"name":"shell","arguments":"{{}}"}}}}"#,stamp(rng),rng.pick(&["message","function_call","function_call_output","reasoning"]),rng.pick(&["Done.","","\\u0000"])),
+            2=>format!(r#"{{"uuid":"u{}","sessionId":"{SESSION}","type":"{}","timestamp":"{}","message":{{"role":"assistant","content":[{{"type":"{}","text":"t","name":"Edit","input":{{"old_string":"a","new_string":"b\nc"}},"id":"x"}}]}}}}"#,rng.below(9),rng.pick(&["assistant","user","system","summary"]),stamp(rng),rng.pick(&["text","tool_use","tool_result","thinking"])),
+            3=>format!(r#"{{"type":"message","id":"m{}","timestamp":"{}","message":{{"role":"{}","timestamp":{},"content":[{{"type":"text","text":"x"}}]}}}}"#,rng.below(9),stamp(rng),rng.pick(&["assistant","user","toolResult"]),n(rng)),
+            4=>format!(r#"{{"type":"session","id":"{SESSION}","timestamp":"{}","cwd":"/work"}}"#,stamp(rng)),
+            5=>"[".repeat(rng.below(5000) as usize),
+            6=>format!("{{\"a\":{}}}","[{\"b\":".repeat(rng.below(2000) as usize)),
+            7=>"x".repeat(rng.below(5000) as usize),
+            8=>return (0..rng.below(200)).map(|_|rng.next() as u8).collect(),
+            9=>format!(r#"{{"type":"custom-title","customTitle":"{}","sessionId":"{SESSION}"}}"#,rng.pick(&["t","","\u{1b}[31m"])),
+            _=>format!(r#"{{"timestamp":"{}","type":"turn_context","payload":{{"model":"m","effort":"high"}}}}"#,stamp(rng)),
+        };
+        let mut bytes=text.into_bytes();
+        if rng.below(6)==0{let cut=rng.below(bytes.len() as u64+1) as usize;bytes.truncate(cut);}
+        bytes
+    }
+    std::thread::Builder::new().stack_size(2<<20).spawn(||{
+        for case in 0..60u64 {
+            let seed=0x7a11_0000+case;let mut rng=Rng(seed);
+            let mut bytes=Vec::new();
+            for _ in 0..1+rng.below(40){bytes.extend(line(&mut rng));bytes.push(b'\n');}
+            if rng.below(10)==0{bytes.extend(vec![b'y';3<<20]);bytes.push(b'\n');}
+            let source=Source{file:Mutex::new(Snapshot{metadata:Metadata{regular:true,size:bytes.len() as u64,device:1,inode:1,modified:1,changed:1},bytes,reads:Default::default()}),opens:AtomicUsize::new(0)};
+            for harness in ["claude","codex","pi"] {
+                let key=Key{harness:harness.into(),path:b"/transcript".to_vec(),session:SESSION.into(),earlier:None,leaf:None};
+                let read=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||read(&source,("fuzz",1),Path::new("/transcript"),&key,Path::new("/attachments"),None,&AtomicBool::new(false))));
+                let Ok(read)=read else{panic!("transcript fuzz: seed {seed:#x}, case {case}, {harness} panicked")};
+                if let Ok((row,_))=read {
+                    for time in [row.time_ms,row.reply_ms,row.started_ms].into_iter().flatten() {
+                        assert!(time.abs()<=super::super::TIME,"transcript fuzz: seed {seed:#x}, case {case}, {harness}: a time of {time}");
+                    }
+                }
+            }
+        }
+    }).unwrap().join().unwrap();
+}

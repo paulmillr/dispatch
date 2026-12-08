@@ -196,11 +196,14 @@ struct GitDiffPresentation: Equatable, Sendable {
                           range: String(line[..<close.upperBound]),
                           section: section.trimmingCharacters(in: .whitespaces), markers: ats - 1)
 
+        // A line number or count no file has (a hostile or broken diff's) makes the line text, not a hunk: the
+        // numbers are counted on per line and summed.
         func side(_ value: Substring) -> (start: Int, count: Int)? {
             let parts = value.split(separator: ",", omittingEmptySubsequences: false)
-            guard let start = parts.first.flatMap({ Int($0) }) else { return nil }
+            let sane = { (text: Substring) in Int(text).flatMap { (0...Int(Int32.max)).contains($0) ? $0 : nil } }
+            guard let start = parts.first.flatMap(sane) else { return nil }
             guard parts.count > 1 else { return (start, 1) }
-            guard parts.count == 2, let count = Int(parts[1]) else { return nil }
+            guard parts.count == 2, let count = sane(parts[1]) else { return nil }
             return (start, count)
         }
     }

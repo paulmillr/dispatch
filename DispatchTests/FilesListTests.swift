@@ -121,7 +121,7 @@ final class FilesListTests: RecordedCase {
                        "No visible items · ⇧⌘. shows hidden ones")
         let many = try XCTUnwrap(rows.firstIndex { $0.title == "many" })
         XCTAssertEqual(Array(titles(rows)[(many + 1)...(many + 4)]),
-                       ["file0.txt", "file1.txt", "file2.txt", "showing the first 10,000"])
+                       ["file0.txt", "file1.txt", "file2.txt", "showing the first 3 · the folder holds more"])
         XCTAssertEqual(rows[many + 4].kind, .truncated)
         XCTAssertNil(session.openAction(for: rows[many + 4]))
 

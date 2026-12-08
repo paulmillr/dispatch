@@ -275,7 +275,11 @@ impl Native {
     }
     pub fn create(&mut self,p:&api::MuxCreateParams,source:u64,integration:&crate::startup::Integration)->Result<api::MuxCreated,String> {
         let mut p=p.clone();
-        if p.environment.is_some()&&(!self.remote||p.login!=Some(true)||p.parent!=0||p.detached||p.axis.is_some()){
+        // An authentication terminal this helper makes itself (a Reconnect's: a detached, waited command, parts/ssh Auth)
+        // carries its login's session environment so too, never in its command's arguments. The app's and a viewer's
+        // detached creations are refused theirs before this (parts/mux.rs).
+        let authentication=p.detached&&p.wait&&p.command.is_some()&&p.axis.is_none()&&p.login.is_none();
+        if p.environment.is_some()&&!authentication&&(!self.remote||p.login!=Some(true)||p.parent!=0||p.detached||p.axis.is_some()){
             return Err("only the SSH viewer's own login accepts its session environment".into())
         }
         if p.login==Some(true){
@@ -283,6 +287,9 @@ impl Native {
             p.parent=self.root;
         }
         if self.model.node(p.parent).is_none() { return Err("the native parent is not known".into()) }
+        // Its three nodes leave room for the helper's own (mux Model::create: never its last ids, however many terminals
+        // a client made and let end).
+        if self.model.free() < 3 + mux::native::ROOM { return Err("too many terminals are open here".into()) }
         if p.axis.is_some() { return Err("a native split is not supported".into()) }
         if p.wait && p.command.is_none() { return Err("waiting for a view requires an explicit native command".into()) }
         let startup=self.startup.get().map_err(|error|error.to_string())?;
@@ -360,7 +367,7 @@ impl Native {
         use api::command::Mux as C;
         let (node,action)=match &value {
             C::Rename(p)=>(p.node,Action::Rename{id:p.node,name:&p.name}),
-            C::Resize(p)=>(p.node,Action::Resize{id:p.node,cols:p.cols,rows:p.rows}),
+            C::Resize(p)=>{let (cols,rows)=crate::parts::pty::grid(p.cols,p.rows);(p.node,Action::Resize{id:p.node,cols,rows})},
             C::Kill(p)=>(p.node,Action::Close(p.node)),
             C::Detach(p)=>(p.node,Action::Detach(p.node)),
             C::Dismiss(p)=> {
@@ -427,6 +434,9 @@ impl Native {
     }
     /// The client `source`'s login terminal.
     pub fn login(&self,source:u64)->Option<u16>{self.logins.get(&source).copied()}
+    /// Whether terminal `id` was hung up (or retired), for tests.
+    #[cfg(test)]
+    pub(crate) fn hung_up(&self,id:u16)->bool{self.panes.get(&id).is_none_or(|pane|pane.stopping||pane.retiring.is_some())}
     /// A new client takes a login whose client ended (a reconnect), if there is one.
     pub fn adopt(&mut self,source:u64)->Option<u16>{let pane=self.orphans.pop()?;self.logins.insert(source,pane);self.login_used.insert(source);Some(pane)}
     /// A client ended: its login waits for the next client.
@@ -606,6 +616,7 @@ impl Pane {
         drop(self.queue.drain(start..start+length));self.tags.remove(at);true
     }
     pub(crate) fn external(tty:String,cols:u16,rows:u16)->Self{
+        let (cols,rows)=crate::parts::pty::grid(cols,rows);
         Self{term:term::Term::new(term::Config{cols,rows,events:4096,..Default::default()}),sync_hold:None,reflow:Reflow::default(),queue:VecDeque::new(),read:BTreeMap::new(),ended:None,eof:false,busy:None,identity:None,creator:None,checking:None,checked:None,job_exit:None,gate:None,tty,title:String::new(),number:None,written:BTreeMap::new(),programs:Vec::new(),generation:0,sampled:None,tags:VecDeque::new(),leases:0,alerts:0,raised:false,process:None,output:Vec::new(),stopping:false,retiring:None,master:None,adapter:None,scrolls:None,screen:Default::default()}
     }
     pub fn owned(&self)->bool{self.process.is_some()}

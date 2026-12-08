@@ -94,7 +94,7 @@ final class FilesTerminalTypingTests: RecordedCase {
         let sent = Sent()
         let result = await type(f, sent)
         XCTAssertNil(result)
-        XCTAssertEqual(sent.bytes, [FilesAsk.typing("/Users/sam/src/web", bracketed: false)!])
+        XCTAssertEqual(sent.bytes, [FilesAsk.typing("/Users/sam/src/web", bracketed: false, shell: nil)!])
     }
 
     /// A real pane that the phone has not shown supplies no current screen to type against.
@@ -146,7 +146,7 @@ final class FilesTerminalTypingTests: RecordedCase {
         let sent = Sent()
         let result = await type(f, sent)
         XCTAssertNil(result)
-        XCTAssertEqual(sent.bytes, [FilesAsk.typing("/Users/sam/src/web", bracketed: true)!])
+        XCTAssertEqual(sent.bytes, [FilesAsk.typing("/Users/sam/src/web", bracketed: true, shell: nil)!])
     }
 
     func testTheAnswerWaitsForTheSend() async throws {
@@ -222,7 +222,7 @@ extension FilesTerminalTypingTests {
         let result = await typing.value
         XCTAssertTrue(f.presence.current)
         XCTAssertNil(result)
-        XCTAssertEqual(sent.bytes, [FilesAsk.typing("/Users/sam/src/web", bracketed: true)!])
+        XCTAssertEqual(sent.bytes, [FilesAsk.typing("/Users/sam/src/web", bracketed: true, shell: nil)!])
 
         sent.during = {
             do { try await f.output("\u{1B}[?1049h") }
@@ -267,7 +267,7 @@ extension FilesTerminalTypingTests {
         } }
         XCTAssertEqual(inputs.count, 1, "Never retried")
         let actual = try await f.terminal.input()
-        XCTAssertEqual(actual, FilesAsk.typing("/w", bracketed: false))
+        XCTAssertEqual(actual, FilesAsk.typing("/w", bracketed: false, shell: nil))
     }
 }
 
@@ -382,6 +382,6 @@ extension FilesTerminalTypingTests {
         try await TestSupport.eventually { f.presence.current && !f.presence.filesTypingState.alternate }
         let accepted = await type(f, sent)
         XCTAssertNil(accepted, "The new shell state now permits the cd")
-        XCTAssertEqual(sent.bytes, [FilesAsk.typing("/Users/sam/src/web", bracketed: false)!])
+        XCTAssertEqual(sent.bytes, [FilesAsk.typing("/Users/sam/src/web", bracketed: false, shell: nil)!])
     }
 }

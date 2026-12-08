@@ -740,6 +740,11 @@ impl Record {
                 })
             })
             .collect::<Result<Vec<_>, Error>>()?;
+        // A record this helper writes holds at most `ITEMS` (an add past them is refused); one holding more is no
+        // record of its own, and its queue is never told (the apps take at most a thousand queued rows).
+        if items.len() > ITEMS {
+            return Err(corrupt());
+        }
         Ok(Self {
             harness: string(&value, "harness")?,
             session: string(&value, "session")?,

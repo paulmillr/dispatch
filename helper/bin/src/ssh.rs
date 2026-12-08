@@ -308,12 +308,19 @@ pub(crate) fn channel_arguments(master: &str, environment: &std::collections::BT
     send_environment(environment).into_iter().chain(riding(master).map(String::from)).collect()
 }
 
-/// Authentication already runs an explicit command: carry its selected values without a terminal environment API.
+/// The session environment an authentication command's ssh sends (SendEnv), never in any process's arguments (`ps`
+/// shows those to every account): a new private file at `path` (mode 0600) of `export NAME='value'` lines, which the
+/// command's /bin/sh reads and removes before anything else (the script line this returns; none for no values). A name
+/// that is not a shell name is left out.
 #[cfg(feature = "local")]
-pub(crate) fn authentication_environment(command: String, environment: &std::collections::BTreeMap<String, String>) -> String {
-    if environment.is_empty() { return command; }
-    let values = environment.iter().map(|(name, value)| crate::bootstrap::quote(&format!("{name}={value}"))).collect::<Vec<_>>().join(" ");
-    format!("env {values} {command}")
+pub(crate) fn environment_file(path: &str, environment: &std::collections::BTreeMap<String, String>) -> io::Result<String> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let named = |name: &str| name.bytes().next().is_some_and(|b| b == b'_' || b.is_ascii_alphabetic()) && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric());
+    let text: String = environment.iter().filter(|(name, _)| named(name)).map(|(name, value)| format!("export {name}={}\n", crate::bootstrap::quote(value))).collect();
+    if text.is_empty() { return Ok(String::new()); }
+    match std::fs::remove_file(path) { Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error), _ => {} }
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?.write_all(text.as_bytes())?;
+    Ok(format!(". {0} && rm -f {0} || exit 1\n", crate::bootstrap::quote(path)))
 }
 
 pub(crate) fn signal(pid: u32, number: i32) -> io::Result<()> {

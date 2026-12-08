@@ -67,6 +67,20 @@ final class SSHReconnectController {
             guard let accountUID else { return host == .authenticated(machine, uid: uid) || host == .authenticated(machine) }
             return accountUID == uid && host == .authenticated(machine, uid: uid)
         }
+
+        /// Whether a helper's boot ID is the one this connection was made in (docs/security.md, Reconnect): a host
+        /// that restarted since has none of the sessions a reconnect reattaches. A recipe saved without one passes.
+        func sameBoot(_ boot: String?) -> Bool {
+            guard let saved = self.boot, !saved.isEmpty else { return true }
+            return boot == saved
+        }
+
+        /// The host a restore reached is this recipe's: its login (machine and account) and its boot, refused with
+        /// a reconnect's words otherwise.
+        func verify(machine: String, uid: UInt32, boot: String?) throws {
+            guard isLogin(machine: machine, uid: uid) else { throw HerdrFailure("The authenticated host or account changed. Open a new connection.") }
+            guard sameBoot(boot) else { throw HerdrFailure("The host restarted since this connection was made. Open a new connection.") }
+        }
     }
     struct State: Equatable {
         var reconnecting = false

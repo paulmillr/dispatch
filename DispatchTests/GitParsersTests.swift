@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import DispatchWire
 #if canImport(AppKit)
 @testable import DispatchApp
 #else
@@ -419,5 +420,33 @@ final class GitParsersTests: RecordedCase {
                                           GitChange(path: "b", kind: .modified, area: .staged), GitChange(path: "b", kind: .deleted, area: .unstaged)])
         XCTAssertEqual(GitMarks(both).mark("a", directory: false), "A")
         XCTAssertEqual(GitMarks(both).mark("b", directory: false), "D")
+    }
+
+    /// A file whose long name is not ASCII is listed: 100 characters of three UTF-8 bytes each are 300 bytes, within
+    /// what macOS names hold (255 UTF-16 units, up to 765 bytes).
+    func testALongNonASCIINameIsListed() throws {
+        let name = String(repeating: "あ", count: 100)
+        XCTAssertEqual(name.utf8.count, 300)
+        let entry = Api.FilesEntry(name: Array(name.utf8), kind: .file, size: 1, modified: 0)
+        let listing = try FilesLink.listing(Api.FilesListingUpdate(object: 1, listing: .init(entries: [entry])), path: "/fixture", hidden: false)
+        XCTAssertEqual(listing.entries.map(\.name), [name])
+    }
+
+    /// A listing entry that is no single name (a slash, a NUL, "." or "..", past 1,024 bytes) is left out where a
+    /// host's listing is read, and a path of many slashes finds its folder's mark in time linear in its length.
+    func testAHostsNamesAreSingleComponentsAndDeepPathsMarkQuickly() {
+        for name in ["a/b", "/", "a\0b", ".", "..", "", String(repeating: "x", count: 1_025)] {
+            XCTAssertFalse(FilesLink.named(.init(name: Array(name.utf8))), name)
+        }
+        for name in ["a", ".hidden", "...", "ünïcode ✓", String(repeating: "x", count: 256), String(repeating: "x", count: 1_024)] {
+            XCTAssertTrue(FilesLink.named(.init(name: Array(name.utf8))), name)
+        }
+        let marks = GitMarks(GitPorcelain(changes: [GitChange(path: "vendor/", kind: .untracked, area: .untracked),
+                                                    GitChange(path: String(repeating: "q/", count: 3_000), kind: .untracked, area: .untracked)]))
+        let deep = "vendor" + String(repeating: "/x", count: 200_000)
+        let started = ContinuousClock.now
+        XCTAssertEqual(marks.mark(deep, directory: false), "U")
+        XCTAssertNil(marks.mark(String(repeating: "y/", count: 200_000), directory: false))
+        XCTAssertLessThan(started.duration(to: .now), .seconds(5))
     }
 }

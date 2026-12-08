@@ -35,7 +35,8 @@ pub fn start(transport: &dyn Transport, params: &SshOpenParams, command: &str, e
 }
 
 fn start_channel(transport: &dyn Transport, params: &SshOpenParams, command: &str, env: &[(&str, &str)], stop: &Stop, provider: &crate::ssh::Provider, by: Option<std::time::Instant>) -> io::Result<io::Result<(Channel, u64, std::time::Instant)>> {
-    let env: String = env.iter().map(|(name, value)| format!("export {name}='{value}'\n")).chain(captured()).collect();
+    let env = match env.iter().map(|(name, value)| exported(name, value)).collect::<io::Result<Vec<_>>>() { Ok(env) => env, Err(error) => return Ok(Err(error)) };
+    let env: String = env.into_iter().chain(captured()).collect();
     let setup = by.map_or_else(|| Deadline::new(SETUP), |at| Deadline(std::cell::Cell::new(at)));
     let started = if params.payload.is_empty() {
         let server = params.server.as_deref().unwrap_or("dispatch-helper");
@@ -653,6 +654,18 @@ fn captured() -> Option<String> {
     let digest: String = messages::sha256::hash(folder.as_bytes())[..6].iter().map(|b| format!("{b:02x}")).collect();
     let (directory, name) = (format!(".cache/dispatch-capture/{digest}"), path.file_name()?.to_string_lossy().into_owned());
     Some(format!("mkdir -p \"$HOME/{directory}\" && export DISPATCH_CAPTURE=\"$HOME/{directory}/{name}\"\n"))
+}
+
+/// `export NAME='VALUE'` for the start script, which /bin/sh runs (`sh`) from a line the host's login shell reads first:
+/// a value is never shell text in either. A name is a shell name; a value holds no quote, backslash or control
+/// character, so it is literal inside single quotes for /bin/sh and for any login shell (fish reads `\\` and `\\'` there).
+/// Anything else is refused (callers pass fixed values).
+fn exported(name: &str, value: &str) -> io::Result<String> {
+    let named = name.bytes().next().is_some_and(|b| b == b'_' || b.is_ascii_alphabetic()) && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric());
+    if !named || value.chars().any(|c| c == '\'' || c == '\\' || c.is_control()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a start variable that is not plain text"));
+    }
+    Ok(format!("export {name}='{value}'\n"))
 }
 
 /// One shell word, for command text whose arguments remain separate from their enclosing shell.

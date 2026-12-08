@@ -33,12 +33,45 @@ const PART: u16 = commands::GitOpen::PART;
 #[cfg(feature = "local")]
 const PERIOD: u64 = 2_000;
 
+/// What a host says of a repository, checked once where it enters (parts/ssh.rs `hosted_notify`; the receiver for
+/// values its pieces complete): versions below pty's `POSITION`, a diff's sizes within what the apps convert to a
+/// signed 64-bit size (`Int64(size)` traps past it). Err: why the host's route ends.
+pub(crate) fn hosted(notify: &notify::Git) -> Result<(), String> {
+    let version = |version: u64| if version < super::pty::POSITION { Ok(()) } else { Err(format!("version {version} is out of range")) };
+    match notify {
+        notify::Git::State(update) => hosted_update(update),
+        notify::Git::Root(r) => { version(r.version)?; version(r.count) }
+        notify::Git::Gone(g) => version(g.version),
+        notify::Git::Chunk(_) | notify::Git::Hashes(_) => Ok(()),
+    }
+}
+
+fn hosted_update(update: &api::GitUpdate) -> Result<(), String> {
+    if update.version >= super::pty::POSITION { return Err(format!("version {} is out of range", update.version)) }
+    // A commit's parents and refs within what this helper reads one with (git parse.rs `PARENTS`, `REFS`).
+    let commits: Vec<&api::GitLogCommit> = match &update.state {
+        Some(api::GitState::Page(page)) => page.commits.iter().collect(),
+        Some(api::GitState::Commit(detail)) => vec![&detail.commit],
+        _ => Vec::new(),
+    };
+    if commits.iter().any(|commit| commit.parents.len() > git::parse::PARENTS || commit.refs.len() > git::parse::REFS) {
+        return Err("a commit has more parents or refs than any a helper reads".into())
+    }
+    if let Some(api::GitState::Diff(diff)) = &update.state && [diff.old_size, diff.new_size].into_iter().flatten().any(|size| size > i64::MAX as u64) {
+        return Err("a diff's size is out of range".into())
+    }
+    Ok(())
+}
+
 /// A remote open, known before its first push (which may be lost whole). Replies follow arrivals; until acknowledged,
-/// the sender resends its root, including when a later push was lost whole.
+/// the sender resends its root, including when a later push was lost whole. Its recovery calls open (at most
+/// `relay::RECOVERIES`), and the newest reply waiting for one's answer.
 struct Host {
     key: GitKey,
     replica: Replica,
     paused: bool,
+    pending: usize,
+    queued: Option<state::Command>,
 }
 
 /// An open key: the read in flight (the results so far, and the runs it waits on by index), when the next starts
@@ -239,7 +272,9 @@ impl Git {
         let answer = match result {
             Ok(answer) => answer,
             Err(error) => {
-                assert_ne!(error.code, "invalid_request", "the Git executor refused a run helper/plugins/git made: {}", error.message);
+                // A run helper/plugins/git made that the executor refused (`invalid_request`: an InvalidInput error, as
+                // a spawn's EINVAL) is that key's failure, said, never this helper's end.
+                if error.code == "invalid_request" { note!("dispatch-helper: the Git executor refused a run: {}", error.message); }
                 // Busy: many git runs waiting on the host; not an answer about the key, so it is read again later.
                 let value = (error.code != "busy").then_some((Some(GitState::Failure(api::GitFailure {
                     kind: api::GitFailureKind::FAILED, message: error.message, code: Some(error.code.into()),
@@ -309,6 +344,7 @@ impl Part for Git {
                         if let Some(h) = self.hosts.get_mut(&id) {
                             if matches!(command, state::Command::Cancel(_)) {
                                 h.paused = true;
+                                (h.pending, h.queued) = (0, None);
                                 self.requests.retain(|_, target| *target != id);
                             } else {
                                 h.paused = false;
@@ -324,7 +360,7 @@ impl Part for Git {
                 self.hosts.remove(&id);
                 self.requests.retain(|_, target| *target != id);
                 if let Some(key) = key {
-                    self.hosts.insert(id, Host { key, replica: Replica::default(), paused: false });
+                    self.hosts.insert(id, Host { key, replica: Replica::default(), paused: false, pending: 0, queued: None });
                 }
             }
         }
@@ -338,6 +374,14 @@ impl Part for Git {
                 if !matches!(r.outcome, Outcome::Ok(_)) {
                     self.hosts.remove(&id);
                     self.requests.retain(|_, target| *target != id);
+                } else if let Some(h) = self.hosts.get_mut(&id) {
+                    h.pending = h.pending.saturating_sub(1);
+                    if let Some(command) = h.queued.take() {
+                        let command = git::request(command);
+                        let call = out.call(route, PART, command.id().1, command.encoded());
+                        h.pending += 1;
+                        self.requests.insert(call, id);
+                    }
                 }
             }
             return Vec::new();
@@ -359,9 +403,12 @@ impl Part for Git {
         if h.paused { return Vec::new() }
         let complete = h.replica.apply(piece);
         if let Some(command) = h.replica.reply(object) {
-            let command = git::request(command);
-            let call = out.call(route, PART, command.id().1, command.encoded());
-            self.requests.insert(call, (route, object));
+            if h.pending >= crate::relay::RECOVERIES { h.queued = Some(command); } else {
+                let command = git::request(command);
+                let call = out.call(route, PART, command.id().1, command.encoded());
+                h.pending += 1;
+                self.requests.insert(call, (route, object));
+            }
         }
         if !complete { return Vec::new() }
         // A host's word: bytes its root vouches for that are no value of this part are shown to nobody (never a panic
@@ -369,6 +416,7 @@ impl Part for Git {
         let Some(value) = git::GitValue::decode(&h.replica.state().expect("a completed git replica has its value").bytes()) else { return Vec::new() };
         if value.update.object != object { return Vec::new() }
         if value.key != h.key { return Vec::new() }
+        if let Err(why) = hosted_update(&value.update) { out.fault(route, format!("the host's git state: {why}")); return Vec::new() }
         let value = api::Notify::Git(notify::Git::State(value.update));
         let (part, notify) = value.id();
         vec![Envelope::Notify(EnvelopeNotify { route, part, notify, data: value.encoded() })]

@@ -377,12 +377,13 @@ final class HelperChat {
     /// A completed question form's answers (question text -> the chosen labels joined by ", ", or the
     /// typed text; ClaudeQuestionDraft.answer) as the helper's answer per question id.
     func answers(_ chosen: [String: String]) -> [String: Answer] {
-      Dictionary(uniqueKeysWithValues: questions.map { question in
-        let text = chosen[question.text] ?? "", labels = question.options.map(\.label)
+      // Question ids are unique in an interaction the app asked (Chat.interactions); the first answer wins otherwise.
+      Dictionary(questions.map { question in
+        let text = chosen[question.id] ?? chosen[question.text] ?? "", labels = question.options.map(\.label)
         let parts = labels.contains(text) ? [text] : text.components(separatedBy: ", ")
         let indices = parts.compactMap { labels.firstIndex(of: $0) }
         return (question.id, !text.isEmpty && indices.count == parts.count ? .options(indices) : .text(text))
-      })
+      }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Approvals use the existing approval card: option 0 allows, option 1 denies, dismiss defers to Terminal.
@@ -394,7 +395,7 @@ final class HelperChat {
       // Operation text matches the old card; the producer's code block names its language.
       let language = question.blocks?.first(where: { $0.kind == "code" })?.language ?? "json"
       return .init(
-        title: title, operation: question.text.isEmpty ? question.header : question.text,
+        id: id, title: title, operation: question.text.isEmpty ? question.header : question.text,
         language: language)
     }
   }

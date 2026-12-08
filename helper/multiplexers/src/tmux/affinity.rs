@@ -63,7 +63,7 @@ impl Tmux {
         groups.sort_by_key(|(first,_,_)|*first);
         for (_,key,members) in groups{
             let root=if let Some(root)=self.groups.roots.get(&key).copied().filter(|id|model.node(*id).is_some()){root}else{
-                let root=if self.groups.roots.is_empty(){native}else{let name=format!("group:{key}");self.keys.node(model,&name,||(format!("{}:{name}",self.backend),Body::Session(Session::default())))};
+                let root=if self.groups.roots.is_empty(){native}else{let name=format!("group:{key}");self.keys.bounded(model,&name,super::NODES,||(format!("{}:{name}",self.backend),Body::Session(Session::default()))).unwrap_or(native)};
                 self.groups.roots.insert(key,root);root
             };
             let directory=members.iter().find_map(|(_,id,_)|model.resolve(*id).and_then(|id|model.node(id)).and_then(|n|if let Body::Pane(p)=&n.body{Some(p.directory.as_str())}else{None}));

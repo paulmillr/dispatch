@@ -95,10 +95,10 @@ impl Tmux {
         let key = |value| std::str::from_utf8(value).ok().filter(|key| key.len() > 1);
         let window = field(Field::WindowId)
             .and_then(key)
-            .map(|key| self.window(model, key));
+            .and_then(|key| self.window(model, key));
         let pane = field(Field::PaneId)
             .and_then(key)
-            .map(|key| self.pane(model, key));
+            .and_then(|key| self.pane(model, key));
         if let Some(window) = window {
             if let Some(value)=field(Field::WindowAffinity).and_then(|v|std::str::from_utf8(v).ok()).and_then(super::affinity::Affinity::parse){self.groups.windows.insert(window,value);}
             if field(Field::WindowActive)==Some(b"1")||scope==Scope::Current{self.groups.active=Some(window);}
@@ -137,7 +137,8 @@ impl Tmux {
                 let pid=|name|field(name).and_then(|v|std::str::from_utf8(v).ok()?.parse::<u32>().ok()).filter(|pid|*pid>1);
                 if let (Some(pid),Some(server))=(pid(Field::PanePid),pid(Field::ServerPid)){self.processes.insert(pane,(pid,server));}else{self.processes.remove(&pane);}
             }
-            let number = |name| field(name).and_then(|bytes| std::str::from_utf8(bytes).ok()?.parse::<u16>().ok());
+            // A size tmux could have (`SIDE`): a larger one never reaches a terminal.
+            let number = |name| field(name).and_then(|bytes| std::str::from_utf8(bytes).ok()?.parse::<u16>().ok()).filter(|size| *size <= super::SIDE);
             if let (Some(cols), Some(rows)) = (number(Field::PaneWidth), number(Field::PaneHeight)) {
                 model.resize(pane, cols, rows);
                 self.sized.insert(pane);
@@ -226,7 +227,7 @@ impl Tmux {
                 let mut unique = true;
                 super::layout::parse(record.get(field).ok_or(crate::Error::Malformed)?, &mut |number| {
                     unique &= leaves.insert(format!("%{number}").into_bytes());
-                    u16::try_from(leaves.len()).unwrap_or_default()
+                    Some(u16::try_from(leaves.len()).unwrap_or_default())
                 })?;
                 if !unique || leaves.len() > usize::from(u16::MAX) { return Err(crate::Error::Malformed); }
                 coherent &= leaves.is_subset(&panes) && (field != Field::WindowVisibleLayout || leaves.is_subset(&full));

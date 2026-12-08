@@ -353,6 +353,8 @@ impl Client {
 /// nothing from the old frame surface is sent on the link.
 pub fn snapshot(state: &messages::api::PtyState) -> std::io::Result<term::Snapshot> {
     let broken = || std::io::Error::new(std::io::ErrorKind::InvalidData, "the pty's drawing state does not read");
+    // A host's state builds a terminal of its size here: past any a helper makes (65535 a side is gigabytes).
+    if state.cols > crate::parts::pty::GRID || state.rows > crate::parts::pty::GRID { return Err(broken()) }
     let mut result = term::Term::new(term::Config { cols: state.cols, rows: state.rows, scrollback: 0, ..Default::default() }).snapshot();
     let d = &mut result.frame.display;
     let flags = &state.flags;
@@ -467,7 +469,10 @@ impl History {
 
     fn heard(&mut self, history: &messages::api::PtyHistoryUpdate, client: &mut Client) -> std::io::Result<()> {
         if history.object != SECOND || self.waiting.as_ref().is_none_or(|(_, range, _)| *range != history.history.range) { return Ok(()); }
-        assert_eq!(history.history.lines.len() as u64, history.history.range.end - history.history.range.start, "a sealed history range holds every row");
+        // A sealed history range holds every row; a host's that does not is no answer (never a panic of the viewer).
+        if history.history.lines.len() as u64 != history.history.range.end.saturating_sub(history.history.range.start) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the host's history rows do not match their range"));
+        }
         self.lines.extend(history.history.lines.iter().map(line).collect::<std::io::Result<Vec<_>>>()?);
         self.holds |= !history.history.lines.is_empty();
         self.next = Some(history.history.range.end);
@@ -508,13 +513,27 @@ impl History {
 }
 
 /// Per-row erasure avoids putting the old screen into the receiving terminal's history (as ED can do).
-fn blank(out: &mut Vec<u8>, rows: u16) {
-    for y in 1..=rows { out.extend(format!("\x1b[{y};1H\x1b[2K").as_bytes()); }
+fn blank(out: &mut Vec<u8>, rows: u16) { blank_from(out, 0, rows) }
+
+/// Erases rows `kept + 1` to `rows` in place (1-based), leaving the first `kept`.
+fn blank_from(out: &mut Vec<u8>, kept: u16, rows: u16) {
+    for y in kept.saturating_add(1)..=rows { out.extend(format!("\x1b[{y};1H\x1b[2K").as_bytes()); }
     out.extend(b"\x1b[H");
 }
 
+/// The rows at the top of `screen` a launching terminal keeps on handback: erased (as a host pane's first rows are when
+/// the app gave it its local rows as blanks, pty.open's above, R7) and above the cursor, on the primary screen. The
+/// launching terminal still shows its own rows there, which the host never had (docs/security.md): they are left, not
+/// erased, and `render(None)` writes nothing on an erased row.
+fn kept(screen: &term::Snapshot) -> u16 {
+    if screen.frame.display.alt { return 0 }
+    let rows = screen.buffers[0].iter().take(usize::from(screen.frame.display.y))
+        .take_while(|row| row.line.attrs.is_empty() && row.line.cells.iter().all(|cell| cell.text == 0)).count();
+    u16::try_from(rows).unwrap_or(0)
+}
+
 /// The first frame takes over a terminal that may still show the launching shell.
-fn terminal_takeover(rows: u16, shared: bool) -> Vec<u8> {
+fn terminal_takeover(rows: u16, shared: bool, kept: u16) -> Vec<u8> {
     let mut out = Vec::new();
     if !shared {
         out.push(b'\r');
@@ -522,8 +541,9 @@ fn terminal_takeover(rows: u16, shared: bool) -> Vec<u8> {
     }
     // render(None) models a blank receiver. Even when the app already kept these
     // rows in the remote pane, the launching terminal still holds its old local cells.
-    // Erase those in place, without scrolling another copy into its history.
-    blank(&mut out, rows);
+    // Erase those in place, without scrolling another copy into its history; a shared
+    // handback leaves the `kept` rows the host holds only as blanks (`kept`).
+    blank_from(&mut out, if shared { kept.min(rows) } else { 0 }, rows);
     out
 }
 
@@ -565,10 +585,11 @@ pub(crate) fn create(client: &mut Client, command: Option<String>, environment: 
 fn told(what: &messages::api::PtyHappened) -> Vec<u8> {
     use messages::api::PtyHappened as H;
     match what {
-        H::Notify(n) => format!("\x1b]777;notify;{};{}\x1b\\", n.title, n.body).into_bytes(),
-        H::Copy(c) if c.contents.is_empty() => format!("\x1b]52;{};\x1b\\", char::from(c.location)).into_bytes(),
+        // The host's text never carries a control into this terminal (term's osc_text), nor its selection anything but one.
+        H::Notify(n) => format!("\x1b]777;notify;{};{}\x1b\\", term::osc_text(&n.title), term::osc_text(&n.body)).into_bytes(),
+        H::Copy(c) if c.contents.is_empty() => format!("\x1b]52;{};\x1b\\", term::selection(c.location)).into_bytes(),
         H::Copy(c) => c.contents.iter().find(|d| d.mime == "text/plain")
-            .map(|d| format!("\x1b]52;{};{}\x1b\\", char::from(c.location), term::base64::encode(&d.data)).into_bytes()).unwrap_or_default(),
+            .map(|d| format!("\x1b]52;{};{}\x1b\\", term::selection(c.location), term::base64::encode(&d.data)).into_bytes()).unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -622,7 +643,8 @@ pub(crate) fn terminal_at(client: &mut Client, command: Option<String>, environm
     const HOLD: u64 = 250;
     let mut heard: Option<u64> = None;
     let rows = interop::sys::size(0).unwrap_or((80, 24)).1;
-    let mut takeover = terminal_takeover(rows, false);
+    let takeover = terminal_takeover(rows, false, 0);
+    let mut sharing = false;
     let (mut shown, mut newest, mut pending, mut title, mut version) = (None, None, Vec::new(), String::new(), 0);
     let (mut history, mut ended, mut changed, mut handed, mut status) = (History::default(), false, 0, false, None);
     let mut alive = true;
@@ -648,8 +670,11 @@ pub(crate) fn terminal_at(client: &mut Client, command: Option<String>, environm
             },
         }
     };
-    let draw = |mut next: term::Snapshot, shown: &mut Option<term::Snapshot>, pending: &mut Vec<u8>, title: &str, takeover: &[u8]| {
-        if shown.is_none() { pending.extend(takeover); }
+    // `takeover` None: a shared handback's, which leaves the rows the host holds only as blanks (`kept`).
+    let draw = |mut next: term::Snapshot, shown: &mut Option<term::Snapshot>, pending: &mut Vec<u8>, title: &str, takeover: Option<&[u8]>| {
+        if shown.is_none() {
+            match takeover { Some(takeover) => pending.extend(takeover), None => pending.extend(terminal_takeover(rows, true, kept(&next))) }
+        }
         if next.frame.display.alt && let Some(previous) = shown.as_ref().filter(|p| (p.frame.display.cols, p.frame.display.rows) == (next.frame.display.cols, next.frame.display.rows)) {
             next.buffers[0] = previous.buffers[0].clone();
         }
@@ -666,12 +691,13 @@ pub(crate) fn terminal_at(client: &mut Client, command: Option<String>, environm
         let relayed = client.door.relays && client.door.parent.is_some();
         let waiting = relayed && shown.is_none() && heard.is_none_or(|at| ms(client.start) < at + HOLD);
         let shared = relayed && client.door.views.values().any(|shown| *shown == pane);
-        // The app continued its local rows in this pane (pty.open's above). On handback this final screen
-        // replaces those same rows in the launching terminal; scrolling them first would duplicate them.
-        if shared { takeover = terminal_takeover(rows, true); }
+        // The app continued its local rows in this pane (pty.open's above, as blank rows). On handback this final
+        // screen replaces the launching terminal's rows below those still blank here (`kept`); scrolling them first
+        // would duplicate them.
+        if shared { sharing = true; }
         let quiet = waiting || shared;
         if foreground&&!quiet&&pending.is_empty() && let Some(next) = newest.take() {
-            draw(next, &mut shown, &mut pending, &title, &takeover);
+            draw(next, &mut shown, &mut pending, &title, (!sharing).then_some(&takeover[..]));
             if let Some(status) = flush(client, &mut output, &mut pending, &mut alive)? { return Ok(status); }
         }
         let now = ms(client.start);
@@ -797,7 +823,7 @@ pub(crate) fn terminal_at(client: &mut Client, command: Option<String>, environm
         Ok(())
     })();
     if !interop::sys::Foreground::owns(output.as_raw_fd()) { return drained; }
-    if let Some(next) = newest.take() { draw(next, &mut shown, &mut pending, &title, &takeover); }
+    if let Some(next) = newest.take() { draw(next, &mut shown, &mut pending, &title, (!sharing).then_some(&takeover[..])); }
     // The renderer restores the same complete mode set it mirrors; a kitty push here would retain remote flags.
     if let Some(mut reset) = shown.clone() {
         let defaults = term::Term::new(term::Config::default()).snapshot().frame.display;

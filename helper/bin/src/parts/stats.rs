@@ -20,6 +20,32 @@ use std::os::fd::RawFd;
 use std::time::Duration;
 
 const PART: u16 = commands::StatsGet::PART;
+/// The highest CPU share a host may state, percent (each core counts 100; 4096 cores), the highest load (above Linux's
+/// most processes, PID_MAX_LIMIT 2^22, so above any load a kernel counts), and the most bytes, bytes a second or seconds
+/// (this helper's own rates and disk sizes are clamped to it: crate::stats).
+const PERCENT: f64 = 409_600.0;
+const LOAD: f64 = (1u64 << 23) as f64;
+pub(crate) const AMOUNT: u64 = 1 << 60;
+
+/// What a host says of its machine, checked once where it enters (parts/ssh.rs `hosted_notify`; `heard` for values its
+/// pieces complete): every number finite, not negative and within its kind's bound above (the iPhone's stats
+/// screens trap on values out of range). Err: why it is dropped (its route goes on: a statistic is not worth a route,
+/// whose end costs a host on the ssh channel its native shells).
+pub(crate) fn hosted(notify: &notify::Stats) -> Result<(), String> {
+    fn within(mut values: impl Iterator<Item = f64>, high: f64) -> bool { values.all(|value| value.is_finite() && (0.0..=high).contains(&value)) }
+    fn bytes(mut values: impl Iterator<Item = u64>) -> bool { values.all(|value| value < AMOUNT) }
+    let fine = match notify {
+        notify::Stats::Sample(s) => within([s.cpu].into_iter().flatten().chain(s.cores.iter().copied()), PERCENT)
+            && within([s.load].into_iter().flatten().chain(s.loads.iter().flatten().copied()), LOAD)
+            && within([s.received, s.sent, s.uptime].into_iter().flatten(), AMOUNT as f64)
+            && bytes([s.swap_total, s.swap_used, s.memory_total, s.memory_used].into_iter().flatten().chain(s.memory.iter().flat_map(|m| [m.total, m.used]))),
+        notify::Stats::Processes(p) => within(p.rows.iter().filter_map(|row| row.cpu), PERCENT) && bytes(p.rows.iter().filter_map(|row| row.rss)),
+        notify::Stats::Disk(d) => bytes([d.total, d.available].into_iter().chain(d.volumes.iter().flatten().flat_map(|v| [v.total, v.available]))),
+        _ => true,
+    };
+    if fine { Ok(()) } else { Err("a statistic is out of range".into()) }
+}
+
 #[cfg_attr(not(feature = "local"), derive(Default))]
 pub struct Stats {
     #[cfg(feature = "local")]
@@ -35,8 +61,8 @@ pub struct Stats {
     /// The sends in pieces made (the last one's value and version).
     #[cfg(feature = "local")]
     sent: State,
-    /// Each host's sends in pieces as they come, by its route.
-    hosts: BTreeMap<u64, Replica>,
+    /// Each host's sends in pieces as they come, by its route, and whether one it completed was dropped (said once).
+    hosts: BTreeMap<u64, (Replica, bool)>,
 }
 
 #[cfg(feature = "local")]
@@ -74,12 +100,18 @@ impl Part for Stats {
         let Envelope::Notify(n) = &envelope else { return vec![envelope] };
         let Some(api::Notify::Stats(value)) = api::Notify::read(n.part, n.notify, &n.data) else { return vec![envelope] };
         let Ok(piece) = statistics::carried(value) else { return vec![envelope] };
-        let replica = self.hosts.entry(route).or_default();
+        let (replica, dropped) = self.hosts.entry(route).or_default();
         if !replica.apply(piece) {
             return Vec::new();
         }
         let value = replica.state().expect("a replica that became complete holds its state").bytes();
-        statistics::decode(&value).into_iter().map(|n| Envelope::Notify(EnvelopeNotify { route, ..n })).collect()
+        let notes = statistics::decode(&value);
+        // As a whole one out of range (parts/ssh.rs `hosted_notify`): the send is dropped, its route goes on.
+        if let Some(why) = notes.iter().find_map(|n| match api::Notify::read(n.part, n.notify, &n.data) { Some(api::Notify::Stats(n)) => hosted(&n).err(), _ => None }) {
+            if !std::mem::replace(dropped, true) { note!("dispatch-helper: route {route}: the host's statistics: {why}; dropped (said once a route)"); }
+            return Vec::new();
+        }
+        notes.into_iter().map(|n| Envelope::Notify(EnvelopeNotify { route, ..n })).collect()
     }
 
     #[cfg(feature = "local")]

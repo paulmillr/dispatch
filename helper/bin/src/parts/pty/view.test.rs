@@ -234,3 +234,23 @@ fn pty_settings_apply_image_budget_and_opt_out_without_restarting() {
     set(&mut term, &mut keyboard, &mut top, true, None);
     assert_eq!(term.feed(image), b"\x1b_Gi=1;OK\x1b\\", "An older enabled client keeps the original default budget");
 }
+
+/// No terminal of this helper's is larger than `GRID` a side, whatever size is asked (a client's mux.resize, a tmux
+/// window of 10000): its states are ones a receiving helper takes (pty.rs `hosted_update`, which ends the host's route
+/// on a larger one). A terminal resized all day keeps at most `REFLOWS` rewrapped ranges apart.
+#[test]
+fn resizes_stay_within_the_grid_and_keep_few_rewrapped_ranges() {
+    let mut term = term::Term::new(term::Config { cols: 80, rows: 24, ..Default::default() });
+    let mut reflow = Reflow::default();
+    reflow.resize(&mut term, 10_000, 65_535);
+    assert_eq!((term.frame().display.cols, term.frame().display.rows), (super::super::GRID, super::super::GRID));
+    reflow.resize(&mut term, 80, 24);
+    for n in 0..3 * REFLOWS {
+        term.feed(format!("row {n}\r\n").as_bytes());
+        reflow.resize(&mut term, 80 + (n % 2) as u16, 24);
+    }
+    let state = reflow.state(&term, None, false, None);
+    assert!(state.history_reflow.len() <= REFLOWS, "{} rewrapped ranges", state.history_reflow.len());
+    let update = api::PtyUpdate { object: 1, version: 1, state: Some(state), ..Default::default() };
+    assert_eq!(super::super::hosted_update(&update), Ok(()));
+}

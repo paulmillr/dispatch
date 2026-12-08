@@ -757,7 +757,7 @@ impl Pi {
             }else if let Some(change)=value.get("change") {
                 let (kind,key)=match text(change,"type").as_str(){"text_delta"=>(3,""),"thinking_delta"=>(4,"Thinking"),_=>return Ok(())};
                 let index=change.get("contentIndex").and_then(Json::number).ok_or_else(invalid)?;let id=format!("{}-{index}",text(value,"id"));
-                let item=session.records.entry(id.clone()).or_insert_with(||chat::Item{record:api::ChatRecord{id,turn:Some(text(value,"turnId")),kind:api::ChatKind(kind),inline_reasoning:kind==4,title:key.into(),time_ms:value.get("timestamp").and_then(Json::number),..Default::default()},..Default::default()});item.record.text.push_str(&text(change,"delta"));
+                let item=session.records.entry(id.clone()).or_insert_with(||chat::Item{record:api::ChatRecord{id,turn:Some(text(value,"turnId")),kind:api::ChatKind(kind),inline_reasoning:kind==4,title:key.into(),time_ms:value.get("timestamp").and_then(Json::number).and_then(super::date::bounded),..Default::default()},..Default::default()});item.record.text.push_str(&text(change,"delta"));
                 events.push(crate::chat::Event::Records{chat:session.binding.chat,items:vec![item.clone()],historical:false,earlier:false,reset:false});
             },
             "tool_execution_update"=>if let Some(result)=value.get("partialResult")&&let Some(item)=session.records.get_mut(&format!("tool-{}",text(value,"toolCallId"))){item.output=content(result.get("content"));events.push(crate::chat::Event::Records{chat:session.binding.chat,items:vec![item.clone()],historical:false,earlier:false,reset:false});},
@@ -956,6 +956,7 @@ pub fn project(attachments: &Path, root: &Json, turn: &mut String, complete: boo
             message
                 .and_then(|v| v.get("timestamp"))
                 .and_then(Json::number)
+                .and_then(super::date::bounded)
         })
         .or(Some(0));
     let mut records = Vec::new();

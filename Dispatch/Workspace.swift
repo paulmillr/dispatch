@@ -595,7 +595,7 @@ final class Workspace {
             let arranged = preset.arrange(groups, in: presentation.layout, fractions: fractions, selected: selected,
                                           remembered: recalled())
             // Merged groups append their windows; each strip keeps the server's order, as its ⌘ digits number them.
-            let order = Dictionary(uniqueKeysWithValues: current.containers.enumerated().map { ($1.id, $0) })
+            let order = Dictionary(current.containers.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
             presentation.groups = arranged.map { group in
                 .init(id: group.id, windows: group.tabs.sorted { order[$0, default: .max] < order[$1, default: .max] },
                       selected: group.selected)
@@ -613,7 +613,7 @@ final class Workspace {
         }
         let tabs = current.tabs
         guard tabs.count >= preset.count, let selected = activeTab?.id else { return false }
-        let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
+        let byID = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let groups = current.panes.map { LayoutPreset.TabGroup(id: $0.id, tabs: $0.tabs.map(\.id), selected: $0.selected) }
         memory.leave(groups, preset: shown, layout: current.layout, fractions: current.paneFractions)
         let arranged = preset.arrange(groups, in: current.layout, fractions: current.paneFractions, selected: selected,

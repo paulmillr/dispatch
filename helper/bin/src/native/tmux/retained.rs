@@ -30,6 +30,9 @@ impl Source {
     }
     pub(super) fn visible(&self,id:u16)->bool{self.adapter.key(id).is_none_or(|key|!self.retained.hidden.contains(key))}
     pub(super) fn remember(&mut self,selection:&Selection,model:&mut Model){
+        // Never the model's last ids (mux Model::create): with half the room a native terminal leaves gone, nothing is
+        // hidden or kept (the selection stays shown).
+        if model.free()<=mux::native::ROOM/2{return}
         self.retained.retain(model,|view,hidden|!view.selection.panes.is_disjoint(hidden)||view.selection.panes.is_disjoint(&selection.panes));
         let remembered=self.retained.views.values().filter(|v|v.selection.session==selection.session).flat_map(|v|v.selection.panes.iter().cloned()).collect::<BTreeSet<_>>();
         let panes=selection.panes.difference(&remembered).cloned().collect::<BTreeSet<_>>();
@@ -43,13 +46,13 @@ impl Source {
             Body::Pane(value)=>{value.detached=true;value.agent=None;value.chat=None;},
             _=>unreachable!("admitted retained kind"),
         }
-        let id=model.create(&format!("tmux:{}:retained:{}",self.backend,self.serial),body.clone());
+        let Some(id)=model.try_create(&format!("tmux:{}:retained:{}",self.backend,self.serial),body.clone(),mux::native::ROOM/2) else {return};
         let target=selection.target.clone();let mut tree=api::MuxTree::default();
         let alerts=|flags|api::MuxAlerts{activity:flags&mux::ACTIVITY!=0,bell:flags&mux::BELL!=0,attention:flags&mux::ATTENTION!=0,..Default::default()};
         match body{
             Body::Session(value)=>tree.sessions.push(api::MuxSession{id,name:value.name,detached:true,target,..Default::default()}),
             Body::Window(value)=>tree.detached.push(api::MuxWindow{id,name:value.name,renamed:value.renamed,zoomed:value.zoomed,alerts:alerts(value.flags),detached:true,target,..Default::default()}),
-            Body::Pane(value)=>tree.detached.push(api::MuxWindow{id,name:value.title.clone(),detached:true,collapsed:true,target:target.clone(),panes:vec![api::MuxPane{id:selection.node,title:value.title,directory:(!value.directory.is_empty()).then(||value.directory.into_bytes()),cols:value.cols,rows:value.rows,alerts:alerts(value.flags),detached:true,target,..Default::default()}],..Default::default()}),
+            Body::Pane(value)=>tree.detached.push(api::MuxWindow{id,name:value.title.clone(),detached:true,collapsed:true,target:target.clone(),panes:vec![api::MuxPane{id:selection.node,title:value.title,directory:(!value.directory.is_empty()&&value.directory.len()<=crate::parts::MUX_DIRECTORY).then(||value.directory.into_bytes()),cols:value.cols,rows:value.rows,alerts:alerts(value.flags),detached:true,target,..Default::default()}],..Default::default()}),
             _=>unreachable!("admitted retained kind"),
         }
         self.retained.views.insert(id,View{selection:Selection{panes,..selection.clone()},tree});

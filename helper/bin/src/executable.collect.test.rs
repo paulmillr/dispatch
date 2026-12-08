@@ -76,3 +76,22 @@ fn run_folders_of_gone_helpers_go_and_live_or_unknown_ones_stay() {
     drop(held);
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A folder is removed only while its path still names the folder that was checked (0.1.11's anchor): one put in its
+/// place after the check stays, and so does whatever the checked one held.
+#[test]
+fn a_folder_replaced_after_its_check_is_not_removed() {
+    let root = scratch();
+    let (checked, moved) = (root.join("checked"), root.join("moved"));
+    fs::DirBuilder::new().mode(0o700).create(&checked).unwrap();
+    fs::write(checked.join("lock"), b"").unwrap();
+    let anchor = native::pinned(&checked).unwrap();
+    fs::rename(&checked, &moved).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&checked).unwrap();
+    fs::write(checked.join("other"), b"kept").unwrap();
+    assert_eq!(anchored(&checked, &anchor).map_err(|e| e.kind()), Err(io::ErrorKind::PermissionDenied));
+    assert_eq!(fs::read(checked.join("other")).unwrap(), b"kept");
+    anchored(&moved, &anchor).unwrap();
+    assert!(!moved.exists());
+    fs::remove_dir_all(&root).unwrap();
+}

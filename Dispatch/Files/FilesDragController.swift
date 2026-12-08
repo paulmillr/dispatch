@@ -697,10 +697,11 @@ enum FilesClipboardFolder {
 }
 
 /// The `scp` command that fetches rows of a remote files view into the current folder, by the destination the tab's
-/// ssh connection was started with: `scp [-r] [-P port] dest:'/path' … .`.
+/// ssh connection was started with: `scp [-r] [-P port] dest:'/path' … .`. None when a path or the host could not be
+/// pasted into `shell` (the shell it is pasted into, this Mac's login shell; nil: not known) safely (`ShellPathTyping`).
 enum FilesScpCommand {
-    nonisolated static func make(destination: String, paths: [String], folders: Bool) -> String? {
-        guard !paths.isEmpty else { return nil }
+    nonisolated static func make(destination: String, paths: [String], folders: Bool, shell: String?) -> String? {
+        guard !paths.isEmpty, paths.allSatisfy({ ShellPathTyping.typable($0, shell: shell) }) else { return nil }
         var target = destination.trimmingCharacters(in: .whitespaces), port: String?
         if target.hasPrefix("ssh://") {
             target.removeFirst("ssh://".count)
@@ -714,7 +715,9 @@ enum FilesScpCommand {
             }
         }
         guard !target.isEmpty else { return nil }
-        let host = target.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "@._-[]:%".contains($0)) } ? target : quote(target)
+        let plain = target.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "@._-[]:%".contains($0)) }
+        guard plain || ShellPathTyping.typable(target, shell: shell) else { return nil }
+        let host = plain ? target : quote(target)
         let sources = paths.map { host + ":" + quote($0) }
         return (["scp"] + (folders ? ["-r"] : []) + (port.map { ["-P", $0] } ?? []) + sources + ["."]).joined(separator: " ")
     }

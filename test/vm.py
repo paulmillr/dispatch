@@ -38,7 +38,8 @@ IMAGE = ("ghcr.io/cirruslabs/macos-tahoe-xcode@sha256:"
          "e0721ddeae3c7c037b764c1aebd0b2d245495c16622413f5a567d7110d18d863")
 # Every directory project.yml (the Mac app's project, all the guest builds) names: XcodeGen refuses the spec when a
 # target's sources or a local package are missing. The iPhone and Watch apps (project-mobile.yml) stay on the host.
-SOURCES = ["Dispatch", "DispatchTests", "Packages", "helper", "Vendor", "ThirdPartyLicenses", "scripts", "test", "extras",
+# Mobile without its project spec: nothing in the guest builds it, but a tree left from an earlier sync would go stale.
+SOURCES = ["Dispatch", "DispatchTests", "Mobile", "Packages", "helper", "Vendor", "ThirdPartyLicenses", "scripts", "test", "extras",
            "project.yml", "project-shared.yml", "build.sh"]
 # The replay corpus (its own repository at replays/, docs/replay.md): the guest's tests replay from it, and its Debug build
 # replays the helper captures. Synchronized whenever the host has it.
@@ -608,7 +609,7 @@ def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selectio
             arguments = [*arguments, '--live']
         if capture:
             # The guest records as a host would (xcode.py --capture); its build/captures come back with the results,
-            # without scrubbing into public replays. Publishing on the host still requires test/scrub.py store.
+            # without scrubbing into public replays. Publishing on the host still requires test/scrub.py store --vm.
             # A guest keeps no capture of an earlier run.
             shell(vm, 'rm -rf "$1/workspace/build/captures"', GUEST)
             arguments = [*arguments, '--capture', '--no-scrub']
@@ -1060,7 +1061,7 @@ def main():
     tests.add_argument("--failed", help="Rerun only failures from a run ID, directory, or TestSummary.json")
     tests.add_argument("--live", action="store_true", help="Run every test live, ignoring the replay corpus (xcode.py --live)")
     tests.add_argument("--capture", action="store_true", help="Record the tests in the guest (xcode.py --capture); its "
-                       "build/captures come back in the results, to store with python3 test/scrub.py store")
+                       "build/captures come back in the results, to store with python3 test/scrub.py store --vm")
     tests.add_argument("--guest-build", action="store_true",
                        help="Build in each guest with its own Xcode instead of testing this Mac's build (the default)")
     tests.add_argument("--shards", choices=["auto", "1", "2"],

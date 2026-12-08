@@ -120,7 +120,9 @@ impl Term {
             b'r' if y != 0 && x <= y => {
                 self.remove_where(false, |placement, _| (x..=y).contains(&placement.image.id));
                 if images {
-                    for id in x..=y {
+                    // The images held in the range, never every id it spans (up to 2^32 from one short command).
+                    let held: Vec<u32> = self.graphics().images.range(x..=y).map(|(id, _)| *id).collect();
+                    for id in held {
                         self.graphics().delete_if_unused(id);
                     }
                 }

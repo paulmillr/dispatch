@@ -42,7 +42,8 @@ struct ChatTranscriptView: View {
 
     private func transcript(_ geometry: GeometryProxy, directory: String) -> some View {
         let rows = session.presentedTranscriptRows
-        let rowsByID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        // Row ids are unique by construction (ChatTranscriptRow, ToolOrchestration); a repeat keeps the first.
+        let rowsByID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let watches = theme.radioLog ? ChatRadioLog.watches(rows) : [:]
         let typingTurn = session.presentedTypingTurn
         var ids = rows.map(\.id)

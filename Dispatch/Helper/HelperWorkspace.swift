@@ -110,7 +110,7 @@
       mutating func update(epoch: UInt64, backend: UInt64, panes: [(id: UInt64, hidden: Bool)], tabs: [UInt64: TerminalTab], only: UInt64? = nil) -> [UUID] {
         guard self.epoch == nil || self.epoch == epoch else { return [] }
         self.epoch = epoch
-        let physical = Dictionary(uniqueKeysWithValues: panes.map { ($0.id, $0.hidden) })
+        let physical = Dictionary(panes.map { ($0.id, $0.hidden) }, uniquingKeysWith: { first, _ in first })
         let ended = values.filter { $0.key.backend == backend && (only == nil || $0.key.pane == only) && physical[$0.key.pane] == nil }.map { $0.value.id }
         values = values.filter { $0.key.backend != backend || (only != nil && $0.key.pane != only) || physical[$0.key.pane] == true }
         for pane in panes where pane.hidden {
@@ -244,7 +244,7 @@
     var retained: [Detached] {
       var entries = Set(owned.compactMap { $0.backend.flatMap { routes[$0] } }).map { route in
         Detached(route: route, presentation: owned.filter { $0.backend.flatMap { routes[$0] } == route },
-          nodes: Dictionary(uniqueKeysWithValues: identity.compactMap { key, id in
+          nodes: Dictionary(uniqueKeysWithValues: identity.compactMap { key, id in // unique-keys: the entries of a dictionary (identity)
             guard key.route == route, case .node(let node) = key.entity else { return nil }
             return (node, id)
           }))
@@ -409,7 +409,7 @@
         perform { route in
           guard !self.stopped, self.claims[id]?.revision == revision else { return }
           do {
-            try await Mux.send(Api.Commands.MuxClaim.self, .init(kind: kind.kind, enabled: enabled, closeLaunching: close), route: route)
+            try await Mux.send(Api.Commands.MuxClaim.self, .init(kind: kind.kind, enabled: enabled, closeLaunching: close), route: route, epoch: self.epoch)
           } catch {
             if self.claims[id]?.revision == revision { self.claims.removeValue(forKey: id) }
             throw error
@@ -569,10 +569,10 @@
           let directory = local ? (latest.machine == .local ? latest.directory : System.home.path) : nil
           let command = latest.launchCommand ?? (local ? latest.machine.command() : nil) ?? shell
           let created = try await Mux.send(Api.Commands.MuxCreate.self, .init(
-            parent: try Mux.node(parent), directory: directory.map { Array($0.utf8) }, command: command), route: self.route)
+            parent: try Mux.node(parent), directory: directory.map { Array($0.utf8) }, command: command), route: self.route, epoch: self.epoch)
           let terminal = UInt64(created.pane)
           guard !stopped, owned.flatMap(\.tabs).contains(where: { $0.id == tab.id }) else {
-            try await Task { try await Mux.send(Api.Commands.MuxKill.self, .init(node: created.pane), route: self.route) }.value
+            try await Task { try await Mux.send(Api.Commands.MuxKill.self, .init(node: created.pane), route: self.route, epoch: self.epoch) }.value
             throw CancellationError()
           }
           assigned[terminal] = tab.id
@@ -653,8 +653,17 @@
           let backend: UInt16
           if let id = UInt16(route.key) { backend = id } else if let live = backends.first(where: { Self.route($0) == route }) {
             backend = live.id
+          } else if Self.savedByOlderHelper(route) {
+            // A tmux server 0.1.11 saved by its own helper's key, which this helper cannot read. Its sessions still
+            // run: the space attaches to the host's tmux server as it is now (what the saved layout named that is not
+            // there any more stays, read-only), or says how to open it when the host lists none.
+            guard let live = backends.first(where: { $0.kind == .tmux }) else {
+              throw HelperFailure(code: "restore", message: "This space was saved by an earlier version of Dispatch, and its tmux server is not found again. Its sessions still run: open them with New Space.")
+            }
+            fail(HelperFailure(code: "restore", message: "This space was saved by an earlier version of Dispatch: it shows the host's tmux sessions as they are now."))
+            backend = live.id
           } else {
-            backend = try await Mux.send(Api.Commands.MuxFind.self, .init(kind: Api.MuxKind(rawValue: UInt16(route.mux)), key: route.key), route: self.route).id
+            backend = try await Mux.send(Api.Commands.MuxFind.self, .init(kind: Api.MuxKind(rawValue: UInt16(route.mux)), key: route.key), route: self.route, epoch: self.epoch).id
           }
           try Task.checkCancellation()
           guard !stopped, subscribing[route]?.id == generation else { return }
@@ -667,7 +676,7 @@
               throw HelperFailure(code: "invalid_response", message: "A detached space has more than one current node.")
             }
             for node in nodes {
-              try await Mux.send(Api.Commands.MuxDetach.self, .init(node: try Mux.node(node.id), detached: false), route: self.route)
+              try await Mux.send(Api.Commands.MuxDetach.self, .init(node: try Mux.node(node.id), detached: false), route: self.route, epoch: self.epoch)
               try Task.checkCancellation()
               guard !stopped, subscribing[route]?.id == generation else { return }
             }
@@ -758,6 +767,14 @@
       fail(error)
     }
 
+    #if DEBUG
+    /// Tests (HostileValueTests): `value` as `backend`'s tree on `route`, taken the way a pushed tree is.
+    func hear(_ value: Api.MuxTree, backend: UInt16, route: Route) {
+      routes[UInt64(backend)] = route
+      heard(.state(value), backend: backend, route: route)
+    }
+    #endif
+
     private func heard(_ heard: Mux.Heard<Api.MuxTree>, backend: UInt16, route: Route) {
       guard !stopped, epoch == AppHelper.objects.epoch, routes[UInt64(backend)] == route else { return }
       switch heard {
@@ -773,6 +790,8 @@
       case .state(let value):
         guard admitted(route, finishing: value) else { return }
         let tree = Tree(value, backend: backend)
+        // A tree no view can take (ids repeated, a layout naming another window's panes) is dropped whole.
+        guard tree.valid else { return diagnostic("Mux tree of backend \(backend) on route \(self.route) is not valid; dropped") }
         guard carriers.epoch == nil || carriers.epoch == AppHelper.objects.epoch else { return }
         lost.remove(tree.backend)
         guard trees[route]?.tree != value else { return }
@@ -795,11 +814,13 @@
     /// ordinary one that host's, unverified), and a multiplexer client in a pane, whose backend opens as spaces here.
     private func told(_ tree: Tree, only: UInt64? = nil) {
       let panes = tree.panes.values.filter { only == nil || UInt64($0.id) == only }
-      let sshes = Dictionary(uniqueKeysWithValues: panes.compactMap { pane in pane.ssh.map { (UInt64(pane.id), $0) } })
+      let sshes = Dictionary(uniqueKeysWithValues: panes.compactMap { pane in pane.ssh.map { (UInt64(pane.id), $0) } }) // unique-keys: tree.panes is keyed by pane id
       let previous = carrying[tree.backend] ?? [:]
       let ended = Set(previous.keys).subtracting(sshes.keys)
       carrying[tree.backend] = sshes
-      for pane in panes where pane.ssh != nil || ended.contains(UInt64(pane.id)) {
+      // Only this Mac's own helper's panes run an ssh here. A host's tree is the host's word: its pane's ssh (destination,
+      // options, executable, route) never becomes a binding, a command, a typed login or a saved recipe on this Mac.
+      for pane in panes where route == 0 && (pane.ssh != nil || ended.contains(UInt64(pane.id))) {
         let terminal = UInt64(pane.id), ssh = pane.ssh
         if let ssh, let typed = ssh.route { TerminalRuntime.shared.ssh.typed(typed, pane: (terminal, route, ssh.destination)) }
         else {
@@ -883,7 +904,7 @@
           view?.endHerdrLaunchHold()
           defer { view?.inputSuspensions -= 1 }
           do {
-            try await Mux.send(Api.Commands.MuxRelease.self, .init(kind: .herdr, origin: try Mux.node(origin)), route: route)
+            try await Mux.send(Api.Commands.MuxRelease.self, .init(kind: .herdr, origin: try Mux.node(origin)), route: route, epoch: self.epoch)
             try Task.checkCancellation()
             guard !self.stopped, self.epoch == AppHelper.objects.epoch, self.routes[backend] == target,
               self.releasing[origin]?.id == id, self.clients[origin] == nil || self.clients[origin] == backend,
@@ -980,6 +1001,7 @@
                     self.route == route, self.watching?.terminal == terminal, self.watching?.tab == tab,
                     self.workspace?.helpers[self.endpoint] === self else { return }
               let tree = Tree(value, backend: native.id)
+              guard tree.valid else { return }
               self.trees[Self.route(native)] = tree
               let carried = self.carriers.values[Carriers.Key(epoch: self.epoch, backend: tree.backend, pane: terminal)]
               let shown = self.workspace?.liveTab(tab)
@@ -1154,7 +1176,7 @@
           }
           do {
             // Shown again by its multiplexer, as the old engine placed a retained view in a workspace.
-            try await Mux.send(Api.Commands.MuxDetach.self, .init(node: try Mux.node(window.node), detached: false), route: route)
+            try await Mux.send(Api.Commands.MuxDetach.self, .init(node: try Mux.node(window.node), detached: false), route: route, epoch: self.epoch)
           } catch {
             if let failure = error as? HelperFailure, failure.code == "missing" { self.missingWindows[window.id] = failure }
             throw error
@@ -1219,7 +1241,7 @@
       request.task.cancel()
       restoringWindows.remove(id)
       restored(request.route)
-      perform { route in try await Mux.send(Api.Commands.MuxDetach.self, .init(node: try Mux.node(request.node), detached: true), route: route) }
+      perform { route in try await Mux.send(Api.Commands.MuxDetach.self, .init(node: try Mux.node(request.node), detached: true), route: route, epoch: self.epoch) }
     }
 
     func forget(_ id: UUID) {
@@ -1229,7 +1251,7 @@
         forgottenWindows.insert(id)
         detachedWindows.removeAll { $0.id == id }
         if trees[window.route]?.nodes[window.node] != nil, window.parent == nil {
-          perform { route in try await Mux.send(Api.Commands.MuxKill.self, .init(node: try Mux.node(window.node)), route: route) }
+          perform { route in try await Mux.send(Api.Commands.MuxKill.self, .init(node: try Mux.node(window.node)), route: route, epoch: self.epoch) }
         }
       }
       for index in detachedRoutes.indices { detachedRoutes[index].presentation.removeAll { $0.id == id } }
@@ -1238,8 +1260,37 @@
 
     /// Its helper ended and a new one starts: none of this helper's ids (routes, nodes) names anything there, so no view
     /// or detached entry keyed by them is carried to the next workspace (the new helper reuses the numbers).
+    /// Whether a saved route names its tmux server by 0.1.11's helper's key (`tmux-reopen:{json}`, `control:pid:start`),
+    /// which this helper does not read (its keys are `tmux/<hex>`).
+    static func savedByOlderHelper(_ route: Route) -> Bool {
+      route.mux == UInt64(Api.MuxKind.tmux.rawValue) && UInt16(route.key) == nil && !route.key.hasPrefix("tmux/")
+    }
+
     func forgetIDs() {
       (identity, routes, restoring, detachedRoutes) = ([:], [:], [:], [])
+    }
+
+    /// Its helper ended under it (a restart follows): every pane it ran ended with it. Its tabs keep their last
+    /// screen, read-only as `markGone` leaves them, and name no node any more: a new helper numbers its nodes anew, so a
+    /// kept number would name another pane to close, show or type into. What was typed and held for them goes.
+    func endTabs() {
+      guard let workspace else { return }
+      let mine = Set(owned.map(\.id))
+      var ended: [UUID] = []
+      workspace.updateLayout { next in
+        for index in next.spaces.indices where mine.contains(next.spaces[index].id) {
+          next.spaces[index].updateTabs { tab in
+            guard tab.terminal != nil else { return }
+            tab.terminal = nil; tab.gone = true; tab.isConnecting = false
+            ended.append(tab.id)
+          }
+        }
+      }
+      for tab in ended {
+        let view = TerminalRuntime.shared.views[tab]
+        (view?.surface as? PaneBackend)?.dropHeld()
+        view?.heldKeys = []
+      }
     }
 
     func isRestoring(_ id: UUID) -> Bool {
@@ -1303,7 +1354,7 @@
           await shutdown?.value
           try Task.checkCancellation()
           if external(backend), newSpace == nil, let anchor = space.activeTab?.terminal {
-            do { try await Mux.send(Api.Commands.MuxFocus.self, .init(pane: try Mux.node(anchor)), route: self.route) } catch let failure as HelperFailure where failure.code == "expired" {
+            do { try await Mux.send(Api.Commands.MuxFocus.self, .init(pane: try Mux.node(anchor)), route: self.route, epoch: self.epoch) } catch let failure as HelperFailure where failure.code == "expired" {
               // Its anchor ended meanwhile: the user's creation did not happen, so it fails as one (fail() skips expired).
               throw HelperFailure(code: "missing", message: "The tab could not be created: the pane it was to open beside has ended.")
             }
@@ -1311,7 +1362,7 @@
           try Task.checkCancellation()
           // A multiplexer server knows its focused pane's directory (old app: tmux -c #{pane_current_path}).
           let directory = external(backend) ? nil : space.activeTab?.directory
-          let created = try await Mux.send(Api.Commands.MuxCreate.self, .init(parent: try Mux.node(parent), directory: directory.map { Array($0.utf8) }), route: self.route)
+          let created = try await Mux.send(Api.Commands.MuxCreate.self, .init(parent: try Mux.node(parent), directory: directory.map { Array($0.utf8) }), route: self.route, epoch: self.epoch)
           let terminal = UInt64(created.pane)
           await published()
           // A window dismissed while pending: the server's window is detached (kept running, listed), never shown.
@@ -1481,7 +1532,7 @@
         available[terminal].map({ $0 != size }) ?? true else { return }
       available[terminal] = size
       perform { route in
-        try await Mux.send(Api.Commands.MuxResize.self, .init(node: try Mux.node(terminal), cols: size.cols, rows: size.rows), route: route)
+        try await Mux.send(Api.Commands.MuxResize.self, .init(node: try Mux.node(terminal), cols: size.cols, rows: size.rows), route: route, epoch: self.epoch)
       }
     }
 
@@ -1494,7 +1545,7 @@
       if leaf { focusTargets[node, default: 0] += 1 }
       if let route { focusing[route, default: 0] += 1; focused[route, default: 0] += 1 }
       let task = perform { route in
-        try await Mux.send(Api.Commands.MuxFocus.self, .init(pane: try Mux.node(node)), route: route)
+        try await Mux.send(Api.Commands.MuxFocus.self, .init(pane: try Mux.node(node)), route: route, epoch: self.epoch)
         await self.published()
       }
       own(Task {
@@ -1547,7 +1598,7 @@
     func resize(_ divider: UUID, fraction: Double) -> Bool {
       guard let split = dividers[divider] else { return false }
       perform { route in
-        try await Mux.send(Api.Commands.MuxResizeSplit.self, .init(window: split.window, divider: split.divider, ratio: fraction), route: route)
+        try await Mux.send(Api.Commands.MuxResizeSplit.self, .init(window: split.window, divider: split.divider, ratio: fraction), route: route, epoch: self.epoch)
       }
       return true
     }
@@ -1608,10 +1659,10 @@
         guard let node = resolve(target), let parent = resolve(parent),
           before == nil || before.flatMap(resolve) != nil else { throw CancellationError() }
         try await Mux.send(Api.Commands.MuxMove.self, .init(node: try Mux.node(node), parent: try Mux.node(parent),
-                                                            before: try before.flatMap(resolve).map(Mux.node)), route: link)
+                                                            before: try before.flatMap(resolve).map(Mux.node)), route: link, epoch: self.epoch)
         await self.published()
         if let selected, self.workspace?.activeTab?.id == focused {
-          try await Mux.send(Api.Commands.MuxFocus.self, .init(pane: try Mux.node(node)), route: link)
+          try await Mux.send(Api.Commands.MuxFocus.self, .init(pane: try Mux.node(node)), route: link, epoch: self.epoch)
           await self.published()
           for (route, tree) in self.trees where tree.nodes[node] != nil { try self.apply(tree, route: route) }
           if self.workspace?.activeTab?.id == focused { self.workspace?.selectContainer(selected) }
@@ -1652,18 +1703,18 @@
       let detached = trees.values.contains { $0.tree.detached.contains { $0.id == id } }
       switch place {
       case .restore:
-        try await Mux.send(Api.Commands.MuxDetach.self, .init(node: id, detached: false), route: route)
+        try await Mux.send(Api.Commands.MuxDetach.self, .init(node: id, detached: false), route: route, epoch: self.epoch)
       case .workspace where detached:
-        try await Mux.send(Api.Commands.MuxDetach.self, .init(node: id, detached: false), route: route)
+        try await Mux.send(Api.Commands.MuxDetach.self, .init(node: id, detached: false), route: route, epoch: self.epoch)
       case .workspace(let label):
         guard let tree else { throw Mux.unsupported("Placing a node no tree shows") }
         // Put into its backend, the window (or the lone window's pane) is a session of its own, named as the space.
-        try await Mux.send(Api.Commands.MuxMove.self, .init(node: id, parent: try Mux.node(tree.backend), name: label), route: route)
+        try await Mux.send(Api.Commands.MuxMove.self, .init(node: id, parent: try Mux.node(tree.backend), name: label), route: route, epoch: self.epoch)
       case .extract(let label):
         // A pane out of its window: a workspace of its own on its backend.
         guard let tree, tree.nodes[node]?.kind == .pane,
           let window = tree.nodes[node]?.parent, tree.nodes[window]?.parent != nil else { throw Mux.unsupported("Extracting a pane no tree shows") }
-        try await Mux.send(Api.Commands.MuxMove.self, .init(node: id, parent: try Mux.node(tree.backend), name: label), route: route)
+        try await Mux.send(Api.Commands.MuxMove.self, .init(node: id, parent: try Mux.node(tree.backend), name: label), route: route, epoch: self.epoch)
       }
     }
 
@@ -1693,7 +1744,8 @@
         relocate(node, to: .extract(label), optional: optional)
         return
       }
-      var moved = Space(name: label, tab: window.terminals[0])
+      guard let first = window.terminals.first else { return }
+      var moved = Space(name: label, tab: first)
       let departure = placing[origin.id]
       moved.backend = origin.backend
       moved.remote = origin.remote
@@ -1736,7 +1788,7 @@
         if selected, let focused, self.workspace?.activeSurfaceID == focused,
           let container = self.owned.flatMap(\.containers).first(where: { $0.terminals.contains { $0.id == focused } })
         {
-          try await Mux.send(Api.Commands.MuxFocus.self, .init(pane: try Mux.node(container.node)), route: link)
+          try await Mux.send(Api.Commands.MuxFocus.self, .init(pane: try Mux.node(container.node)), route: link, epoch: self.epoch)
           await self.published()
         }
         complete = true
@@ -1861,7 +1913,7 @@
         }
       }
       workspace.onCloseTabs(released)
-      for root in roots { perform { link in try await Mux.send(Api.Commands.MuxDetach.self, .init(node: try Mux.node(root), detached: true), route: link) } }
+      for root in roots { perform { link in try await Mux.send(Api.Commands.MuxDetach.self, .init(node: try Mux.node(root), detached: true), route: link, epoch: self.epoch) } }
       guard entry.presentation.isEmpty else {
         restoring[route] = entry
         guard let tree = trees[route] else { return }
@@ -1883,7 +1935,7 @@
     /// (`mux.dismiss` with `check`, which closes nothing); nil when the helper cannot say.
     func idle(_ node: UInt64) async -> Bool? {
       guard !stopped, let id = try? Mux.node(node),
-            let checked = try? await Mux.send(Api.Commands.MuxDismiss.self, .init(node: id, check: true), route: route) else { return nil }
+            let checked = try? await Mux.send(Api.Commands.MuxDismiss.self, .init(node: id, check: true), route: route, epoch: self.epoch) else { return nil }
       return !checked.confirmation
     }
 
@@ -1921,7 +1973,7 @@
       let waiting = route.flatMap { creations[$0] }.map { Array($0.values) } ?? []
       let spaces = owned.filter { $0.node == node }
       let entry = (spaces.isEmpty ? nil : route).map { route in
-        Detached(route: route, presentation: spaces, nodes: Dictionary(uniqueKeysWithValues: identity.compactMap { key, id in
+        Detached(route: route, presentation: spaces, nodes: Dictionary(uniqueKeysWithValues: identity.compactMap { key, id in // unique-keys: the entries of a dictionary (identity)
           guard key.route == route, case .node(let node) = key.entity else { return nil }
           return (node, id)
         }))
@@ -2018,13 +2070,13 @@
           requested = true
           switch sent {
           case .detach:
-            try await Mux.send(Api.Commands.MuxDetach.self, .init(node: id, detached: true), route: link)
+            try await Mux.send(Api.Commands.MuxDetach.self, .init(node: id, detached: true), route: link, epoch: self.epoch)
             result = (true, false)
           case .terminate:
-            try await Mux.send(Api.Commands.MuxKill.self, .init(node: id), route: link)
+            try await Mux.send(Api.Commands.MuxKill.self, .init(node: id), route: link, epoch: self.epoch)
             result = (true, false)
           case .prompt:
-            let dismissed = try await Mux.send(Api.Commands.MuxDismiss.self, .init(node: id), route: link)
+            let dismissed = try await Mux.send(Api.Commands.MuxDismiss.self, .init(node: id), route: link, epoch: self.epoch)
             result = (dismissed.closed, dismissed.confirmation)
           }
         } catch {
@@ -2069,7 +2121,7 @@
           let programs = terminals.flatMap { TerminalRuntime.shared.views[$0]?.jobs ?? [] }
           if AppDelegate.confirmClose(.tab(tab?.label ?? "Terminal"), programs: programs, in: NSApp.mainWindow) {
             guard !self.stopped, !Task.isCancelled else { return }
-            do { try await Mux.send(Api.Commands.MuxKill.self, .init(node: id), route: link) }
+            do { try await Mux.send(Api.Commands.MuxKill.self, .init(node: id), route: link, epoch: self.epoch) }
             catch {
               if !self.stopped, !Task.isCancelled { self.reveal(node) }
               throw error
@@ -2106,11 +2158,16 @@
     /// the tree it changes comes as any other; a refusal (a command that can't run, herdr, a native space) shows as the
     /// helper's error.
     func command(_ node: UInt64, _ text: String) {
+      // What the helper would refuse as a mux command is refused here, in the user's words, and never sent.
+      guard PrefixTable.sendable(text) else {
+        fail(HelperFailure(code: "unsupported", message: "“\(text)” is a tmux command Dispatch can't run."))
+        return
+      }
       let route = trees.first { $0.value.nodes[node] != nil }?.key
       if let route { commanding[route, default: 0] += 1 }
       perform { link in
         defer { if let route { self.commanding[route, default: 1] -= 1 } }
-        try await Mux.send(Api.Commands.MuxCommand.self, .init(node: try Mux.node(node), text: text), route: link)
+        try await Mux.send(Api.Commands.MuxCommand.self, .init(node: try Mux.node(node), text: text), route: link, epoch: self.epoch)
         await self.published()
         if let route, let tree = self.trees[route] { try self.apply(tree, route: route) }
       }
@@ -2138,7 +2195,7 @@
         await shutdown?.value
         let server: Api.MuxPrefixTable?
         if !stopped, !Task.isCancelled {
-          server = try? await Mux.send(Api.Commands.MuxPrefix.self, .init(node: try Mux.node(node)), route: self.route)
+          server = try? await Mux.send(Api.Commands.MuxPrefix.self, .init(node: try Mux.node(node)), route: self.route, epoch: self.epoch)
         } else { server = nil }
         guard prefixReads[backendRoute]?[node]?.reading == read else { return }
         prefixReads[backendRoute]?[node]?.reading = nil
@@ -2164,7 +2221,7 @@
       perform { link in
         defer { if let route { self.commanding[route, default: 1] -= 1 } }
         do {
-          try await Mux.send(Api.Commands.MuxCommand.self, .init(node: try Mux.node(node), text: "select-window -t :=\(index)"), route: link)
+          try await Mux.send(Api.Commands.MuxCommand.self, .init(node: try Mux.node(node), text: "select-window -t :=\(index)"), route: link, epoch: self.epoch)
         } catch let failure as HelperFailure where failure.message.hasPrefix("can't find window") {
           NSSound.beep()
           return
@@ -2185,7 +2242,7 @@
       workspace?.updateLayout { next in Self.name(id, name, in: &next.spaces) }
       guard let node else { return }
       perform { route in
-        do { try await Mux.send(Api.Commands.MuxRename.self, .init(node: try Mux.node(node), name: name), route: route) } catch {
+        do { try await Mux.send(Api.Commands.MuxRename.self, .init(node: try Mux.node(node), name: name), route: route, epoch: self.epoch) } catch {
           if self.renaming[id]?.name == name {
             self.renaming[id]?.failed = true
             self.reapply(node)
@@ -2487,7 +2544,7 @@
         for pane in panes {
           let terminal = UInt64(pane.id)
           guard let id = restored.nodes[pane.target ?? "#\(pane.id)"], !requested.contains(id),
-            sequence(first: terminal, next: { nodes[$0]?.parent }).contains(where: {
+            sequence(first: terminal, next: { nodes[$0]?.parent }).prefix(nodes.count + 2).contains(where: {
               nodes[$0].flatMap { restored.nodes[$0.key] }.map(roots.contains) == true
             }) else { continue }
           closing.insert(terminal)
@@ -2608,12 +2665,16 @@
           let values = shown.map { tab($0, route: route, prior: priorTabs, default: workspace.defaultDirectory, window: window.name) }
           let key = Key(route: route, entity: .node(window.target ?? "#\(window.id)"))
           var arrangement = PaneArrangement(tab: values[0])
-          if let layout = window.layout {
+          laying: if let layout = window.layout {
             var fractions: [UUID: CGFloat] = [:]
             let full = try self.layout(layout, window: window.id, route: route, tree: tree, fractions: &fractions)
             let visible = try self.layout(window.visible ?? layout, window: window.id, route: route, tree: tree, fractions: &fractions)
-            let byID = Dictionary(uniqueKeysWithValues: values.map { ($0.id, $0) })
-            arrangement.panes = full.paneIDs.compactMap { pane in byID[pane].map { Pane(id: pane, tabs: [$0]) } }
+            // Tab ids are unique in a valid tree (`Mux.Tree.valid`: node keys appear once).
+            let byID = Dictionary(values.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let laid = full.paneIDs.compactMap { pane in byID[pane].map { Pane(id: pane, tabs: [$0]) } }
+            // A layout naming none of the shown panes arranges nothing: the window shows its first pane alone.
+            guard !laid.isEmpty else { break laying }
+            arrangement.panes = laid
             arrangement.layout = visible
             arrangement.focusedPane = window.active.flatMap { active in tree.panes[UInt64(active)] }.map {
               id(Key(route: route, entity: .node($0.target ?? "#\($0.id)")))
@@ -2669,8 +2730,8 @@
         let kept = Set(tabs.map(\.id))
         tabs += (previous.first { $0.id == identifier }?.containers ?? [])
           .filter { (placeholders.contains($0.id) || $0.gone) && !kept.contains($0.id) }
-        guard let first = tabs.first else { continue }
-        var space = previous.first { $0.id == identifier } ?? Space(name: session.name, tab: first.terminals[0])
+        guard let first = tabs.first?.terminals.first else { continue }
+        var space = previous.first { $0.id == identifier } ?? Space(name: session.name, tab: first)
         space.id = identifier
         space.name = session.name
         space.backend = tree.backend
@@ -2755,7 +2816,7 @@
               || !space.containers.isEmpty && !self.pendingSpaces.contains(space.id) && space.backend == tree.backend && space.remote == self.endpoint.connection
           }
           // Shown spaces keep the user's order (other spaces may sit between them); new ones follow the last.
-          let incoming = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
+          let incoming = Dictionary(spaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
           var result: [Space] = []
           for space in next.spaces {
             if !shown(space) { result.append(space) } else if let latest = incoming[space.id] { result.append(latest) }
@@ -2853,18 +2914,26 @@
         let extent = { (child: Api.MuxLayout) in UInt64(split.axis == .columns ? child.cols : child.rows) }
         guard children.allSatisfy({ extent($0) > 0 }) else { throw HelperFailure(code: "invalid_response", message: "Invalid split layout") }
         let divider = layout.divider ?? 0
-        func combine(_ remaining: ArraySlice<Api.MuxLayout>) throws -> PaneLayout {
-          let first = remaining.first!
-          if remaining.count == 1 { return try self.layout(first, window: window, route: route, tree: tree, fractions: &fractions) }
-          let identifier = id(Key(route: route, entity: .divider(window, divider, remaining.startIndex)))
-          dividers[identifier] = (window, divider)
-          let total = remaining.reduce(UInt64(0)) { $0 + extent($1) } + UInt64(remaining.count - 2)
-          fractions[identifier] = CGFloat(extent(first)) / CGFloat(total)
-          return .split(identifier, split.axis == .rows ? .rows : .columns,
-                        try self.layout(first, window: window, route: route, tree: tree, fractions: &fractions),
-                        try combine(remaining.dropFirst()))
+        // Each child splits off the rest after it, first to last, built from the last child back (no recursion per
+        // child: a split's children are as many as its helper sends).
+        // Ids are made in the order the recursive fold made them: each divider before the child it splits off.
+        var identifiers: [UUID] = [], parts: [PaneLayout] = []
+        for (index, child) in children.enumerated() {
+          if index < children.count - 1 {
+            let identifier = id(Key(route: route, entity: .divider(window, divider, index)))
+            dividers[identifier] = (window, divider)
+            identifiers.append(identifier)
+          }
+          parts.append(try self.layout(child, window: window, route: route, tree: tree, fractions: &fractions))
         }
-        return try combine(children[...])
+        var combined = parts[parts.count - 1], rest = extent(children[children.count - 1])
+        for index in stride(from: children.count - 2, through: 0, by: -1) {
+          rest += extent(children[index])
+          let total = rest + UInt64(children.count - index - 2)
+          fractions[identifiers[index]] = CGFloat(extent(children[index])) / CGFloat(total)
+          combined = .split(identifiers[index], split.axis == .rows ? .rows : .columns, parts[index], combined)
+        }
+        return combined
       default:
         throw HelperFailure(code: "invalid_response", message: "A layout cell this version does not know")
       }

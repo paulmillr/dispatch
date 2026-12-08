@@ -685,6 +685,37 @@ fn disk_cache_keeps_identity_and_rejects_changed_completed_data() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// A partial download no writer holds is kept for its grace to resume, unless the cache is over its limit once what LRU
+/// could evict is gone: then it goes too, the oldest first. One a writer holds stays; a cache that keeps nothing (limit
+/// zero) keeps partials for their grace as before.
+#[test]
+fn partial_downloads_no_writer_holds_are_evicted_for_size_last() {
+    use filestates::state::cut;
+    let bytes = include_bytes!("../../Cargo.toml");
+    let spec = |path: &str| Spec { host: "host".into(), path: path.into(), revision: vec![1], length: bytes.len() as u64 };
+    let partial = |cache: &mut Cache, path: &str| {
+        let Open::Pending(mut writer) = cache.begin(APP, spec(path)).unwrap() else { panic!("new entry") };
+        for (index, chunk) in cut(bytes).enumerate() { writer.put(index as u64, chunk).unwrap(); }
+        writer
+    };
+    for limit in [0, bytes.len() as u64 + 1] {
+        let root = scratch(&format!("partial-evicted-{limit}"));
+        let mut cache = Cache::open(&root.join("cache"), limit, std::sync::Arc::new(source::Native::default())).unwrap();
+        drop(partial(&mut cache, "/old"));
+        let held = partial(&mut cache, "/held");
+        drop(partial(&mut cache, "/new"));
+        let clean = cache.clean().unwrap();
+        if limit == 0 {
+            assert_eq!(clean.removed, Vec::<std::path::PathBuf>::new(), "a cache that keeps nothing keeps partials for their grace");
+        } else {
+            assert_eq!(clean.removed.len(), 2, "both partials no writer holds go: {clean:?}");
+            assert_eq!(clean.bytes, bytes.len() as u64, "the held one stays");
+        }
+        drop(held);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 /// The actual fixture cache owns real public files; a lease, a restart and a release keep the same identity.
 #[cfg(feature = "frames")]
 #[test]
@@ -722,4 +753,24 @@ fn fixture_cache_paths_are_physical_private_and_stable() {
     std::os::unix::fs::symlink(&saved, &root).unwrap();
     assert_eq!(Cache::fixture(&base, &pattern).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
     std::fs::remove_dir_all(base).unwrap();
+}
+
+/// A directory's listing is one notification; past `ENTRIES` entries or `LISTING` bytes it is cut, its first
+/// entries by name kept, and says so (`truncated`), so it never reaches the envelope limit at which the app ends its
+/// link. A host's listing past either ends the host's route instead.
+#[test]
+fn a_listing_is_cut_below_the_envelope_limit_and_says_so() {
+    let entry = |n: usize, long: bool| api::FilesEntry { name: if long { format!("{n:0>250}") } else { format!("{n:08}") }.into_bytes(), size: 1, ..Default::default() };
+    let many = api::FilesListing { entries: (0..ENTRIES + 10).map(|n| entry(n, false)).collect(), identity: None };
+    let (cut, truncated) = bounded(many.clone());
+    assert_eq!((cut.entries.len(), truncated, &cut.entries[..], ), (ENTRIES, true, &many.entries[..ENTRIES]));
+    let long = api::FilesListing { entries: (0..60_000).map(|n| entry(n, true)).collect(), identity: None };
+    let (cut, truncated) = bounded(long);
+    let update = api::FilesListingUpdate { object: 1, below: Vec::new(), listing: cut, truncated };
+    let mut bytes = Vec::new();
+    messages::wire::sized(&mut bytes, |out| api::Envelope::Notify(api::EnvelopeNotify { route: 0, part: PART, notify: 0, data: api::Notify::Files(notify::Files::Listing(update.clone())).encoded() }).write(out));
+    assert!(update.truncated && (bytes.len() as u64) < crate::surface::LIMIT / 2, "{} bytes", bytes.len());
+    let few = api::FilesListing { entries: (0..10).map(|n| entry(n, false)).collect(), identity: None };
+    assert_eq!(bounded(few.clone()), (few, false));
+    assert!(hosted(&notify::Files::Listing(api::FilesListingUpdate { listing: many, ..Default::default() })).is_err(), "a host's listing past the bound");
 }

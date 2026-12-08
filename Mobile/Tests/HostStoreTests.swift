@@ -198,6 +198,13 @@ final class HostStoreTests: RecordedCase {
 
     /// An unreadable or other-version `known_hosts.json` fails closed: nothing is trusted, asked about or written, and the
     /// file stays where it is until the user chooses Retry (read again) or Reset (set it aside, start empty).
+    /// An entry saved before fingerprints were (0.1.11's) shows its key's SHA-256 without hydration, never traps.
+    func testAKnownHostSavedWithoutItsFingerprintShowsOne() throws {
+        let key = Data((0..<51).map { UInt8($0) })
+        let entry = KnownHostStore.Entry(algorithm: "ssh-ed25519", key: key, firstSeen: Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertEqual(entry.fingerprint, SSHKeyEncoding.fingerprint(key))
+    }
+
     func testUnreadableKnownHostsFailClosedUntilRetryOrReset() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("known_hosts.json")

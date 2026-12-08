@@ -228,15 +228,19 @@ impl<T> Drop for Executor<T> {
 /// An accepted disk job is completed on its recorded pass; only the live owner has threads.
 pub struct Worker<T> {
     tape:crate::tape::Tape,section:String,live:Option<Executor<T>>,descriptor:Option<crate::io::Descriptor>,
-    pending:std::collections::BTreeSet<u64>,jobs:BTreeMap<u64,Box<dyn FnOnce()->T+Send>>,closing:bool,joined:bool,
+    pending:std::collections::BTreeSet<u64>,jobs:BTreeMap<u64,Box<dyn FnOnce()->T+Send>>,closing:bool,joined:bool,capacity:usize,
 }
 impl<T:Send+'static> Worker<T> {
     pub fn new(workers:usize,capacity:usize,tape:crate::tape::Tape,section:String)->io::Result<Self>{
         let mut live=None;
         let args=crate::value::list(vec![crate::value::unsigned(workers as u64),crate::value::unsigned(capacity as u64)]).encoded();
         let descriptor=tape.descriptor(&section,"open",args,||{let worker=Executor::new(workers,capacity)?;let fd=worker.as_raw_fd();live=Some(worker);Ok(fd)})?;
-        Ok(Self{tape,section,live,descriptor:Some(descriptor),pending:Default::default(),jobs:Default::default(),closing:false,joined:false})
+        Ok(Self{tape,section,live,descriptor:Some(descriptor),pending:Default::default(),jobs:Default::default(),closing:false,joined:false,capacity})
     }
+    /// Whether a job submitted now is admitted as far as its count goes (`capacity` jobs at most are out): a caller with
+    /// more to do waits for a later pass instead of taking a refusal (a refusal out of a part's `step` ended the
+    /// helper).
+    pub fn room(&self)->bool{self.pending.len()<self.capacity}
     pub fn descriptor(&self)->Option<(crate::io::Descriptor,bool)>{self.descriptor.clone().map(|fd|(fd,false))}
     pub fn submit(&mut self,id:u64,run:impl FnOnce()->T+Send+'static)->io::Result<()>{self.submit_cancellable(id,|_|run())}
     pub fn submit_cancellable(&mut self,id:u64,run:impl FnOnce(Arc<AtomicBool>)->T+Send+'static)->io::Result<()>{

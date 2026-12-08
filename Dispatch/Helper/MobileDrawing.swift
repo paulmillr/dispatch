@@ -29,6 +29,23 @@ enum MobileDrawing {
     return nil
   }
 
+  /// The largest history row number a state may name: far past any real scrollback, and small enough that the
+  /// views' sums of rows and offsets never overflow.
+  static let rowLimit: UInt64 = 1 << 62
+
+  /// Whether a pane's state is one the views can draw, checked once as it arrives (a host's helper may send any
+  /// in-range number): history bounds and top within `rowLimit`, the cursor inside the grid. One that is not is
+  /// dropped; the pane keeps the state it showed.
+  static func admits(_ state: Api.PtyState) -> Bool {
+    state.historyStart <= rowLimit && state.historyEnd <= rowLimit && (state.top ?? 0) <= rowLimit
+      && state.cursor.map { $0.y < state.rows && $0.x <= state.cols } != false
+  }
+
+  /// Whether a pushed history block's rows are numbered within `rowLimit`, its start not after its end.
+  static func admits(_ history: Api.PtyHistory) -> Bool {
+    history.range.start <= history.range.end && history.range.end <= rowLimit
+  }
+
   /// The pane's state into the terminal the renderer draws, through its own operations: rows where the state has
   /// them, each cell's text with its attributes, the cursor. Nothing is parsed.
   static func draw(_ state: Api.PtyState, on surface: Surface) {
@@ -213,7 +230,7 @@ enum MobileDrawing {
     }
 
     mutating func take(_ count: Int) -> ArraySlice<UInt8> {
-      let end = min(bytes.count, at + count)
+      let end = at + min(max(count, 0), bytes.count - at)
       defer { at = end }
       return bytes[at..<end]
     }
@@ -226,7 +243,8 @@ enum MobileDrawing {
         value |= Int(byte & 0x7f) << shift
         if byte < 0x80 { break }
       }
-      return value
+      // A length past the line's bytes (up to 63 bits) only takes what is there.
+      return max(value, 0)
     }
 
     /// A code point whose UTF-8 starts with `first`.

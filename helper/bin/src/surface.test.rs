@@ -930,7 +930,7 @@ fn requests_are_bounded_and_refusal_cannot_release_an_existing_number() {
         fn cancel(&mut self,call:u64,_:u64,out:&mut Out)->bool {out.result(0,call,Outcome::Error("cancelled".into()));true}
     }
     let ran=Rc::new(RefCell::new(Vec::new()));let mut parts:Vec<Box<dyn Part>>=vec![Box::new(Pending(ran.clone()))];
-    let mut out=Out{limits:Limits{pending:2,objects:2},admitted:Some(Default::default()),..Default::default()};
+    let mut out=Out{limits:Limits{pending:2,objects:2,route:2},admitted:Some(Default::default()),..Default::default()};
     let request=|number|call::<commands::FilesRead>(0,number,api::FilesReadParams::default().encoded());
     take(&mut parts,request(1),0,&mut out);take(&mut parts,request(2),0,&mut out);
     for number in [1,3] {take(&mut parts,request(number),0,&mut out);}
@@ -965,7 +965,7 @@ fn state_objects_are_bounded_and_closing_reclaims_room() {
         }
     }
     let mut parts:Vec<Box<dyn Part>>=vec![Box::new(Objects(BTreeSet::new()))];
-    let mut out=Out{limits:Limits{pending:8,objects:2},admitted:Some(Default::default()),..Default::default()};
+    let mut out=Out{limits:Limits{pending:8,objects:2,route:8},admitted:Some(Default::default()),..Default::default()};
     let open=|number,object|call::<commands::FilesOpen>(0,number,api::FilesOpenParams{object,..Default::default()}.encoded());
     for (number,object) in [(1,1),(2,2),(3,3),(4,1)] {take(&mut parts,open(number,object),0,&mut out);out.take().unwrap();}
     assert_eq!(parts[0].objects(),2);
@@ -993,4 +993,77 @@ fn a_heartbeat_on_another_route_is_not_the_peers() {
     messages::wire::sized(&mut bytes, |out| passed.write(out));
     far.write_all(&bytes).unwrap();
     assert_eq!(link.receive(0, &[(true, false)]).map_err(|error| error.to_string()), Ok(Some(vec![passed])));
+}
+
+/// A host's answer whose objects do not read (an object the app never opened there) used to fail `take`, the
+/// reactor's step and so this helper with every local terminal. It ends that host's route only (`fault`), and the
+/// other envelopes of the pass go.
+#[test]
+fn a_hosts_answer_that_does_not_read_faults_its_route_not_this_helper() {
+    let mut out = Out::default();
+    let read = call::<commands::FilesRead>(7, 11, api::FilesReadParams { object: 1, ..Default::default() }.encoded());
+    let Some(Envelope::Call(sent)) = out.numbers.entry(7).or_default().send(0, None, read).unwrap() else { panic!("forwarded") };
+    let mut created = Vec::new();
+    commands::FilesRead::write_result(&api::FilesReadResult { root: Some(api::StateRoot { object: 99, version: 1, count: 1, root: vec![0; 8] }), ..Default::default() }, &mut created);
+    out.envelopes.push(Envelope::Result(EnvelopeResult { route: 7, call: sent.call, outcome: Outcome::Ok(created) }));
+    out.envelopes.push(answer(3, Outcome::Ok(Vec::new())));
+    assert_eq!(out.take().map_err(|e| e.to_string()), Ok(vec![answer(3, Outcome::Ok(Vec::new()))]));
+    assert!(out.faulted.contains_key(&7), "the host's route is faulted: {:?}", out.faulted);
+}
+
+/// An envelope larger than the link's other end reads ends that link there (the app ends its link to this
+/// helper, and every local terminal with it). None goes: an answer that large becomes an error of its call, a
+/// notification that large is dropped (logged); what fits goes as it is.
+#[test]
+fn nothing_larger_than_the_link_carries_goes() {
+    let mut out = Out::default();
+    let large = vec![7; LIMIT as usize];
+    let notice = |data: Vec<u8>| Envelope::Notify(EnvelopeNotify { route: 0, part: commands::FilesOpen::PART, notify: 0, data });
+    out.envelopes.extend([answer(1, Outcome::Ok(large.clone())), notice(large), notice(vec![1; 10]), answer(2, Outcome::Ok(vec![1]))]);
+    let sent = out.take().unwrap();
+    assert!(matches!(&sent[0], Envelope::Result(r) if r.call == 1 && matches!(&r.outcome, Outcome::Error(why) if why.starts_with("too_large"))), "{:?}", sent[0]);
+    assert_eq!(&sent[1..], &[notice(vec![1; 10]), answer(2, Outcome::Ok(vec![1]))]);
+}
+
+/// A value that large is its object's error where it has one (git state, a chat listing), else its object told as
+/// gone or its listing empty and cut, so the app's waiter is answered, never left waiting; it fits the link.
+#[test]
+fn a_value_larger_than_the_link_carries_is_its_objects_error() {
+    use messages::api::{notify, Notify as N};
+    let big = "x".repeat(LIMIT as usize);
+    let told = |value: N| { let (part, notify) = value.id(); Envelope::Notify(EnvelopeNotify { route: 0, part, notify, data: value.encoded() }) };
+    let git = N::Git(notify::Git::State(messages::api::GitUpdate { object: 3, version: 9, state: Some(messages::api::GitState::Source(messages::api::GitStateSource { text: big.clone() })), error: None }));
+    let text = N::Chat(notify::Chat::Text(messages::api::ChatTextState { object: 5, version: 2, text: Some(big.clone()) }));
+    let entry = |n: usize| messages::api::FilesEntry { name: format!("{n:0>200}").into_bytes(), ..Default::default() };
+    let listing = N::Files(notify::Files::Listing(messages::api::FilesListingUpdate { object: 4, listing: messages::api::FilesListing { entries: (0..70_000).map(entry).collect(), identity: None }, ..Default::default() }));
+    let mut out = Out::default();
+    out.envelopes.extend([told(git), told(text), told(listing)]);
+    let sent = out.take().unwrap();
+    assert_eq!(sent.len(), 3, "each object's waiter is told");
+    let read = |e: &Envelope| match e { Envelope::Notify(n) => { assert!(fits(e, LIMIT)); N::read(n.part, n.notify, &n.data).unwrap() } other => panic!("{other:?}") };
+    assert!(matches!(read(&sent[0]), N::Git(notify::Git::State(u)) if u.object == 3 && u.version == 9 && u.state.is_none() && u.error.as_deref().is_some_and(|why| why.starts_with("too_large:"))));
+    assert!(matches!(read(&sent[1]), N::Chat(notify::Chat::Text(t)) if t.object == 5 && t.text.as_deref().is_some_and(|why| why.starts_with("too_large:"))));
+    assert!(matches!(read(&sent[2]), N::Files(notify::Files::Listing(l)) if l.object == 4 && l.truncated && l.listing.entries.is_empty()));
+}
+
+/// Each host route has its own pending budget. One host's calls (the app's on its route and this helper's own)
+/// filling it refuses further calls on that route only: the app's calls on route 0 (its keystrokes into local panes)
+/// and on another host's route still run.
+#[test]
+fn a_hosts_pending_calls_fill_only_its_own_routes_budget() {
+    use std::{cell::RefCell,rc::Rc};
+    struct Ran(Rc<RefCell<Vec<u64>>>);
+    impl Part for Ran {
+        fn id(&self)->u16 { commands::FilesRead::PART }
+        fn call(&mut self,call:u64,_:u16,_:&[u8],_:u64,_:&mut Out) { self.0.borrow_mut().push(call); }
+    }
+    let ran=Rc::new(RefCell::new(Vec::new()));let mut parts:Vec<Box<dyn Part>>=vec![Box::new(Ran(ran.clone()))];
+    let mut out=Out{limits:Limits{pending:4,objects:4,route:2},admitted:Some(Default::default()),..Default::default()};
+    for number in 1..=2 { out.numbers.entry(7).or_default().call(0, None, call::<commands::PtyHave>(7, crate::relay::RESERVED + number, Vec::new())).unwrap(); }
+    out.numbers.entry(8).or_default();
+    take(&mut parts,call::<commands::FilesRead>(7,1,Vec::new()),0,&mut out);
+    take(&mut parts,call::<commands::FilesRead>(0,2,Vec::new()),0,&mut out);
+    let refused=out.take().unwrap();
+    assert!(matches!(&refused[..],[Envelope::Result(r)] if r.route==7 && matches!(&r.outcome,Outcome::Error(why) if why.starts_with("busy:"))),"{refused:?}");
+    assert_eq!(*ran.borrow(),vec![2],"the app's call on route 0 ran");
 }

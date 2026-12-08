@@ -563,7 +563,7 @@ impl Controller {
         for event in native.model.events(){if let mux::Event::Output(id,bytes)=event&&!down.contains(&id){
             let grid=native.model.node(id).and_then(|node|if let Body::Pane(pane)=&node.body{Some((pane.cols,pane.rows))}else{None});
             if let Some(pane)=native.panes.get_mut(&id){
-                if let Some((cols,rows))=grid&& (pane.term.frame().display.cols,pane.term.frame().display.rows)!=(cols,rows){pane.queue.extend(pane.reflow.resize(&mut pane.term,cols,rows));}
+                if let Some((cols,rows))=grid.map(|(cols,rows)|crate::parts::pty::grid(cols,rows))&& (pane.term.frame().display.cols,pane.term.frame().display.rows)!=(cols,rows){pane.queue.extend(pane.reflow.resize(&mut pane.term,cols,rows));}
                 let _=pane.term.feed(&bytes);
                 if !pane.term.frame().display.modes.bracketed_paste{let _=pane.term.feed(b"\x1b[?2004h");}
             }

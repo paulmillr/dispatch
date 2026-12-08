@@ -269,11 +269,11 @@ enum NewSpaceMenu {
     static func immediateGroups(workspace: Workspace, host: HostID? = nil,
                                 helperAvailable: ((HostID) -> Bool)? = nil) -> [HostGroup] {
         let hosts = host.map { [workspace.hosts.record($0)] } ?? workspace.liveHosts
-        let availability = Dictionary(uniqueKeysWithValues: hosts.compactMap { record in
+        let availability = Dictionary(hosts.compactMap { record in
             workspace.newSpaceMachine(on: record.id).map { _ in
                 (record.id, HostBackendCache.shared.cached(for: record.id) ?? [.native])
             }
-        })
+        }, uniquingKeysWith: { first, _ in first })
         let choices = choices(workspace: workspace, hosts: hosts, availability: availability, scoped: host != nil)
         return groups(workspace: workspace, hosts: hosts, choices: choices, helperAvailable: helperAvailable)
     }

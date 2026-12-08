@@ -2,6 +2,10 @@
 //! and what is not (any more) a control stream given back as the terminal's own output.
 use super::*;
 
+/// Control clients a helper follows at most (each typed attach is one until a later one of the same server adopts it):
+/// past this, another stream stays its terminal's output.
+const SOURCES:usize=1024;
+
 impl Tmux {
     /// A cut DCS header waits, but ordinary terminal output is returned immediately.
     pub fn input(&mut self,origin:u16,bytes:&[u8],model:&mut mux::Model,panes:&mut BTreeMap<u16,Pane>)->Result<Vec<u8>,String>{
@@ -34,13 +38,20 @@ impl Tmux {
             plain.extend_from_slice(&bytes[..at]);bytes.drain(..at);
             if let Some(end)=bytes.windows(2).position(|bytes|bytes==b"\x1b\\"){bytes.drain(..end+2);continue}
             // Refused (upstream's unclaimed mux): the terminal's plain output, as the app's Surface.plain read it.
-            if !self.taking(){plain.extend(bytes);return Ok(plain)}
-            let stream=if !self.sources.contains_key(&u64::from(origin)){u64::from(origin)}else{
-                self.next=self.next.checked_add(1).ok_or("tmux stream identity exhausted")?;
-                u64::from(u16::MAX).checked_add(self.next).ok_or("tmux stream identity exhausted")?
+            if !self.taking()||self.refusing.contains(&origin)||self.sources.len()>=SOURCES{plain.extend(bytes);return Ok(plain)}
+            let fresh=!self.sources.contains_key(&u64::from(origin));
+            let stream=if fresh{u64::from(origin)}else{
+                u64::from(u16::MAX).checked_add(self.next.checked_add(1).ok_or("tmux stream identity exhausted")?).ok_or("tmux stream identity exhausted")?
             };
+            // Terminal output is anyone's: a stream is claimed only while its terminal's foreground job reads for a tmux
+            // client or a known transport, and so never types commands into a shell. A refused one stays plain output.
+            let controller=match Self::controller(self.tape.as_ref().expect("initialized tmux"),&format!("native/tmux/{stream}/controller"),Some(origin),panes){
+                Ok(controller)=>controller,
+                Err(why)=>{note!("dispatch-helper: a tmux control stream was refused: {why}");self.refusing.insert(origin);plain.extend(bytes);return Ok(plain)},
+            };
+            if !fresh{self.next+=1;}
             let backend=model.backend(&format!("tmux:pty:{stream}"),mux::Backend{kind:"tmux".into(),label:"tmux".into(),external:true,..Default::default()});
-            let default=self.uuid()?;let mut source=Source::new(backend,default,Some(origin));
+            let default=self.uuid()?;let mut source=Source::new(backend,default,Some(origin));source.controller=Some(controller);
             if self.native_window_labels { source.adapter.native_window_labels(); }
             plain.extend(Self::receive(stream,&mut source,&bytes,self.tape.as_ref().expect("initialized tmux"),model,panes)?);
             self.sources.insert(stream,source);self.carriers.insert(origin,stream);return Ok(plain)
@@ -72,8 +83,12 @@ impl Tmux {
             if notification&&line.strip_suffix(b"\r").unwrap_or(&line)==b"%sessions-changed"{source.sessions_changed=true;}
             if notification&&line.starts_with(b"%exit"){source.active=false;source.ended=true;source.trailer=Some(Vec::new());}
             source.capture.output(model,panes);
-            if notification&&let Some(name)=line.strip_prefix(b"%paste-buffer-changed ").and_then(|v|std::str::from_utf8(v).ok()){
-                let name=name.trim_end_matches('\r').to_owned();
+            // A buffer read back by its name only when the name is inert in a command line (`plain`): no other stream
+            // text goes into one. Some at a time, however many changes a stream claims.
+            if notification&&let Some(name)=line.strip_prefix(b"%paste-buffer-changed ").and_then(|v|std::str::from_utf8(v).ok())
+                .map(|name|name.trim_end_matches('\r')).filter(|name|self::plain(name))
+                .filter(|_|source.clipboard.len()<16){
+                let name=name.to_owned();
                 source.adapter.request("list-buffers -F '#{buffer_size} #{buffer_name}'".into(),&mut outgoing);
                 source.clipboard.insert(source.adapter.sequence(),Clipboard::Size(name));
             }
@@ -130,3 +145,16 @@ impl Tmux {
         if source.active{Self::write(origin,source,outgoing,panes)?;}Ok(plain)
     }
 }
+
+/// A buffer name `show-buffer -b` may carry (in `quote`'s double quotes): printable ASCII, at most 64 bytes, none of
+/// what is live inside double quotes to tmux's parser (`\`, `"`, `$`) or to a shell that reads the line instead (a
+/// forged stream behind ssh, mosh or the viewer: sh's `` ` ``, csh's `!` too); control characters never. A space, `#`
+/// (tmux expands no format in a buffer name), `'` and `;` are text there. tmux's own names are `bufferN`; a user's may
+/// hold a space (`claude copy`).
+pub(super) fn plain(name:&str)->bool{
+    (1..=64).contains(&name.len())&&name.bytes().all(|b|(0x20..0x7f).contains(&b)&&!matches!(b,b'\\'|b'"'|b'$'|b'`'|b'!'))
+}
+
+#[cfg(test)]
+#[path="stream.test.rs"]
+mod tests;

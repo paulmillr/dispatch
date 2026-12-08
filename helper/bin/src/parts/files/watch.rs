@@ -4,6 +4,9 @@ use messages::api;
 use std::{collections::{BTreeMap, BTreeSet}, io, os::unix::ffi::OsStrExt, path::Path};
 
 type Below = Vec<Vec<u8>>;
+/// The most subdirectories of one listed directory watched (each a watch of the helper's: crate::watch `WATCHES`):
+/// changes inside the others show at the next read of their parent the app asks for.
+const CHILDREN: usize = 256;
 struct Directory {
     token: u64,
     children: BTreeMap<Vec<u8>,u64>,
@@ -37,7 +40,7 @@ impl Watch {
             if entries.contains(name.as_slice()) { true } else { self.helper.borrow_mut().unwatch(*token); false }
         });
         for name in &entries {
-            if !directory.children.contains_key(*name) {
+            if !directory.children.contains_key(*name) && directory.children.len() < CHILDREN {
                 match self.helper.borrow_mut().watch(&path.join(std::ffi::OsStr::from_bytes(name)),false) {
                     Ok(token) => {
                         directory.children.insert(name.to_vec(),token);

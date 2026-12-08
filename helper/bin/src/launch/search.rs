@@ -52,14 +52,24 @@ pub fn environment(shell: &OsStr, home: &Path, deadline: Duration) -> Option<(Os
         .process_group(0)
         .spawn()
         .ok()?;
-    let mut stdout = child.stdout.take()?;
+    let ended = |child: &mut std::process::Child| {
+        unsafe extern "C" {
+            fn kill(pid: i32, signal: i32) -> i32;
+        }
+        // SAFETY: signals the child's own process group (process_group(0) above).
+        unsafe { kill(-(child.id() as i32), 9) };
+        let _ = child.wait();
+    };
+    let Some(mut stdout) = child.stdout.take() else { ended(&mut child); return None };
     // A reader thread, so a profile printing more than a pipe buffer cannot stall the wait.
-    // It only reads its pipe; it never touches the environment.
-    let reader = std::thread::spawn(move || {
+    // It only reads its pipe; it never touches the environment. One the system refuses is this
+    // search's failure (the well-known directories only), never a panic.
+    let reader = std::thread::Builder::new().name("path-search".into()).spawn(move || {
         let mut bytes = Vec::new();
         let _ = stdout.by_ref().take(1 << 20).read_to_end(&mut bytes);
         bytes
     });
+    let Ok(reader) = reader else { ended(&mut child); return None };
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -69,12 +79,7 @@ pub fn environment(shell: &OsStr, home: &Path, deadline: Duration) -> Option<(Os
         }
     };
     let Some(status) = status.filter(|status| status.success()) else {
-        unsafe extern "C" {
-            fn kill(pid: i32, signal: i32) -> i32;
-        }
-        // SAFETY: signals the child's own process group (process_group(0) above).
-        unsafe { kill(-(child.id() as i32), 9) };
-        let _ = child.wait();
+        ended(&mut child);
         return None;
     };
     let _ = status;
@@ -124,8 +129,25 @@ pub fn merge(login: Option<&OsStr>, current: Option<&OsStr>, known: &[PathBuf], 
 /// the current one and the known directories), and the login shell's HOME when it said one.
 pub fn resolve(shell: &OsStr, home: &Path, deadline: Duration) -> (OsString, Option<OsString>) {
     let (login, login_home) = environment(shell, home, deadline).unzip();
-    let path = merge(login.as_deref(), std::env::var_os("PATH").as_deref(), &known(home), &|path| path.is_dir());
+    let path = merge(login.as_deref(), std::env::var_os("PATH").as_deref(), &known(home), &|path| path.is_dir() && trusted(path));
     (path, login_home.flatten())
+}
+
+/// A known directory is appended only when no other account can put a program in it: it and every folder above it
+/// (links resolved) are this account's or root's and not writable by group or others (a root-owned sticky folder such as
+/// /tmp passes; on macOS also a folder only the admin group may write, whose members can already act as root). The rule
+/// the Pi installer applies to the folders Pi loads (chat install_harness.rs `folder`) and OpenSSH's StrictModes. The
+/// user's own login shell's entries are kept as they are.
+pub fn trusted(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    unsafe extern "C" { fn getuid() -> u32; }
+    let uid = unsafe { getuid() };
+    let Ok(path) = std::fs::canonicalize(path) else { return false };
+    path.ancestors().all(|folder| std::fs::symlink_metadata(folder).is_ok_and(|meta| {
+        let (owner, mode, group) = (meta.uid(), meta.mode(), meta.gid());
+        let writable = mode & 0o002 != 0 || mode & 0o020 != 0 && !(cfg!(target_os = "macos") && matches!(group, 0 | 80));
+        meta.is_dir() && (owner == uid || owner == 0) && (!writable || owner == 0 && mode & 0o1000 != 0)
+    }))
 }
 
 #[cfg(test)]

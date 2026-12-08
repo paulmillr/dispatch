@@ -12,6 +12,8 @@ import Foundation
 struct GitGraph: Hashable, Sendable {
     /// How many lanes are drawn; deeper ones collapse into a count at the row's left edge.
     static let maxLanes = 8
+    /// The most lanes a layout keeps (a host's log may name any number of parents); past them a line goes to `laneLimit`, never drawn, only counted.
+    static let laneLimit = 1024
 
     struct Line: Hashable, Sendable {
         enum Kind: Hashable, Sendable {
@@ -63,12 +65,36 @@ struct GitGraph: Hashable, Sendable {
             return GitGraph(rows: rows, top: top, lanes: commits.isEmpty && top == nil ? 0 : 1)
         }
 
-        // Each lane: the hash it waits for and whether the line into it is the current branch's.
+        // Each lane: the hash it waits for and whether the line into it is the current branch's. Indexed both ways
+        // (a host's log names as many parents as it likes): the lanes waiting for each hash, ascending, and the
+        // free lanes, ascending, so finding them is no scan; at most `laneLimit` lanes are kept, and a line past them
+        // goes to a lane that is never drawn (only counted).
         var lanes: [(hash: String, current: Bool)?] = []
+        var waiters: [String: [Int]] = [:]
+        var free: [Int] = []
+        func insert(_ index: Int, into list: inout [Int]) {
+            var low = 0, high = list.count
+            while low < high { let mid = (low + high) / 2; if list[mid] < index { low = mid + 1 } else { high = mid } }
+            if low == list.count || list[low] != index { list.insert(index, at: low) }
+        }
+        func remove(_ index: Int, from list: inout [Int]) {
+            if let at = list.firstIndex(of: index) { list.remove(at: at) }
+        }
+        func set(_ index: Int, _ value: (hash: String, current: Bool)?) {
+            guard index < lanes.count else { return }
+            if let old = lanes[index] {
+                remove(index, from: &waiters[old.hash, default: []])
+                if waiters[old.hash]?.isEmpty == true { waiters[old.hash] = nil }
+            }
+            lanes[index] = value
+            if let value { insert(index, into: &waiters[value.hash, default: []]); remove(index, from: &free) }
+            else { insert(index, into: &free) }
+        }
         var top: Row?
         if uncommitted {
             if let headHash {
-                lanes = [(headHash, true)]
+                lanes = [nil]
+                set(0, (headHash, true))
                 top = Row(lane: 0, current: true, lines: [Line(kind: .out, from: 0, to: 0, current: true)], hidden: 0)
             } else {
                 // HEAD is not loaded (another scope, or an unborn branch): the dot stands alone.
@@ -77,8 +103,10 @@ struct GitGraph: Hashable, Sendable {
         }
 
         func freeLane() -> Int {
-            if let index = lanes.firstIndex(where: { $0 == nil }) { return index }
+            if let index = free.first { return index }
+            guard lanes.count < laneLimit else { return laneLimit }
             lanes.append(nil)
+            free.append(lanes.count - 1)
             return lanes.count - 1
         }
 
@@ -86,7 +114,7 @@ struct GitGraph: Hashable, Sendable {
         rows.reserveCapacity(commits.count)
         for commit in commits {
             let onCurrent = current.contains(commit.hash)
-            let waiting = lanes.indices.filter { lanes[$0]?.hash == commit.hash }
+            let waiting = waiters[commit.hash] ?? []
             // The current branch keeps its own lane when two lines meet at its commit.
             let lane = waiting.first { lanes[$0]?.current == true } ?? waiting.first ?? freeLane()
             var lines: [Line] = []
@@ -98,29 +126,29 @@ struct GitGraph: Hashable, Sendable {
                     lines.append(Line(kind: .pass, from: index, to: index, current: waiter.current))
                 }
             }
-            for index in waiting { lanes[index] = nil }
+            for index in waiting { set(index, nil) }
 
             for (position, parent) in commit.parents.enumerated() {
                 let edgeCurrent = onCurrent && position == 0
-                let existing = lanes.firstIndex { $0?.hash == parent }
+                let existing = waiters[parent]?.first
                 if position == 0 {
                     // The first parent stays in this lane unless a lane already waits for it; the current branch's
                     // line keeps its lane even then (the two meet at the parent), so it does not wander right.
                     if let existing, !(edgeCurrent && lanes[existing]?.current == false) {
                         lines.append(Line(kind: .out, from: lane, to: existing, current: edgeCurrent))
                     } else {
-                        lanes[lane] = (parent, edgeCurrent)
+                        set(lane, (parent, edgeCurrent))
                         lines.append(Line(kind: .out, from: lane, to: lane, current: edgeCurrent))
                     }
                 } else if let existing {
                     lines.append(Line(kind: .out, from: lane, to: existing, current: false))
                 } else {
                     let slot = freeLane()
-                    lanes[slot] = (parent, false)
+                    set(slot, (parent, false))
                     lines.append(Line(kind: .out, from: lane, to: slot, current: false))
                 }
             }
-            while let last = lanes.last, last == nil { lanes.removeLast() }
+            while let last = lanes.last, last == nil { lanes.removeLast(); free.removeLast() }
 
             var deep: Set<Int> = lane >= maxLanes ? [lane] : []
             for line in lines {

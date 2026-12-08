@@ -112,10 +112,14 @@ term.draw(screen_output);                       // the screen and meta from what
   screen) as they are, older ones encoded a screen at a time (never row by row during a flood) into blocks of up to
   16 KiB (a memory page's size; a row never crosses blocks, and a row longer than that has a block of its own). A
   full block is compressed with zstd at level 1. The scrollback is read rarely, and a read decompresses only the block
-  it is in; the last two blocks read stay decompressed. Clones share the full blocks. The budget bounds the bytes
-  the blocks take (a full block counts its compressed bytes, the open one its encoded bytes); past it the oldest block
-  goes whole (as Ghostty prunes whole pages). Reading rows back decodes them (`scrollback(from)` skips to its
-  position by the rows' lengths). A resize decompresses, rewraps and encodes every row. No codec is kept between
+  it is in; the last two blocks read stay decompressed. Clones share the full blocks. The budget bounds what the
+  blocks' rows take decoded (each its full-width line: cells, attributes, clusters), as Ghostty's bounds its
+  uncompressed pages, and a block closes once its rows take an eighth of the budget decoded; past the budget the oldest
+  block goes whole (as Ghostty prunes whole pages). Counted compressed, a budget held orders of magnitude more rows
+  than it could decode (blank rows compress to a few bytes per block), and a resize, which decodes them all, ran out
+  of memory. Reading rows back decodes them (`scrollback(from)` skips to its position by the rows' lengths). A resize
+  decompresses, rewraps and encodes every row: at most the budget's worth, twice while rewrapping. Feeding 300,000
+  rows of 90 bytes at 120 columns (release, best of 15) takes the same 55 to 56 ms counted either way. No codec is kept between
   blocks: one is made for a block and dropped after (a context takes some 200 KB once used; making one costs well
   under a block's compression), so an idle terminal holds none.
 - The scrollback's heap (a terminal keeping it all, less one keeping none), per 10,000 rows: rows as cells (the
@@ -136,7 +140,8 @@ What a program announces apart from its screen (`src/notes.rs`), read by the ter
 code (the terminal hands each control, escape, CSI and OSC sequence to its notes first).
 
 - Events, each once, in the event log: `Bell` (BEL), `Notify` (OSC 9 when not one of ConEmu's commands, OSC 777
-  notify), `Copy` (a clipboard written: OSC 52, iTerm2's `1337;Copy=:`, kitty's OSC 5522 write; its contents by MIME
+  notify), `Copy` (a clipboard written: OSC 52, iTerm2's `1337;Copy=:`, kitty's OSC 5522 write, at most 8 MiB with
+  its aliases' copies, a larger kitty write failing with EFBIG; its contents by MIME
   type as blobs, `Term::blob`), `Paste` (a clipboard asked for: OSC 52 `?`, OSC 5522 read; the viewer answers with
     `answer`, or not), `Step` (a shell's step through a command, OSC 133 A/N/P/B/I/C/D and ConEmu's 9;12), `Resize` (a
   size
@@ -181,7 +186,10 @@ code (the terminal hands each control, escape, CSI and OSC sequence to its notes
 - Without clustering every code point takes its own width and zero-width ones join the cell before them. With
   `Profile::wcwidth` (both mosh profiles) widths are a C library's wcwidth as a stock mosh server's: Ghostty's table but
   a regional indicator takes one cell (glibc 2.41 gives 1; Ghostty 2), and a variation selector joins any character
-  (Ghostty drops it after one it does not vary).
+  (Ghostty drops it after one it does not vary). A cluster holds at most 32 code points (Unicode's stream-safe bound
+  is 30 non-starters; the longest emoji sequences are far shorter): more that would join it are dropped, so a flood of
+  combining marks costs constant time each. XTGETTCAP answers each capability once per request however often it is
+  named.
 - Rendering into a terminal that computes widths itself: a target says whether it clusters and whether its widths are
   wcwidth's. For one that does not cluster, a cell whose code points the target lays out differently is degraded: two
   narrow ones in a wide cell (a flag, for a wcwidth target) become two narrow cells; otherwise its first code point when
@@ -200,6 +208,10 @@ code (the terminal hands each control, escape, CSI and OSC sequence to its notes
 - `Event::render(replica)`: an event as a receiving terminal is told it (a bell, a notification as OSC 777, a clipboard
   written as OSC 52 with its text once the replica holds the bytes; a prompt's steps show in frames already, clipboard
   reads and size requests are the viewer's to answer).
+- Text from a program or a host in any string `render` emits (titles, icon name, folder, link ids and URIs,
+  notifications, status record ids) loses its C0 and C1 controls and DEL (`osc_text`), and an OSC 52 selection is one
+  of xterm's (`selection`, else `c`): nothing a host sends can end such a string and start a sequence of its own in
+  the terminal that reads it. The CLI viewer tells a host's events the same way.
 - `Status::render(a, b, target)`: the same for the status (progress and status records), apart from frames. A frame's
   prompt marks (OSC 133) end a receiver's working and blocked records as a new prompt would: after frame bytes holding
   `OSC 133`, render the status from None (everything again).
@@ -227,7 +239,8 @@ code (the terminal hands each control, escape, CSI and OSC sequence to its notes
   placements (`P Q H V`, 8 deep); virtual placements (`U=1`, shown by unicode placeholder cells); quiet modes;
   Ghostty's replies word for word (with `Answers::GHOSTTY`; a stock mosh viewer's answers have none). Off by default
   (`Config::images` 0, as the app's setting); `Config::IMAGES` is a 64 MiB convenience budget, and callers can choose
-  any limit. `Term::set_images`
+  any limit; a chunked transmission past it is refused as its chunks arrive (ENOMEM), and a delete by id range visits
+  only the images held in it. `Term::set_images`
   turns them on or off while the terminal runs (the host's, for a pane whether any of its viewers takes images): off,
   an APC `G` string is skipped as an unknown APC string is (nothing decoded, read, kept or answered, the cursor where it
   was; nothing allocated that grows with it), and the images held go.
@@ -235,7 +248,8 @@ code (the terminal hands each control, escape, CSI and OSC sequence to its notes
   stays a PNG, zlib data stays zlib: smallest to send, and sent on unchanged to another kitty terminal) and named by
   its SHA-256. Bytes are held once however many images of either screen name them.
 - What is read of an image: only its size, for its geometry. A PNG's width and height from its header (IHDR's, at
-  their fixed place; a compressed PNG's from its first 24 bytes inflated), raw RGB and RGBA's as the command states
+  their fixed place; a compressed PNG's from its first 24 bytes inflated, through at most 64 deflate blocks), raw RGB
+  and RGBA's as the command states
   it (`s`, `v`). Nothing else is looked at: no PNG signature, chunks or CRCs, no zlib data inflated to check its size,
   no length checked against the size. Whether an image shows or is dropped is the viewer's to decide (an app that has
   images off drops them all), and what is not read costs neither time nor memory. So an image is taken (`OK`) unless
@@ -420,11 +434,11 @@ receiver (frame, layout, meta, rows).
   mosh client as a stock server sends them (every code point, in order; observed with stock 1.4.0); a flag is never
   sent half; host bytes from a stock server put the cursor where its frame generator counts it (a full bottom row and
   one BS; a later frame reaching that row with backspaces; a wide character narrowing left in the last column).
-- `oracle/` (a separate package: this crate and the helper's capture screen, `helper/core/src/system/capture/screen.rs`)
-    compares, after every piece of every stream given, the lines both draw (text one byte per cell, the row they start
-  on).
-  Over every pty and herdr `terminal.frame` stream in the corpus (839 streams, 204,226 pieces): 102 pieces of 19 streams
-  differ, from two helper bugs: it keeps a DCS/OSC string open when ESC is not followed by `\` (Ghostty ends the string:
+- `oracle/` (a separate package: this crate and an independent reference screen, `oracle/src/reference.rs`, kept
+  from the earlier helper's capture screen at Git 57d58c2a, which never calls this crate) compares, after every piece
+  of every stream given, the lines both draw (text one byte per cell, the row they start on).
+  Over every pty and herdr `terminal.frame` stream in the earlier corpus (839 streams, 204,226 pieces): 102 pieces of
+  19 streams differ, from two bugs of that reference: it keeps a DCS/OSC string open when ESC is not followed by `\` (Ghostty ends the string:
     a tmux control session killed mid-DCS), and its insert/delete-line scrolls keep rows' wrap flags (Ghostty clears
   them).
   It also pulls the scrollback back whenever rows grow (Ghostty: only with the cursor on the bottom row).
@@ -589,10 +603,12 @@ Other:
   live cursors retain trailing blanks during reflow, while saved and image pins clamp as Ghostty's page list does.
   `ghostty/` (`parity` mode) supplies the whole-state transcripts. RIS resets both live cursors.
 - `fixtures/corpus.py` writes the streams from the replay corpus with the capture tool; `fixtures/cases.py` writes
-  `cases.stream` from `helper/core/src/system/capture/screen.fixtures/herdr.json` (SHA-256 0f68dba6...e9a2);
+  `cases.stream` from the earlier helper's `screen.fixtures/herdr.json` (beside its capture screen, not in this tree;
+  SHA-256 0f68dba6...e9a2);
   `fixtures/ghostty.py` writes `wide.stream` and `resize.stream` from `wide.json` and `resize.json` with herdr 0.9.5
   (Ghostty's terminal); `fixtures/pty.py`
-    writes `source.stream` (`cat helper/bin/src/capture.rs`, SHA-256 99981dd7...08e7) and `json.stream`
+    writes `source.stream` (`cat` of the earlier helper's `helper/bin/src/capture.rs`, not in this tree, SHA-256
+  99981dd7...08e7) and `json.stream`
   (`test/suites.json`
   compacted by Python's `json.dumps`, SHA-256 545a38a0...f11c) from those commands run in a 120x40 pty.
 - `fixtures/apps/apps.py` writes `fixtures/apps/*.stream`: programs in ordinary use (opening, scrolling, searching,

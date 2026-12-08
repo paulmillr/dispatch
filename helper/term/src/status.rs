@@ -175,7 +175,7 @@ impl Status {
             text += "\x1b]7501;state=clear\x1b\\";
             for record in &b.records {
                 text += &format!("\x1b]7501;state={}", ACTIVITIES.iter().find(|(_, each)| *each == record.activity).unwrap().0);
-                for (key, value) in [("id", record.id.clone()), ("app", record.app.clone()), ("title", crate::base64::encode(record.title.as_bytes())), ("msg", crate::base64::encode(record.message.as_bytes()))] {
+                for (key, value) in [("id", crate::render::osc_text(&record.id).into_owned()), ("app", crate::render::osc_text(&record.app).into_owned()), ("title", crate::base64::encode(record.title.as_bytes())), ("msg", crate::base64::encode(record.message.as_bytes()))] {
                     if !value.is_empty() {
                         text += &format!(":{key}={value}");
                     }

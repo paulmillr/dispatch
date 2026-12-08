@@ -368,7 +368,7 @@ impl Handler for Term {
             (0, b's') if n == 0 && self.get(mode::MARGINS) => self.columns(0, 0),
             (0, b's') if n == 0 => self.save_cursor(),
             (0, b's') if n <= 2 => self.columns(p0, p1),
-            (0, b't') if extended && n == 1 && p0 == 21 && self.config.title_report => self.respond(&format!("\x1b]l{}\x1b\\", self.meta.title)),
+            (0, b't') if extended && n == 1 && p0 == 21 && self.config.title_report => self.respond(&format!("\x1b]l{}\x1b\\", crate::render::osc_text(&self.meta.title))),
             (0, b't') if extended && n == 1 && matches!(p0, 14 | 16 | 18 | 19) => self.size_report(p0 - 10),
             (0x23, b'y') if extended && n <= 1 && self.config.checksum.is_some() => self.checksum = p0 as u8 & 31,
             (0x2a, b'y') if extended && n <= 6 && self.config.checksum.is_some() => {

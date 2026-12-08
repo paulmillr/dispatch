@@ -90,7 +90,7 @@ struct ChatStep: Identifiable, Equatable {
         }
         switch kind {
         case .patch:
-            detail = unapplied.map { "Patch " + $0.rawValue } ?? (additions + deletions > 0 ? "+\(additions) −\(deletions)" : nil)
+            detail = unapplied.map { "Patch " + $0.rawValue } ?? (additions.adding(saturating: deletions) > 0 ? "+\(additions) −\(deletions)" : nil)
         case .run:
             let last = tool.output.split(whereSeparator: \.isNewline).last.map { String($0).trimmingCharacters(in: .whitespaces) }
             let exit = tool.exitCode.flatMap { $0 == 0 ? nil : "exit \($0)" }
@@ -184,8 +184,8 @@ struct ChatTurnSummary: Equatable {
         var seen = Set<String>(), files: [String] = [], reads: [String] = [], allRead = !steps.isEmpty
         for step in steps {
             if let change = Self.change(of: step) {
-                additions += change.additions
-                deletions += change.deletions
+                additions = additions.adding(saturating: change.additions)
+                deletions = deletions.adding(saturating: change.deletions)
                 for path in change.paths where seen.insert(path).inserted { files.append(path) }
             }
             if allRead, let path = Self.readPath(step) {
@@ -433,5 +433,13 @@ extension ChatStep.Kind {
         case .web: "globe"
         case .tool: "wrench.and.screwdriver"
         }
+    }
+}
+
+extension Int {
+    /// `self + other`, held at Int's ends instead of trapping: line counts a host's helper says can be anything.
+    func adding(saturating other: Int) -> Int {
+        let (sum, overflow) = addingReportingOverflow(other)
+        return overflow ? (other < 0 ? .min : .max) : sum
     }
 }

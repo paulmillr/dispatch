@@ -153,8 +153,8 @@ pub fn records<'a>(lines:impl IntoIterator<Item=(u64,&'a[u8])>,session:&str,cont
         let tag=text(payload,"type").unwrap_or("");
         match text(&root,"type") {
             Some("event_msg")=>match tag {
-                "task_started"=>{value.busy=true;item.record.kind=ChatKind(0);if let Some(n)=get(payload,"started_at").and_then(Json::number){item.record.time_ms=n.checked_mul(1000)}},
-                "task_complete"|"turn_aborted"=>{value.busy=false;item.record.kind=ChatKind(1);if let Some(n)=get(payload,"completed_at").and_then(Json::number){item.record.time_ms=n.checked_mul(1000)}
+                "task_started"=>{value.busy=true;item.record.kind=ChatKind(0);if let Some(n)=get(payload,"started_at").and_then(Json::number){item.record.time_ms=crate::parts::chat::date::seconds(n)}},
+                "task_complete"|"turn_aborted"=>{value.busy=false;item.record.kind=ChatKind(1);if let Some(n)=get(payload,"completed_at").and_then(Json::number){item.record.time_ms=crate::parts::chat::date::seconds(n)}
                     // A turn that failed (a refusal, a model or connection error) says why in the transcript, before its end: a
                     // notice, never the agent's attention, which only a prompt the terminal answers raises (upstream 0.1.10 history.rs).
                     if let Some(message)=get(payload,"error").and_then(|error|text(error,"message")).filter(|message|!message.trim().is_empty()) {
@@ -271,7 +271,7 @@ impl Live {
             let Some(id)=turn.get("id").and_then(Json::text)else{return Ok(Vec::new())};
             let started=method=="turn/started";
             chat::Item{record:ChatRecord{id:format!("{method}:{id}"),turn:Some(id.into()),kind:if started{ChatKind::TURN_STARTED}else{ChatKind::TURN_ENDED},
-                time_ms:turn.get(if started{"startedAt"}else{"completedAt"}).and_then(Json::number).and_then(|n|n.checked_mul(1000)),completed:true,..Default::default()},..Default::default()}
+                time_ms:turn.get(if started{"startedAt"}else{"completedAt"}).and_then(Json::number).and_then(crate::parts::chat::date::seconds),completed:true,..Default::default()},..Default::default()}
         }else if matches!(method,"item/started"|"item/completed") {
             let Some(native)=params.get("item")else{return Ok(Vec::new())};
             if native.get("type").and_then(Json::text)==Some("contextCompaction") {

@@ -12,6 +12,9 @@ pub(super) struct Rates {
     processes: History<HashMap<u32, (String, u64)>>,
 }
 fn invalid() -> io::Error { io::ErrorKind::InvalidData.into() }
+/// The most bytes or bytes a second a sample states (what a receiving helper takes: parts/stats.rs `hosted`): a
+/// filesystem's statfs may say any size (some FUSE mounts state exabytes), and a counter that jumps any rate.
+const MOST: u64 = crate::parts::stats::AMOUNT - 1;
 fn number(value: View<'_>, key: &str) -> Option<f64> {
     let value = value.get(key)?;
     value.real().or_else(|| value.unsigned().map(|n| n as f64)).or_else(|| value.signed().map(|n| n as f64)).filter(|n| n.is_finite())
@@ -35,7 +38,7 @@ impl Rates {
             2 => {
                 let volumes = value.get("disks").and_then(View::array).ok_or_else(invalid)?.map(|row| {
                     Ok(StatsVolume { paths: row.get("paths").and_then(View::array).ok_or_else(invalid)?.map(|v| v.string().map(str::to_owned).ok_or_else(invalid)).collect::<io::Result<Vec<_>>>()?,
-                        identity: text(row,"identity").ok_or_else(invalid)?.into(), total: count(row,"total").ok_or_else(invalid)?, available: count(row,"free").ok_or_else(invalid)? })
+                        identity: text(row,"identity").ok_or_else(invalid)?.into(), total: count(row,"total").ok_or_else(invalid)?.min(MOST), available: count(row,"free").ok_or_else(invalid)?.min(MOST) })
                 }).collect::<io::Result<Vec<_>>>()?;
                 let (total, available) = volumes.first().map(|v| (v.total,v.available.min(v.total))).unwrap_or_default();
                 Ok(vec![notify::Stats::Disk(StatsDisk { total, available, volumes: Some(volumes) })])
@@ -63,7 +66,7 @@ impl Rates {
                     && rows.iter().zip(old).all(|(a,b)|a.0==b.0 && a.1>=b.1 && a.2>=b.2) {
                     let received=rows.iter().zip(old).map(|(a,b)|(a.1-b.1) as f64/(time-at)).sum::<f64>();
                     let sent=rows.iter().zip(old).map(|(a,b)|(a.2-b.2) as f64/(time-at)).sum::<f64>();
-                    if received.is_finite() && sent.is_finite(){sample.received=Some(received);sample.sent=Some(sent);}
+                    if received.is_finite() && sent.is_finite(){sample.received=Some(received.min(MOST as f64));sample.sent=Some(sent.min(MOST as f64));}
                 }
             }
             self.network=Some((boot.into(),time,rows));

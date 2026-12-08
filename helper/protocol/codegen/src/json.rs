@@ -1,4 +1,5 @@
-//! JSON for definitions and external harness text; objects keep their key order.
+//! JSON for definitions and external harness text; objects keep their key order. Text is untrusted (a project's
+//! agent settings, transcript lines): nesting deeper than `DEPTH` is an error, never a recursion as deep as the text.
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {
@@ -12,9 +13,19 @@ pub enum Json {
     Object(Vec<(String, Json)>),
 }
 
+/// The deepest nesting of lists and objects `parse` reads and `write` writes (helper/core's policy at 0.1.11): each
+/// level is a few stack frames, well inside a 2 MiB worker thread's stack in a debug build.
+pub const DEPTH: usize = 512;
+
 impl Json {
-    /// JSON text for external reports; binary protocol records never pass through this representation.
+    /// JSON text for external reports; binary protocol records never pass through this representation. A value nested
+    /// deeper than `DEPTH` (only code builds one: `parse` refuses it) is written as null there.
     pub fn write(&self) -> String {
+        self.written(0)
+    }
+
+    fn written(&self, depth: usize) -> String {
+        if depth >= DEPTH && matches!(self, Self::List(_) | Self::Object(_)) { return "null".into() }
         match self {
             Self::Null => "null".into(),
             Self::Bool(value) => value.to_string(),
@@ -32,13 +43,15 @@ impl Json {
                 }
                 text.push('"'); text
             },
-            Self::List(values) => format!("[{}]", values.iter().map(Self::write).collect::<Vec<_>>().join(",")),
-            Self::Object(fields) => format!("{{{}}}", fields.iter().map(|(key,value)| format!("{}:{}", Self::Text(key.clone()).write(), value.write())).collect::<Vec<_>>().join(",")),
+            Self::List(values) => format!("[{}]", values.iter().map(|value| value.written(depth + 1)).collect::<Vec<_>>().join(",")),
+            Self::Object(fields) => format!("{{{}}}", fields.iter().map(|(key,value)| format!("{}:{}", Self::Text(key.clone()).write(), value.written(depth + 1))).collect::<Vec<_>>().join(",")),
         }
     }
-    /// Foundation layout used by agent settings: sorted keys, two-space indentation capped at sixteen levels.
+    /// Foundation layout used by agent settings: sorted keys, two-space indentation capped at sixteen levels. Nesting
+    /// past `DEPTH` is written as `write` writes it.
     pub fn write_pretty(&self, slash: bool) -> String {
         fn write(value: &Json, depth: usize, slash: bool) -> String {
+            if depth >= DEPTH && matches!(value, Json::List(_) | Json::Object(_)) { return "null".into() }
             let indent = |level: usize| "  ".repeat(level.min(16));
             let children: Option<Vec<String>> = match value {
                 Json::List(values) => Some(values.iter().map(|v| write(v, depth+1, slash)).collect()),
@@ -60,7 +73,7 @@ impl Json {
         write(self, 0, slash)
     }
     pub fn parse(text: &str) -> Result<Json, String> {
-        let mut parser = Parser { bytes: text.as_bytes(), at: 0 };
+        let mut parser = Parser { bytes: text.as_bytes(), at: 0, depth: 0 };
         let value = parser.value()?;
         parser.space();
         if parser.at != parser.bytes.len() {
@@ -92,6 +105,8 @@ impl Json {
 struct Parser<'a> {
     bytes: &'a [u8],
     at: usize,
+    /// The lists and objects open at `at`: past `DEPTH`, an error.
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -119,8 +134,43 @@ impl Parser<'_> {
                 return Ok(value);
             }
         }
+        if matches!(rest.first(), Some(b'[' | b'{')) {
+            if self.depth >= DEPTH { return Err(format!("nested deeper than {DEPTH} at byte {}", self.at)) }
+            self.depth += 1;
+            let value = self.container();
+            self.depth -= 1;
+            return value;
+        }
         match rest.first() {
             Some(b'"') => self.string().map(Json::Text),
+            Some(b'-' | b'0'..=b'9') => {
+                let start = self.at;
+                if self.bytes[self.at] == b'-' { self.at += 1; }
+                match self.bytes.get(self.at) {
+                    Some(b'0') => self.at += 1,
+                    Some(b'1'..=b'9') => { self.digits(); },
+                    _ => return Err(format!("expected a number at byte {start}")),
+                }
+                if self.bytes.get(self.at) == Some(&b'.') {
+                    self.at += 1;
+                    if self.digits() == 0 { return Err(format!("expected fraction digits at byte {}", self.at)); }
+                }
+                if matches!(self.bytes.get(self.at), Some(b'e' | b'E')) {
+                    self.at += 1;
+                    if matches!(self.bytes.get(self.at), Some(b'+' | b'-')) { self.at += 1; }
+                    if self.digits() == 0 { return Err(format!("expected exponent digits at byte {}", self.at)); }
+                }
+                let text = std::str::from_utf8(&self.bytes[start..self.at]).unwrap();
+                Ok(if text == "-0" { Json::Decimal(text.into()) }
+                    else { text.parse().map(Json::Number).unwrap_or_else(|_| Json::Decimal(text.into())) })
+            }
+            _ => Err(format!("unexpected input at byte {}", self.at)),
+        }
+    }
+
+    /// A list or an object at `at` (its opening bracket), one level of `depth` deeper.
+    fn container(&mut self) -> Result<Json, String> {
+        match self.bytes.get(self.at) {
             Some(b'[') => {
                 self.at += 1;
                 let mut items = Vec::new();
@@ -158,28 +208,7 @@ impl Parser<'_> {
                     }
                 }
             }
-            Some(b'-' | b'0'..=b'9') => {
-                let start = self.at;
-                if self.bytes[self.at] == b'-' { self.at += 1; }
-                match self.bytes.get(self.at) {
-                    Some(b'0') => self.at += 1,
-                    Some(b'1'..=b'9') => { self.digits(); },
-                    _ => return Err(format!("expected a number at byte {start}")),
-                }
-                if self.bytes.get(self.at) == Some(&b'.') {
-                    self.at += 1;
-                    if self.digits() == 0 { return Err(format!("expected fraction digits at byte {}", self.at)); }
-                }
-                if matches!(self.bytes.get(self.at), Some(b'e' | b'E')) {
-                    self.at += 1;
-                    if matches!(self.bytes.get(self.at), Some(b'+' | b'-')) { self.at += 1; }
-                    if self.digits() == 0 { return Err(format!("expected exponent digits at byte {}", self.at)); }
-                }
-                let text = std::str::from_utf8(&self.bytes[start..self.at]).unwrap();
-                Ok(if text == "-0" { Json::Decimal(text.into()) }
-                    else { text.parse().map(Json::Number).unwrap_or_else(|_| Json::Decimal(text.into())) })
-            }
-            _ => Err(format!("unexpected input at byte {}", self.at)),
+            _ => unreachable!("a container starts with a bracket"),
         }
     }
 
@@ -247,3 +276,7 @@ impl Parser<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "json.test.rs"]
+mod tests;

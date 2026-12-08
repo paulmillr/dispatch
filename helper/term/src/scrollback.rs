@@ -3,10 +3,12 @@
 //! blocks of up to 16 KiB (a memory page's size; a row never crosses blocks, one past that size has a block of its own),
 //! and a full block is compressed (zstd at level 1): the scrollback is read rarely, and a read decompresses only the
 //! block it is in. Rows are encoded a batch at a time, not as each is pushed, so a flood only moves rows. The blocks are
-//! bounded by a byte budget (a full block counts its compressed bytes, the open one its encoded bytes): past it, the
-//! oldest block goes whole (as Ghostty prunes whole pages).
+//! bounded by a byte budget counted as the rows take decoded (each its full-width line, as a resize's `take_all` and a
+//! reader's block make them; Ghostty's limit is on its uncompressed pages): past it, the oldest block goes whole (as
+//! Ghostty prunes whole pages). Counted compressed, a budget held orders of magnitude more rows than it could decode:
+//! blank rows compress to almost nothing, and a resize decoding them all ran the helper out of memory.
 
-use crate::cell::Line;
+use crate::cell::{Attr, Cell, Line};
 use crate::wire::{Reader, decode_line, encode_line, varint};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -38,6 +40,14 @@ struct Block {
     data: Arc<Vec<u8>>,
     raw: usize,
     packed: bool,
+    /// What its rows take decoded (`decoded`): what it counts against the budget.
+    cost: usize,
+}
+
+/// What a row takes decoded: the line, its cells (each a `Cell`), its attributes and its clusters' text.
+fn decoded(line: &Line) -> usize {
+    size_of::<Line>() + line.cells.len() * size_of::<Cell>() + line.attrs.len() * size_of::<Attr>()
+        + line.clusters.iter().map(|cluster| size_of::<String>() + cluster.len()).sum::<usize>()
 }
 
 /// Lines whose memory a new row can take; a clone starts without any.
@@ -72,7 +82,7 @@ pub(crate) struct Scrollback {
     /// Full blocks, oldest first, and the one rows go into.
     blocks: VecDeque<Block>,
     open: Option<Block>,
-    /// Bytes the blocks take.
+    /// Bytes the blocks' rows take decoded.
     held: usize,
     /// The newest rows, not encoded yet: (version, line).
     pending: VecDeque<(u64, Line)>,
@@ -114,7 +124,7 @@ impl Scrollback {
             .chain((!self.pending.is_empty()).then_some((self.end - self.pending.len() as u64, self.end)))
     }
 
-    /// Bytes the blocks take (what the budget bounds).
+    /// Bytes the blocks' rows take decoded (what the budget bounds).
     #[cfg(test)]
     pub fn held(&self) -> usize {
         self.held
@@ -147,24 +157,25 @@ impl Scrollback {
     /// compressed), then the oldest blocks go while the blocks take more than the budget.
     #[inline(never)]
     fn flush(&mut self) {
-        // A block's size: small against the budget (what one prune drops), at most BLOCK.
-        let size = (self.budget / 8).clamp(1, BLOCK);
+        // A block's size: small against the budget (what one prune drops), its rows decoded too, encoded at most BLOCK.
+        let (size, share) = ((self.budget / 8).clamp(1, BLOCK), (self.budget / 8).max(1));
         let mut position = self.end - self.pending.len() as u64;
         while let Some((version, line)) = self.pending.pop_front() {
             self.scratch.clear();
             encode_line(&mut self.scratch, &line);
+            let cost = decoded(&line);
             let mut head = Vec::with_capacity(16);
             if let Some(open) = self.open.take() {
                 varint(&mut head, version.wrapping_sub(open.last));
                 varint(&mut head, self.scratch.len() as u64);
-                if open.raw > 0 && open.raw + head.len() + self.scratch.len() > size {
+                if open.raw > 0 && (open.raw + head.len() + self.scratch.len() > size || open.cost + cost > share) {
                     self.close(open);
                     head.clear();
                 } else {
                     self.open = Some(open);
                 }
             }
-            let open = self.open.get_or_insert_with(|| Block { first: position, rows: 0, version, last: version, data: Arc::default(), raw: 0, packed: false });
+            let open = self.open.get_or_insert_with(|| Block { first: position, rows: 0, version, last: version, data: Arc::default(), raw: 0, packed: false, cost: 0 });
             if head.is_empty() {
                 varint(&mut head, version.wrapping_sub(open.last));
                 varint(&mut head, self.scratch.len() as u64);
@@ -173,8 +184,8 @@ impl Scrollback {
             data.extend_from_slice(&head);
             data.extend_from_slice(&self.scratch);
             let added = head.len() + self.scratch.len();
-            (open.rows, open.last, open.raw, position) = (open.rows + 1, version, open.raw + added, position + 1);
-            self.held += added;
+            (open.rows, open.last, open.raw, open.cost, position) = (open.rows + 1, version, open.raw + added, open.cost + cost, position + 1);
+            self.held += cost;
             if self.spare.0.len() <= self.batch {
                 self.spare.0.push(line);
             }
@@ -186,7 +197,7 @@ impl Scrollback {
     fn prune(&mut self) {
         while self.held > self.budget || self.lines.is_some_and(|limit| self.end - self.floor > limit as u64) {
             if let Some(block) = self.blocks.pop_front().or_else(|| self.open.take()) {
-                self.held -= block.data.len();
+                self.held -= block.cost;
                 self.floor = block.first + block.rows;
             } else if let Some((_, line)) = self.pending.pop_front() {
                 self.floor += 1;
@@ -205,7 +216,6 @@ impl Scrollback {
         let mut packed = Vec::new();
         codec(|codec| codec.compress(&block.data, &mut packed));
         if packed.len() < block.raw {
-            self.held -= block.raw - packed.len();
             (block.data, block.packed) = (Arc::new(packed), true);
         }
         Arc::make_mut(&mut block.data).shrink_to_fit();

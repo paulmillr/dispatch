@@ -47,3 +47,19 @@ fn a_selected_session_whose_rollout_closed_no_longer_names_the_process() {
     let moved=identity(&holding(&[PARENT]),&process(),Some(&selected(FORK,true))).unwrap();
     assert_eq!((moved.0.as_deref(),moved.1,moved.2),(Some(PARENT),Some(path(PARENT)),false),"the files it holds say where it is");
 }
+
+/// One process two panes show (or a tmux session two clients follow) is read once for each: its first row stands for
+/// it. A candidate no row read fails alone, and the pass goes on (either used to end the helper's loop).
+#[test]
+fn a_process_read_twice_or_not_at_all_fails_only_that_candidate() {
+    let other=api::SshProcess{pid:1329,executable:"/bin/codex".into(),..Default::default()};
+    let candidate=|process:api::SshProcess|Found{pane:1,owner:process.clone(),process,directory:"/home".into(),version:None,session:None,transcript:None,failure:None};
+    let mut found=vec![candidate(process()),candidate(other)];
+    let row=||value::map(vec![("process",value::bytes(&process().encoded())),("value",value::bytes(&holding(&[PARENT])))]);
+    let bytes=value::map(vec![("rollouts",value::list(vec![row(),row()])),("versions",value::list(Vec::new()))]).encoded();
+    let bytes=value::read(&bytes).unwrap();
+    let mut discovery=Discovery::new(Tape::default());
+    discovery.read(&mut found,value::view(&bytes)).expect("a candidate's rows are its own");
+    assert_eq!((found[0].session.as_deref(),found[0].transcript.clone(),found[0].failure.is_none()),(Some(PARENT),Some(path(PARENT)),true));
+    assert!(found[1].failure.is_some()&&found[1].session.is_none(),"the process no row read fails alone");
+}

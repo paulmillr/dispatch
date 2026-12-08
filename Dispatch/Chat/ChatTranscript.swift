@@ -283,7 +283,7 @@ struct ChatTranscript {
 
     private static func mergeHistoricalItems(_ records: [ChatRecord], into turn: inout ChatTurn, index state: inout Index) {
         var items = turn.items
-        var identities = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.element.id, $0.offset) })
+        var identities = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.element.id, $0.offset) }) // unique-keys: item ids were made unique above (`unique`)
         var textIdentities: [HistoricalTextIdentity: Set<Int>] = [:]
         var dates = items.map { state.itemDates[ItemIdentity(turn: turn.id, item: $0.id)] }
         var offsets = items.map { state.itemOffsets[ItemIdentity(turn: turn.id, item: $0.id)] }

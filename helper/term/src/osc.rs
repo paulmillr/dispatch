@@ -155,12 +155,17 @@ impl Term {
     /// (`src/terminfo.txt`) answered alone, `DCS 1 + r NAME=VALUE ST` (a flag without `=VALUE`), `TN` with the
     /// configured name (none: not answered, nor any name not there).
     pub(crate) fn capabilities(&mut self, data: &[u8]) {
+        static TERMINFO: std::sync::OnceLock<std::collections::HashMap<&'static str, &'static str>> = std::sync::OnceLock::new();
+        let terminfo = TERMINFO.get_or_init(|| include_str!("terminfo.txt").lines().filter_map(|line| Some((line.split(' ').next()?, line))).rev().collect());
         let upper = data.to_ascii_uppercase();
-        for key in upper.split(|byte| *byte == b';').filter_map(|key| std::str::from_utf8(key).ok()) {
+        // Each capability is answered once per request, however often it is named: an answer is never more than the
+        // entry holds (a request repeating one name no longer fills the program's input eightfold).
+        let mut asked = std::collections::HashSet::new();
+        for key in upper.split(|byte| *byte == b';').filter_map(|key| std::str::from_utf8(key).ok()).filter(|key| asked.insert(*key)) {
             let hex = |text: &str| text.bytes().map(|byte| format!("{byte:02X}")).collect::<String>();
             let answer = match key {
                 "544E" => (1..=128).contains(&self.config.terminfo.len()).then(|| format!("{key}={}", hex(&self.config.terminfo))),
-                _ => include_str!("terminfo.txt").lines().find(|line| line.split(' ').next() == Some(key)).map(|line| line.replacen(' ', "=", 1)),
+                _ => terminfo.get(key).map(|line| line.replacen(' ', "=", 1)),
             };
             if let Some(answer) = answer {
                 self.respond(&format!("\x1bP1+r{answer}\x1b\\"));

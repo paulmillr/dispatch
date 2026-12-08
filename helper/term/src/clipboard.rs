@@ -8,8 +8,9 @@ use crate::sync::{Ask, Content, Event, Paste};
 use std::sync::Arc;
 
 /// Kitty's limits: bytes of a write, types of a write, aliases, types a read is answered for, bytes a data packet
-/// carries, an id's, a type's, a name's and a password's lengths.
-const WRITE: usize = 64 << 20;
+/// carries, an id's, a type's, a name's and a password's lengths. A write's bytes are Dispatch's copy limit (8 MiB, as
+/// an OSC 52 copy's; kitty's own is 64 MiB), its aliases included: every copy is carried to the app whole.
+const WRITE: usize = 8 << 20;
 const MIMES: usize = 64;
 const ALIASES: usize = 64;
 const READ: usize = 4;
@@ -158,15 +159,20 @@ impl Notes {
                     return self.finish("EINVAL", bell);
                 }
                 if mime.is_empty() {
-                    let mut contents = std::mem::take(&mut write.entries);
-                    for (alias, target) in std::mem::take(&mut write.aliases) {
-                        let Some(data) = contents.iter().find(|(each, _)| *each == target).map(|(_, data)| data.clone()) else { continue };
+                    let (mut contents, aliases, location) = (std::mem::take(&mut write.entries), std::mem::take(&mut write.aliases), write.location);
+                    for (alias, target) in aliases {
+                        let Some(data) = contents.iter().find(|(each, _)| *each == target).map(|(_, data)| data) else { continue };
+                        // An alias's copy counts against the write's bytes too: past them, the write fails as one too large.
+                        let replaced = contents.iter().find(|(each, _)| *each == alias).map_or(0, |(_, old)| old.len());
+                        if contents.iter().map(|(_, data)| data.len()).sum::<usize>() - replaced + data.len() > WRITE {
+                            return self.finish("EFBIG", bell);
+                        }
+                        let data = data.clone();
                         match contents.iter_mut().find(|(each, _)| *each == alias) {
                             Some((_, old)) => *old = data,
                             None => contents.push((alias, data)),
                         }
                     }
-                    let location = write.location;
                     self.copy(location, contents);
                     return self.finish("DONE", bell);
                 }
