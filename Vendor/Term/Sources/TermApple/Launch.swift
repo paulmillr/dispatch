@@ -28,11 +28,13 @@ public struct Launch {
 
     /// What a surface reads of the machine (Ghostty: the passwd entry, whether login is quiet, its own executable, the
     /// machine's name OSC 7 accepts file URLs for): the embedder hands it in and decides where it comes from; `current`
-    /// reads this machine.
+    /// reads this machine. `login`: a macOS command runs after login(1) (`exec`); off, the same login shell starts
+    /// without it, as quietly, and the account's login records and HOME stay as they are (an embedder's tests).
     public struct Machine: Sendable {
         public let name: String?, home: String?, shell: String?, quiet: Bool, executable: String?, host: String
-        public init(name: String?, home: String?, shell: String?, quiet: Bool, executable: String?, host: String) {
-            (self.name, self.home, self.shell, self.quiet, self.executable, self.host) = (name, home, shell, quiet, executable, host)
+        public let login: Bool
+        public init(name: String?, home: String?, shell: String?, quiet: Bool, executable: String?, host: String, login: Bool = true) {
+            (self.name, self.home, self.shell, self.quiet, self.executable, self.host, self.login) = (name, home, shell, quiet, executable, host, login)
         }
         /// The passwd entry (os/passwd.zig), ~/.hushlogin, std.process.executablePath, gethostname.
         public static var current: Self {
@@ -284,9 +286,11 @@ public struct Launch {
 
     // MARK: Exec.zig execCommand
 
-    /// macOS: login(1) runs the command in a login shell (quietly with ~/.hushlogin); else /bin/sh -c.
+    /// macOS: login(1) runs the command in a login shell (quietly with ~/.hushlogin); with `login` off, the same login
+    /// shell without login(1), which keeps the environment's HOME; else /bin/sh -c.
     static func exec(_ command: String, _ pw: Machine, home: String?) -> [String] {
         #if os(macOS)
+        if pw.name != nil, !pw.login { return ["/bin/bash", "--noprofile", "--norc", "-c", "exec -l " + command] }
         if let name = pw.name {
             // login resets HOME even with -p; restore explicit overrides before the shell starts.
             return ["/usr/bin/login"] + (pw.quiet ? ["-q"] : []) + ["-flp", name]

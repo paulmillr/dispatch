@@ -886,8 +886,17 @@ final class PaneBackend: TerminalBackend {
     }
   }
 
-  func readText(_ region: PointTag) -> String { session.locked { String(decoding: session.surface.readText(region), as: UTF8.self) } }
-  func readHistory() -> String { session.locked { String(decoding: session.surface.readPrimaryText(), as: UTF8.self) } }
+  /// A state the view has and has not drawn yet (drawing waits for the next frame, `draw`) is drawn before a read, so the
+  /// read sees the newest state. A test's check reads the screen: had it read the previous frame, it would decide on a
+  /// state the recording no longer holds at that step, and its replay (which delivers the states that came before the step
+  /// together) could never decide the same (docs/replay.md, "A check reads what the app has").
+  private func drawPending() {
+    guard drawing != nil else { return }
+    (drawing, drawn) = (nil, .now)
+    show()
+  }
+  func readText(_ region: PointTag) -> String { drawPending(); return session.locked { String(decoding: session.surface.readText(region), as: UTF8.self) } }
+  func readHistory() -> String { drawPending(); return session.locked { String(decoding: session.surface.readPrimaryText(), as: UTF8.self) } }
   func readSelection() -> String? { session.locked { session.surface.readSelection().map { String(decoding: $0, as: UTF8.self) } } }
   func cursorFaintTail() -> (column: UInt32, row: UInt32, faint: Bool) {
     let t = session.locked { session.surface.cursorFaintTail() }

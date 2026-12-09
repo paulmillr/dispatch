@@ -105,7 +105,8 @@ fn an_api_key_helper_reading_a_custom_variable_gets_it_in_the_side() {
     let config = root.join("claude-home");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join("settings.json"),br#"{"apiKeyHelper":"printf %s \"$SAM_EXAMPLE_KEY\""}"#).unwrap();
-    let child = Owned(std::process::Command::new("/bin/sleep").arg("30").env_clear()
+    // The agent: a program whose environment can be read (process::stand_in; Darwin shows none of /bin/sleep's).
+    let child = Owned(std::process::Command::new(crate::process::stand_in(&root,"claude")).arg("30").env_clear()
         .env("HOME",root.join("home")).env("PATH","/usr/bin:/bin").env("CLAUDE_CONFIG_DIR",&config)
         .env(DECLARED,"SAM_EXAMPLE_SCRIPT_TOKEN LD_PRELOAD DYLD_INSERT_LIBRARIES DISPATCH_TEST_PRIVATE")
         .env("SAM_EXAMPLE_KEY","synthetic-key").env("SAM_EXAMPLE_SCRIPT_TOKEN","synthetic-token")

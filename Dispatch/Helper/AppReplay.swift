@@ -189,6 +189,8 @@ enum AppReplay {
     static var replaying: Bool { false }
     #endif
     static var controlled: Bool { replaying && lock.withLock { current?.controlled == true } }
+    /// Whether work here is the replayed case's: a case replays and this is not `live` work (which runs as it does).
+    static var replayed: Bool { replaying && !suppressed }
     /// Recording: where a helper started now writes its capture (the case's folder).
     static var capture: String? {
         lock.withLock { current.flatMap { $0.replaying ? nil : $0.folder.appendingPathComponent("helper-%p.rpl.zst").path } }
@@ -1151,10 +1153,28 @@ enum AppReplay {
                 } catch { fail(error) }
             })
         }
+        resumed()
         try await continued("step." + name)
     }
 
-    private static func step(_ name: String, helper: Helper, numbered: @escaping @Sendable (UInt64) -> Void = { _ in }) async throws {
+    /// Where the test went on from its step: `test.resumed`, an action of the case's own I/O, sent once this turn of the
+    /// main actor (the test's synchronous code up to its next wait) ran. Capture records it where the helper read it; a
+    /// replay's helper holds what it recorded after it until the app sends it again (an action holds what follows it), so a
+    /// notification the recording got after the test went on is handled after the test's code here too, never in the
+    /// burst with the step's answer. A recording made before it has none (`unrecorded`): nothing waits for it.
+    private static func resumed() {
+        guard let admitted = try? request() else { return }
+        Task { @MainActor in
+            defer { complete(admitted) }
+            do { _ = try await call("test.resumed", Nothing()) { true } }
+            catch let failure as HelperFailure where failure.code == "unrecorded" {}
+            catch { fail(error) }
+        }
+    }
+
+    /// On its caller's executor (a test's main actor): the answer's continuation needs no thread of the cooperative pool,
+    /// which synchronous replay queries waiting on the link may all hold while the replaying helper holds what follows.
+    nonisolated(nonsending) private static func step(_ name: String, helper: Helper, numbered: @escaping @Sendable (UInt64) -> Void = { _ in }) async throws {
         let position = OSAllocatedUnfairLock(initialState: Int?.none)
         _ = try await helper.call(Api.Commands.SystemStep.self, .init(name: name), numbered: { number in
             let step = lock.withLock { current?.clock?.reserve() }

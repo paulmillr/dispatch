@@ -146,22 +146,19 @@ final class HostDisconnectTests: RecordedCase {
     func testDisconnectEndsTheHostsHelper() async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
-        // Helper processes on the host (the fixture's): not the app's own, which runs from its bundle. Replay does no
-        // process inspection.
+        // Helper processes on the host (the fixture's): not the app's own, which runs from its bundle. The probe is a
+        // recorded command (`SSHCommand.run`): replay answers it as recorded, so the test does the same in both.
         func helpers() async throws -> Set<String> {
-            guard !AppReplay.replaying else { return [] }
             let probe = try await SSHCommand.run(executable: "/bin/sh", arguments: ["-c",
                 "ps -axo pid=,command= | awk '$2 ~ /dispatch-helper$/ && $2 !~ /Dispatch.app/ { print $1 }'"])
             return Set(String(decoding: probe.output, as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init))
         }
         // Disconnects the host of `link` and waits until every helper process the login started has ended.
         func disconnected(_ link: SSHCoordinator.Link, host: HostID, started: Set<String>, _ label: String) async throws {
-            if !AppReplay.replaying {
-                // The host's own helper serves while connected: one the login started still runs a moment later.
-                try await TestSupport.pause(for: .milliseconds(1000))
-                let serving = try await helpers().intersection(started)
-                XCTAssertFalse(serving.isEmpty, label + ": no helper the login started runs on the host")
-            }
+            // The host's own helper serves while connected: one the login started still runs a moment later.
+            try await TestSupport.pause(for: .milliseconds(1000))
+            let serving = try await helpers().intersection(started)
+            XCTAssertFalse(serving.isEmpty, label + ": no helper the login started runs on the host")
             app.runtime.hosts.disconnect(host)
             try await released([link], in: app)
             var left = Set<String>()

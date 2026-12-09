@@ -228,7 +228,7 @@ fn server(tape:&crate::tape::Tape,inputs:&crate::io::Inputs,seed:Option<Key>)->s
     }else{None};
     let port=socket.address()?.port();
     let way=Way::udp(key,ssp::transport::Role::Server,conn::CONFIG,None).map_err(|_|std::io::Error::other("no AES instructions"))?;
-    if let Some(home)=inputs.input("HOME",||Ok(std::env::var_os("HOME")))?{
+    if let Some(home)=inputs.input("HOME",||Ok(crate::home_variable()))?{
         use std::os::unix::ffi::OsStrExt;
         tape.fact("link.bootstrap","chdir",value::bytes(home.as_bytes()).encoded(),||{std::env::set_current_dir(&home)?;Ok(Vec::new())},crate::io::unit)?;
     }

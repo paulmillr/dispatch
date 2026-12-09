@@ -102,9 +102,22 @@ impl Matcher {
     }
 }
 
+/// One state on one stream: stream, toward this side (in), route, part, object.
+type StateKey = (String,bool,u64,u16,u32);
+
 struct Calls {
     methods: BTreeMap<(String,bool,u64,u64),(u16,u16)>,
-    models: BTreeMap<(String,bool,u64,u16,u32),state::Replica>,
+    models: BTreeMap<StateKey,state::Replica>,
+    /// The root each state last announced.
+    roots: BTreeMap<StateKey,Vec<u8>>,
+    /// Roots the receiver acknowledged holding whole: a have-set naming that root with every chunk of its count held
+    /// (state::Replica::have: its root is its tree's, the sender's only once complete). Its chunks may not all be in this
+    /// capture: the receiver kept the ones it held before, which can have come over another carrier (a route a
+    /// reconnect moved onto this link sends a changed state's changed chunks only).
+    acknowledged: BTreeSet<(StateKey,Vec<u8>)>,
+    /// States this capture cannot complete, with the root each stopped at: incomplete unless the receiver acknowledged
+    /// that root whole (`acknowledged`, settled at the capture's end).
+    unsettled: Vec<(String,StateKey,Vec<u8>)>,
     versions: BTreeMap<(String,bool,u64,u16,u32),u64>,
     files: BTreeMap<(String,bool,u64,u16,u32),bool>,
     problems: BTreeSet<String>,
@@ -118,7 +131,29 @@ struct Calls {
 }
 
 impl Calls {
-    fn new() -> Self {Self {methods:BTreeMap::new(),models:BTreeMap::new(),versions:BTreeMap::new(),files:BTreeMap::new(),problems:BTreeSet::new(),incomplete:BTreeSet::new(),matcher:Matcher::new(Vec::new()),limit:crate::LIMIT,environment:BTreeMap::new()}}
+    fn new() -> Self {Self {methods:BTreeMap::new(),models:BTreeMap::new(),roots:BTreeMap::new(),acknowledged:BTreeSet::new(),unsettled:Vec::new(),versions:BTreeMap::new(),files:BTreeMap::new(),problems:BTreeSet::new(),incomplete:BTreeSet::new(),matcher:Matcher::new(Vec::new()),limit:crate::LIMIT,environment:BTreeMap::new()}}
+    fn unsettle(&mut self, problem: String, key: &StateKey) {
+        let root=self.roots.get(key).cloned().unwrap_or_default();
+        self.unsettled.push((problem,key.clone(),root));
+    }
+    /// A have-set sent toward a state's sender (`direction`: this call's): its root, when every chunk of its count is
+    /// held, is the receiver's acknowledgement that it holds that state whole.
+    fn have(&mut self, stream: &str, direction: &str, route: u64, part: u16, form: Form, bytes: &[u8]) {
+        let mut haves=Vec::new();
+        let valid=SCHEMA.visit(form,bytes,&mut|event|{
+            let messages::schema::Visit::Enter{form:Form::Named(index),bytes,body,..}=event else{return};
+            if SCHEMA.names[index]!="state_have_params" {return}
+            let bytes=if body{Some(bytes)}else{Cursor::new(bytes).bytes()};
+            haves.push(bytes.and_then(api::StateHaveParams::decode));
+        });
+        if valid.is_none() {return}
+        for have in haves {
+            let Some(have)=have else {self.problems.insert("malformed embedded have-set".into());continue};
+            let held=state::positions(&have.held).collect::<BTreeSet<_>>();
+            let whole=usize::try_from(have.count).is_ok_and(|count|(0..count).all(|index|held.contains(&index)));
+            if whole && !have.root.is_empty() {self.acknowledged.insert(((stream.to_owned(),direction!="in",route,part,have.object),have.root));}
+        }
+    }
     /// A call another carrier sent that a link's stream answers (`<link>.carried` `call`: route, number, part,
     /// command): its answer reads as that command's, as if the call had gone out on this stream.
     fn carried(&mut self, stream: &str, op: &str, bytes: &[u8]) -> io::Result<()> {
@@ -191,12 +226,13 @@ impl Calls {
                 self.problems.insert(format!("state {:?} exceeds reconstruction budget",key));return String::new();
             }
             if self.versions.get(&key).is_some_and(|v|*v<root.version)&&self.models.get(&key).is_some_and(|r|!r.complete()&&!r.gone()) {
-                self.incomplete.insert(format!("superseded incomplete state {:?}",key));
+                self.unsettle(format!("superseded incomplete state {:?}",key),&key);
             }
+            if self.versions.get(&key).is_none_or(|v|*v<root.version) {self.roots.insert(key.clone(),root.root.clone());}
             self.versions.entry(key.clone()).and_modify(|version| *version=(*version).max(root.version)).or_insert(root.version);
         }
         if matches!(&piece,state::Notify::Gone(_))&&self.models.get(&key).is_some_and(|r|!r.complete()&&!r.gone()) {
-            self.incomplete.insert(format!("gone before complete state {:?}",key));
+            self.unsettle(format!("gone before complete state {:?}",key),&key);
         }
         let replica=self.models.entry(key.clone()).or_default();
         if !replica.apply(piece){return String::new()}
@@ -227,6 +263,7 @@ fn frame(stream: &str, direction: &str, bytes: &[u8], calls: &mut Calls, render:
     if c.more() { return None }
     let envelope = Envelope::decode(body)?;
     if let Envelope::Call(call)=&envelope {
+        if let Some(command)=SCHEMA.command((call.part,call.command)) {calls.have(stream,direction,call.route,call.part,command.2,&call.params);}
         if call.part==<api::commands::FilesOpen as api::Call>::PART && let Some(api::Command::Files(command))=api::Command::read(call.part,call.command,&call.params) {
             let opened=match command {api::command::Files::Open(p)=>Some((p.object,false)),api::command::Files::Read(p)=>Some((p.object,true)),_=>None};
             if let Some((object,bytes))=opened {calls.files.insert((stream.to_owned(),direction!="in",call.route,call.part,object),bytes);}
@@ -388,8 +425,11 @@ fn walk(input: impl Read, limit: usize, mut output: impl Write, render: bool, ne
         writeln!(output)?;
     }
     for (key,replica) in &calls.models {
-        if !replica.complete()&&!replica.gone(){calls.incomplete.insert(format!("incomplete state {key:?}"));}
+        if !replica.complete()&&!replica.gone(){calls.unsettled.push((format!("incomplete state {key:?}"),key.clone(),calls.roots.get(key).cloned().unwrap_or_default()));}
         if let Some(error)=replica.failed(){calls.problems.insert(format!("state {key:?}: {error}"));}
+    }
+    for (problem,key,root) in std::mem::take(&mut calls.unsettled) {
+        if !calls.acknowledged.contains(&(key,root)) {calls.incomplete.insert(problem);}
     }
     // A killed process's states can stop anywhere, as a lossy link's can.
     if !lossy && !cut {calls.problems.append(&mut calls.incomplete);}

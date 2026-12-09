@@ -113,3 +113,58 @@ fn a_udp_links_superseded_and_unfinished_states_are_not_refused() {
     let refused = strict(&capture(false)).unwrap_err();
     assert!(refused.contains("incomplete state") && refused.contains("(\"link\", true, 0, 2, 7)"), "{refused}");
 }
+
+/// A route a reconnect moved onto this link: a state's earlier versions came over the other carrier, so this one's
+/// changed chunks are all it carries, and the receiver completes each version from the chunks it already held. Its
+/// have-set naming the version's root with every chunk held acknowledges that version whole; without one, or with one
+/// for another root, the same states are refused as before.
+#[test]
+fn states_the_receiver_acknowledges_whole_are_complete_without_every_chunk() {
+    use messages::api::{self, Call, Envelope, Notify, commands::PtyHave, notify};
+    let value = |text: u8| api::PtyValue { update: api::PtyUpdate { state: Some(api::PtyState {
+        lines: vec![api::PtyLine { cols: 80, text: [vec![text; state::CHUNK], vec![b'z'; 2 * state::CHUNK]].concat(), ..Default::default() }],
+        ..Default::default() }), ..Default::default() }, ..Default::default() };
+    let notify = |piece: state::Notify| {
+        let notify = Notify::Pty(match piece { state::Notify::Root(v) => notify::Pty::Root(v), state::Notify::Chunk(v) => notify::Pty::Chunk(v),
+            state::Notify::Hashes(v) => notify::Pty::Hashes(v), state::Notify::Gone(v) => notify::Pty::Gone(v) });
+        let (part, id) = notify.id();
+        let mut bytes = Vec::new();
+        messages::wire::sized(&mut bytes, |out| Envelope::Notify(api::EnvelopeNotify { route: 0, part, notify: id, data: notify.encoded() }).write(out));
+        bytes
+    };
+    let have = |call: u64, command: state::Command| {
+        let state::Command::Have(params) = command else { panic!("a have-set") };
+        let mut bytes = Vec::new();
+        messages::wire::sized(&mut bytes, |out| Envelope::Call(api::EnvelopeCall { route: 0, call, part: PtyHave::PART, command: PtyHave::ID, params: params.encoded() }).write(out));
+        bytes
+    };
+    // Version 1 over the other carrier, whole; versions 2 and 3 change only their first chunk, over this link.
+    let (mut sender, mut receiver) = (state::State::default(), state::Replica::default());
+    for piece in sender.send(7, &value(b'a').encoded(), state::Recovery::Ask) { receiver.apply(piece); }
+    let stale = receiver.have(7);
+    let mut versions = Vec::new();
+    for text in [b'b', b'c'] {
+        let pieces = sender.send(7, &value(text).encoded(), state::Recovery::Ask);
+        assert!(pieces.iter().filter(|piece| matches!(piece, state::Notify::Chunk(_))).count() < 3, "only the changed chunk goes");
+        for piece in &pieces { receiver.apply(piece.clone()); }
+        assert!(receiver.complete());
+        versions.push((pieces, receiver.have(7)));
+    }
+    let capture = |acks: &[Option<&state::Command>]| {
+        let mut writer = crate::Writer::new(Vec::new()).unwrap();
+        writer.push(&crate::Entry { stream: "link".into(), clock: 0, event: Event::Open(crate::Open { kind: Kind::FRAMES, ..Default::default() }), error: None }).unwrap();
+        for ((pieces, _), ack) in versions.iter().zip(acks) {
+            for piece in pieces { writer.frames("link", 1, true, &notify(piece.clone())).unwrap(); }
+            if let Some(ack) = ack { writer.frames("link", 1, false, &have(1, (*ack).clone())).unwrap(); }
+        }
+        writer.finish().unwrap()
+    };
+    let strict = |bytes: &[u8]| walk(bytes, super::super::LIMIT, std::io::sink(), false, &[], true).map(|_| ()).map_err(|e| e.to_string());
+    assert_eq!(strict(&capture(&[Some(&versions[0].1), Some(&versions[1].1)])), Ok(()));
+    let refused = strict(&capture(&[None, Some(&versions[1].1)])).unwrap_err();
+    assert!(refused.contains("superseded incomplete state") && refused.contains("(\"link\", true, 0, 2, 7)"), "{refused}");
+    let refused = strict(&capture(&[Some(&stale), Some(&versions[1].1)])).unwrap_err();
+    assert!(refused.contains("superseded incomplete state"), "{refused}");
+    let refused = strict(&capture(&[Some(&versions[0].1), None])).unwrap_err();
+    assert!(refused.contains("incomplete state"), "{refused}");
+}

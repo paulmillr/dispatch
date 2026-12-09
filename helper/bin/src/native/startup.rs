@@ -28,7 +28,7 @@ impl Startup {
   if let Some(context)=self.context.get(){return Ok(context)}
   let context=self.tape.fact("native/startup","context",Vec::new(),||{
    unsafe extern "C"{fn geteuid()->u32;}
-   let home=std::env::var_os("HOME");let shell=std::env::var_os("SHELL");
+   let home=crate::home_variable();let shell=std::env::var_os("SHELL");
    let mode=std::env::args().nth(1).filter(|mode|mode=="login");
    Ok(value::map(vec![("root",std::env::var_os("DISPATCH_TEST_ROOT").map_or_else(value::null,|v|value::bytes(v.as_bytes()))),("os",value::text(std::env::consts::OS)),("shell",shell.map_or_else(value::null,|v|value::bytes(v.as_bytes()))),("cwd",value::bytes(std::env::current_dir()?.as_os_str().as_bytes())),("home",home.map_or_else(value::null,|v|value::bytes(v.as_bytes()))),("image",value::bytes(crate::process::raw(std::process::id())?.process.executable.as_bytes())),("uid",value::unsigned(unsafe{geteuid()}.into())),("pid",value::unsigned(std::process::id().into())),("environment",value::list(INTEGRATION.iter().filter_map(|name|Some(value::list(vec![value::text(name),value::text(&std::env::var(name).ok()?)]))).collect())),("mode",mode.map_or_else(value::null,|mode|value::text(&mode)))]).encoded())
   },|bytes|{

@@ -7,7 +7,7 @@ use super::*;
 fn a_login_terminals_tmux_client_stays_its_output_while_claims_turn_tmux_off(){
     let mut app=App::new();
     let directory=std::fs::File::open(&app.root).unwrap();
-    let server=Server{socket:PathBuf::from(format!("/proc/{}/fd/{}/claim.sock",std::process::id(),directory.as_raw_fd())),_directory:directory};
+    let server=Server{socket:socket_in(&app.root,&directory,"claim.sock"),_directory:directory};
     let run=|args:&[&str]|{let output=Command::new(isolation::tool("tmux")).arg("-S").arg(&server.socket).args(args).output().unwrap();assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));output.stdout};
     run(&["-f","/dev/null","new-session","-d","-s","fixture","/bin/sh"]);
     app.call(1,commands::MuxOpen::PART,commands::MuxOpen::ID,api::MuxOpenParams{ features: None,object:1,key:api::MuxKey::Backends}.encoded());app.result(1);
@@ -16,7 +16,7 @@ fn a_login_terminals_tmux_client_stays_its_output_while_claims_turn_tmux_off(){
     let native=b.backends.backends.iter().find(|b|b.kind==api::MuxKind::NATIVE).unwrap().id;
     app.call(2,commands::MuxClaim::PART,commands::MuxClaim::ID,api::MuxClaimParams{kind:api::MuxKind::TMUX,enabled:false,close_launching:false}.encoded());app.result(2);
     let quote=|s:&str|format!("'{}'",s.replace('\'',"'\\''"));
-    let command=format!("tmux -S {} -f /dev/null -CC attach -t fixture; printf 'AFTER_%s\\n' CLIENT; exec /bin/sh",quote(server.socket.to_str().unwrap()));
+    let command=script(&format!("tmux -S {} -f /dev/null -CC attach -t fixture; printf 'AFTER_%s\\n' CLIENT; exec /bin/sh",quote(server.socket.to_str().unwrap())));
     app.call(3,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:0,login:Some(true),command:Some(command),..Default::default()}.encoded());
     let pane=commands::MuxCreate::read_result(&app.result(3)).unwrap().pane;
     app.call(4,commands::PtyOpen::PART,commands::PtyOpen::ID,api::PtyOpenParams{object:2,pane,grid:None,above:None}.encoded());app.result(4);

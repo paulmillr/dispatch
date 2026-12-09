@@ -217,11 +217,24 @@ fn a_directory_opened_and_a_file_read_on_the_link() {
 }
 
 
-/// An open tree stays current on native events, including existing-file writes and new subdirectories.
+/// An open tree stays current on native events: new subdirectories, renames and removals.
 #[test]
 fn watched_listings_follow_changes_until_close() {
     if isolation::isolated() { return; }
-    let top = scratch("watch");
+    follow("watch", 1..4);
+}
+
+/// An open tree stays current on a write to a file it lists.
+#[test]
+fn watched_listings_follow_an_existing_files_write() {
+    if isolation::isolated() { return; }
+    follow("write", 0..1);
+}
+
+/// A tree opened shallow, then deep, followed through `changes` (0: a file it lists written, 1: a deep directory made,
+/// 2: an entry renamed and one removed, 3: a directory removed), then closed.
+fn follow(name: &str, changes: std::ops::Range<usize>) {
+    let top = scratch(name);
     let bytes = include_bytes!("../../Cargo.toml");
     for index in 0..145 {
         let path = top.join(format!("entry-{index}"));
@@ -275,7 +288,7 @@ fn watched_listings_follow_changes_until_close() {
     until(&mut app,vec![expected(7,&top,&[])],1);
     send(&mut app,2,commands::FilesOpen::ID,api::FilesOpenParams { object:7,path:top.as_os_str().as_encoded_bytes().to_vec(),deep:true }.encoded());
     until(&mut app,tree(),2);
-    for change in 0..4 {
+    for change in changes {
         match change {
             0 => std::fs::write(top.join("entry-0"),bytes.repeat(2)).unwrap(),
             1 => { std::fs::create_dir_all(top.join("sub/new/deep")).unwrap(); std::fs::write(top.join("sub/new/deep/leaf"),bytes).unwrap(); }

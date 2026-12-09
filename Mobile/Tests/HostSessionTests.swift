@@ -1059,17 +1059,11 @@ extension HostSessionTests {
 }
 
 extension HostSessionTests {
+    /// The fixture host with neither tmux nor herdr anywhere its sessions can see, whatever this Mac has installed
+    /// (`no-multiplexer` in scripts/mobile-live-fixture.py).
     private func withoutMultiplexer() async throws -> HostSession {
-        let bin = URL(fileURLWithPath: try await TestSupport.work()).deletingLastPathComponent().appendingPathComponent(".local/bin")
-        let program = bin.appendingPathComponent("tmux"), held = bin.appendingPathComponent("tmux-held")
-        addTeardownBlock { try await AppReplay.retire {
-            if FileManager.default.fileExists(atPath: held.path) { try FileManager.default.moveItem(at: held, to: program) }
-        } }
-        _ = try await AppReplay.call("test.fixture.no-multiplexer", program.path) {
-            _ = try FileManager.default.destinationOfSymbolicLink(atPath: program.path)
-            try FileManager.default.moveItem(at: program, to: held)
-            return AppReplay.Nothing()
-        }
+        addTeardownBlock { try await TestSupport.ask("no-multiplexer") }
+        try await TestSupport.ask("no-multiplexer", text: "on")
         return try await TestSupport.fixtureSessions([host()]).ordered[0]
     }
 }

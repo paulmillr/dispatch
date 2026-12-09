@@ -59,8 +59,13 @@ final class SSHChatIntegrationTests: RecordedCase {
         let original = try XCTUnwrap(runtime.views[origin])
         let tmuxCommand = app.attachCommand(login: true)
         let sshArguments = server.options + (backend == "tmux-command" ? ["-tt", server.destination, tmuxCommand] : [server.destination])
+        if backend == "tmux-command" {
+            // This line is longer than a tty takes before the login shell's line editor reads (MAX_CANON, 1024 bytes):
+            // typed while zsh still started, it was cut there with its Return, and ssh never ran.
+            try await TerminalTestSupport.settle(original, prompt: true)
+        }
         TerminalTestSupport.send("ssh " + sshArguments.map(HerdrLaunch.quote).joined(separator: " "), to: original)
-        try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(runtime, origin) }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.loginState(runtime, origin)) { TerminalTestSupport.loggedIn(runtime, origin) }
         if backend == "tmux" {
             TerminalTestSupport.send(tmuxCommand, to: original)
             try await app.wait { app.workspace.current?.structured == true }

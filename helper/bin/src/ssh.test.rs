@@ -38,7 +38,10 @@ fn helper_channels_name_only_the_session_environment_the_login_sends() {
 fn retained_channels_use_the_verified_launchers_environment() {
     struct Owned(std::process::Child);
     impl Drop for Owned { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
-    let child = Owned(std::process::Command::new("/bin/sleep").arg("30").env("SAMPLE_SENT", "from-the-original-terminal")
+    // The launcher: a program whose environment can be read (process::stand_in; Darwin shows none of a platform
+    // binary's, /usr/bin/ssh's included).
+    let launcher = root("session launcher");
+    let child = Owned(std::process::Command::new(crate::process::stand_in(&launcher, "ssh")).arg("30").env("SAMPLE_SENT", "from-the-original-terminal")
         .env("SAMPLE_NOT_SENT", "not-selected").env("DISPATCH_TEST_PRIVATE", "not-selected").spawn().unwrap());
     let process = crate::process::spawned(child.0.id());
     crate::ssh::signal(process.pid, if cfg!(target_os = "macos") { 17 } else { 19 }).unwrap();
@@ -59,6 +62,7 @@ fn retained_channels_use_the_verified_launchers_environment() {
     assert_eq!(bytes, format!("from-the-original-terminal|path|{}\n", root.display()).as_bytes());
     assert_eq!(state.exit, Some(crate::ssh::Exit::Status(0)));
     std::fs::remove_dir_all(root).unwrap();
+    drop(child); std::fs::remove_dir_all(launcher).unwrap();
 }
 
 /// An authentication command gets its session values from a private file it reads first (never in any process's

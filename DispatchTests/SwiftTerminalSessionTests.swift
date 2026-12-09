@@ -822,10 +822,14 @@ final class SwiftTerminalSessionTests: RecordedCase {
             session.outputFramesPerSecond = pace
             session.host(in: view)
             session.setSize(width: Int(400 * scale), height: Int(200 * scale))
-            // About 200 lines a second for 3 s: a change at every refresh.
-            try session.start(Launch(command: "/bin/sh -c 'i=0; while [ $i -lt 600 ]; do echo line $i; i=$((i+1)); sleep 0.005; done'",
-                                     directory: System.home.path, overrides: [], config: Config(),
-                                     environment: System.inherited, machine: System.machine.launch, resources: nil, id: 1))
+            // About 200 lines a second for 3 s: a change at every refresh. The printing runs live in replay too
+            // (`AppReplay.live`): what is measured is its pace, which a replayed pty (its recorded reads at once) has not.
+            let machine = System.machine.launch
+            try AppReplay.live {
+                try session.start(Launch(command: "/bin/sh -c 'i=0; while [ $i -lt 600 ]; do echo line $i; i=$((i+1)); sleep 0.005; done'",
+                                         directory: System.home.path, overrides: [], config: Config(),
+                                         environment: System.inherited, machine: machine, resources: nil, id: 1))
+            }
             // Past the input window of the host's own setup (FrameDemand.inputWindow).
             try await Task.sleep(for: .milliseconds(600))
             let before = session.drawnFrames, start = ContinuousClock.now

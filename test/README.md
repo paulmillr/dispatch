@@ -380,6 +380,20 @@ test/run.sh --platform ios HostileValueTests HostileMobileValueTests
 A plain `cargo test` in `helper` tests only the workspace's default member (`bin`, `dispatch-helper`): name the other
 crates with `-p` (or use `--workspace`).
 
+### Helper Rust suites
+
+```sh
+cd helper && cargo test --offline --features dispatch-helper/capture --no-fail-fast   # dispatch-helper: lib and its test binaries
+cd helper && cargo test --offline --workspace --no-fail-fast                          # every crate
+```
+
+They need the pinned tools in `build/test-tools` (`python3 scripts/setup-test-tools.py`; a worktree copies them, below)
+and, on a Mac, `/usr/bin/cc` (the process tests build stand-in agents with it). `interop`'s live tests compare with
+stock mosh (`mosh-client`, `mosh-server`) and need `script` and, for one case, `setsid`, found on the run's PATH (a
+Mac's Homebrew mosh counts); without one a test prints `NAME: skipped, needs PROGRAM` and passes. Tests that need
+what only Linux has (strace, `/proc`, namespaces) or a real agent are ignored with their reason in the output
+(`ignored, …`); `--include-ignored` runs them. Why some tests do things differently on a Mac: helper/bin/README.md, Tests.
+
 ## Agent chat fixtures
 
 Fixtures run the real installed agent CLIs against a deterministic loopback model: no API key, inherited credentials removed, and personal config untouched. They are not a network firewall. Use new or empty `--keep` directories; optional CLI-path flags override PATH discovery. Provenance: [Fixtures/README.md](../DispatchTests/Fixtures/README.md).
@@ -538,7 +552,8 @@ python3 test/profile.py build/example-profile.json runner-check python3 test/ben
 
 Import-only loader for optional `build/test-environment.json`, a local string-to-string
 mapping. Supported consumers use `macos_vm`, `manual_ssh_vm`, `linux_test_vm`,
-`linux_image`, `linux_herdr`, and `test_timeout` (`DISPATCH_TEST_TIMEOUT`). The configuration stays ignored and off guests.
+`linux_image`, `linux_herdr`, `linux_udp` (the Linux VM's UDP lane, [vm_testing](../docs/vm_testing.md#pair-and-validate)),
+and `test_timeout` (`DISPATCH_TEST_TIMEOUT`). The configuration stays ignored and off guests.
 
 ```sh
 PYTHONPATH=test python3 -c 'from environment import load; print(load().get("macos_vm", "dispatch-tests"))'
@@ -573,6 +588,11 @@ Replay rules (I/O through `System`, waits, ids, teardown) are in
   strips `TMUX` and passes `-S` (`helper/bin/src/native/tmux/find.rs`).
 - **Typing into an agent over SSH.** A command and its Return sent as one burst arrive as a paste, and agents do not
   submit a paste. Type the command, wait until the screen echoes it, then press Return.
+- **Tests live in the test home.** Every terminal and agent a test starts gets the run's test home as HOME (`System.home`), and a new tab's shell is a login shell without login(1): no "Last login" line, no write to the account's login records. A test that must look at the account's own files names them through `System.machine.home` (the runner's `account` link). `AppFilesTests` checks both, the helper's `native.rs` `logs_in` and `System.Machine.launch` are where they are decided.
+- **Long lines into a starting shell.** A window's first output (an SSH login's "Last login: …") shows before its login shell reads
+  anything, and until the shell's line editor runs the tty takes a typed line in canonical mode, at most 1024 bytes
+  (MAX_CANON): the rest of a longer line is dropped, its Return too, and the command never runs. Type such a line after
+  `TerminalTestSupport.settle(terminal, prompt: true)`.
 - **Accessibility ids inside a chat bubble.** On the Mac a bubble's `chat-message-<row>` identifier is what every
   element inside it reports; an inner control's own identifier never shows in `accessibilityFrames`. Look controls up
   by the bubble id plus their label (`accessibilityFrames("chat-message-" + id, label: …, in:)`). A SwiftUI Button
@@ -627,7 +647,6 @@ ledger keeps the first). A patch adding protocol fields carries its new inheriti
 | iPhone keyboard assertions fail while `app.keyboards.firstMatch` exists | An earlier `typeKey` made the simulator minimize the software keyboard (its frame sits below the window). `xcrun simctl spawn <udid> defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool NO`, then shut down and boot the simulator. |
 | iPhone UI test starts from earlier choices | The app's settings persist in the simulator: terminate the app, then `xcrun simctl spawn <udid> defaults delete <data container>/Library/Preferences/yachts.dispatch.mobile <key>` (a full path without `.plist`). |
 | `test/ios.py` ends with `FAILED` and compiler errors | The iPhone test build failed: the runner prints the build's `error:` lines and the commands that failed, counts a run in which no `DispatchMobileTests` case ran as a failure, and ends its output with `OK` or `FAILED…`, so a tail of the output still says the outcome. |
-| iPhone `HostSessionTests/testNoMultiplexerSaysNone` fails with a tmux version instead of "none" | The Mac running the simulator has a tmux on the fixture's `PATH`. The case passes on a Mac without one. |
 | `vm.py test` refuses `SSHHostIsolationIntegrationTests` or `SSHProcessStatisticsIntegrationTests` | They need a Linux server: start one first with `vm.py linux` (above). |
 | An iPhone build fails while `swift test` runs in `helper/protocol/swift` | Both apps take that folder as a local Swift package (`project-shared.yml`), so the iPhone build and `swift test` there work on the same package at once. Run `swift test` in `helper/protocol/swift` only while no iPhone build or `test/ios.py` run is going. |
 | `xcodebuild test` of `DispatchMobileUITests` never returns after the result | It hangs archiving logs: bound it (`perl -e 'alarm 595; exec @ARGV' xcodebuild …`); the test's own result line counts. The xcresult's attachments (`xcrun xcresulttool export attachments`) include a screen recording, more reliable than hierarchy dumps, which list views hidden under a sheet. |

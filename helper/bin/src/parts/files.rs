@@ -202,7 +202,7 @@ pub fn root() -> std::io::Result<std::path::PathBuf> {
             return Cache::fixture(std::path::Path::new("/tmp"), std::path::Path::new(&pattern));
         }
     }
-    Ok(std::env::var_os("HOME").map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from).join(".dispatch/cache"))
+    Ok(crate::home_variable().map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from).join(".dispatch/cache"))
 }
 
 #[cfg(feature = "local")]

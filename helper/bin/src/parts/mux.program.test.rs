@@ -171,6 +171,10 @@ fn a_pane_command_on_an_ended_pane_answers_gone() {
     assert_eq!((results, r.tree.clone()), (vec![Outcome::Gone; 4], shown));
 }
 
+/// `text` as a pane's command: a Mac runs a command as one program (`exec -l <command>`, native.rs `prepare`), so a
+/// script goes through `/bin/sh -c`.
+fn script(text: &str) -> String { format!("/bin/sh -c '{}'", text.replace('\'', "'\\''")) }
+
 /// The tree without what the helper samples live (each pane's foreground and busy state: their own tests).
 fn stable(tree: &api::MuxTree) -> api::MuxTree {
     let mut tree = tree.clone();
@@ -196,7 +200,7 @@ fn actions_change_the_tree_they_name() {
     let mut r = Run::new("actions");
     let before = stable(r.tree.as_ref().unwrap());
     let session = before.sessions[0].id;
-    let created = r.create(Some("while :; do if [ -e bell ]; then printf '\\a'; rm bell; fi; sleep 0.05; done".into()));
+    let created = r.create(Some(script("while :; do if [ -e bell ]; then printf '\\a'; rm bell; fi; sleep 0.05; done")));
     r.until(|r| r.pane(created.pane).is_some());
     let after = stable(r.tree.as_ref().unwrap());
     let mut without = after.clone();
@@ -271,7 +275,7 @@ fn actions_change_the_tree_they_name() {
     assert_eq!((results, stable(r.tree.as_ref().unwrap())), (vec![Outcome::Gone; 11], shown));
     // Full-path SSH bypasses our wrapper. Its own foreground identity and ssh -G describe the destination; the pane
     // stays alive when that SSH ends, so clearing must not depend on deleting its topology.
-    let created = r.create(Some("/usr/bin/ssh -tt -F /dev/null -oProxyCommand='sleep 60' -oHostName=server -l user alias; exec sleep 60".into()));
+    let created = r.create(Some(script("/usr/bin/ssh -tt -F /dev/null -oProxyCommand='sleep 60' -oHostName=server -l user alias; exec sleep 60")));
     let scope = |r: &Run| r.pane(created.pane).and_then(|p| p.ssh);
     r.until(|r| scope(r).is_some_and(|ssh| ssh.destination.configuration_fingerprint.is_some()));
     let observed = stable(r.tree.as_ref().unwrap());
@@ -297,7 +301,7 @@ fn close_checks_preserve_work_and_prompt_never_kills_busy_work() {
     r.call(commands::MuxShow::ID, api::MuxShowParams { pane: idle, shown: true, at: r.now }.encoded());
     r.until(|r| r.pane(idle).is_some_and(|p| p.busy == Some(false)));
     assert_eq!(r.dismiss(idle, false, true), api::MuxDismissed { closed: false, confirmation: false, detached: false });
-    let busy = r.create(Some("echo $$ > pid; exec sleep 60".into()));
+    let busy = r.create(Some(script("echo $$ > pid; exec sleep 60")));
     // The pid is written before the shell execs sleep: a close checked meanwhile inspects a process that changes.
     r.until(|r| r.pane(busy.pane).is_some_and(|p| p.foreground.iter().any(|p| p.name == "sleep")));
     assert_eq!(r.dismiss(busy.pane, false, true), api::MuxDismissed { closed: false, confirmation: true, detached: false });
@@ -339,7 +343,7 @@ fn an_unchanged_terminal_is_not_asked_whether_it_is_idle_again() {
 fn pane_values_name_the_real_tty_foreground_and_its_busy_state() {
     if isolation::isolated() { return; }
     let mut r = Run::new("foreground");
-    let created = r.create(Some("echo $$ > pid; exec sleep 60".into()));
+    let created = r.create(Some(script("echo $$ > pid; exec sleep 60")));
     r.until(|r| std::fs::read_to_string(r.root.join("pid")).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some());
     let pid = std::fs::read_to_string(r.root.join("pid")).unwrap().trim().parse::<u32>().unwrap();
     let mut expected = r.pane(created.pane).unwrap();
@@ -358,7 +362,7 @@ fn pane_values_name_the_real_tty_foreground_and_its_busy_state() {
 /// hidden). The raise is not a show: the pane's visit, alerts (besides what `changed` makes of them) and the focus stay.
 fn follows(name: &str, trigger: impl FnOnce(&mut Run, u16), changed: impl Fn(Option<mux::Hint>) -> Option<mux::Hint>) {
     let mut r = Run::new(name);
-    let pane = r.create(Some("while :; do echo $RANDOM; if [ -e bell ]; then cat bell; rm bell; fi; sleep 0.01; done".into())).pane;
+    let pane = r.create(Some(script("while :; do echo $RANDOM; if [ -e bell ]; then cat bell; rm bell; fi; sleep 0.01; done"))).pane;
     let mux = r.mux.as_ref().unwrap();
     let mut pty = crate::parts::pty::Pty::new(mux.helper.clone(), mux.client.clone());
     let (mut out, helper) = (Out::default(), mux.helper.clone());

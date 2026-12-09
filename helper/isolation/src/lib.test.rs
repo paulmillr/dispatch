@@ -1,14 +1,17 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
 fn name() -> String {
     std::thread::current().name().unwrap().to_owned()
 }
 
+#[cfg(target_os = "linux")]
 fn passed(output: &Output) {
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     assert!(output.status.success(), "{}\n{}\n{}", output.status, text(&output.stdout), text(&output.stderr));
 }
 
+#[cfg(target_os = "linux")]
 /// What a test sees of its world: environment, identity and capabilities, account, host, machine, /tmp (whether it is a
 /// link, what it holds, whether the run's own files can be hard-linked into it), processes,
 /// and its root: its own programs as the helper's trust check sees them (the owner, and the group and other write bits,
@@ -42,6 +45,7 @@ fn world() -> String {
         read("/etc/machine-id"), read("/proc/sys/kernel/random/boot_id"), tmp, processes, (programs, written)))
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_test_runs_in_the_beds_world() {
     if inside() {
@@ -84,6 +88,7 @@ fn a_test_runs_in_the_beds_world() {
 }
 
 /// Raw UDP captures include rejected packets: each run needs its own loopback, away from other viewers.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_namespace_has_its_own_loopback() {
     use std::net::UdpSocket;
@@ -103,6 +108,7 @@ fn a_namespace_has_its_own_loopback() {
     }));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn processes_a_test_leaves_end_with_it() {
     const MARKER: &str = "DISPATCH_ISOLATION_MARKER";
@@ -130,10 +136,23 @@ fn processes_a_test_leaves_end_with_it() {
     assert_eq!(left, Vec::<u32>::new());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_failure_inside_fails_the_caller() {
     if inside() {
         panic!("failed inside");
     }
     assert!(std::panic::catch_unwind(isolated).is_err());
+}
+
+/// Off Linux a test runs as it is (no namespaces: unshare is Linux's): `isolated` runs nothing again, and sockets go to
+/// the run's DISPATCH_TEST_ROOT.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn elsewhere_a_test_runs_as_it_is() {
+    assert!(!inside());
+    assert!(!isolated());
+    let root = std::env::var_os("DISPATCH_TEST_ROOT").map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    assert_eq!(sockets(), root);
+    assert!(root.is_dir());
 }

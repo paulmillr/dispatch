@@ -41,7 +41,10 @@ fn a_multiplexer_terminals_launch_reaches_the_shared_hook_endpoint() {
     assert_eq!(environment[crate::hooks::CAPABILITY].len(), 32);
     // The pane's shell, which is the launch here: this test binary again on a terminal of its own, given what the
     // pane is given.
-    let (_master, path) = interop::sys::pty().unwrap();
+    let (master, path) = interop::sys::pty().unwrap();
+    // Its output read as a terminal's would be: Darwin reaps a session leader only once its terminal's output is read.
+    let mut master = std::fs::File::from(master);
+    std::thread::spawn(move || { let mut sink = [0; 4096]; while matches!(std::io::Read::read(&mut master, &mut sink), Ok(n) if n > 0) {} });
     let side = || std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command.args(["--exact", "native::tests::a_launch_asks_its_terminals_hook_endpoint", "--ignored"]).envs(&environment)
@@ -83,6 +86,31 @@ fn a_launch_asks_its_terminals_hook_endpoint() {
     let call = EnvelopeCall { route: 0, call: 1, part: commands::ChatSetup::PART, command: commands::ChatSetup::ID, params: params.encoded() };
     let outcome = crate::hooks::exchange(std::path::Path::new(&endpoint), call, std::time::Duration::from_secs(10));
     assert!(matches!(outcome, Ok(Outcome::Ok(_))), "{outcome:?}");
+}
+
+/// A pane whose program wrote what nobody read ends when the helper ends it: Darwin reaps a session leader only once its
+/// terminal's output is read or its master closed, so ending (kill, then wait) with the master still open waited
+/// forever, and a helper dropping such a pane (its own end, a failed creation) froze. Bounded here so that the old
+/// hang fails instead of stalling the suite.
+#[test]
+fn a_pane_with_unread_output_ends_when_dropped() {
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut native = Native::new(false, &crate::tape::Tape::default()).unwrap();
+        let parent = native.backend;
+        let created = native.create(&api::MuxCreateParams { parent, command: Some("/bin/sh -c 'printf unread; exec /bin/cat'".into()), ..Default::default() },
+            1, &crate::startup::Integration::default()).unwrap();
+        let pid = native.panes[&created.pane].pid().unwrap();
+        // Its output is written (and unread) before it is ended.
+        let written = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while crate::process::identity(pid).map_or(true, |p| !p.executable.ends_with("/cat")) && std::time::Instant::now() < written {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        drop(native);
+        done.send(pid).unwrap();
+    });
+    let pid = ended.recv_timeout(std::time::Duration::from_secs(20)).expect("dropping the pane ends and reaps its program");
+    assert!(crate::process::identity(pid).is_err(), "its program is gone");
 }
 
 fn periodic_idle_fixture() -> (Native, u16, crate::process::Snapshot) {
@@ -255,4 +283,16 @@ fn a_silent_job_exit_refreshes_a_cached_busy_display() {
     native.begin();
     native.step(1750).unwrap();
     assert_eq!(native.observation(), stable, "an unchanged idle pane does not reopen discovery");
+}
+
+/// A Mac's own new terminal runs login(1) first, but not one a test's helper starts (its startup's test root), nor a
+/// command, a remote host's or another system's.
+#[test]
+fn only_an_untested_macs_own_new_shell_logs_in() {
+    assert!(logs_in(Some("macos"), false, false, false));
+    assert!(!logs_in(Some("macos"), false, false, true), "a test's terminal leaves the account's login records alone");
+    assert!(!logs_in(Some("macos"), false, true, false));
+    assert!(!logs_in(Some("macos"), true, false, false));
+    assert!(!logs_in(Some("linux"), false, false, false));
+    assert!(!logs_in(None, false, false, false));
 }

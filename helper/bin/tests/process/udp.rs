@@ -11,15 +11,23 @@ fn disconnected_udp_sessions_expire_after_authenticated_idle() -> io::Result<()>
     let way=|role,epoch|Way::udp(Key([7;16]),role,udp::conn::CONFIG,epoch).map_err(|_|io::Error::other("AES unavailable"));
     let mut server=udp::Stream::server(socket,way(ssp::transport::Role::Server,None)?)?;
     let mut viewer=udp::Stream::viewer(UdpSocket::bind("127.0.0.1:0")?,address,way(ssp::transport::Role::Client,Some(1))?)?;
+    // A datagram sent is read once it arrived: Darwin's loopback delivers it a moment after the send returns (Linux's
+    // before), and a read before then finds nothing.
+    let arrived=|server:&udp::Stream|{
+        let fds:Vec<_>=server.descriptors().into_iter().map(|(fd,r,w)|(fd.host().unwrap(),r,w)).collect();
+        assert!(dispatch_helper::io::wait_on(&fds,Some(5000)).iter().any(|(readable,_)|*readable),"the datagram arrived");
+    };
     // A fresh authenticated datagram just before expiry keeps the same session alive.
     let last=idle+9;
     for (now,call) in [(10,1),(last,2)] {
         let message=Envelope::Cancel(EnvelopeCancel{route:0,call});
         viewer.send(now,vec![message.clone()])?;
+        arrived(&server);
         assert_eq!((server.receive(now,&[(true,false)])?,server.heard()),(Some(vec![message]),Some(now)));
     }
     // Unauthenticated traffic never extends that window.
     UdpSocket::bind("127.0.0.1:0")?.send_to(b"invalid",address)?;
+    arrived(&server);
     let before=server.receive(last+idle-1,&[(true,false)])?;
     let after=server.receive(last+idle,&[(false,false)])?;
     assert_eq!((server.heard(),before,after),(Some(last),Some(Vec::new()),None));
@@ -292,9 +300,18 @@ fn a_viewers_bye_returns_once_its_session_ended_what_it_owned() -> io::Result<()
     let server=open(&mut app,1);
     // The UDP server: the private helper's child serving udp.open.
     let helper=app.child.id();
-    let children=std::fs::read_dir(format!("/proc/{helper}/task"))?.flat_map(|t|std::fs::read_to_string(t.unwrap().path().join("children")).unwrap_or_default()
-        .split_whitespace().map(|p|p.parse::<u32>().unwrap()).collect::<Vec<_>>()).collect::<Vec<_>>();
-    let process=*children.iter().find(|p|std::fs::read(format!("/proc/{p}/cmdline")).unwrap_or_default().split(|b|*b==0).any(|a|a==b"udp")).expect("the UDP server process");
+    let process=if cfg!(target_os="linux") {
+        let children=std::fs::read_dir(format!("/proc/{helper}/task"))?.flat_map(|t|std::fs::read_to_string(t.unwrap().path().join("children")).unwrap_or_default()
+            .split_whitespace().map(|p|p.parse::<u32>().unwrap()).collect::<Vec<_>>()).collect::<Vec<_>>();
+        *children.iter().find(|p|std::fs::read(format!("/proc/{p}/cmdline")).unwrap_or_default().split(|b|*b==0).any(|a|a==b"udp")).expect("the UDP server process")
+    } else {
+        // No /proc: the process table as ps(1) shows it, each process's parent and arguments.
+        let table=std::process::Command::new("/bin/ps").args(["-axo","pid=,ppid=,args="]).output()?;
+        String::from_utf8_lossy(&table.stdout).lines().find_map(|line|{
+            let mut words=line.split_whitespace();let (pid,parent)=(words.next()?.parse::<u32>().ok()?,words.next()?.parse::<u32>().ok()?);
+            (parent==helper&&words.skip(1).any(|word|word=="udp")).then_some(pid)
+        }).expect("the UDP server process")
+    };
     let start=std::time::Instant::now();
     let viewer=|server:&api::UdpServer|->io::Result<udp::Stream>{
         let way=Way::udp(Key(server.key.clone().try_into().unwrap()),ssp::transport::Role::Client,udp::conn::VIEWER,server.epoch).map_err(|_|io::Error::other("AES unavailable"))?;
@@ -318,7 +335,7 @@ fn a_viewers_bye_returns_once_its_session_ended_what_it_owned() -> io::Result<()
     // As a login grants its host; then a pane the session owns, its program's pid.
     let mut dropped=viewer(&server)?;
     ask(&mut dropped,1,api::Command::Permission(api::command::Permission::Set(api::PermissionGrant{capabilities:vec![api::permission_capability_names::SHELL_LIFECYCLE.into()]})))?;
-    let pane=commands::MuxCreate::read_result(&ask(&mut dropped,2,api::Command::Mux(api::command::Mux::Create(api::MuxCreateParams{parent:0,command:Some("exec sleep 1000".into()),..Default::default()})))?).unwrap().pane;
+    let pane=commands::MuxCreate::read_result(&ask(&mut dropped,2,api::Command::Mux(api::command::Mux::Create(api::MuxCreateParams{parent:0,command:Some(super::script("exec sleep 1000")),..Default::default()})))?).unwrap().pane;
     let pid=commands::MuxProcess::read_result(&ask(&mut dropped,3,api::Command::Mux(api::command::Mux::Process(api::MuxProcessParams{pane})))?).unwrap().process.unwrap().pid;
     // A network drop (no bye): the same session, its pane's program still running.
     drop(dropped);

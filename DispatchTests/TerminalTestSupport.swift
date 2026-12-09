@@ -62,6 +62,17 @@ enum TerminalTestSupport {
         return (runtime.views[tab]?.surface as? PaneBackend)?.route == link.control.route
     }
 
+    /// What `loggedIn` saw, for a login that did not finish: each connection's tab, shell and route, the tab's view and
+    /// its screen (ssh's own words when it fell back or failed).
+    static func loginState(_ runtime: TerminalRuntime, _ tab: UUID) -> String {
+        let links = runtime.ssh.links.values.map {
+            "\($0.launch.tabID == tab ? "this tab" : "another tab") shell=\($0.shellPID.map { String($0) } ?? "none") route=\($0.control.route)"
+        }
+        guard let view = runtime.views[tab] else { return "links=\(links) view=none" }
+        let surface = (view.surface as? PaneBackend).map { "pane on route \($0.route)" } ?? view.surface.map { "\(type(of: $0))" } ?? "none"
+        return "links=\(links) view=\(surface) screen:\n" + screen(terminal: view)
+    }
+
     static func send(_ command: String, to terminal: TerminalView) {
         terminal.insertText(command, replacementRange: NSRange(location: NSNotFound, length: 0))
         key(36, "\r", terminal)
@@ -70,12 +81,17 @@ enum TerminalTestSupport {
     /// The shell in `terminal` has read everything typed into it before: a marker on a line of its own (the line killed
     /// first) prints. A program that left its terminal's replies unread when it ended (herdr's startup colour queries,
     /// answered as it exits) leaves them to the shell as typed input, ahead of these keys; the next command is typed clean.
-    static func settle(_ terminal: TerminalView, file: StaticString = #filePath, line: UInt = #line) async throws {
+    /// `prompt`: also wait for the prompt after the marker, the line editor reading again. Until a shell's line editor
+    /// runs (a login shell still starting) the tty takes typed text in canonical mode, at most MAX_CANON bytes a line
+    /// (1024 on macOS): the rest of a longer line is dropped, its Return too, and the command never runs.
+    static func settle(_ terminal: TerminalView, prompt: Bool = false, file: StaticString = #filePath, line: UInt = #line) async throws {
         let marker = String(System.uuid().uuidString.prefix(8))
         key(32, "u", terminal, modifiers: .control)
         send("printf 'SHELL_SETTLED_%s\\n' \(marker)", to: terminal)
         try await TestSupport.eventually(file: file, line: line, diagnostic: screen(terminal: terminal)) {
-            screen(terminal: terminal).contains("SHELL_SETTLED_\(marker)")
+            let text = screen(terminal: terminal)
+            guard let printed = text.range(of: "SHELL_SETTLED_\(marker)", options: .backwards) else { return false }
+            return !prompt || text[printed.upperBound...].contains { !$0.isWhitespace }
         }
     }
 

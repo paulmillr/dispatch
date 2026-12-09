@@ -220,7 +220,7 @@ print('Verified Rust toolchain: ' + str(len(actual)) + ' files and links')
 
 def inspect_binary(vm, binary):
     return guest(vm, "/usr/bin/python3", "-c", '''
-import hashlib, os, subprocess, sys
+import hashlib, os, shutil, subprocess, sys, tempfile
 binary = sys.argv[1]
 if os.access(binary, os.X_OK):
     digest = hashlib.sha256()
@@ -228,7 +228,13 @@ if os.access(binary, os.X_OK):
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(chunk)
     print(digest.hexdigest(), flush=True)
-    subprocess.run([binary, '--version'], check=True, timeout=10)
+    # In a home of its own: Codex writes ~/.codex/tmp on every start, and the guest account's home stays as it was.
+    home = tempfile.mkdtemp(prefix='dispatch-version-')
+    try:
+        subprocess.run([binary, '--version'], check=True, timeout=10,
+                       env={**os.environ, 'HOME': home, 'CODEX_HOME': home, 'CLAUDE_CONFIG_DIR': home})
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
 ''', str(binary), capture_output=True, text=True).stdout.splitlines()
 
 

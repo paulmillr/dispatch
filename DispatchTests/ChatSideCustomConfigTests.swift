@@ -10,8 +10,10 @@ final class ChatSideCustomConfigTests: RecordedCase {
     /// The parent runs on a provider, model and effort given only as `-c` options, authenticated by a
     /// variable only its environment holds; the configuration file's default provider reaches nothing.
     func testCodexSideRunsOnTheParentsOverriddenProviderModelAndCredential() async throws {
+        // In the test's folders (a test's helper writes nowhere else: helper process.rs `contained`), named short so
+        // Codex's control socket under it fits sockaddr_un.
         let fixture = try await CodexEndpointFixture(prefix: "dispatch-side-config-", delay: 0.01, hooks: false,
-            state: URL(fileURLWithPath: "/tmp/dispatch-q-" + System.uuid().uuidString.prefix(8)))
+            state: System.temporary.appendingPathComponent("q-" + System.uuid().uuidString.prefix(8)))
         var passed = false
         defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))

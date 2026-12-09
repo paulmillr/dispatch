@@ -196,10 +196,12 @@ fn records_as_the_helper_writes_them_read_back() {
         // A restarted connection's spawn is numbered by its generation (codex/connection.rs `spawn.{generation}`).
         ("chat/codex/5/owned/spawn", "directory", owner.clone(), path.clone()), ("chat/codex/5/owned/spawn.1", "directory", owner.clone(), path.clone()),
         ("chat/codex/5/owned/spawn.12", "declared", owner.clone(), list.clone()),
-        ("ssh/reconnect.4/configuration", "directory", owner.clone(), path.clone()), ("ssh/reconnect.4/configuration/master", "environment", owner.clone(), environment),
+        ("ssh/reconnect.4/configuration", "directory", owner.clone(), path.clone()), ("ssh/reconnect.4/configuration/master", "environment", owner.clone(), environment.clone()),
         // A Herdr launcher release names its client (native/herdr/controller.rs `release_launcher`); an unnamed Pi
         // session's transcript head is raw file bytes, not UTF-8 or a value (chat/pi.rs `first`).
         ("native/herdr/release/2/reply-ownership", "suppress", owner.clone(), Vec::new()),
+        // A Codex TUI on a shared app server: when its process started (codex/connection.rs `shown`).
+        ("chat/codex/1", "started", owner.clone(), environment.clone()),
         ("chat/pi/first", "read", path, b"{\"type\":\"session\"\n\xff".to_vec())] {
         records::validate(section, op, &args, &output, false).unwrap_or_else(|error| panic!("{section} {op}: {error}"));
     }

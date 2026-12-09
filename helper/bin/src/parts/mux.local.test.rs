@@ -85,7 +85,7 @@ impl Drop for Running {
 }
 
 /// codex typed in a pane of the helper's own (mux.create running `codex`) starts through the helper (`dispatch-helper
-/// launch codex`), which binds it to that pane: the pane's chat appears in the tree the app gets. Needs codex on PATH.
+/// launch codex`), which binds it to that pane: the pane's chat appears in the tree the app gets. Runs the pinned codex.
 #[test]
 fn codex_started_in_a_pane_binds_to_it() {
     if isolation::isolated() { return; }
@@ -124,12 +124,11 @@ fn started(program: &str, client: bool, shell: &str, typed: bool, close: Option<
     let runtime = short.join(format!("dispatch-mux-{}-{n}", std::process::id()));
     std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
     let socket = runtime.join("herdr.sock");
-    let mut path = std::env::var("PATH").unwrap_or_default();
-    // The program typed: the pinned herdr (isolation::tool), the host's own codex. Without it no pane binds, which only
-    // shows as a wait run out.
-    let source = if program == "herdr" { isolation::tool(program) } else {
-        std::env::split_paths(&path).map(|dir| dir.join(program)).find(|path| path.is_file()).unwrap_or_else(|| panic!("{program} on PATH"))
-    };
+    // The program typed: the pinned herdr or codex (isolation::tool), first on PATH, never whichever the host has. Without
+    // it no pane binds, which only shows as a wait run out.
+    let source = isolation::tool(program);
+    let mut path = std::env::join_paths(std::iter::once(source.parent().unwrap().to_owned()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())))
+        .unwrap().into_string().unwrap();
     if client {
         // Match a normal install: the server's executable is named herdr, not a versioned symlink target.
         let bin = runtime.join("bin");
@@ -471,7 +470,8 @@ impl Tmux {
     fn start(start: &str) -> Self {
         let mut tmux = Self::open(None);
         let session = tmux.trees[&2].sessions[0].id;
-        let start = format!("exec tmux -f /dev/null -CC {start}");
+        // One program, as a Mac's explicit command runs it (`exec -l <command>`, native.rs prepare).
+        let start = format!("tmux -f /dev/null -CC {start}");
         tmux.send(4, commands::MuxCreate::ID, api::MuxCreateParams { parent: session, axis: None, directory: None, command: Some(start), wait: false, login: None, detached: false, environment: None }.encoded());
         let client = |t: &Self| t.trees.get(&2)?.sessions.iter().flat_map(|s| &s.windows).flat_map(|w| &w.panes).find_map(|p| p.client.as_ref().map(|c| c.backend));
         tmux.until(&|t| client(t).is_some());
@@ -491,6 +491,11 @@ impl Tmux {
     fn spawn(grant: Option<&[&str]>, environment: &[(&str, &str)]) -> Self {
         // The helper's run folder in this HOME holds sockets, as tmux's folder does: below the run's short folder for them.
         let root = isolation::sockets().join(format!("t{}", std::process::id()));
+        // One a killed run left under this pid (DISPATCH_TEST_ROOT is shared by every run and checkout) is gone before this
+        // run's first: no live process has this pid, and each test's own root goes with it (`Running`). Kept short: the
+        // tests type commands that name it into an 80-column pane.
+        static STALE: std::sync::Once = std::sync::Once::new();
+        STALE.call_once(|| { let _ = std::fs::remove_dir_all(&root); });
         std::fs::create_dir_all(root.join("h")).unwrap();
         // The pane's login /bin/sh reads the system profile, whose PATH may hold another tmux than this test's server runs:
         // its own profile puts the test's PATH back, so the tmux typed in the pane is the server's.
@@ -826,7 +831,7 @@ fn native_child_identity_survives_foreground_jobs_and_ends_with_its_pane() {
     if isolation::isolated() { return; }
     let mut t = Tmux::open(None);
     let session = t.trees[&2].sessions[0].id;
-    t.send(4, commands::MuxCreate::ID, api::MuxCreateParams { parent: session, axis: None, directory: None, command: Some("exec /bin/sh".into()), wait: false, login: None, detached: false, environment: None }.encoded());
+    t.send(4, commands::MuxCreate::ID, api::MuxCreateParams { parent: session, axis: None, directory: None, command: Some("/bin/sh".into()), wait: false, login: None, detached: false, environment: None }.encoded());
     t.until(&|t| t.results.contains_key(&4));
     let Some(Outcome::Ok(bytes)) = t.results.get(&4) else { panic!("create: {:?}", t.results.get(&4)) };
     let pane = commands::MuxCreate::read_result(bytes).unwrap().pane;
@@ -941,7 +946,7 @@ fn a_tmux_client_started_while_claims_turn_tmux_off_stays_its_terminals() {
     tmux.until(&|t| t.controls() == 1 && foreground(t, pane));
     tmux.send(10, commands::MuxClaim::ID, claim(true));
     let session = tmux.trees[&2].sessions[0].id;
-    tmux.send(11, commands::MuxCreate::ID, api::MuxCreateParams { parent: session, axis: None, directory: None, command: Some("exec tmux -f /dev/null -CC attach -t edge".into()), wait: false, login: None, detached: false, environment: None }.encoded());
+    tmux.send(11, commands::MuxCreate::ID, api::MuxCreateParams { parent: session, axis: None, directory: None, command: Some("tmux -f /dev/null -CC attach -t edge".into()), wait: false, login: None, detached: false, environment: None }.encoded());
     tmux.until(&|t| matches!(t.results.get(&11), Some(Outcome::Ok(_))));
     let Some(Outcome::Ok(bytes)) = tmux.results.get(&11) else { unreachable!() };
     let later = commands::MuxCreate::read_result(bytes).expect("the created pane").pane;

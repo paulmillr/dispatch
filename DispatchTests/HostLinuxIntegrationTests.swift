@@ -5,9 +5,13 @@ import XCTest
 final class HostLinuxIntegrationTests: RecordedCase {
     func testLinuxIdentityAndCreationInPlainSSH() async throws { try await walkthrough("plain") }
     func testLinuxIdentityAndCreationInRemoteTmux() async throws { try await walkthrough("tmux") }
-    func testLinuxIdentityAndCreationInRemoteHerdr() async throws { try await walkthrough("herdr") }
+    /// test/suites.json runs this case with UDP required (`transports`): its host is granted UDP, as a user turns it on.
+    func testLinuxIdentityAndCreationInRemoteHerdr() async throws { try await walkthrough("herdr", udp: true) }
 
-    private func walkthrough(_ backend: String) async throws {
+    private func walkthrough(_ backend: String, udp: Bool = false) async throws {
+        // UDP is no profile's: without it a helper asked for UDP only refuses the login ("UDP required: pipe was requested").
+        let full = SSHIntegrationGrant(profile: .full)
+        let grant = udp ? SSHIntegrationGrant(helperEnabled: true, features: full.selectedFeatures.union([.udp])) : full
         guard await System.exists(SSHLinuxTestProfile.url(hostOnly: true)) else { throw XCTSkip("Run test/host-linux.py for the isolated Linux host tests") }
         let profile = try await SSHLinuxTestProfile.load(hostOnly: true)
         let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
@@ -15,9 +19,9 @@ final class HostLinuxIntegrationTests: RecordedCase {
         let source = try XCTUnwrap(app.workspace.activeTab).id
         try await app.wait { app.runtime.views[source]?.surface != nil }
         let view = app.runtime.views[source]!
-        try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: .init(profile: .full))
+        try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: grant)
         TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: view)
-        try await TestSupport.eventually(timeout: .seconds(25), diagnostic: "Linux SSH helper greeting") {
+        try await TestSupport.eventually(timeout: .seconds(25), diagnostic: "Linux SSH helper greeting: " + TerminalTestSupport.loginState(app.runtime, source)) {
             TerminalTestSupport.loggedIn(app.runtime, source)
         }
         let session = try XCTUnwrap(app.runtime.ssh.links.values.first { $0.launch.tabID == source })
@@ -73,7 +77,7 @@ final class HostLinuxIntegrationTests: RecordedCase {
             // Contextual shells clear forwarding options. Their resolved
             // configuration requires its own explicit integration grant.
             try await SSHTestServer.authorize(arguments: session.launch.shell.arguments,
-                executable: session.launch.shell.executable, grant: .init(profile: .full))
+                executable: session.launch.shell.executable, grant: grant)
         }
         app.controller.newSpace()
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "backend=\(backend), selected=\(String(describing: app.workspace.selectedSpace)), host=\(String(describing: app.workspace.current?.hostID)), connecting=\(String(describing: app.workspace.activeTab?.isConnecting)), machine=\(app.workspace.currentMachine)") {
@@ -91,7 +95,7 @@ final class HostLinuxIntegrationTests: RecordedCase {
         // The host menu creates a fresh plain SSH shell even from a tmux/herdr
         // space, so authorize its normalized configuration in every backend.
         try await SSHTestServer.authorize(arguments: session.launch.shell.arguments,
-            executable: session.launch.shell.executable, grant: .init(profile: .full))
+            executable: session.launch.shell.executable, grant: grant)
         try await PresentationTestSupport.chooseNewSpace(in: app.workspace, host: host)
         try await TestSupport.eventually { app.workspace.current?.hostID == host && app.workspace.currentMachine != .local }
         XCTAssertNotEqual(app.workspace.current?.shows("tmux"), true); XCTAssertNotEqual(app.workspace.current?.shows("herdr"), true)

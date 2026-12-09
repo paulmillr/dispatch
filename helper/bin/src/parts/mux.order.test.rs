@@ -25,8 +25,9 @@ fn input_after_a_detach_reaches_the_shell_not_the_control_client() {
 /// A client that ends flushes the input it did not read (tmux client.c: ST, then tcsetattr TCSAFLUSH), so what is typed
 /// as it ends waits until it has exited, as upstream's input waits for the end of the control session (HelperWorkspace
 /// `controlInput`: "Its input still belongs to the shell, never to the multiplexer's protocol"). strace holds each of
-/// the client's ioctls back, so its flush comes well after its %exit and ST are read. Needs tmux and strace.
+/// the client's ioctls back, so its flush comes well after its %exit and ST are read. Needs tmux and strace (Linux).
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs strace, which is Linux's")]
 fn input_typed_as_a_client_ends_is_not_flushed_by_it() {
     if isolation::isolated() { return; }
     let (mut tmux, pane) = Tmux::shell(1, None);

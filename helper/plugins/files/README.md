@@ -48,12 +48,19 @@ receiving side of a tree of them. Pure: no I/O, no timers. Reading the disk, wat
   Restart hashes the partial download with `Cached::open`; the tree repairs missing or damaged chunks. A held prior
   revision can seed a new download on disk, so the new state only needs its differing chunks.
 - The local driver subscribes through engine System before reading each open directory and re-reads only after
-  native invalidations (inotify on Linux, FSEvents on macOS). Deep opens subscribe each directory below too; listed
+  native invalidations (inotify on Linux, kqueue and FSEvents on macOS). Deep opens subscribe each directory below too; listed
   child directories also invalidate their parent entry's metadata in shallow opens. A new child subscription causes
   one validation read to cover changes since the listing that found it. Changes during a pending read coalesce into
   another read. Unchanged values stay quiet. Reopen fences old replies by object generation and subscription token;
   close and disconnect release subscriptions. There is no watcher polling deadline. System captures the native
   watch effects and events; the files part owns every read and notification.
+- macOS (`helper/bin/src/watch/fsevents.rs`): kqueue on each watched path (entries added, removed or renamed, a Unix
+  socket bound, a watched file written; at once), and FSEvents for what kqueue on a directory never tells, a write to a
+  file already in it: directory events, one stream per watched path no other watched path holds, 50 ms of latency
+  (the first event at once). FSEvents never reports a socket's creation, so neither alone will do. What FSEvents tells
+  waits as a set of keys (at most one per watched path), never a queue of events; its dropped events and a root that
+  moved count as a change of every path below. FSEvents is loaded with the first watch; without it the watch goes on
+  with kqueue alone (logged once).
 
 ## Limits
 

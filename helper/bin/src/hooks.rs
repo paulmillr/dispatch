@@ -381,7 +381,7 @@ pub fn forward(named:Option<&Path>,explicit:bool,mut params:api::ChatIngestParam
         }
     }
     let root=std::env::var_os("DISPATCH_TEST_ROOT").map(PathBuf::from);
-    let roots=std::env::var_os("HOME").map(PathBuf::from).or_else(||root.clone()).map(|home|crate::native::Startup::registry(&home,root.as_deref()));
+    let roots=crate::home_variable().map(PathBuf::from).or_else(||root.clone()).map(|home|crate::native::Startup::registry(&home,root.as_deref()));
     let named_directory=named.and_then(|path|path.parent()).and_then(|path|native::pinned(path).ok()).and_then(|file|file.metadata().ok()).map(|m|(m.dev(),m.ino()));
     let mut preferred=None;let mut owners=Vec::new();
     for root in roots {

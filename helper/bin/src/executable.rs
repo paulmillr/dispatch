@@ -387,7 +387,7 @@ fn queued(base: &Path) -> std::collections::HashSet<String> {
 /// 0.1.9 hooks.rs:233-235: each helper start collects, under the storage lock (`publish`'s); one busy now is left to
 /// the next start.
 pub(crate) fn collect() {
-    let Some(home) = std::env::var_os("HOME") else { return };
+    let Some(home) = crate::home_variable() else { return };
     let base = PathBuf::from(home).join(".dispatch");
     if !fs::symlink_metadata(&base).is_ok_and(|m| m.is_dir()) { return }
     let Ok(_storage) = advisory(&base.join("lock"), Instant::now() + Duration::from_millis(200)) else { return };

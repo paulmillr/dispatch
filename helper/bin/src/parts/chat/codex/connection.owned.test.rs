@@ -50,9 +50,10 @@ while IFS= read -r line; do
 done
 "#.replace("@LOG@",&crate::bootstrap::quote(log.to_str().unwrap())).replace("@PROVIDER@",provider);
     std::fs::write(root.0.join("app-server"),script).unwrap();
-    std::fs::write(root.0.join("parent"),"while IFS= read -r line; do :; done\n").unwrap();
-    let mut command=Command::new("/bin/sh");
-    command.arg(root.0.join("parent")).args(arguments)
+    // The parent: a program whose environment can be read (process::stand_in; Darwin shows none of /bin/sh's). Its
+    // `app-server` (the script above, in its folder) runs as /bin/sh would run it.
+    let mut command=Command::new(crate::process::stand_in(&root.0,"codex"));
+    command.args(arguments)
         .current_dir(&root.0).env_clear().env("HOME",&root.0).env("PATH","/usr/bin:/bin").env(side::DECLARED,"SAM_DECLARED")
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     if values{command.env("SAM_PROVIDER_KEY","synthetic-key").env("SAM_DOCS_TOKEN","synthetic-docs").env("SAM_DECLARED","synthetic-declared");}

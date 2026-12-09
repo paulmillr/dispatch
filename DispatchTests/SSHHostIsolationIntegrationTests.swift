@@ -7,7 +7,12 @@ import XCTest
 final class SSHHostIsolationIntegrationTests: RecordedCase {
     func testDistinctAuthenticatedHostsIsolateCollidingHerdrAndCodexIdentities() async throws {
         let profile = try await SSHLinuxTestProfile.load()
-        let root = URL(fileURLWithPath: "/private/tmp/hhi-" + System.uuid().uuidString.prefix(8)), state = root.appendingPathComponent("state")
+        // The same canonical path on both hosts (macOS's /private/tmp, not its /tmp link), inside the run's root: the Mac
+        // host's helper is a test's, which installs Codex's hooks nowhere else (helper process.rs `contained`); under
+        // /private/tmp itself the install was refused and the Mac's Codex never bound.
+        // (URL's symlink resolution gives /tmp back for /private/tmp: the canonical spelling is written out.)
+        let temporary = System.temporary.path.hasPrefix("/tmp/") ? "/private" + System.temporary.path : System.temporary.path
+        let root = URL(fileURLWithPath: temporary).appendingPathComponent("hhi-" + System.uuid().uuidString.prefix(8)), state = root.appendingPathComponent("state")
         let fixture = try await CodexEndpointFixture(prefix: "unused", delay: 0.01, hooks: false, state: state)
         var passed = false
         defer { await AppReplay.retire {

@@ -145,7 +145,13 @@ final class FilesDropTests: RecordedCase {
         try await TestSupport.eventually { !FileManager.default.fileExists(atPath: replacedFolder) }
     }
 
+    /// The sweep reads the real temporary folder and process table and is skipped while a case replays: the whole test
+    /// is live work (`AppReplay.live`), in replay too, and records nothing.
     func testClipboardSweepRemovesOnlyStaleDispatchFolders() throws {
+        try AppReplay.live { try clipboardSweepRemovesOnlyStaleDispatchFolders() }
+    }
+
+    private func clipboardSweepRemovesOnlyStaleDispatchFolders() throws {
         defer { FilesClipboardFolder.removeAll() }
         let current = try FilesClipboardFolder.next()
         let stale = System.temporary.appendingPathComponent(FilesClipboardFolder.prefix + "99999999-" + System.uuid().uuidString)
@@ -165,40 +171,46 @@ final class FilesDropTests: RecordedCase {
     }
 
     func testDownloadReplacementIsBoundToTheApprovedObject() async throws {
+        // Every file of the case goes through System: replay creates none of them, so a direct read or write here
+        // would meet a folder that does not exist.
         let root = System.temporary.appendingPathComponent("download-replacement-" + System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { try? await System.remove(root) }
         try await System.directory(root)
+        let text = { (url: URL) async throws -> String in String(decoding: try await System.read(url), as: UTF8.self) }
         let destination = root.appendingPathComponent("report.txt")
         let approved = root.appendingPathComponent("approved.txt")
         let firstDownload = root.appendingPathComponent("first-download.txt")
         let secondDownload = root.appendingPathComponent("second-download.txt")
-        try Data("approved".utf8).write(to: destination)
+        try await System.write(Data("approved".utf8), to: destination)
         let found = await System.identity(destination)
         let identity = try XCTUnwrap(found)
-        try Data("first".utf8).write(to: firstDownload)
+        try await System.write(Data("first".utf8), to: firstDownload)
         try await System.replace(firstDownload, at: destination, replacing: identity)
-        XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "first")
+        let replaced = try await text(destination)
+        XCTAssertEqual(replaced, "first")
         let firstLeft = await System.exists(firstDownload)
         XCTAssertFalse(firstLeft)
 
         try await System.move(destination, to: approved)
-        try Data("new occupant".utf8).write(to: destination)
-        try Data("second".utf8).write(to: secondDownload)
+        try await System.write(Data("new occupant".utf8), to: destination)
+        try await System.write(Data("second".utf8), to: secondDownload)
         var refused = false
         do { try await System.replace(secondDownload, at: destination, replacing: identity) } catch { refused = true }
         XCTAssertTrue(refused, "another object at the approved path is never replaced")
-        XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "new occupant")
-        XCTAssertEqual(try String(contentsOf: secondDownload, encoding: .utf8), "second")
+        let occupant = try await text(destination), second = try await text(secondDownload)
+        XCTAssertEqual(occupant, "new occupant")
+        XCTAssertEqual(second, "second")
 
         let newlyOccupied = root.appendingPathComponent("new-name.txt")
         let thirdDownload = root.appendingPathComponent("third-download.txt")
-        try Data("raced in".utf8).write(to: newlyOccupied)
-        try Data("third".utf8).write(to: thirdDownload)
+        try await System.write(Data("raced in".utf8), to: newlyOccupied)
+        try await System.write(Data("third".utf8), to: thirdDownload)
         var moved = true
         do { try await System.move(thirdDownload, to: newlyOccupied) } catch { moved = false }
         XCTAssertFalse(moved, "a move never overwrites what raced in")
-        XCTAssertEqual(try String(contentsOf: newlyOccupied, encoding: .utf8), "raced in")
-        XCTAssertEqual(try String(contentsOf: thirdDownload, encoding: .utf8), "third")
+        let racedIn = try await text(newlyOccupied), third = try await text(thirdDownload)
+        XCTAssertEqual(racedIn, "raced in")
+        XCTAssertEqual(third, "third")
     }
 
     /// Download… into a folder: each item under its own name, or Finder's "name 2" beside one there or picked for an

@@ -38,7 +38,7 @@ fn ended(app:&mut App,object:u32)->Option<i32> {
 #[test]
 fn a_killed_pane_ends_and_calls_on_it_are_answered() {
     let mut app=App::new();let parent=session(&mut app);
-    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some("exec sleep 1000".into()),..Default::default()}.encoded());
+    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some(script("exec sleep 1000")),..Default::default()}.encoded());
     let pane=commands::MuxCreate::read_result(&app.result(1)).unwrap().pane;
     app.call(2,commands::MuxProcess::PART,commands::MuxProcess::ID,api::MuxProcessParams{pane}.encoded());
     let pid=commands::MuxProcess::read_result(&app.result(2)).unwrap().process.unwrap().pid;
@@ -60,7 +60,7 @@ fn a_killed_pane_ends_and_calls_on_it_are_answered() {
 #[test]
 fn a_stopped_pane_whose_terminal_still_gets_output_ends() {
     let mut app=App::new();let parent=session(&mut app);
-    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some("yes dispatch & exec sleep 1000".into()),..Default::default()}.encoded());
+    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some(script("yes dispatch & exec sleep 1000")),..Default::default()}.encoded());
     app.result(1);serving(&mut app,2);app.end();
 }
 
@@ -88,7 +88,7 @@ fn a_pane_whose_command_is_not_found_ends_alone() {
 #[test]
 fn writes_after_a_programs_end_are_answered() {
     let mut app=App::new();let parent=session(&mut app);
-    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some("exec /bin/sh".into()),..Default::default()}.encoded());
+    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some(script("exec /bin/sh")),..Default::default()}.encoded());
     let pane=commands::MuxCreate::read_result(&app.result(1)).unwrap().pane;
     app.call(2,commands::PtyOpen::PART,commands::PtyOpen::ID,api::PtyOpenParams{object:1,pane,grid:None,above:None}.encoded());app.result(2);
     app.call(3,commands::PtySend::PART,commands::PtySend::ID,api::PtySendParams{object:1,bytes:b"exit 5\n".to_vec()}.encoded());
@@ -105,12 +105,12 @@ fn an_owned_tmux_control_client_that_ends_is_its_backends_end() {
     let mut app=App::new();
     let quote=|s:&str|format!("'{}'",s.replace('\'',"'\\''"));
     let directory=std::fs::File::open(&app.root).unwrap();
-    let socket=format!("/proc/{}/fd/{}/ended.sock",std::process::id(),directory.as_raw_fd());
+    let socket=socket_in(&app.root,&directory,"ended.sock").into_os_string().into_string().unwrap();
     struct Server(String);
     impl Drop for Server {fn drop(&mut self){let _=Command::new(isolation::tool("tmux")).args(["-S",&self.0,"kill-server"]).stdout(Stdio::null()).stderr(Stdio::null()).status();}}
     let server=Server(socket);
     let parent=session(&mut app);
-    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some(format!("tmux -S {0} -f /dev/null new-session -d -s fixture /bin/sh; tmux -S {0} -CC attach -t fixture; exec /bin/sh",quote(&server.0))),..Default::default()}.encoded());
+    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some(script(&format!("tmux -S {0} -f /dev/null new-session -d -s fixture /bin/sh; tmux -S {0} -CC attach -t fixture; exec /bin/sh",quote(&server.0)))),..Default::default()}.encoded());
     let carrier=api::MuxCreated::decode(&app.result(1)).unwrap().pane;
     app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Tree(t))) if t.object==902&&t.tree.sessions.iter().flat_map(|s|&s.windows).flat_map(|w|&w.panes).any(|p|p.id==carrier&&p.foreground.iter().any(|p|p.name=="tmux")))));
     app.call(2,commands::MuxClaim::PART,commands::MuxClaim::ID,api::MuxClaimParams{kind:api::MuxKind::TMUX,enabled:true,close_launching:false}.encoded());app.result(2);
@@ -143,7 +143,7 @@ fn trapping(app:&mut App,id:u64,trap:&str)->(u16,u32,PathBuf) {
     let (ready,done)=(app.root.join(format!("ready-{id}")),app.root.join(format!("done-{id}")));
     let quote=|s:&str|format!("'{}'",s.replace('\'',"'\\''"));
     let trap=trap.replace("DONE",&quote(done.to_str().unwrap()));
-    app.call(id,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some(format!("trap {} HUP; : > {}; while :; do sleep 1; done",quote(&trap),quote(ready.to_str().unwrap()))),..Default::default()}.encoded());
+    app.call(id,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some(script(&format!("trap {} HUP; : > {}; while :; do sleep 1; done",quote(&trap),quote(ready.to_str().unwrap())))),..Default::default()}.encoded());
     let pane=commands::MuxCreate::read_result(&app.result(id)).unwrap().pane;
     app.call(id+1,commands::MuxProcess::PART,commands::MuxProcess::ID,api::MuxProcessParams{pane}.encoded());
     let pid=commands::MuxProcess::read_result(&app.result(id+1)).unwrap().process.unwrap().pid;
@@ -203,7 +203,7 @@ fn a_killed_detached_pane_answers_at_once_and_its_program_is_reaped_later() {
     let (ready,done)=(app.root.join("ready"),app.root.join("done"));
     let quote=|s:&str|format!("'{}'",s.replace('\'',"'\\''"));
     let trap=format!("sleep 1; : > {}; exit 0",quote(done.to_str().unwrap()));
-    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,detached:true,command:Some(format!("trap {} HUP; : > {}; while :; do sleep 1; done",quote(&trap),quote(ready.to_str().unwrap()))),..Default::default()}.encoded());
+    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,detached:true,command:Some(script(&format!("trap {} HUP; : > {}; while :; do sleep 1; done",quote(&trap),quote(ready.to_str().unwrap())))),..Default::default()}.encoded());
     let pane=commands::MuxCreate::read_result(&app.result(1)).unwrap().pane;
     app.call(2,commands::MuxProcess::PART,commands::MuxProcess::ID,api::MuxProcessParams{pane}.encoded());
     let pid=commands::MuxProcess::read_result(&app.result(2)).unwrap().process.unwrap().pid;

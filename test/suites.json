@@ -3582,7 +3582,7 @@
     "DispatchTests/HostStatisticsStoreTests/testViewedStatisticsSampleEverySecondUnlessLowPower": "fast"
   },
   "transports": {
-    "DispatchTests/HostLinuxIntegrationTests/testLinuxIdentityAndCreationInRemoteHerdr": "udp",
+    "DispatchTests/HostLinuxIntegrationTests/testLinuxIdentityAndCreationInRemoteHerdr": "auto",
     "DispatchTests/SSHClaudeIntegrationTests/testRemoteTmuxClaudeChatSurvivesInPlaceReconnect": "ssh",
     "DispatchTests/SSHConsumerCleanupTests/testApplicationQuitRepliesAfterMasterHelperAndMailboxCleanup": "udp",
     "DispatchTests/SSHConsumerCleanupTests/testFailedHerdrLaunchDoesNotRetainMasterAfterOriginExit": "udp",

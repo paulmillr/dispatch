@@ -482,6 +482,15 @@ fn attribute_change_reads_no_page(name: &str, key: &str, session: &str, bytes: &
     let _ = world.changed(std::time::Duration::from_secs(1));
     let read = world.read();
     assert!(read < 8_192, "{key}: no page read again: {read}");
+    // Its lines are still kept: what it grows by next is read alone, not the page again (each read that found the
+    // file unchanged dropped them).
+    if key == "claude" {
+        world.append(&turn(400));
+        let pages = world.changed(std::time::Duration::from_secs(5));
+        assert_eq!(pages.last().and_then(answer).as_deref(), Some("answer 400"));
+        let appended = world.read();
+        assert!(appended < 8_192, "{key}: an append after an attribute change costs what was appended: {appended}");
+    }
 }
 
 /// 0.1.9 helper/core/src/tail.test.rs:315 a_replaced_or_shortened_transcript_is_read_again.

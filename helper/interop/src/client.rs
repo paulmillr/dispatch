@@ -291,7 +291,9 @@ fn colors() -> std::io::Result<()> {
     let dirs = std::env::var("TERMINFO").ok().into_iter().chain(home)
         .chain(listed.split(':').filter(|d| !d.is_empty()).map(String::from))
         .chain(["/etc/terminfo", "/lib/terminfo", "/usr/share/terminfo"].map(String::from));
-    let entry = dirs.filter_map(|d| term.chars().next().and_then(|c| std::fs::read(format!("{d}/{c}/{term}")).ok())).next()
+    // An entry is under its first character's folder, or (ncurses' hashed layout: a Mac's) that character's hex code's.
+    let entry = dirs.filter_map(|d| term.chars().next().and_then(|c| std::fs::read(format!("{d}/{c}/{term}")).ok()
+            .or_else(|| std::fs::read(format!("{d}/{:02x}/{term}", u32::from(c))).ok()))).next()
         .ok_or_else(|| std::io::Error::other(format!("'{term}': unknown terminal type.")))?;
     let short = |at: usize| entry.get(at..at + 2).map_or(0, |b| i16::from_le_bytes([b[0], b[1]]) as i64);
     let wide = short(0) == 0o1036;

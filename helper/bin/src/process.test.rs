@@ -113,3 +113,49 @@ fn login_home_is_reported_only_when_it_differs_from_the_passwd_home() {
         assert_eq!(login_home("/home/u",path.map(Path::new)),None);
     }
 }
+
+/// What `ssh::session_environment_of` (ssh/login.rs) can read on a Mac: another process's environment, but on macOS 27
+/// none of a platform binary's. A login Dispatch only observes is `/usr/bin/ssh` itself, and the shell that started it is
+/// one too (`/bin/zsh`): such a login has no SendEnv values to resume with (docs/integrations.md, SSH). Dispatch's own
+/// wrapper (`dispatch-helper ssh`, as this test binary, not a platform binary) shows its own. When this fails on a newer
+/// macOS, those values can be read again and the limit in the docs can go.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_27_shows_no_other_process_a_platform_binarys_environment() {
+    let version = String::from_utf8_lossy(&sysctl_text_bytes(c"kern.osproductversion", 64).unwrap()).trim_end_matches('\0').to_owned();
+    if version.split('.').next().and_then(|major| major.parse::<u32>().ok()).is_none_or(|major| major < 27) { return; }
+    // What the kernel reports is a process's environment as it was started (as a launcher's, its terminal's then).
+    let own = identity(std::process::id()).unwrap();
+    let home = std::env::var_os("HOME").expect("a test runs with HOME");
+    assert_eq!(variables_matching(&own, |name| name == "HOME").unwrap().get("HOME").map(Vec::as_slice), Some(home.as_encoded_bytes()));
+    let named = |name: &str| name == "DISPATCH_PROBE_VALUE";
+    let started = [
+        std::process::Command::new("/usr/bin/ssh").args(["-F", "/dev/null", "-o", "BatchMode=yes", "-o", "ProxyCommand=/bin/sleep 30", "probe.invalid"]),
+        std::process::Command::new("/bin/zsh").args(["-f", "-c", "/bin/sleep 30; :"]),
+    ].map(|command| command.env("DISPATCH_PROBE_VALUE", "probe").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null()).spawn().unwrap());
+    for mut child in started {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let process = loop {
+            if let Ok(process) = identity(child.id()) && process.executable.starts_with('/') { break process }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let seen = variables_matching(&process, named);
+        let _ = child.kill(); let _ = child.wait();
+        assert!(seen.unwrap().is_empty(), "{} shows its environment again", process.executable);
+    }
+}
+
+/// A test's helper (cargo's environment: DISPATCH_TEST_ROOT, a scratch HOME) has its scratch home, and refuses, loudly,
+/// to write in the account's own home, however the path is spelled.
+#[test]
+fn a_test_helper_never_writes_the_accounts_home() {
+    let home = home().unwrap();
+    assert!(test_root().is_some() && !holds_account(&home), "{}", home.display());
+    assert!(contained(&home.join(".codex/hooks.json")).is_ok());
+    let account = passwd_home().unwrap();
+    for path in [account.join(".codex/hooks.json"), account.join(".claude/settings.json"), home.join(home.strip_prefix(&account).map_or_else(|_| std::path::PathBuf::new(), |inside| inside.components().map(|_| "..").collect())).join(".pi/agent")] {
+        assert_eq!(contained(&path).map_err(|error| error.kind()), Err(io::ErrorKind::PermissionDenied), "{}", path.display());
+    }
+}

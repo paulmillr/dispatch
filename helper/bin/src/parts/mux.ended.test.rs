@@ -82,8 +82,13 @@ fn a_restore_queued_on_a_client_that_ended_reopens_its_server() {
     let detached = tmux.trees[&5].detached[0].id;
     let clients = Tmux::command(&tmux.child.root, "tmux").args(["list-clients", "-F", "#{client_control_mode} #{client_pid}"]).output().unwrap();
     let client = String::from_utf8(clients.stdout).unwrap().lines().find_map(|l| l.strip_prefix("1 ").map(String::from)).expect("the control client");
-    let stat = std::fs::read_to_string(format!("/proc/{client}/stat")).unwrap();
-    let shell = stat.rsplit_once(") ").unwrap().1.split_whitespace().nth(1).unwrap().to_owned();
+    // The client's parent: the attach's shell.
+    let shell = if cfg!(target_os = "linux") {
+        let stat = std::fs::read_to_string(format!("/proc/{client}/stat")).unwrap();
+        stat.rsplit_once(") ").unwrap().1.split_whitespace().nth(1).unwrap().to_owned()
+    } else {
+        String::from_utf8(Command::new("/bin/ps").args(["-o", "ppid=", "-p", &client]).output().unwrap().stdout).unwrap().trim().to_owned()
+    };
     let helper = tmux.child.id().to_string();
     let signal = |signal: &str, pid: &str| assert!(Command::new("kill").args([signal, pid]).status().unwrap().success());
     signal("-STOP", &helper);

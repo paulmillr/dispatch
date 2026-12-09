@@ -565,7 +565,9 @@ enum Home {
     }
 
     /// While testing, this process's own environment moves to the test home (HOME there, the test PATH, no
-    /// variables that move an agent's home): every process it starts, however, inherits it. Nor does it keep what
+    /// variables that move an agent's or a shell's files elsewhere): every process it starts, however, inherits it. Only
+    /// login(1) would set the account's own HOME again: neither the helper's terminals nor the app's own start it while
+    /// testing (helper native.rs `logs_in`, `System.Machine.launch`). Nor does it keep what
     /// names this Mac or the account's login session (Xcode's run destination: the device's UDID and name; the
     /// session's SSH agent socket): nothing a test runs needs them, and every recording would keep them.
     static func isolate() {
@@ -575,7 +577,10 @@ enum Home {
         setenv("ZDOTDIR", System.home.path, 1)
         setenv("DISPATCH_SSH_ZDOTDIR", "/var/empty", 1)
         setenv("PATH", System.path, 1)
-        for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "RUN_DESTINATION_DEVICE_NAME",
+        // The XDG base directories default to the home's (~/.config, ~/.local/...): one the runner set names the
+        // account's own, where an agent or a shell would then write.
+        for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+                     "XDG_CACHE_HOME", "HISTFILE", "RUN_DESTINATION_DEVICE_NAME",
                      "RUN_DESTINATION_DEVICE_UDID", "RUN_DESTINATION_DEVICE_PLATFORM_IDENTIFIER", "SSH_AUTH_SOCK"] { unsetenv(name) }
     }
 }

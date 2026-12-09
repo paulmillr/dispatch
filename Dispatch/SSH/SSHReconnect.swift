@@ -1,6 +1,7 @@
 import AppKit
 import Network
 import Observation
+import os
 
 /// Why an automatic reconnect stopped short. An unreachable host, and a login whose later steps did not finish in time
 /// (`interrupted`: a slow link), are tried again by themselves; a refusal (a password or passphrase, a changed host key,
@@ -704,36 +705,73 @@ enum SSHReconnectLogin {
     }
 
     /// A Reconnect's own login: ssh run by the app with askpass, its output in the host's reconnect log, its input
-    /// what the log's field types (an older ssh that asks on its terminal).
+    /// what the log's field types (an older ssh that asks on its terminal). A case journals it as a lifetime of its own
+    /// (`open.login`: its output and exit as the world gave them, and its hangup): a replay starts no ssh,
+    /// its recorded output and exit come instead (an ssh run live there would log in nowhere, or fail by its own timing).
     @MainActor final class Login {
         private let process = Process()
         private let input = Pipe()
+        private let ticket: AppReplay.Ticket?
+        /// The lifetime's end went to the journal (its exit, or the hangup that ends it first): once.
+        private let ended = OSAllocatedUnfairLock(initialState: false)
         private(set) var closed = false
         private(set) var status: Int32?
 
         init(executable: String, arguments: [String], environment: [String: String], directory: String?, host: HostID) throws {
-            let output = Pipe()
+            let directory = directory ?? System.home.path
+            let ticket = try AppReplay.open(kind: "login", input: AppReplay.value([directory, executable] + arguments))
+            self.ticket = ticket
+            let output: @Sendable (Data) -> Void = { bytes in
+                DispatchQueue.main.async { MainActor.assumeIsolated { TerminalRuntime.shared.hosts.reconnect.loginOutput(host, bytes) } }
+            }
+            if let ticket, ticket.replaying {
+                ticket.through(.main)
+                try ticket.listen({ [weak self] event in
+                    switch event.kind {
+                    case "in.output": output(AppReplay.bytes(event.value))
+                    case "in.exit":
+                        // Empty: the app hung up first, so ssh ended without its exit reaching the app.
+                        guard let status = try? AppReplay.decode(Int32.self, event.value) else { return }
+                        DispatchQueue.main.async { MainActor.assumeIsolated { self?.status = status } }
+                    default: AppReplay.fail(HelperFailure(code: "replay", message: "Unexpected login journal event: " + event.kind))
+                    }
+                }, failed: { _ in })
+                return
+            }
+            let ended = self.ended
             process.executableURL = URL(fileURLWithPath: executable)
             process.arguments = arguments
             process.environment = System.inherited.merging(environment) { _, new in new }
             // ssh runs where the connection was typed (`SSHShell.directory`): its relative paths resolve as they did.
-            process.currentDirectoryURL = URL(fileURLWithPath: directory ?? System.home.path, isDirectory: true)
-            process.standardInput = input; process.standardOutput = output; process.standardError = output
-            output.fileHandleForReading.readabilityHandler = { handle in
+            process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true)
+            process.standardInput = input
+            let pipe = Pipe()
+            process.standardOutput = pipe; process.standardError = pipe
+            pipe.fileHandleForReading.readabilityHandler = { handle in
                 let bytes = handle.availableData
                 guard !bytes.isEmpty else { handle.readabilityHandler = nil; return }
-                DispatchQueue.main.async { MainActor.assumeIsolated { TerminalRuntime.shared.hosts.reconnect.loginOutput(host, bytes) } }
+                // Output after the lifetime ended (its hangup) never reached a journal reader: none goes after its end.
+                if !ended.withLock({ $0 }) {
+                    do { try ticket?.emit(kind: "output", value: AppReplay.value(bytes)) } catch { AppReplay.fail(error) }
+                }
+                output(bytes)
             }
             process.terminationHandler = { [weak self] process in
                 let status = process.terminationStatus
+                if ended.withLock({ let first = !$0; $0 = true; return first }) {
+                    do { try ticket?.emit(kind: "exit", value: AppReplay.value(status)) } catch { AppReplay.fail(error) }
+                }
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.status = status } }
             }
             try process.run()
-            try? output.fileHandleForWriting.close()
+            try? pipe.fileHandleForWriting.close()
         }
 
         func type(_ bytes: Data) {
             guard !closed else { return }
+            // What is typed here answers ssh's own terminal prompt (a password): never journaled, and a replay has no
+            // ssh to type to.
+            if ticket?.replaying == true { return }
             try? input.fileHandleForWriting.write(contentsOf: bytes)
         }
 
@@ -741,6 +779,12 @@ enum SSHReconnectLogin {
         func close() {
             guard !closed else { return }
             closed = true
+            do { try ticket?.action(kind: "hangup") } catch { AppReplay.fail(error) }
+            if ticket?.replaying == true { return }
+            // The exit after a hangup never reaches the app: the lifetime ends here.
+            if ended.withLock({ let first = !$0; $0 = true; return first }) {
+                do { try ticket?.emit(kind: "exit") } catch { AppReplay.fail(error) }
+            }
             try? input.fileHandleForWriting.close()
             if process.isRunning { process.terminate() }
         }

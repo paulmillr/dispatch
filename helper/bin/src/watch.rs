@@ -4,8 +4,11 @@
 //! (a symbolic link loop where a directory was, no access, the platform out of watches) ends alone, logged, and counts
 //! as changed once so its reader looks again; `changed` never fails for it. A watch never follows a symbolic link at
 //! its own path (O_NOFOLLOW, IN_DONT_FOLLOW), never blocks opening one (O_NONBLOCK: a FIFO where a directory was), and
-//! the helper keeps at most `WATCHES` of them (on macOS each is a descriptor).
-use std::{collections::{BTreeMap,BTreeSet},fs::File,io,os::{fd::{AsRawFd,FromRawFd,RawFd},unix::ffi::OsStrExt},path::{Path,PathBuf},rc::Rc,cell::RefCell};
+//! the helper keeps at most `WATCHES` of them (on macOS each is a descriptor). Linux: inotify; macOS: kqueue, and FSEvents
+//! for writes to files already in a watched directory, which tells of them a moment after (`watch/fsevents.rs`).
+use std::{collections::{BTreeMap,BTreeSet},io,os::{fd::AsRawFd,unix::ffi::OsStrExt},path::{Path,PathBuf},rc::Rc,cell::RefCell};
+#[cfg(target_os="linux")]
+use std::{fs::File,os::fd::{FromRawFd,RawFd}};
 pub type Shared=Rc<RefCell<Observer>>;
 /// The most paths this helper watches at once (all its observers); macOS: also at most a quarter of its descriptors.
 const WATCHES:usize=4096;
@@ -175,42 +178,10 @@ impl Platform {
 #[cfg(target_os="linux")]
 impl Drop for Platform {fn drop(&mut self){{let mut user=self.user.borrow_mut();user.keys.clear();user.pending.clear();}let _=self.hub.borrow_mut().prune();}}
 #[cfg(target_os="macos")]
-#[repr(C)]
-#[derive(Clone,Copy)]
-struct Event {ident:usize,filter:i16,flags:u16,fflags:u32,data:isize,udata:*mut std::ffi::c_void}
+#[path="watch/fsevents.rs"]
+mod fsevents;
 #[cfg(target_os="macos")]
-unsafe extern "C" {fn kqueue()->i32;fn kevent(fd:i32,changes:*const Event,count:i32,events:*mut Event,room:i32,timeout:*const [isize;2])->i32;}
-#[cfg(target_os="macos")]
-struct Platform {fd:File,paths:BTreeMap<PathBuf,i32>,files:BTreeMap<i32,File>}
-/// The descriptors this helper's watches hold (every observer's).
-#[cfg(target_os="macos")]
-static WATCHED:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
-/// `WATCHES`, and at most a quarter of the descriptors this process may open: its terminals need theirs.
-#[cfg(target_os="macos")]
-fn budget()->usize{
-    unsafe extern "C" {fn getrlimit(resource:i32,limit:*mut [u64;2])->i32;}
-    let mut limit=[0u64;2];
-    let soft=if unsafe{getrlimit(8,&mut limit)}==0{usize::try_from(limit[0]).unwrap_or(usize::MAX)}else{256};
-    (soft/4).clamp(16,WATCHES)
-}
-#[cfg(target_os="macos")]
-impl Platform {
-    fn new()->io::Result<Self>{let fd=unsafe{kqueue()};if fd<0{return Err(io::Error::last_os_error())}Ok(Self {fd:unsafe{File::from_raw_fd(fd)},paths:BTreeMap::new(),files:BTreeMap::new()})}
-    // O_EVTONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK: a link at the path is an error (ELOOP), a FIFO does not block.
-    fn add(&mut self,path:&Path)->io::Result<i32>{
-        use std::os::unix::fs::{OpenOptionsExt,MetadataExt};use std::sync::atomic::Ordering::Relaxed;
-        // The path watched already and still the same: its key, without a descriptor opened to find out.
-        if let Some(id)=self.paths.get(path)&&let Some(old)=self.files.get(id)&&let (Ok(old),Ok(now))=(old.metadata(),std::fs::symlink_metadata(path))&&old.dev()==now.dev()&&old.ino()==now.ino(){return Ok(*id)}
-        if WATCHED.load(Relaxed)>=budget(){return Err(io::Error::other(format!("more than {} paths are watched",budget())))}
-        let file=File::options().read(true).custom_flags(0x8000|0x1000000|0x100|0x4).open(path)?;
-        let id=file.as_raw_fd();let event=Event {ident:id as usize,filter:-4,flags:0x1|0x4|0x20,fflags:0xff,data:0,udata:std::ptr::null_mut()};if unsafe{kevent(self.fd.as_raw_fd(),&event,1,std::ptr::null_mut(),0,std::ptr::null())}<0{return Err(io::Error::last_os_error())}
-        self.paths.insert(path.to_path_buf(),id);if self.files.insert(id,file).is_none(){WATCHED.fetch_add(1,Relaxed);}Ok(id)
-    }
-    fn prune(&mut self,used:&BTreeSet<i32>)->io::Result<()>{self.paths.retain(|_,id|used.contains(id));let before=self.files.len();self.files.retain(|id,_|used.contains(id));WATCHED.fetch_sub(before-self.files.len(),std::sync::atomic::Ordering::Relaxed);Ok(())}
-    fn changed(&mut self)->io::Result<BTreeSet<i32>>{let mut events=[Event {ident:0,filter:0,flags:0,fflags:0,data:0,udata:std::ptr::null_mut()};256];let count=unsafe{kevent(self.fd.as_raw_fd(),std::ptr::null(),0,events.as_mut_ptr(),events.len() as i32,&[0,0])};if count<0{let error=io::Error::last_os_error();return if error.kind()==io::ErrorKind::Interrupted{Ok(BTreeSet::new())}else{Err(error)}}Ok(events[..count as usize].iter().map(|e|e.ident as i32).collect())}
-}
-#[cfg(target_os="macos")]
-impl Drop for Platform {fn drop(&mut self){WATCHED.fetch_sub(self.files.len(),std::sync::atomic::Ordering::Relaxed);}}
+use fsevents::Platform;
 
 #[cfg(all(test,target_os="linux"))]
 #[path="watch.test.rs"]

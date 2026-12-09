@@ -67,6 +67,9 @@ fn traffic_counts_successful_sends_and_all_received_bytes() {
     let mut receiver = Link::udp(socket, None).unwrap();
     let mut sender = Link::udp(UdpSocket::bind("127.0.0.1:0").unwrap(), Some(peer)).unwrap();
     sender.send(vec![b"abc".to_vec()]).unwrap();
+    // Loopback delivers a datagram a moment after its send on Darwin, not during it as Linux does.
+    let fds = receiver.descriptors().into_iter().map(|(fd, read, write)| (fd.host().unwrap(), read, write)).collect::<Vec<_>>();
+    assert!(crate::io::wait_on(&fds, Some(5000))[0].0, "the datagram arrives");
     let mut bytes = [0; 16];
     receiver.receive(&mut bytes, &mut |_, _| true).unwrap();
     assert_eq!((sender.traffic(), receiver.traffic()), (Some(Traffic { sent: 1, sent_bytes: 3, ..Default::default() }), Some(Traffic { received: 1, received_bytes: 3, ..Default::default() })));

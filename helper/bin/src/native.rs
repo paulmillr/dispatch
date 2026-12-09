@@ -297,7 +297,8 @@ impl Native {
         let prepared=self.prepare(p.command.as_deref(),integration).map_err(|e|e.to_string())?;
         let title=prepared.get_program().to_string_lossy().into_owned();
         // A Mac's own new terminal: login(1) first, then its shell as the pane's own process, as 0.1.9's (startup::login).
-        let prepared=if startup.os.as_deref()==Some("macos")&&!self.remote&&p.command.is_none(){crate::startup::login(prepared,"/usr/bin/login".as_ref())}else{prepared};
+        let tested=self.startup.context().is_ok_and(|context|context.root.is_some());
+        let prepared=if logs_in(startup.os.as_deref(),self.remote,p.command.is_some(),tested){crate::startup::login(prepared,"/usr/bin/login".as_ref())}else{prepared};
         let helper=&startup.image;
         let command=|read:Option<&crate::io::Descriptor>|->io::Result<Command>{
             let mut command=if let Some(read)=read{
@@ -773,6 +774,11 @@ impl Pane {
 /// background), so written, the next reader would take it as typed input. A foreground that cannot be read keeps it: a
 /// program still waiting for its answer (device attributes, a cursor report) would wait forever without it, while a
 /// stale answer written is only junk input.
+/// Whether a new terminal runs login(1) before its shell (startup::login): a Mac's own one with no command of its own,
+/// unless a test started this helper (the startup context's recorded test root, DISPATCH_TEST_ROOT). login sets nothing
+/// of the shell's, but writes the account's login records and prints a "Last login" line naming the machine; a test's
+/// terminal is the same login shell (`-l`), as with a quiet login, and leaves the account alone.
+pub(crate) fn logs_in(os:Option<&str>,remote:bool,command:bool,tested:bool)->bool{os==Some("macos")&&!remote&&!command&&!tested}
 fn stale(asker:Option<i32>,foreground:Option<io::Result<i32>>)->bool {matches!((asker,foreground),(Some(asker),Some(Ok(group))) if group!=asker)}
 impl Drop for Pane {fn drop(&mut self){if self.ended.is_none(){let _=self.end();}}}
 impl Drop for Native {fn drop(&mut self){self.hooks.clear();self.panes.clear();}}

@@ -341,7 +341,8 @@ pub fn prepare(
 /// the shell then takes the started process over, with its own arguments and environment. Never login's child: login is
 /// root's, which the helper may not inspect (process::snapshot), so an idle shell under it read as busy and a tmux
 /// control client typed in it could not be verified. The account's name is read when it starts (`id -un`), so that
-/// starting it asks the helper nothing it would have to record.
+/// starting it asks the helper nothing it would have to record. A test's helper never runs it (native.rs `logs_in`): its
+/// terminals start the same login shell without touching the account's login records.
 pub fn login(shell: Command, login: &Path) -> Command {
     const SCRIPT: &str = r#"login=$1; shift; "$login" $([ -e "$HOME/.hushlogin" ] && echo -q) -flp "$(/usr/bin/id -un)" /usr/bin/true; exec "$@""#;
     let mut command = Command::new("/bin/sh");

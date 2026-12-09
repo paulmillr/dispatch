@@ -219,17 +219,22 @@ enum TestSupport {
 
     /// Condition checks count toward the deadline instead of extending a fixed
     /// sleep count. Evaluate expensive diagnostics only on failure.
-    /// A test's own pause (the app's timers run meanwhile): capture waits and records where the test went on (a step);
-    /// replay goes on there once the app did what the recording did by then (AppReplay.step), without waiting.
+    /// A test's own pause (the app's timers run meanwhile): it waits, then records where the test went on (a step); replay
+    /// goes on there once the app did what the recording did by then (AppReplay.step). Replay waits too: the app's timers
+    /// (`System.sleep`) run on wall time in replay as live, and work they drive that records nothing (a fake provider's
+    /// samples) is ordered against the test by that time alone, never by the step.
     static func pause(for duration: Duration, file: StaticString = #filePath, line: UInt = #line) async throws {
-        if !AppReplay.replaying { try await Task.sleep(for: duration) }
+        try await Task.sleep(for: duration)
         try await AppReplay.step(URL(fileURLWithPath: "\(file)").lastPathComponent + ":\(line)")
     }
 
     /// What a wait's end needs besides its condition. A sidebar slide runs on wall time: what a test reads or does next
     /// while one runs (pane widths, the terminal grids they give) would depend on how far it came. A move shows before
-    /// its server answers and goes back when refused: a wait that ended on it would pass whatever the server answers.
+    /// its server answers and goes back when refused: a wait that ended on it would pass whatever the server answers. Chat's
+    /// integration work (hooks installed after an agent starts) reopens its chats when done: a send made while it runs raced
+    /// that reopen, either way live, and a replay could hold only the order its recording had.
     static var settled: Bool {
+        ChatCoordinator.integrationPending == 0 &&
         !TerminalRuntime.shared.helpers.values.contains(where: \.moving) && !NSApp.windows.contains { window in
             window.isVisible && window.contentView.map { PresentationTestSupport.views(of: TerminalSplitView.self, in: $0).contains(where: \.sidebarAnimating) } == true
         }

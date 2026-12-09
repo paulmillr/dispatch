@@ -459,9 +459,9 @@ enum SSHChatTestSupport {
         if !TerminalTestSupport.viewport(terminal: terminal).contains("Hooks need review") {
             try await quitAndRelaunch(command, session: session, terminal: terminal)
         }
-        try await TestSupport.eventually { TerminalTestSupport.viewport(terminal: terminal).contains("Hooks need review") }
+        try await TestSupport.eventually(diagnostic: TerminalTestSupport.viewport(terminal: terminal)) { TerminalTestSupport.viewport(terminal: terminal).contains("Hooks need review") }
         try await Task.sleep(for: .milliseconds(250)); TerminalTestSupport.key(36, "\r", terminal)
-        try await TestSupport.eventually { TerminalTestSupport.viewport(terminal: terminal).contains("trust all") }
+        try await TestSupport.eventually(diagnostic: TerminalTestSupport.viewport(terminal: terminal)) { TerminalTestSupport.viewport(terminal: terminal).contains("trust all") }
         try await Task.sleep(for: .milliseconds(250)); TerminalTestSupport.key(17, "t", terminal)
         try await eventually {
             let config = try? await contents("codex-home/config.toml")

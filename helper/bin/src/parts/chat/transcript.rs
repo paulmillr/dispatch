@@ -44,7 +44,7 @@ impl Page {
 
 /// A read: what it parsed, where its page begins, its file's identity, the page's lines (`Kept`); None: the file was the
 /// one already read (only its attributes changed).
-enum Resolved {Page {parsed:Parsed,before:u64,cursor:Cursor,kept:Kept},Listing(super::overview::Row)}
+enum Resolved {Page {parsed:Parsed,before:u64,cursor:Cursor,kept:Kept},Listing(super::overview::Row),Same(Kept)}
 
 /// The lines of the newest page read, kept for its next read: a file that only grew is read from where its last complete
 /// line ended (0.1.9 helper/core/src/tail.rs, claude archive.rs growth checks), not as a whole page again.
@@ -233,6 +233,8 @@ impl Manager {
                 match result {
                     // The file already read: only its attributes changed (0.1.9 tail.rs: an unchanged transcript costs a stat).
                     Ok(None)=>view.pending=pending,
+                    // Its lines stay kept: a later growth is still read from where they end, not as a whole page.
+                    Ok(Some(Resolved::Same(kept)))=>{view.kept=Some(kept);view.pending=pending;}
                     Ok(Some(Resolved::Listing(row)))=>{view.overview=Some(row);view.error=None;view.pending=false;}
                     Ok(Some(Resolved::Page{parsed,before:lower,cursor,kept}))=>{
                         view.kept=Some(kept);
@@ -289,7 +291,7 @@ impl Manager {
                     _=>None,
                 };
                 let mut page=match grown {
-                    Some(Grown::Same)=>return Ok(None),
+                    Some(Grown::Same(kept))=>return Ok(Some(Resolved::Same(kept))),
                     Some(Grown::Page(page))=>page,
                     None=>page(source.as_ref(),(&owner,id),path,&request,expected,&stop)?,
                 };
@@ -378,17 +380,17 @@ pub(super) fn page(source:&dyn Io,owner:(&str,u64),path:&Path,key:&Key,expected:
     Ok(Page{lines,head,before:position,cursor,reader,older:Default::default(),searched:false,keeping:false,kept:Vec::new()})
 }
 
-enum Grown {Same,Page(Page)}
+enum Grown {Same(Kept),Page(Page)}
 
 /// The newest page of a file that only grew since `kept` was read from it: the lines after its last complete one, read
 /// from there, joined to `kept` and cut to a page as `page` cuts one (Claude's). Same: the file read before (only its
-/// attributes changed; any harness). None: read it whole (`page`): another file, a rewrite, an append past CAP, or a Pi
+/// attributes changed; any harness), `kept` given back. None: read it whole (`page`): another file, a rewrite, an append past CAP, or a Pi
 /// page that grew.
 fn grow(source:&dyn Io,owner:(&str,u64),path:&Path,key:&Key,expected:&Cursor,kept:Kept,stop:&AtomicBool)->io::Result<Option<Grown>> {
     let file=source.open(owner,path)?;
     let metadata=file.metadata()?;
     if expected.check(file.as_ref(),&metadata,stop).is_err(){return Ok(None)}
-    if metadata.size==expected.metadata.size{return Ok(Some(Grown::Same))}
+    if metadata.size==expected.metadata.size{return Ok(Some(Grown::Same(kept)))}
     // A Pi page is its session tree's branch, read back to its root as it reads (pi::read): read whole. A Codex page reads
     // back only for turns its lines lack (codex::read), from where its kept lines begin.
     if !matches!(key.harness.as_str(),"claude"|"codex"|"nanocodex"){return Ok(None)}

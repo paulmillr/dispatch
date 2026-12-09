@@ -1169,7 +1169,10 @@ Found while building the thread and its animations; each cost a debugging sessio
   `TEST_RUNNER_DISPATCH_UI_SHOTS=<folder>` keeps screenshots.
 - **Live fixture.** Makes this Mac a host: a loopback sshd with private HOME and sockets, a private tmux server, and
   Claude Code from `build/test-tools` against a local Messages API. The simulator cannot start processes, so `serve`
-  restarts sshd when a test asks.
+  restarts sshd when a test asks. A case that needs a host without tmux or herdr asks for `no-multiplexer`: the
+  sessions then run under `sandbox-exec` refusing to read any path ending in `/tmux` or `/herdr`, since the helper
+  would otherwise find this Mac's own (the login shell's PATH, which `/etc/paths.d` extends, and the well-known
+  folders it trusts, `helper/bin/src/launch/search.rs`).
 
   ```sh
   python3 scripts/mobile-live-fixture.py start /tmp/sim-int

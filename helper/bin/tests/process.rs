@@ -29,7 +29,8 @@ impl App {
             // The helper's HOME and test root: its sockets are below it (isolation::sockets: sun_path).
             let root = isolation::sockets().join(format!("dispatch-generated-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
             match std::fs::DirBuilder::new().mode(0o700).create(&root) {
-                Ok(()) => break root,
+                // As the helper sees it: macOS's /tmp is a link to /private/tmp, and paths the helper reports are real.
+                Ok(()) => break root.canonicalize().unwrap(),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => panic!("private helper fixture: {error}"),
             }
@@ -163,13 +164,26 @@ impl Drop for Server {
 }
 unsafe extern "C" { fn kill(pid: i32, signal: i32) -> i32; }
 
+/// A shell script as a local native pane's command. A Mac runs a local pane's command as one program (`exec -l
+/// <command>`, as a Mac terminal starts one: the helper's native.rs `prepare`), so there the script goes to sh; elsewhere
+/// the pane's shell runs it (`sh -c`), as it is.
+fn script(command:&str)->String {
+    if cfg!(target_os="macos") {format!("/bin/sh -c '{}'",command.replace('\'',"'\\''"))} else {command.to_owned()}
+}
+
+/// A Unix socket `name` in `root`, the directory `directory` holds open. On Linux by that descriptor (`/proc/PID/fd/N`):
+/// short whatever the root's path; elsewhere the root's own path, which the short test root keeps within sun_path.
+fn socket_in(root:&std::path::Path,directory:&std::fs::File,name:&str)->PathBuf {
+    if cfg!(target_os="linux") {PathBuf::from(format!("/proc/{}/fd/{}/{name}",std::process::id(),directory.as_raw_fd()))} else {root.join(name)}
+}
+
 /// All generated mutations of an adopted tmux node belong to its real control client.
 #[test]
 fn tmux_mutations_use_the_adopted_control_client() {
     for early in [true,false] {
     let mut app=App::new();
     let directory=std::fs::File::open(&app.root).unwrap();
-    let server=Server{socket:PathBuf::from(format!("/proc/{}/fd/{}/mutations.sock",std::process::id(),directory.as_raw_fd())),_directory:directory};
+    let server=Server{socket:socket_in(&app.root,&directory,"mutations.sock"),_directory:directory};
     let run=|args:&[&str]|{let output=Command::new(isolation::tool("tmux")).arg("-S").arg(&server.socket).args(args).output().unwrap();assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));output.stdout};
     run(&["-f","/dev/null","new-session","-d","-s","fixture","/bin/sh"]);
     run(&["split-window","-h","-t","fixture:0","/bin/sh"]);
@@ -317,7 +331,7 @@ fn tmux_mutations_use_the_adopted_control_client() {
         assert_eq!(commands::MuxDismiss::read_result(&app.result(74)).unwrap(),api::MuxDismissed{closed:true,confirmation:false,detached:false});
         assert_eq!(String::from_utf8(run(&["list-panes","-a","-F","#{pane_id}|#{pane_pid}|#{window_id}"])).unwrap(),latest,"force closes only the selected busy native work");
         // Explicit commands run under the startup shell (`$SHELL -c`, 1c7d64f8); exec keeps the idle shell the pane process.
-        app.call(75,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:group.id,command:Some("exec /bin/sh".into()),..Default::default()}.encoded());
+        app.call(75,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:group.id,command:Some(script("exec /bin/sh")),..Default::default()}.encoded());
         let idle=commands::MuxCreate::read_result(&app.result(75)).unwrap();
         app.call(76,commands::MuxOpen::PART,commands::MuxOpen::ID,api::MuxOpenParams{ features: None,object:12,key:api::MuxKey::Backend(api::MuxKeyBackend{id:backend})}.encoded());app.result(76);
         app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Tree(t))) if t.object==12&&t.tree.sessions.iter().flat_map(|s|&s.windows).flat_map(|w|&w.panes).any(|p|p.id==idle.pane&&p.busy==Some(false)))));
@@ -415,13 +429,15 @@ if '-O' in args:
  sys.exit(0)
 if '-N' in args:
  path=args[args.index('-S')+1]; directory=os.open(str(Path(path).parent),os.O_RDONLY|os.O_DIRECTORY)
- listener=socket.socket(socket.AF_UNIX);listener.bind('/proc/self/fd/%s/%s'%(directory,Path(path).name));listener.listen()
+ # Linux: by the directory's descriptor, short whatever its path; elsewhere by its path (the test root is short)
+ at=('/proc/self/fd/%s/%s'%(directory,Path(path).name)) if os.path.isdir('/proc/self/fd') else path
+ listener=socket.socket(socket.AF_UNIX);listener.bind(at);listener.listen()
  # -f: authenticated, the master goes on in the background, out of the terminal's session (ssh's ControlPersist fork)
  if '-f' in args:
   if os.fork():os._exit(0)
   os.setsid();null=os.open('/dev/null',os.O_RDWR)
   for fd in (0,1,2):os.dup2(null,fd)
- with open('/proc/self/fd/%s/%s.pid'%(directory,Path(path).name),'w') as f:f.write(str(os.getpid()))
+ with open(at+'.pid','w') as f:f.write(str(os.getpid()))
  for _ in iter(int,1):time.sleep(1)
 if '--' in args:
  rest=args[args.index('--')+1:]
@@ -452,7 +468,7 @@ fn native_and_retained_tmux_launchers_are_discovered_through_their_real_socket()
         let login=fixture(&app,pipe);
         let server=if tmux {
             let directory=std::fs::File::open(&app.root).unwrap();
-            let socket=PathBuf::from(format!("/proc/{}/fd/{}/tmux.sock",std::process::id(),directory.as_raw_fd()));
+            let socket=socket_in(&app.root,&directory,"tmux.sock");
             let status=Command::new(isolation::tool("tmux")).args(["-S"]).arg(&socket).args(["-f","/dev/null","new-session","-d","-s","fixture",&login])
                 .env("HOME",&app.root).env("DISPATCH_TEST_ROOT",&app.root).env_remove("DISPATCH_CAPTURE").status().unwrap();
             assert!(status.success());Some(Server{socket,_directory:directory})
@@ -471,7 +487,7 @@ fn native_and_retained_tmux_launchers_are_discovered_through_their_real_socket()
             if tmux {app.call(3,commands::MuxClaim::PART,commands::MuxClaim::ID,api::MuxClaimParams{kind:api::MuxKind::TMUX,enabled:true,close_launching:false}.encoded());app.result(3);}
             let command=server.as_ref().map_or_else(||login.clone(),|s|format!("tmux -S {} -CC attach -t fixture",quote(s.socket.to_str().unwrap())));
             let status=app.root.join("ordinary-status");
-            let command=if !tmux&&!udp&&!pipe{format!("{command}; {}",status_to(&status))}else{command};
+            let command=if !tmux&&!udp&&!pipe{script(&format!("{command}; {}",status_to(&status)))}else{command};
             app.call(4,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent,command:Some(command),..Default::default()}.encoded());
             let carrier=commands::MuxCreate::read_result(&app.result(4)).unwrap().pane;
             let opened=loop {
@@ -559,7 +575,7 @@ fn ordinary_foreground_ssh_publishes_an_unverified_host() {
     app.call(2,commands::MuxOpen::PART,commands::MuxOpen::ID,api::MuxOpenParams{ features: None,object:2,key:api::MuxKey::Backend(api::MuxKeyBackend{id:backend})}.encoded());app.result(2);
     let Envelope::Notify(n)=app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Tree(t))) if t.object==2&&!t.tree.sessions.is_empty())))else{unreachable!()};
     let Some(Notify::Mux(notify::Mux::Tree(t)))=Notify::read(n.part,n.notify,&n.data)else{unreachable!()};
-    app.call(3,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:t.tree.sessions[0].id,command:Some(format!("/usr/bin/ssh -F /dev/null -p {port} fixture@127.0.0.1; exec /bin/sh")),..Default::default()}.encoded());
+    app.call(3,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:t.tree.sessions[0].id,command:Some(script(&format!("/usr/bin/ssh -F /dev/null -p {port} fixture@127.0.0.1; exec /bin/sh"))),..Default::default()}.encoded());
     let pane=commands::MuxCreate::read_result(&app.result(3)).unwrap().pane;
     let (socket,_)=listener.accept().unwrap();
     let Envelope::Notify(n)=app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Tree(t))) if t.object==2&&t.tree.sessions.iter().flat_map(|s|&s.windows).flat_map(|w|&w.panes).any(|p|p.id==pane&&p.foreground.iter().any(|p|p.name=="ssh")))))else{unreachable!()};

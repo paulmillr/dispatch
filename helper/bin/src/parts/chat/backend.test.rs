@@ -471,7 +471,7 @@ impl Hooked {
     fn new(name:&str)->Self{
         let folder=std::env::temp_dir().join(format!("hook-{name}-{}",std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let program=folder.join("claude");std::fs::copy("/bin/sleep",&program).unwrap();
+        let program=crate::process::stand_in(&folder,"claude"); // a program named claude (process::stand_in)
         let agent=std::process::Command::new(&program).arg("30").spawn().unwrap();
         let source=crate::process::identity(agent.id()).unwrap();
         let owner=crate::process::identity(std::process::id()).unwrap();
@@ -539,7 +539,7 @@ fn a_shown_question_waits_through_a_reopen_until_its_time() {
 fn a_leased_claude_question_keeps_its_lease_whatever_its_hook_calls_its_folder() {
     let folder=std::env::temp_dir().join(format!("hook-leased-{}",std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    let program=folder.join("claude");std::fs::copy("/bin/sleep",&program).unwrap();
+    let program=crate::process::stand_in(&folder,"claude"); // a program named claude (process::stand_in)
     let mut agent=std::process::Command::new(&program).arg("30").spawn().unwrap();
     let source=crate::process::identity(agent.id()).unwrap();
     let owner=crate::process::identity(std::process::id()).unwrap();
@@ -579,7 +579,7 @@ fn a_leased_claude_question_keeps_its_lease_whatever_its_hook_calls_its_folder()
 fn a_scan_that_misses_a_live_claude_session_keeps_its_hook_lease() {
     let folder=std::env::temp_dir().join(format!("hook-missed-{}",std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    let program=folder.join("claude");std::fs::copy("/bin/sleep",&program).unwrap();
+    let program=crate::process::stand_in(&folder,"claude"); // a program named claude (process::stand_in)
     let mut agent=std::process::Command::new(&program).arg("30").spawn().unwrap();
     let source=crate::process::identity(agent.id()).unwrap();
     let owner=crate::process::identity(std::process::id()).unwrap();

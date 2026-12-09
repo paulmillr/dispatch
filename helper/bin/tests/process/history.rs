@@ -25,7 +25,7 @@ fn rows(ranges:&[api::PtyHistoryRange])->Vec<u64>{let mut rows=ranges.iter().fla
 fn a_views_history_rows_are_pushed_once_and_a_closed_flooding_view_gets_nothing_more(){
     let mut app=App::new();
     let command="seq 1 1000; read x; seq 1001 2000; read x; exec /usr/bin/yes".to_string();
-    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:0,login:Some(true),command:Some(command),..Default::default()}.encoded());
+    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:0,login:Some(true),command:Some(script(&command)),..Default::default()}.encoded());
     let pane=commands::MuxCreate::read_result(&app.result(1)).unwrap().pane;
     app.call(2,commands::PtyOpen::PART,commands::PtyOpen::ID,api::PtyOpenParams{object:2,pane,grid:None,above:None}.encoded());app.result(2);
     let mut pushed=Vec::new();

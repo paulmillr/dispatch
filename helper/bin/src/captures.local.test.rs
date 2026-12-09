@@ -155,7 +155,8 @@ fn a_recording_helper_shows_late_output_and_ends_at_its_input_end() {
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let (mut to, mut from) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
     let send = |to: &mut std::process::ChildStdin, e: Envelope| { let mut bytes = Vec::new(); messages::wire::sized(&mut bytes, |out| e.write(out)); to.write_all(&bytes).unwrap(); };
-    send(&mut to, call::<commands::MuxCreate>(1, MuxCreateParams { parent: 0, command: Some("sleep 1; printf LATE_OUTPUT; exec sleep 30".into()), ..Default::default() }.encoded()));
+    // One program, as a Mac's explicit command runs (`exec -l <command>`, native.rs prepare): a shell for a script.
+    send(&mut to, call::<commands::MuxCreate>(1, MuxCreateParams { parent: 0, command: Some("/bin/sh -c 'sleep 1; printf LATE_OUTPUT; exec sleep 30'".into()), ..Default::default() }.encoded()));
     let (start, mut buffer, mut opened, mut shown) = (Instant::now(), Vec::new(), false, false);
     while !shown && start.elapsed() < Duration::from_secs(20) {
         if !dispatch_helper::io::wait(&[(from.as_raw_fd(), false)], Some(100))[0].0 { continue; }
@@ -201,7 +202,7 @@ fn a_recording_helper_killed_while_it_runs_is_taken_by_the_store() {
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let (mut to, mut from) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
     let send = |to: &mut std::process::ChildStdin, e: Envelope| { let mut bytes = Vec::new(); messages::wire::sized(&mut bytes, |out| e.write(out)); to.write_all(&bytes).unwrap(); };
-    send(&mut to, call::<commands::MuxCreate>(1, MuxCreateParams { parent: 0, command: Some("printf KILLED_HERE; exec sleep 30".into()), ..Default::default() }.encoded()));
+    send(&mut to, call::<commands::MuxCreate>(1, MuxCreateParams { parent: 0, command: Some("/bin/sh -c 'printf KILLED_HERE; exec sleep 30'".into()), ..Default::default() }.encoded()));
     let (start, mut buffer, mut opened, mut shown) = (Instant::now(), Vec::new(), false, false);
     while !shown && start.elapsed() < Duration::from_secs(20) {
         if !dispatch_helper::io::wait(&[(from.as_raw_fd(), false)], Some(100))[0].0 { continue; }

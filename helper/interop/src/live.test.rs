@@ -1,6 +1,7 @@
 //! Live, on this machine's loopback: every pair of client and server, stock (`mosh-client`, `mosh-server`) and this
 //! crate's (`ssp` in either role), runs the same program, and each client's terminal must show the same screen.
-//! Needs stock mosh and util-linux's `script` (for the client's pty); skipped without them.
+//! Needs stock mosh and `script` (for the client's pty: util-linux's, or the BSD one on a Mac); a test without what it
+//! needs says so on standard error (`NAME: skipped, needs PROGRAM`, shown whatever the harness captures) and passes.
 
 use dispatch_protocol_interop::screen::{Grid, grid};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -19,8 +20,29 @@ const UNCLEAN: &str = "mosh did not shut down cleanly";
 /// Longest wait for a screen, a start or an exit.
 const PATIENCE: Duration = Duration::from_secs(15);
 
-fn installed(program: &str) -> bool {
-    Command::new("sh").args(["-c", &format!("command -v {program}")]).stdout(Stdio::null()).status().is_ok_and(|s| s.success())
+/// `program` as found on this run's PATH (its own path when it names one).
+fn found(program: &str) -> Option<std::path::PathBuf> {
+    if program.contains('/') { return Some(program.into()) }
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|dir| dir.join(program))
+        .find(|path| std::fs::metadata(path).is_ok_and(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0))
+}
+
+fn installed(program: &str) -> bool { found(program).is_some() }
+
+/// What the tests run as `program`: its full path, since each runs with a PATH of only /usr/bin:/bin (stock mosh lives
+/// elsewhere: a Mac's Homebrew).
+fn resolved(program: &str) -> String {
+    found(program).map_or_else(|| program.to_owned(), |path| path.to_string_lossy().into_owned())
+}
+
+/// Whether a program the current test needs is not on this run's PATH; if so it says, on standard error as itself (the
+/// harness captures only the print macros), that it was skipped and why.
+fn missing(programs: &[&str]) -> bool {
+    let absent: Vec<_> = programs.iter().copied().filter(|program| !installed(program)).collect();
+    if absent.is_empty() { return false }
+    let name = std::thread::current().name().unwrap_or("a test").to_owned();
+    let _ = writeln!(std::io::stderr(), "{name}: skipped, needs {} (not on PATH)", absent.join(", "));
+    true
 }
 
 /// One probe's private working directory and environment; never set variables on the test process.
@@ -61,7 +83,7 @@ fn start(server: &str, program: &str, env: &[(&str, &str)]) -> (u16, ssp::mosh::
 }
 
 fn start_in(server: &str, program: &str, env: &[(&str, &str)], lab: Option<&Lab>) -> (u16, ssp::mosh::Key, Option<u32>) {
-    let mut command = Command::new(server);
+    let mut command = Command::new(resolved(server));
     command.args(["new", "-i", "127.0.0.1", "-p", "0", "--", "sh", "-c", program])
         .env_clear().env("LANG", "C.UTF-8").env("PATH", "/usr/bin:/bin").env("MOSH_SERVER_NETWORK_TMOUT", "15").envs(env.iter().copied())
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -84,7 +106,11 @@ fn signal(name: &str, pid: u32) {
 /// Whether process `pid` is gone (or a zombie) within `limit`.
 fn gone(pid: u32, limit: Duration) -> bool {
     let start = Instant::now();
-    let alive = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with('Z')));
+    let alive = || if cfg!(target_os = "linux") {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with('Z')))
+    } else {
+        Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().is_ok_and(|o| o.stdout.trim_ascii().first().is_some_and(|s| *s != b'Z'))
+    };
     while alive() {
         if start.elapsed() > limit {
             return false;
@@ -108,9 +134,11 @@ impl Shown {
     }
 
     fn new_in(client: &str, port: u16, key: &str, lab: Option<&Lab>) -> Shown {
-        let line = format!("stty cols {} rows {}; printf 'earlier\\noutput\\n'; exec {client} 127.0.0.1 {port}", SIZE.0, SIZE.1);
+        let line = format!("stty cols {} rows {}; printf 'earlier\\noutput\\n'; exec {} 127.0.0.1 {port}", SIZE.0, SIZE.1, resolved(client));
         let mut command = Command::new("script");
-        command.args(["-q", "-e", "-c", &line, "/dev/null"])
+        // util-linux's: `-c` a command line; the BSD one (a Mac's): the command after the file.
+        if cfg!(target_os = "linux") { command.args(["-q", "-e", "-c", &line, "/dev/null"]); } else { command.args(["-q", "-e", "/dev/null", "sh", "-c", &line]); }
+        command
             .env_clear().env("MOSH_KEY", key).env("LANG", "C.UTF-8").env("TERM", "xterm-256color").env("PATH", "/usr/bin:/bin")
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         if let Some(lab) = lab { lab.configure(&mut command); }
@@ -157,7 +185,15 @@ impl Shown {
     /// The client's pid (`script`'s child).
     fn pid(&self) -> u32 {
         let id = self.child.id();
-        std::fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap().split_whitespace().next().unwrap().parse().unwrap()
+        if cfg!(target_os = "linux") {
+            return std::fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap().split_whitespace().next().unwrap().parse().unwrap()
+        }
+        let table = Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output().unwrap().stdout;
+        String::from_utf8_lossy(&table).lines().find_map(|line| {
+            let mut words = line.split_whitespace();
+            let (pid, parent) = (words.next()?.parse().ok()?, words.next()?.parse::<u32>().ok()?);
+            (parent == id).then_some(pid)
+        }).expect("script's child")
     }
 
     /// The client's terminal got `text` (as one piece: a message, not a screen).
@@ -193,10 +229,7 @@ fn expected() -> Grid {
 
 #[test]
 fn every_client_and_server_pair_shows_the_same_screen() {
-    if !["mosh-client", "mosh-server", "script"].iter().all(|p| installed(p)) {
-        eprintln!("skipped: needs mosh and script");
-        return;
-    }
+    if missing(&["mosh-client", "mosh-server", "script"]) { return }
     let ours = |name: &str| if name.starts_with("ssp") { env!("CARGO_BIN_EXE_ssp") } else { name }.to_string();
     let (mut found, mut wanted) = (Vec::new(), Vec::new());
     for server in ["mosh-server", "ssp-server"] {
@@ -221,13 +254,10 @@ fn every_client_and_server_pair_shows_the_same_screen() {
 
 #[test]
 fn the_client_counts_colors_as_mosh_client_does() {
-    if !installed("mosh-client") {
-        eprintln!("skipped: needs mosh");
-        return;
-    }
+    if missing(&["mosh-client"]) { return }
     // `-c`, which the mosh wrapper asks first: terminfo's colors (16 and 32-bit entries, none, unknown terminal).
     let count = |client: &str, term: &str| {
-        let out = Command::new(client).arg("-c").env_clear().env("TERM", term).output().unwrap();
+        let out = Command::new(resolved(client)).arg("-c").env_clear().env("TERM", term).output().unwrap();
         (String::from_utf8_lossy(&out.stdout).trim().to_string(), out.status.success())
     };
     let terms = ["xterm-256color", "xterm", "tmux-256color", "dumb", "xterm-direct", "no-such-terminal"];
@@ -248,10 +278,7 @@ fn shown_by(server: &str, program: &str, marker: &str) -> Grid {
 
 #[test]
 fn a_stock_client_shows_what_our_server_draws() {
-    if !["mosh-client", "script"].iter().all(|p| installed(p)) {
-        eprintln!("skipped: needs mosh and script");
-        return;
-    }
+    if missing(&["mosh-client", "script"]) { return }
     // Where terminals' rules differ: a wide character meeting the last column, a backspace while a wrap is pending,
     // grapheme clusters (neither our server nor a stock client joins them); each then a marker line.
     let wide = "\u{4e2d}";
@@ -274,10 +301,7 @@ fn a_stock_client_shows_what_our_server_draws() {
 
 #[test]
 fn a_stock_client_ends_with_the_same_row_from_either_server() {
-    if !["mosh-client", "mosh-server", "script"].iter().all(|p| installed(p)) {
-        eprintln!("skipped: needs mosh and script");
-        return;
-    }
+    if missing(&["mosh-client", "mosh-server", "script"]) { return }
     // A flag (a regional indicator pair: a cell each on a stock server), then its first two cells written over. Our
     // server once sent clusters cut down to their first code point (a lone regional indicator, which a stock client
     // places otherwise), so the overwrite landed on other cells (fixtures/cases/E1.json, E2.json).
@@ -326,10 +350,7 @@ fn ours_of_stock(program: &str, size: (u16, u16), marker: &str, then: Option<(u1
 
 #[test]
 fn our_client_of_a_stock_server_holds_its_screen_through_the_frame_generators_traps() {
-    if !installed("mosh-server") {
-        eprintln!("skipped: needs mosh");
-        return;
-    }
+    if missing(&["mosh-server"]) { return }
     // helper/protocol/ssp/spec.md 8.6, trap 1: the bottom row filled, the program's cursor left in its last column (20); the
     // server's frame writes the row and backs up with one BS counted from one column past the edge.
     let filled = ours_of_stock(r#"sleep 1; printf '\033[5;1H01234567890123456789'; read l"#, (20, 5), "0123456789", None);
@@ -347,10 +368,7 @@ fn our_client_of_a_stock_server_holds_its_screen_through_the_frame_generators_tr
 /// that MOSH_SERVER_SIGNAL_TMOUT holds back.
 #[test]
 fn a_server_ends_as_the_stock_one_does() {
-    if !["mosh-client", "mosh-server", "script"].iter().all(|p| installed(p)) {
-        eprintln!("skipped: needs mosh and script");
-        return;
-    }
+    if missing(&["mosh-client", "mosh-server", "script"]) { return }
     let cases: [(&str, &[(&str, &str)]); 6] = [("TERM before any client", &[]), ("TERM", &[]), ("INT", &[]), ("USR1", &[]),
         ("USR1 within MOSH_SERVER_SIGNAL_TMOUT", &[("MOSH_SERVER_SIGNAL_TMOUT", "60")]),
         ("MOSH_SERVER_NETWORK_TMOUT, client stopped", &[("MOSH_SERVER_NETWORK_TMOUT", "1")])];
@@ -392,7 +410,13 @@ fn a_server_ends_as_the_stock_one_does() {
         }
         (found, wanted)
     });
-    let (found, wanted): (Vec<_>, Vec<_>) = probes.into_iter().unzip();
+    let (found, mut wanted): (Vec<_>, Vec<_>) = probes.into_iter().unzip();
+    // On a Mac (BSD script around the client) both clients end once continued, where Linux's wait: there ours must end
+    // as stock's does.
+    if !cfg!(target_os = "linux") {
+        let stock: Option<i32> = found[0].iter().find(|row| row.0.contains("NETWORK")).and_then(|row| row.1);
+        for row in wanted.iter_mut().flatten().filter(|row| row.0.contains("NETWORK")) { row.1 = stock; }
+    }
     assert_eq!(found.concat(), wanted.concat());
 }
 
@@ -402,10 +426,7 @@ fn a_server_ends_as_the_stock_one_does() {
 /// `[mosh is exiting.]`.
 #[test]
 fn a_client_ends_as_the_stock_one_does() {
-    if !["mosh-client", "mosh-server", "script"].iter().all(|p| installed(p)) {
-        eprintln!("skipped: needs mosh and script");
-        return;
-    }
+    if missing(&["mosh-client", "mosh-server", "script"]) { return }
     let probes = independent(["mosh-client", env!("CARGO_BIN_EXE_ssp")], |client, lab| {
         let (mut found, mut wanted) = (Vec::new(), Vec::new());
         for case in ["TERM", "INT", "HUP", "PIPE", "quit, server stopped", "quit after the server fell silent"] {
@@ -444,10 +465,7 @@ fn a_client_ends_as_the_stock_one_does() {
 /// at once.
 #[test]
 fn a_client_gives_up_on_a_silent_port_as_the_stock_one_does() {
-    if !["mosh-client", "script"].iter().all(|p| installed(p)) {
-        eprintln!("skipped: needs mosh and script");
-        return;
-    }
+    if missing(&["mosh-client", "script"]) { return }
     let [stock, fork] = std::array::from_fn(|_| std::net::UdpSocket::bind("127.0.0.1:0").unwrap());
     let found = independent(["mosh-client", env!("CARGO_BIN_EXE_ssp")], |client, lab| {
         let sink = if client == "mosh-client" { &stock } else { &fork };
@@ -466,13 +484,10 @@ fn a_client_gives_up_on_a_silent_port_as_the_stock_one_does() {
 /// Without a terminal (its own window size unreadable, a fatal error: spec 6.13) a client ends at once, status 1.
 #[test]
 fn a_client_without_a_terminal_ends_at_once_as_the_stock_one_does() {
-    if !installed("mosh-client") {
-        eprintln!("skipped: needs mosh");
-        return;
-    }
+    if missing(&["mosh-client"]) { return }
     let run = |client: &str| {
         let begun = Instant::now();
-        let status = Command::new(client).args(["127.0.0.1", "9"]).env_clear().env("MOSH_KEY", "AAAAAAAAAAAAAAAAAAAAAA").env("TERM", "xterm")
+        let status = Command::new(resolved(client)).args(["127.0.0.1", "9"]).env_clear().env("MOSH_KEY", "AAAAAAAAAAAAAAAAAAAAAA").env("TERM", "xterm")
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
         (status.code(), begun.elapsed() < Duration::from_secs(2))
     };
@@ -486,10 +501,7 @@ fn a_client_without_a_terminal_ends_at_once_as_the_stock_one_does() {
 /// one, with a stock client: its status and whether it ended only with the background job.
 #[test]
 fn a_server_ends_with_its_pty_as_the_stock_one_does() {
-    if !["mosh-client", "mosh-server", "script", "setsid"].iter().all(|p| installed(p)) {
-        eprintln!("skipped: needs mosh, script and setsid");
-        return;
-    }
+    if missing(&["mosh-client", "mosh-server", "script", "setsid"]) { return }
     let cases = [
         ("in the program's group", "sleep 5 & echo started"),
         ("in its own session", "setsid -f sh -c 'exec >&2; echo left >&3; exec 3>&- sleep 5' 3>&1 | read l; echo started"),
@@ -515,13 +527,12 @@ fn a_server_ends_with_its_pty_as_the_stock_one_does() {
 /// client coming 1.5 s after the server; the program must not have started before the client. Ours as stock.
 #[test]
 fn a_server_holds_its_program_until_the_client_comes_as_the_stock_one_does() {
-    if !["mosh-client", "mosh-server", "script"].iter().all(|p| installed(p)) {
-        eprintln!("skipped: needs mosh and script");
-        return;
-    }
+    if missing(&["mosh-client", "mosh-server", "script"]) { return }
     let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
     let held = independent(["mosh-server", env!("CARGO_BIN_EXE_ssp")], |server, lab| {
-        let (port, key, _) = start_in(server, "echo \"started $(date +%s%3N) .\"; read l", &[], Some(lab));
+        // Milliseconds: GNU date's %N; BSD date (a Mac's) has none.
+        let now = if cfg!(target_os = "linux") { "date +%s%3N" } else { "/usr/bin/perl -MTime::HiRes=time -e 'printf q(%d), time*1000'" };
+        let (port, key, _) = start_in(server, &format!("echo \"started $({now}) .\"; read l"), &[], Some(lab));
         std::thread::sleep(Duration::from_millis(1500));
         let came = clock();
         let mut shown = Shown::new_in("mosh-client", port, &key.to_string(), Some(lab));

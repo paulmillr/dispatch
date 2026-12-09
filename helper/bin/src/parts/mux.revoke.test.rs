@@ -9,6 +9,7 @@ use messages::api::{self, Call, commands, permission_capability_names as cap};
 /// listed only by a discovery after it, which also passes the revoked one. The agent is a shell copied as `claude`
 /// that writes its own session registry (~/.claude/sessions/<pid>.json in the test's HOME). Needs tmux.
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "its Claude is a copy of /bin/sh writing a Linux session registry (/proc, pid namespace); Darwin kills a copied platform binary")]
 fn a_revoked_backend_ends_its_agents_chat_not_the_helper() {
     if isolation::isolated() { return; }
     let granted = [cap::SHELL_LIFECYCLE, cap::TMUX_PANE, cap::AGENT_INSPECT];

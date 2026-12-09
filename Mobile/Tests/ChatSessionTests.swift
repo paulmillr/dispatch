@@ -1962,7 +1962,7 @@ extension ChatSessionTests {
 extension ChatSessionTests {
     /// Codex uses the same request-scoped fixture barriers as Claude, in its own Responses endpoint's state.
     private func heldCodex(_ barrier: String) async throws {
-        let state = URL(fileURLWithPath: try await TestSupport.agent()).deletingLastPathComponent().appendingPathComponent("cx").path
+        let state = URL(fileURLWithPath: try await TestSupport.agent()).deletingLastPathComponent().appendingPathComponent("dt/cx").path
         let folder = state + "/barriers/" + barrier.dropFirst("FIXTURE_BARRIER_".count)
         _ = try await AppReplay.call("test.fixture.codex.held", folder) { () -> AppReplay.Nothing in
             let deadline = ContinuousClock.now + .seconds(30)
@@ -1976,7 +1976,7 @@ extension ChatSessionTests {
 
     private func releaseCodex(_ barrier: String) async throws {
         try await heldCodex(barrier)
-        let state = URL(fileURLWithPath: try await TestSupport.agent()).deletingLastPathComponent().appendingPathComponent("cx").path
+        let state = URL(fileURLWithPath: try await TestSupport.agent()).deletingLastPathComponent().appendingPathComponent("dt/cx").path
         let folder = state + "/barriers/" + barrier.dropFirst("FIXTURE_BARRIER_".count)
         _ = try await AppReplay.call("test.fixture.codex.release", folder) { () -> AppReplay.Nothing in
             try Data().write(to: URL(fileURLWithPath: folder + "/release"))

@@ -292,7 +292,7 @@ final class AppUpdaterTests: RecordedCase {
         for directory in [old, young, other] { try await System.directory(directory.appendingPathComponent("Dispatch.app")) }
         try await System.write(Data("x".utf8), to: file)
         let past = System.date().addingTimeInterval(-UpdateInstaller.leftoverAge - 60)
-        for url in [old, file, other] { try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: url.path) }
+        for url in [old, file, other] { try await System.modified(url, past) }
         await UpdateInstaller().sweep(in: parent)
         let left = try await System.list(parent)
         XCTAssertEqual(left.sorted(), [".Dispatch-update-file", ".Dispatch-update-young", "Other.app"])

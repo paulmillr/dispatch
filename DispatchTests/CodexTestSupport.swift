@@ -105,8 +105,12 @@ final class CodexEndpointFixture {
         self.state = try await TestSupport.fixture("codex.directory", input: [prefix, state?.path ?? ""]) {
             if let state { return state }
             else {
-                // Codex's control-socket suffix cannot fit below macOS's long per-user temp path.
-                var template = Array(("/private/tmp/" + prefix + "XXXXXX").utf8CString)
+                // Codex's control-socket suffix cannot fit below macOS's long per-user temp path; the run's short private
+                // root can hold it (its "dispatch-" left out, as it is longer than /private/tmp), and a test's helper
+                // writes nowhere else (helper process.rs `contained`).
+                try FileManager.default.createDirectory(at: System.temporary, withIntermediateDirectories: true)
+                let name = prefix.hasPrefix("dispatch-") ? String(prefix.dropFirst("dispatch-".count)) : prefix
+                var template = Array((System.temporary.path + "/" + name + "XXXXXX").utf8CString)
                 return try template.withUnsafeMutableBufferPointer {
                     guard let path = mkdtemp($0.baseAddress!) else { throw POSIXError(.EIO) }
                     return URL(fileURLWithPath: String(cString: path))

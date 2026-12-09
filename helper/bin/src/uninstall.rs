@@ -28,7 +28,7 @@ pub fn run(arguments: &[std::ffi::OsString], everything: bool) -> std::io::Resul
         }
     };
     let verb = if dry { "would remove" } else { "removed" };
-    let home = std::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from);
+    let home = crate::home_variable().filter(|home| !home.is_empty()).map(PathBuf::from);
     let directory = |variable: &str, default: &str| {
         let mut paths: Vec<PathBuf> = std::env::var_os(variable)
             .filter(|value| !value.is_empty())

@@ -48,8 +48,9 @@ final class SSHTestServer {
     /// Keys sshd also takes when it takes passwords (`init(passwords:)`).
     var authorizedKeys: URL { root.appendingPathComponent("authorized_keys") }
     /// Where agents of this server's sessions keep their configuration (and the remote helper installs its
-    /// integrations): inside the server's root, never the account's own (as the local helper's test home).
-    var agents: URL { root.appendingPathComponent("agents") }
+    /// integrations): inside the sessions' HOME, never the account's own (as the local helper's test home); a test's
+    /// helper writes nowhere outside its HOME and the run's root (helper process.rs `contained`).
+    var agents: URL { root.appendingPathComponent("home/.agents") }
     private let transportOnly: Bool
     /// Started through sudo only when DISPATCH_UNPRIVILEGED_SSHD=0 (needs passwordless sudo).
     /// test/xcode.py and the VM runner default to 1: a user-owned sshd.
@@ -109,10 +110,10 @@ final class SSHTestServer {
             let config = root.appendingPathComponent("sshd_config")
             let path = "PATH=" + System.temporary.deletingLastPathComponent().appendingPathComponent("tools").path + ":" + TestSupport.tools + ":/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
             let homes = [("CODEX_HOME", "codex"), ("CLAUDE_CONFIG_DIR", "claude"), ("PI_CODING_AGENT_DIR", "pi")].map { name, directory in
-                name + "=" + root.appendingPathComponent("agents/" + directory).path
+                name + "=" + home.appendingPathComponent(".agents/" + directory).path
             }
             for directory in ["codex", "claude", "pi"] {
-                try FileManager.default.createDirectory(at: root.appendingPathComponent("agents/" + directory), withIntermediateDirectories: true,
+                try FileManager.default.createDirectory(at: home.appendingPathComponent(".agents/" + directory), withIntermediateDirectories: true,
                                                        attributes: [.posixPermissions: 0o700])
             }
             try ("""

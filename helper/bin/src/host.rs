@@ -323,7 +323,7 @@ impl Server {
         let (discovery,client)=match discovery.filter(|name|name!="1"){
             Some(name)if listener.is_some()=>{
                 if name.strip_prefix('u').and_then(|n|n.parse::<u64>().ok()).is_none(){return Err(io::Error::other("invalid UDP discovery owner"))}
-                let folder=inputs.input("HOME",||Ok(std::env::var_os("HOME")))?.map(std::path::PathBuf::from).ok_or_else(||io::Error::other("no home for UDP discovery"))?.join(".dispatch");
+                let folder=inputs.input("HOME",||Ok(crate::home_variable()))?.map(std::path::PathBuf::from).ok_or_else(||io::Error::other("no home for UDP discovery"))?.join(".dispatch");
                 let path=folder.join(&name);let owner=folder.join(format!("{name}.owner"));
                 (Some((path.clone(),owner.clone(),filesystem.metadata(&path)?.inode)),Some(filesystem.read(&owner)?))
             }
@@ -522,7 +522,7 @@ pub fn run() -> std::path::PathBuf {
 
 /// A helper's run directory. Recorded child effects use their recorded identity; actual sockets use this process.
 pub fn directory(pid: u32) -> std::path::PathBuf {
-    let home = std::env::var_os("HOME").map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
+    let home = crate::home_variable().map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
     directory_at(&home,pid)
 }
 

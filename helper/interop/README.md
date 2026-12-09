@@ -63,7 +63,9 @@ and each line is written immediately, so it survives the bed ending the client p
   (`helper/term/fixtures/*.stream`) with resizes and a lossy link: once settled, the client shows exactly the server's
   screen as a stock client can show it; scrolling output that loses one datagram catches up at the next message, as
   under a stock server (whose messages during such output all start from the acknowledged state).
-- `live.test.rs` (needs stock mosh and `script`; skipped without): on loopback, every pair of client and server, stock
+- `live.test.rs` (needs stock mosh and `script`, util-linux's or the BSD one of a Mac, and `setsid` for the
+  program-in-its-own-session case; found on the run's PATH and run by full path, so Homebrew's mosh on a Mac counts;
+  a test without what it needs prints `NAME: skipped, needs PROGRAM` on standard error and passes): on loopback, every pair of client and server, stock
   and ours, shows the same screen and ends cleanly; `ssp -c` counts colors as `mosh-client -c` does; a stock client
   shows what our server draws where terminals' rules differ; our client of a stock server holds the server's screen
   through the frame generator's traps (helper/protocol/ssp/spec.md 8.6, traps 1 and 4); a stock client ends with the same
@@ -73,7 +75,8 @@ and each line is written immediately, so it survives the bed ending the client p
   group, in its own session, or ignoring the hangup) and holds its program until the client comes; our client ends as
   mosh-client for each way a client ends (`SIGTERM`, `SIGINT`, `SIGHUP`, `SIGPIPE`, quitting while the server is
   frozen, quitting after the server fell silent, with the last-contact bar; a silent port: the bars, the give-up after
-  15 s and the connection failure message; no terminal: at once).
+  15 s and the connection failure message; no terminal: at once). On a Mac, where BSD `script` holds the client, a
+  client stopped past `MOSH_SERVER_NETWORK_TMOUT` ends once continued, stock's as ours; there ours must end as stock's.
 
 ## In the bed
 

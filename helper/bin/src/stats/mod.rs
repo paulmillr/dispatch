@@ -258,9 +258,10 @@ fn a_stuck_read_is_reaped_and_the_next_read_succeeds() {
     // The next child sends a physical disk read through its actual stdout, without temporary files.
     let read = source::read("stats.disks", false).unwrap();
     let frame = value::map(vec![("value", value::bytes(&read))]).encoded();
-    let bytes = frame.iter().map(|byte| format!("\\0{byte:03o}")).collect::<String>();
+    // Every byte as an escape of printf's format (`%b` stops at a NUL byte on BSD printf, a Mac's), `%` as `%%`.
+    let bytes = frame.iter().map(|&byte| if byte == b'%' { "%%".to_owned() } else { format!("\\{byte:03o}") }).collect::<String>();
     let mut next = Command::new("/usr/bin/printf");
-    next.arg("%b").arg(bytes);
+    next.arg(bytes);
     sampler.jobs[2] = Some(Job::command(next, 1_000, 2 * 1024 * 1024, false).unwrap());
     let start = Instant::now();
     let got = loop {

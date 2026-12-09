@@ -1303,7 +1303,8 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         }
         let got25 = try await app.controlClients()
         XCTAssertEqual(try got25, 1, "The reconnect attaches the session again")
-        XCTAssertTrue(app.workspace.isGone(missing.id))
+        // The tree that marks the missing pane's tab gone comes on its own time, after the reconnect ends: wait for it.
+        try await app.wait { app.workspace.isGone(missing.id) }
         return (app, server, missing, retained)
     }
 
@@ -1548,16 +1549,19 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let server = try await SSHTestServer(); defer { await server.stop() }
         let passphrase = "fixture-passphrase"
         // The server's own key (sshd authorizes its public half), locked with a passphrase.
+        // The server's root is the fixture's (recorded): replay has none, so the key is locked as a recorded fixture step.
         let locked = server.root.appendingPathComponent("locked")
-        _ = try AppReplay.live {
-            try FileManager.default.copyItem(at: server.root.appendingPathComponent("key"), to: locked)
+        let root = server.root
+        let locking = try await TestSupport.fixture("ssh.key.lock", input: locked.path) { () throws -> Int32 in
+            try FileManager.default.copyItem(at: root.appendingPathComponent("key"), to: locked)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: locked.path)
+            let keygen = Process()
+            keygen.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
+            keygen.arguments = ["-q", "-p", "-P", "", "-N", passphrase, "-f", locked.path]
+            keygen.standardError = FileHandle.nullDevice
+            return try TestSupport.live(keygen).status
         }
-        let keygen = Process()
-        keygen.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
-        keygen.arguments = ["-q", "-p", "-P", "", "-N", passphrase, "-f", locked.path]
-        keygen.standardError = FileHandle.nullDevice
-        XCTAssertEqual(try TestSupport.live(keygen).status, 0)
+        XCTAssertEqual(locking, 0)
         // As typed by someone whose key needs its passphrase: no BatchMode, no agent.
         var options = server.options
         if let batch = options.firstIndex(of: "BatchMode=yes") { options.removeSubrange((batch - 1)...batch) }
@@ -1588,8 +1592,11 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         }
         let first = try XCTUnwrap(controller.prompts[host])
         XCTAssertEqual(first.kind, .secret)
-        XCTAssertTrue(first.text.hasPrefix("Enter passphrase for key"), first.text)
-        XCTAssertTrue(first.text.contains(locked.lastPathComponent), first.text)
+        // A prompt's text is a secret field of the protocol (ssh_prompt.text): recordings hold an empty marker for it.
+        if !AppReplay.replaying {
+            XCTAssertTrue(first.text.hasPrefix("Enter passphrase for key"), first.text)
+            XCTAssertTrue(first.text.contains(locked.lastPathComponent), first.text)
+        }
         XCTAssertFalse(first.retry)
         XCTAssertEqual(controller.sources[host], surface)
         XCTAssertNil(app.window.attachedSheet, "the login asks in the strip, not a sheet")
@@ -1630,15 +1637,18 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let server = try await SSHTestServer(passwords: true); defer { await server.stop() }
         // A key of the client's own, authorized for the first login only.
-        let client = server.root.appendingPathComponent("client")
-        let keygen = Process()
-        keygen.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
-        keygen.arguments = ["-q", "-t", "ed25519", "-N", "", "-f", client.path]
-        keygen.standardError = FileHandle.nullDevice
-        XCTAssertEqual(try TestSupport.live(keygen).status, 0)
-        _ = try AppReplay.live {
-            try FileManager.default.copyItem(at: client.appendingPathExtension("pub"), to: server.authorizedKeys)
+        // The server's root is the fixture's (recorded): replay has none, so its keys change as recorded fixture steps.
+        let client = server.root.appendingPathComponent("client"), authorized = server.authorizedKeys
+        let generated = try await TestSupport.fixture("ssh.key.client", input: client.path) { () throws -> Int32 in
+            let keygen = Process()
+            keygen.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
+            keygen.arguments = ["-q", "-t", "ed25519", "-N", "", "-f", client.path]
+            keygen.standardError = FileHandle.nullDevice
+            let status = try TestSupport.live(keygen).status
+            try FileManager.default.copyItem(at: client.appendingPathExtension("pub"), to: authorized)
+            return status
         }
+        XCTAssertEqual(generated, 0)
         var options = server.options
         if let batch = options.firstIndex(of: "BatchMode=yes") { options.removeSubrange((batch - 1)...batch) }
         if let identity = options.firstIndex(of: "-i") { options[identity + 1] = client.path }
@@ -1653,7 +1663,9 @@ final class SSHReconnectIntegrationTests: RecordedCase {
             app.runtime.ssh.links.values.contains { $0.launch.tabID == surface && $0.shellPID != nil }
         }
         // The key no longer opens the account: the reconnect has to log in with the password.
-        _ = try AppReplay.live { try Data().write(to: server.authorizedKeys) }
+        _ = try await TestSupport.fixture("ssh.keys.revoke", input: authorized.path) { () throws -> Bool in
+            try Data().write(to: authorized); return true
+        }
         let host = try XCTUnwrap(app.workspace.hosts.terminals[surface]).host
         let spaces = app.workspace.spaces.map(\.id), selected = app.workspace.selectedSpace
         app.runtime.hosts.disconnect(host)
@@ -1666,7 +1678,8 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         }
         let first = try XCTUnwrap(controller.prompts[host])
         XCTAssertEqual(first.kind, .secret)
-        XCTAssertTrue(first.text.lowercased().contains("password"), first.text)
+        // A prompt's text is a secret field of the protocol (ssh_prompt.text): recordings hold an empty marker for it.
+        if !AppReplay.replaying { XCTAssertTrue(first.text.lowercased().contains("password"), first.text) }
         XCTAssertFalse(first.retry)
         XCTAssertEqual(controller.sources[host], surface)
         XCTAssertNil(app.window.attachedSheet, "the login asks in the strip, not a sheet")

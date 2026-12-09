@@ -75,7 +75,10 @@ enum System {
         let name: String, home: URL, shell: String?, quiet: Bool, host: String, memory: UInt64
         /// What the terminal engine reads of the machine.
         var launch: Launch.Machine {
-            .init(name: name, home: home.path, shell: shell, quiet: quiet, executable: System.executable.path, host: host)
+            // While testing, a terminal the app runs itself starts in the test home and without login(1), which would
+            // set the account's own HOME, print a "Last login" line naming this Mac and write the account's login records.
+            .init(name: name, home: System.testing ? System.home.path : home.path, shell: shell, quiet: quiet,
+                  executable: System.executable.path, host: host, login: !System.testing)
         }
     }
     static var machine: Machine {
@@ -381,6 +384,15 @@ enum System {
         struct Input: Encodable { let path: String; let permissions: Int }
         _ = try await act("file.permissions", Input(path: url.path, permissions: mode)) {
             try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+            return true
+        }
+    }
+
+    /// A file's or folder's modification date (a test's leftover made old). Recorded by its path only: the date is
+    /// computed from the clock, which a replay reads differently, and would make every replay's input a new one.
+    static func modified(_ url: URL, _ date: Date) async throws {
+        _ = try await act("file.modified", url.path) {
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
             return true
         }
     }

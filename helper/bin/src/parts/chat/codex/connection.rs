@@ -199,6 +199,10 @@ pub struct Connection {
     queue_pending:bool,
     queue_error:Option<String>,
     pub(super) queue_allowed:bool,
+    /// When the TUI started (seconds since the epoch), read once for a shared server (`shown`).
+    started:Option<f64>,
+    /// A thread started on a shared server while an identification was asking: ask again once it answers.
+    again:bool,
 }
 
 fn entropy<const N:usize>(tape:&Tape,section:&str)->io::Result<[u8;N]>{
@@ -247,7 +251,7 @@ impl Connection {
         // Upstream Codex::commands: native terminal commands are available independently of model discovery.
         if matches!(role,Role::Borrowed) && value.key=="codex" {value.commands=commands();}
         let inherited_attention=if matches!(role,Role::Borrowed)&&value.dialog.is_none(){value.attention.clone()}else{None};
-        Self{binding,value,endpoint:None,peer:None,private:false,channel:None,socket:None,lines:json::Lines::strict(4_194_304),role,tape,section,rpc:Default::default(),effects:BTreeMap::new(),serial:0,sent:0,questions:Default::default(),answers:BTreeMap::new(),ready:false,closed:false,until:Some(until),snapshot:None,inherited_attention,live:Default::default(),waiting:VecDeque::new(),catalog:None,catalog_pending:false,initialized:false,subscribed:false,main:false,confirmed:None,statuses:BTreeMap::new(),checked:BTreeSet::new(),queue:Default::default(),queue_pending:false,queue_error:None,queue_allowed:false,held:None}
+        Self{binding,value,endpoint:None,peer:None,private:false,channel:None,socket:None,lines:json::Lines::strict(4_194_304),role,tape,section,rpc:Default::default(),effects:BTreeMap::new(),serial:0,sent:0,questions:Default::default(),answers:BTreeMap::new(),ready:false,closed:false,until:Some(until),snapshot:None,inherited_attention,live:Default::default(),waiting:VecDeque::new(),catalog:None,catalog_pending:false,initialized:false,subscribed:false,main:false,confirmed:None,statuses:BTreeMap::new(),checked:BTreeSet::new(),queue:Default::default(),queue_pending:false,queue_error:None,queue_allowed:false,held:None,started:None,again:false}
     }
     fn fork(&mut self,now:u64)->io::Result<()> {
         let side=self.role.side().ok_or(io::ErrorKind::InvalidData)?;
@@ -538,14 +542,31 @@ impl Connection {
         }
         Ok(())
     }
+    /// A server this TUI shares with other clients: a verified Codex app-server peer that is not its typed launch's own.
+    fn shared(&self)->bool{self.main&&!self.private&&!self.owned()&&self.peer.is_some()}
+    /// Whether a main thread on a shared server is one this TUI can show without its /status: made in the TUI's
+    /// folder since the TUI started. A conversation resumed from earlier, or begun in another folder (`-C`), is not.
+    fn shown(&mut self,thread:&Json)->io::Result<bool>{
+        let started=match self.started {Some(started)=>started,None=>{
+            let process=self.binding.process.clone();
+            let bytes=self.tape.call(&self.section,"started",process.encoded(),||crate::process::registration::observe(&process))?;
+            let (_,_,_,epoch)=crate::process::registration::read(&bytes,&process)?;self.started=Some(epoch);epoch
+        }};
+        // A Codex thread id is a UUIDv7: its first 48 bits are when it was made, in milliseconds (`createdAt` has whole
+        // seconds only, too coarse for two TUIs started in one second).
+        let id=thread.get("id").and_then(Json::text).unwrap_or_default();
+        let made=(id.len()==36&&id.as_bytes().get(14)==Some(&b'7')).then(||u64::from_str_radix(&id[..13].replace('-',""),16).ok()).flatten();
+        let cwd=thread.get("cwd").and_then(Json::text);
+        Ok(made.is_some_and(|made|made as f64>=(started*1000.0).floor())&&cwd.is_some_and(|cwd|std::path::Path::new(cwd)==self.binding.directory))
+    }
     pub(super) fn unidentified(&self)->bool{self.main&&!self.closed&&!self.owned()&&self.peer.is_some()&&self.binding.session.is_none()}
     pub fn identify(&mut self,now:u64)->io::Result<()> {
         if self.main&&self.initialized&&!self.closed&&self.binding.session.is_none()
             &&!self.effects.values().any(|(_,effect)|matches!(effect,Effect::Loaded|Effect::Candidate(..))) {
                 if let Some(selected)=self.confirmed.clone(){self.candidate(VecDeque::from([selected.clone()]),Vec::new(),Some(selected),now,&mut Vec::new())?;}
-                // A managed server can retain threads from other TUIs. Only a verified
-                // private launch can identify its TUI through the server-wide loaded list.
-                else if self.private{self.request("thread/loaded/list",object(vec![("limit",Json::Number(100))]),Effect::Loaded,now)?;}
+                // A private launch's server holds its TUI's threads alone. A shared one (the managed daemon a bare
+                // `codex` uses) holds other clients' too: only a thread this TUI can show is taken (`shown`).
+                else if self.private||self.shared(){self.request("thread/loaded/list",object(vec![("limit",Json::Number(100))]),Effect::Loaded,now)?;}
                 else{self.until=None;}
         }else if self.main&&self.initialized&&!self.closed&&!self.subscribed&&self.binding.session.is_some()
             &&!self.effects.values().any(|(_,effect)|matches!(effect,Effect::Resume|Effect::Read)) {
@@ -554,10 +575,19 @@ impl Connection {
         Ok(())
     }
     fn candidate(&mut self,mut remaining:VecDeque<String>,mut found:Vec<Json>,selected:Option<String>,now:u64,events:&mut Vec<Event>)->io::Result<()> {
-        if selected!=self.confirmed||selected.is_none()&&!self.private{return Ok(())}
+        if selected!=self.confirmed||selected.is_none()&&!self.private&&!self.shared(){return Ok(())}
         if let Some(id)=remaining.pop_front() {
             self.request("thread/read",object(vec![("threadId",text(&id)),("includeTurns",Json::Bool(false))]),Effect::Candidate(remaining,found,selected),now)?;
         }else{
+            if selected.is_none()&&!self.private {
+                // A shared server: the thread must be this TUI's alone. Several (another TUI here started since, this
+                // one's /new while the old thread lives) or none yet bind nothing; the next pass or a /status asks again.
+                let mut shown=Vec::new();for thread in found{if self.shown(&thread)?{shown.push(thread)}}
+                if shown.len()!=1{self.until=None;if std::mem::take(&mut self.again){self.identify(now)?;}return Ok(())}
+                // As certain as a /status the TUI showed: its conversation even before its first turn persists.
+                self.confirmed=native::main(&shown[0]).map(|(id,_)|id.to_owned());
+                found=shown;
+            }
             if found.len()>1{return Err(io::Error::new(io::ErrorKind::InvalidData,"Codex has no unambiguous main conversation"))}
             if let Some(thread)=found.pop() {
                 let (id,path)=if selected.is_some(){native::location(&thread)}else{native::main(&thread)}.ok_or(io::ErrorKind::InvalidData)?;
@@ -774,6 +804,16 @@ impl Connection {
                 self.forms(&previous);
                 if let Some(reason)=self.questions.notice.take(){self.inherited_attention=None;self.value.attention=Some(reason);}
                 if self.main&&self.private&&method=="thread/started"&&let Some(thread)=params.get("thread"){self.rebind(thread,now,events)?;}
+                // On a shared server another thread this TUI could show (its /new, /fork or /resume, or another TUI in the
+                // same folder) makes the binding uncertain: the connection ends and the next pass identifies again.
+                if self.main&&self.shared()&&method=="thread/started"&&let Some(thread)=params.get("thread")
+                    &&self.binding.session.as_deref().is_some_and(|bound|native::main(thread).is_some_and(|(id,_)|id!=bound))&&self.shown(thread)? {
+                    return Err(io::Error::other("The Codex conversation in this terminal changed."))
+                }
+                // Unidentified, the thread this TUI starts (often after the first ask) is asked for when it comes.
+                if self.shared()&&self.initialized&&self.binding.session.is_none()&&method=="thread/started" {
+                    if self.effects.values().any(|(_,effect)|matches!(effect,Effect::Loaded|Effect::Candidate(..))){self.again=true;}else{self.identify(now)?;}
+                }
                 self.resumed(method,params,now)?;
                 let session=params.get("threadId").and_then(Json::text).or_else(||params.get("thread").and_then(|v|v.get("id")).and_then(Json::text));
                 if session.is_none_or(|s|self.binding.session.as_deref()==Some(s)) {

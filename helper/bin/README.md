@@ -287,8 +287,21 @@ On the corpus of 3695 recordings in 150 test classes (1,117,881 old-wire message
   they are on the recorded records).
 - Building on Linux: the helper's core runs `xcrun clang` and `xcrun ar` (its build script targets a macOS host); a
   shim `xcrun` that runs its arguments does. Run cargo outside `helper/` (its `.cargo/config.toml` points `TMPDIR`
-  into the tree). Tests run with `HOME` (and `TMPDIR`) a scratch directory: the helper refuses the real home under
-  cargo.
+  into the tree). Tests run with `HOME` (and `TMPDIR`) a scratch directory, and `SHELL` `/bin/sh`.
+- A helper a test runner starts (`DISPATCH_TEST_ROOT` set: `.cargo/config.toml`, the process tests, the app's XCTest
+  runner `test/xcode.py` and its in-app helper, the iPhone fixtures) never writes the account's own home: its home
+  (`process::home`, and the `HOME` it keeps `~/.dispatch` under, `process::home_variable`) is its `HOME` when that is a
+  scratch folder, else the root's `home` (as the app's `System.home`: the XCTest host runs with the account's `HOME`);
+  an agent's settings folder from an environment that names the account's home is not taken; and every agent settings
+  write is checked (`process::contained`): outside the root, that scratch `HOME`, `DISPATCH_FILE_TEST_ROOT` and
+  `TMPDIR` it is refused with an error and logged ("a test's helper writes only in its test folders"). An XCTest run
+  once wrote hooks naming `/tmp/dt-journal/.dispatch/bin/dispatch-helper` into the user's own `~/.codex/hooks.json`.
+- On a Mac: a local pane's explicit command is one program (`exec -l <command>`, `Native::prepare`), so a test's shell
+  script goes through `/bin/sh -c`; Darwin shows no environment of a platform binary (`/bin/sh`, `/bin/sleep`,
+  `/usr/bin/ssh`) and kills a copy of one, so a test whose helper reads its agent's or launcher's environment runs a
+  stand-in (`process::stand_in` in the lib tests, a program built with `/usr/bin/cc` in the process tests); its
+  loopback delivers a datagram a moment after its send, so UDP tests wait for it. Tests that need what only Linux has
+  (strace, `/proc`, namespaces) are ignored there with the reason in the test output.
 
 ## Limits
 

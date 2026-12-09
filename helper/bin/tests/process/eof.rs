@@ -2,7 +2,11 @@ use super::*;
 
 /// Closing a terminal does not exit its process. EOF stops input/read interest, while
 /// the helper retains the child until its own input closes and cleanup reaps it.
+/// Linux only: Darwin keeps a terminal open for its session once any of the session's processes opened /dev/tty, which
+/// the shell a Mac's pane starts its program through (`exec -l`) does, and a session leader cannot let go of it
+/// (TIOCNOTTY: EINVAL); there the master never reads the end of a program that closed its terminal and goes on.
 #[test]
+#[cfg_attr(not(target_os="linux"), ignore = "Linux's: Darwin keeps a pane's terminal open for its session (eof.rs)")]
 fn terminal_eof_rejects_input_and_helper_eof_reaps_the_child() {
     let mut app=App::new();
     let fifo=app.root.join("terminal-gate");let ready=app.root.join("terminal-closed");

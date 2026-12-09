@@ -174,7 +174,8 @@ pub(super) fn run(home:PathBuf, storage:PathBuf, remote:bool, params:api::ChatSe
     effects.uid=scope.get("uid").and_then(View::unsigned).and_then(|u|u.try_into().ok()).ok_or(io::ErrorKind::InvalidData)?;
     let environment=scope.get("environment").ok_or(io::ErrorKind::InvalidData)?;
     let variable=|name|environment.get(name).and_then(View::string).filter(|v|!v.is_empty()).map(PathBuf::from);
-    let base=variable("HOME").unwrap_or(home);
+    // A test's helper takes no account's home from an environment (its own, the app's under XCTest, is the account's).
+    let base=variable("HOME").filter(|home|crate::process::test_root().is_none()||!crate::process::holds_account(home)).unwrap_or(home);
     let (name,default)=match params.harness.as_str() {
         "claude"=>("CLAUDE_CONFIG_DIR", ".claude"), "codex"=>("CODEX_HOME", ".codex"), "pi"=>("PI_CODING_AGENT_DIR", ".pi/agent"),
         _=>return Err(io::ErrorKind::InvalidInput.into()),
@@ -182,6 +183,7 @@ pub(super) fn run(home:PathBuf, storage:PathBuf, remote:bool, params:api::ChatSe
     let directory=variable(name).unwrap_or_else(||base.join(default));
     let directory=match directory.strip_prefix("~"){Ok(path)=>base.join(path),Err(_)=>directory};
     if !directory.is_absolute(){return Err(io::ErrorKind::InvalidInput.into())}
+    crate::process::contained(&directory)?;
     let command=hook_command(&effects.tape,&effects.section,&storage,&params.harness)?;
     let (files,mut result)=harness::plan(&effects,&directory,&command,&params,remote)?;
     if params.enabled.is_some() {
@@ -196,13 +198,14 @@ pub(super) fn run(home:PathBuf, storage:PathBuf, remote:bool, params:api::ChatSe
                 ("before",file.bytes.as_ref().map_or_else(value::null,|b|value::bytes(b))),
                 ("after",edit.after.as_ref().map_or_else(value::null,|b|value::bytes(b)))]).encoded();
             effects.check()?;
-            let outcome=effects.effect("publish",args,||match &edit.after {
+            // A test's helper never writes an agent's settings outside its test folders (process::contained).
+            let outcome=effects.effect("publish",args,||crate::process::contained(&file.path).and_then(|()|match &edit.after {
                 Some(bytes)=>{
                     fs::DirBuilder::new().recursive(true).mode(0o700).create(file.path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
                     write::write(&file.path,bytes,0o600,file.expected,None,file.bytes.as_deref())
                 }
                 None if file.bytes.is_some()=>write::remove(&file.path,file.expected,file.bytes.as_deref()),None=>Ok(()),
-            });
+            }));
             if let Err(error)=outcome{return Err(if published{io::Error::other(format!("Installation partly changed before failure: {error}"))}else{error})}
             published=true;
         }

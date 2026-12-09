@@ -7,14 +7,16 @@ fn a_launcher_in_a_verified_external_pane_uses_that_panes_hook_owner() {
     let quote=|s:&str|format!("'{}'",s.replace('\'',"'\\''"));
     let helper=std::env::var_os("DISPATCH_TEST_HELPER").unwrap_or_else(||env!("CARGO_BIN_EXE_dispatch-helper").into());
     let directory=std::fs::File::open(&app.root).unwrap();
-    let socket=format!("/proc/{}/fd/{}/hooks.sock",std::process::id(),directory.as_raw_fd());
+    let socket=socket_in(&app.root,&directory,"hooks.sock").into_os_string().into_string().unwrap();
+    // An external server: the pinned tmux itself, never the integration's `tmux` (a Mac pane's command has the startup
+    // wrappers first on PATH), whose sessions a helper shell starts get no hook endpoint (the test of a typed session
+    // below).
     struct Server(String);
     impl Drop for Server {fn drop(&mut self){let _=Command::new(isolation::tool("tmux")).args(["-S",&self.0,"kill-server"]).stdout(Stdio::null()).stderr(Stdio::null()).status();}}
     let server=Server(socket);
     let bin=app.root.join("bin");std::fs::create_dir(&bin).unwrap();
     let marker=app.root.join("executed");let status=app.root.join("status");let log=app.root.join("launch.log");
-    std::fs::write(bin.join("codex"),format!("#!/bin/sh\n[ \"$1\" = --help ] && {{ echo --no-daemon; exit 0; }}\nprintf executed > {}\nread line\n",quote(marker.to_str().unwrap()))).unwrap();
-    std::fs::set_permissions(bin.join("codex"),std::fs::Permissions::from_mode(0o700)).unwrap();
+    codex(&bin.join("codex"),&marker);
     app.call(1,commands::MuxOpen::PART,commands::MuxOpen::ID,api::MuxOpenParams{ features: None,object:1,key:api::MuxKey::Backends}.encoded());app.result(1);
     let Envelope::Notify(n)=app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Backends(_))))))else{unreachable!()};
     let Some(Notify::Mux(notify::Mux::Backends(b)))=Notify::read(n.part,n.notify,&n.data)else{unreachable!()};
@@ -22,7 +24,7 @@ fn a_launcher_in_a_verified_external_pane_uses_that_panes_hook_owner() {
     app.call(2,commands::MuxOpen::PART,commands::MuxOpen::ID,api::MuxOpenParams{ features: None,object:2,key:api::MuxKey::Backend(api::MuxKeyBackend{id:native})}.encoded());app.result(2);
     let Envelope::Notify(n)=app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Tree(t))) if t.object==2&&!t.tree.sessions.is_empty())))else{unreachable!()};
     let Some(Notify::Mux(notify::Mux::Tree(t)))=Notify::read(n.part,n.notify,&n.data)else{unreachable!()};
-    app.call(4,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:t.tree.sessions[0].id,command:Some(format!("tmux -S {0} -f /dev/null new-session -d -s fixture /bin/sh; tmux -S {0} -CC attach -t fixture; exec /bin/sh",quote(&server.0))),..Default::default()}.encoded());let carrier=api::MuxCreated::decode(&app.result(4)).unwrap().pane;
+    app.call(4,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:t.tree.sessions[0].id,command:Some(script(&format!("{1} -S {0} -f /dev/null new-session -d -s fixture /bin/sh; {1} -S {0} -CC attach -t fixture; exec /bin/sh",quote(&server.0),quote(isolation::tool("tmux").to_str().unwrap())))),..Default::default()}.encoded());let carrier=api::MuxCreated::decode(&app.result(4)).unwrap().pane;
     app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Tree(t))) if t.object==2&&t.tree.sessions.iter().flat_map(|s|&s.windows).flat_map(|w|&w.panes).any(|p|p.id==carrier&&p.foreground.iter().any(|p|p.name=="tmux")))));
     app.call(3,commands::MuxClaim::PART,commands::MuxClaim::ID,api::MuxClaimParams{kind:api::MuxKind::TMUX,enabled:true,close_launching:false}.encoded());app.result(3);
 
@@ -44,9 +46,14 @@ fn a_launcher_in_a_verified_external_pane_uses_that_panes_hook_owner() {
     assert!(Command::new(isolation::tool("tmux")).args(["-S",&server.0,"send-keys","-t","fixture:0.0","Enter"]).status().unwrap().success());
     let until=Instant::now()+Duration::from_secs(10);
     for _ in 0.. {if marker.exists(){break}assert!(Instant::now()<until,"launcher did not execute: {:?}",std::fs::read_to_string(&log));io::wait(&[],Some(10));}
+    // Planned first (no `enabled`: nothing is written), and applied only where planned in this test's root: a helper
+    // that cannot read the launch's CODEX_HOME falls back to the account's own home, which a test must never write.
+    let path=config.join("hooks.json");
+    app.call(30+generation,commands::ChatSetup::PART,commands::ChatSetup::ID,api::ChatSetupParams{harness:"codex".into(),enabled:None,chat:None,terminal:Some(pane)}.encoded());
+    let planned=api::ChatSetup::decode(&app.result(30+generation)).unwrap();
+    assert_eq!(planned.edits.iter().map(|e|std::path::PathBuf::from(std::ffi::OsString::from_vec(e.path.clone()))).collect::<Vec<_>>(),vec![path.clone()],"the plan stays in the test's root");
     app.call(20+generation,commands::ChatSetup::PART,commands::ChatSetup::ID,api::ChatSetupParams{harness:"codex".into(),enabled:Some(true),chat:None,terminal:Some(pane)}.encoded());
     let applied=api::ChatSetup::decode(&app.result(20+generation)).unwrap();
-    let path=config.join("hooks.json");
     assert_eq!(applied.edits.iter().map(|e|std::path::PathBuf::from(std::ffi::OsString::from_vec(e.path.clone()))).collect::<Vec<_>>(),vec![path.clone()]);
     assert_eq!(std::fs::read(&path).unwrap(),applied.edits[0].after.clone().unwrap());
     assert!(!app.root.join("codex/hooks.json").exists(),"the pane owner's account settings must stay untouched");
@@ -66,18 +73,66 @@ fn a_launcher_in_a_verified_external_pane_uses_that_panes_hook_owner() {
     drop(server);app.end();assert!(!std::path::Path::new(endpoint).exists(),"the final physical owner must release its hook endpoint");
 }
 
+/// A helper a test runner starts with the account's own HOME (as the app's XCTest host and its in-app helper run) and
+/// its test root (DISPATCH_TEST_ROOT) keeps to that root: its home is the root's `home`, and an install for an agent
+/// that names no folder of its own plans in it, never in the account's ~/.codex (such a run wrote the user's real
+/// hooks.json). Planned only (`enabled` none: nothing is written), so a regression cannot write the real home.
+#[test]
+fn a_test_helper_with_the_accounts_home_plans_in_its_test_root() {
+    let account = Command::new("/bin/sh").args(["-c", "eval echo ~$(id -un)"]).output().unwrap();
+    let account = PathBuf::from(String::from_utf8(account.stdout).unwrap().trim());
+    assert!(account.is_absolute() && account.is_dir(), "the account's home: {}", account.display());
+    let mut app = App::configured(false, |_, command| { command.env("HOME", &account).env_remove("CODEX_HOME"); });
+    app.call(1, commands::ChatSetup::PART, commands::ChatSetup::ID, api::ChatSetupParams { harness: "codex".into(), enabled: None, chat: None, terminal: None }.encoded());
+    let planned = api::ChatSetup::decode(&app.result(1)).unwrap();
+    let paths = planned.edits.iter().map(|e| PathBuf::from(std::ffi::OsString::from_vec(e.path.clone()))).collect::<Vec<_>>();
+    assert_eq!(paths, vec![app.root.join("home/.codex/hooks.json")], "the plan stays in the test's root");
+    app.end();
+}
+
+/// A Codex at `path` that says it takes `--no-daemon` when asked for its help, otherwise writes `executed` to `marker`
+/// and reads a line. Its configuration folder is read from its environment (CODEX_HOME), which Darwin shows only of a
+/// program that is not the system's own: there it is built from source, not a /bin/sh script. A script there made the
+/// helper fall back to the account's real home, and the test installed hooks in the user's own ~/.codex.
+fn codex(path:&std::path::Path,marker:&std::path::Path) {
+    if !cfg!(target_os="macos") {
+        let quote=|s:&str|format!("'{}'",s.replace('\'',"'\\''"));
+        std::fs::write(path,format!("#!/bin/sh\n[ \"$1\" = --help ] && {{ echo --no-daemon; exit 0; }}\nprintf executed > {}\nread line\n",quote(marker.to_str().unwrap()))).unwrap();
+        std::fs::set_permissions(path,std::fs::Permissions::from_mode(0o700)).unwrap();
+        return
+    }
+    let marker=marker.to_str().unwrap();
+    assert!(!marker.contains(['"','\\']),"a marker path a C string holds as it is");
+    let source=path.with_extension("c");
+    std::fs::write(&source,format!("#include <stdio.h>\n#include <string.h>\nint main(int count,char**words){{if(count>1&&!strcmp(words[1],\"--help\")){{puts(\"--no-daemon\");return 0;}}FILE*f=fopen(\"{marker}\",\"w\");if(!f)return 1;fputs(\"executed\",f);fclose(f);char line[4096];if(!fgets(line,sizeof line,stdin))return 0;return 0;}}\n")).unwrap();
+    let compiled=Command::new("/usr/bin/cc").arg(&source).arg("-o").arg(path).env("TMPDIR",path.parent().unwrap()).output().unwrap();
+    assert!(compiled.status.success(),"{}",String::from_utf8_lossy(&compiled.stderr));
+    std::fs::remove_file(source).unwrap();
+}
+
+/// A copy of cat at `path`, as an agent's own executable: Darwin kills a copy of a platform binary (`/bin/cat`) at
+/// exec, so there it is cat built from source (the submission tests build their agents with /usr/bin/cc too).
+fn cat(path:&std::path::Path) {
+    if !cfg!(target_os="macos") {std::fs::copy("/bin/cat",path).unwrap();return}
+    let source=path.with_extension("c");
+    std::fs::write(&source,"#include <unistd.h>\nint main(void){char b[4096];ssize_t n;while((n=read(0,b,sizeof b))>0)if(write(1,b,(size_t)n)!=n)return 1;return 0;}\n").unwrap();
+    let compiled=Command::new("/usr/bin/cc").arg(&source).arg("-o").arg(path).env("TMPDIR",path.parent().unwrap()).output().unwrap();
+    assert!(compiled.status.success(),"{}",String::from_utf8_lossy(&compiled.stderr));
+    std::fs::remove_file(source).unwrap();
+}
+
 #[test]
 fn an_exited_agent_retires_its_listing_without_ending_its_shell_or_another_agent() {
     let mut app=App::new();
     let bin=app.root.join("bin");std::fs::create_dir(&bin).unwrap();
-    let binary=bin.join("codex");std::fs::copy("/bin/cat",&binary).unwrap();
+    let binary=bin.join("codex");cat(&binary);
     app.call(1,commands::MuxOpen::PART,commands::MuxOpen::ID,api::MuxOpenParams{ features: None,object:1,key:api::MuxKey::Backends}.encoded());app.result(1);
     let Envelope::Notify(n)=app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Backends(_))))))else{unreachable!()};
     let Some(Notify::Mux(notify::Mux::Backends(b)))=Notify::read(n.part,n.notify,&n.data)else{unreachable!()};
     let native=b.backends.backends.iter().find(|b|b.kind==api::MuxKind::NATIVE).unwrap().id;
     let mut panes=Vec::new();
     for call in 2..4 {
-        app.call(call,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:native,command:Some(format!("'{}'; exec /bin/sh",binary.display())),..Default::default()}.encoded());
+        app.call(call,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:native,command:Some(script(&format!("'{}'; exec /bin/sh",binary.display()))),..Default::default()}.encoded());
         panes.push(api::MuxCreated::decode(&app.result(call)).unwrap().pane);
     }
     app.call(4,commands::ChatOpen::PART,commands::ChatOpen::ID,api::ChatOpenParams{object:10,key:api::ChatKey::List}.encoded());app.result(4);
@@ -619,7 +674,8 @@ fn submission(herdr:bool) {
     let quote=|s:&std::ffi::OsStr|format!("'{}'",s.to_str().unwrap().replace('\'',"'\\''"));
     let command=format!("/usr/bin/python3 {} --binary {} --state {}",quote(checkout.join("scripts/submission_fixture.py").as_os_str()),quote(binary.as_os_str()),quote(state.as_os_str()));
     let directory=std::fs::File::open(&app.root).unwrap();
-    let home=PathBuf::from(format!("/proc/{}/fd/{}",std::process::id(),directory.as_raw_fd()));
+    // Linux: the root by its descriptor (short whatever its path, for Herdr's socket); elsewhere the short root itself.
+    let home=if cfg!(target_os="linux") {PathBuf::from(format!("/proc/{}/fd/{}",std::process::id(),directory.as_raw_fd()))} else {app.root.clone()};
     let program=isolation::tool("herdr").into_os_string();
     struct Server(Option<Child>,std::ffi::OsString,PathBuf);
     impl Drop for Server {fn drop(&mut self){if let Some(child)=&mut self.0 {
@@ -802,7 +858,7 @@ fn an_agent_typed_in_a_tmux_session_started_from_a_helper_shell_runs_as_a_plain_
     let helper=std::env::var_os("DISPATCH_TEST_HELPER").unwrap_or_else(||env!("CARGO_BIN_EXE_dispatch-helper").into());
     let helper=helper.to_str().unwrap().to_owned();
     let directory=std::fs::File::open(&app.root).unwrap();
-    let socket=format!("/proc/{}/fd/{}/typed.sock",std::process::id(),directory.as_raw_fd());
+    let socket=socket_in(&app.root,&directory,"typed.sock").into_os_string().into_string().unwrap();
     struct Server(String);
     impl Drop for Server {fn drop(&mut self){let _=Command::new(isolation::tool("tmux")).args(["-S",&self.0,"kill-server"]).stdout(Stdio::null()).stderr(Stdio::null()).status();}}
     let server=Server(socket);
@@ -822,7 +878,7 @@ fn an_agent_typed_in_a_tmux_session_started_from_a_helper_shell_runs_as_a_plain_
     let launched=format!("{} launch codex > {} 2>&1; {}",quote(&helper),quote(log.to_str().unwrap()),status_to(&status));
     let typed=format!("DISPATCH_SSH_STARTUP={startup} DISPATCH_SSH_HELPER={helper} PATH={bin}:\"$PATH\" {helper} tmux -S {socket} -f /dev/null new-session -d -s typed {launched}; exec /bin/sh",
         startup=quote(startup.to_str().unwrap()),helper=quote(&helper),bin=quote(bin.to_str().unwrap()),socket=quote(&server.0),launched=quote(&launched));
-    app.call(3,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:t.tree.sessions[0].id,command:Some(typed),..Default::default()}.encoded());app.result(3);
+    app.call(3,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:t.tree.sessions[0].id,command:Some(script(&typed)),..Default::default()}.encoded());app.result(3);
     let until=Instant::now()+Duration::from_secs(15);
     for _ in 0.. {if status.exists(){break}assert!(Instant::now()<until,"the typed session's launcher did not finish: {:?}",std::fs::read_to_string(&log));io::wait(&[],Some(10));}
     assert_eq!((std::fs::read_to_string(&status).unwrap().trim().to_owned(),std::fs::read_to_string(&marker).ok()),("0".into(),Some("executed".into())),"{}",std::fs::read_to_string(&log).unwrap_or_default());

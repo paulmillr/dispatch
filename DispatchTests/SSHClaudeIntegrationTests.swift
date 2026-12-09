@@ -137,7 +137,7 @@ final class SSHClaudeIntegrationTests: RecordedCase {
                 TerminalTestSupport.key(36, "\r", terminal)
                 try await TestSupport.eventually(timeout: .seconds(15)) { !session.active }
                 TerminalTestSupport.send(launch + " --hooks", to: terminal)
-                try await TestSupport.eventually(timeout: .seconds(20)) {
+                try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "active=\(session.active) agent=\(session.agentID ?? "nil") loading=\(session.loadingHistory) busy=\(session.busy) screen:\n\(terminal.agentMenuScreen.suffix(600))") {
                     session.active && session.agentID == "claude" && !session.loadingHistory && !session.busy &&
                         terminal.agentMenuScreen.contains("for shortcuts")
                 }

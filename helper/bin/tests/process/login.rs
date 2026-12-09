@@ -31,7 +31,7 @@ fn started(app:&mut App,command:String)->u16 {
     app.call(2,commands::MuxOpen::PART,commands::MuxOpen::ID,api::MuxOpenParams{ features: None,object:2,key:api::MuxKey::Backend(api::MuxKeyBackend{id:native})}.encoded());app.result(2);
     let Envelope::Notify(n)=app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Tree(t))) if t.object==2&&!t.tree.sessions.is_empty())))else{unreachable!()};
     let Some(Notify::Mux(notify::Mux::Tree(t)))=Notify::read(n.part,n.notify,&n.data)else{unreachable!()};
-    app.call(3,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:t.tree.sessions[0].id,command:Some(command),..Default::default()}.encoded());
+    app.call(3,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:t.tree.sessions[0].id,command:Some(script(&command)),..Default::default()}.encoded());
     commands::MuxCreate::read_result(&app.result(3)).unwrap().pane
 }
 
@@ -229,10 +229,18 @@ fn a_login_typed_on_a_typed_logins_host_runs_as_plain_ssh_and_asks_the_app_nothi
     app.end();
 }
 
-/// A login's process state: 'T' while it is stopped (Linux /proc).
+/// The stop and continue signals' numbers, which differ between Linux and Darwin.
+const SIGSTOP:i32=if cfg!(target_os="linux") {19} else {17};
+const SIGCONT:i32=if cfg!(target_os="linux") {18} else {19};
+
+/// A login's process state: 'T' while it is stopped, 'Z' once it ended unreaped (Linux /proc; elsewhere ps(1)).
 fn state(pid:u32)->char {
-    let stat=std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
-    stat.rsplit_once(')').unwrap().1.trim_start().chars().next().unwrap()
+    if cfg!(target_os="linux") {
+        let stat=std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        return stat.rsplit_once(')').unwrap().1.trim_start().chars().next().unwrap()
+    }
+    let output=Command::new("/bin/ps").args(["-o","stat=","-p",&pid.to_string()]).output().unwrap();
+    String::from_utf8_lossy(&output.stdout).trim().chars().next().unwrap_or(' ')
 }
 
 /// Release a stopped test-owned login if its operation hangs, or if the test unwinds.
@@ -257,7 +265,6 @@ impl Watchdog {
 /// testDisconnectDuringReplacementShellStartupCanRetry SIGSTOPs it); the login lets go when it runs again.
 #[test]
 fn a_stopped_login_is_detached_by_its_local() {
-    const SIGSTOP:i32=19;const SIGCONT:i32=18;
     let mut app=App::new();
     let status=app.root.join("status");
     let (_,opened)=login(&mut app,&status);
@@ -330,10 +337,11 @@ fn a_login_whose_master_died_reconnects() {
     let line=commands.lines().find(|line|line.contains("'-N'")&&!line.contains("'-G'")).unwrap();
     let master=PathBuf::from(line.split("'-S', '").nth(1).unwrap().split('\'').next().unwrap());
     // The master: the fixture's process serving that socket (`-N`).
-    let pid:i32=std::fs::read_dir("/proc").unwrap().filter_map(|entry|entry.ok()?.file_name().to_str()?.parse::<i32>().ok()).find(|pid|{
+    // Elsewhere than Linux (no /proc): the pid file the fixture's master writes beside its socket.
+    let pid:i32=if cfg!(target_os="linux") {std::fs::read_dir("/proc").unwrap().filter_map(|entry|entry.ok()?.file_name().to_str()?.parse::<i32>().ok()).find(|pid|{
         std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line|{let line=String::from_utf8_lossy(&line);
             line.contains(app.root.to_str().unwrap())&&line.contains("\0-N\0")&&!line.contains("\0-G\0")})
-    }).expect("the fixture master");
+    }).expect("the fixture master")} else {std::fs::read_to_string(format!("{}.pid",master.display())).expect("the fixture master").trim().parse().unwrap()};
     assert_eq!(unsafe{kill(pid,9)},0);
     for _ in 0..{if unsafe{kill(pid,0)}!=0||state(pid as u32)=='Z'{break}std::thread::sleep(Duration::from_millis(10));}
     assert!(master.exists(),"a killed master leaves its socket");
@@ -352,7 +360,6 @@ fn a_login_whose_master_died_reconnects() {
 /// with no shell while the login is stopped, and once it runs it takes that route over and its shell starts there.
 #[test]
 fn a_stopped_login_takes_over_its_replacement_when_it_runs() {
-    const SIGSTOP:i32=19;const SIGCONT:i32=18;
     let mut app=App::new();
     let status=app.root.join("status");
     let (_,opened)=login(&mut app,&status);
@@ -378,7 +385,7 @@ fn a_stopped_login_takes_over_its_replacement_when_it_runs() {
 /// Here the login is stopped after the detach, so it cannot act.
 #[test]
 fn a_close_of_a_detached_login_that_does_not_end_is_answered() {
-    const SIGSTOP:i32=19;const SIGKILL:i32=9;
+    const SIGKILL:i32=9;
     // Its login vanishes (killed): the host's UDP server it opened ends at its network timeout (mosh.md:368-370, user
     // 19280), here the shortest, not the default 24 h a test would leave it running for.
     let mut app=App::configured(false,|_,command|{command.env("MOSH_SERVER_NETWORK_TMOUT","1");});

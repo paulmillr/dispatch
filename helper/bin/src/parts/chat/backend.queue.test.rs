@@ -7,8 +7,9 @@ fn a_claude_queue_is_owned_by_the_host_without_a_codex_connection() {
     let helper=crate::parts::helper::Helper::fixture(false);
     let native=helper.native();
     let parent=native.borrow().backend;
+    // One program: a Mac's explicit command runs as `exec -l <command>` (native.rs prepare), never a shell script.
     let created=native.borrow_mut().create(&api::MuxCreateParams {
-        parent,command:Some("exec /bin/cat".into()),..Default::default()
+        parent,command:Some("/bin/cat".into()),..Default::default()
     },1,&crate::startup::Integration::default()).unwrap();
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(5);
     let process=loop {

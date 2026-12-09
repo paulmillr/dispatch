@@ -11,7 +11,7 @@ fn a_views_history_is_pushed_after_its_state_without_being_asked() {
     if isolation::isolated() { return; }
     let mut t = Tmux::open(None);
     let session = t.trees[&2].sessions[0].id;
-    t.send(4, commands::MuxCreate::ID, api::MuxCreateParams { parent: session, axis: None, directory: None, command: Some("exec /bin/sh".into()), wait: false, login: None, detached: false, environment: None }.encoded());
+    t.send(4, commands::MuxCreate::ID, api::MuxCreateParams { parent: session, axis: None, directory: None, command: Some("/bin/sh".into()), wait: false, login: None, detached: false, environment: None }.encoded());
     t.until(&|t| t.results.contains_key(&4));
     let Some(Outcome::Ok(bytes)) = t.results.get(&4) else { panic!("create: {:?}", t.results.get(&4)) };
     let pane = commands::MuxCreate::read_result(bytes).unwrap().pane;

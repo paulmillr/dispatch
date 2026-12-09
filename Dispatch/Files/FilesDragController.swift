@@ -676,9 +676,10 @@ enum FilesClipboardFolder {
     }
 
     /// Folders left by a crash have their creator's process identity in their name. A live other Dispatch keeps its
-    /// own even when pids have been recycled; folders from older name formats are stale too. Replay performs no sweep.
+    /// own even when pids have been recycled; folders from older name formats are stale too. Replay performs no sweep
+    /// (its reads and removals are not recorded), but inside a test's live work (`AppReplay.live`), which runs as it does.
     @MainActor static func sweep() {
-        guard !AppReplay.replaying else { return }
+        guard !AppReplay.replayed else { return }
         for name in (try? FileManager.default.contentsOfDirectory(atPath: System.temporary.path)) ?? [] where name.hasPrefix(prefix) {
             let suffix = name.dropFirst(prefix.count)
             let parts = suffix.split(separator: "-", maxSplits: 3, omittingEmptySubsequences: false)

@@ -12,10 +12,8 @@ fn a_codex_side_server_binds_no_hook_and_an_interactive_codex_does() {
     impl Drop for Root { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
     let root = Root(std::env::temp_dir().join(format!("dispatch-hook-side-{}", std::process::id())));
     std::fs::create_dir_all(&root.0).unwrap();
-    // A program named codex: a copy of bash (macOS's /bin/sh hands over to another shell), kept running by a command that
-    // is not its last.
-    let codex = root.0.join("codex");
-    std::fs::copy("/bin/bash", &codex).unwrap();
+    // A program named codex (process::stand_in), kept running, its last argument what names a side.
+    let codex = crate::process::stand_in(&root.0, "codex");
     let start = |last: &str| {
         let child = std::process::Command::new(&codex).args(["-c", "sleep 30; :", last]).env_clear().env("PATH", "/usr/bin:/bin")
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();

@@ -1269,7 +1269,8 @@ impl Live {
         panic!("mux call {command} unanswered");
     }
 
-    /// A pane of the native backend running `command` (none: the shell), in this test's directory.
+    /// A pane of the native backend running `command` (none: the shell), in this test's directory. A command is one
+    /// program, as a Mac runs it (`exec -l <command>`, native.rs `prepare`): a script goes through `/bin/sh -c`.
     fn create(&mut self, command: Option<&str>) -> u16 {
         let answer = self.mux(commands::MuxCreate::ID, api::MuxCreateParams { parent: 0, directory: Some(self.root.as_os_str().as_encoded_bytes().to_vec()), command: command.map(String::from), ..Default::default() }.encoded());
         let Outcome::Ok(bytes) = answer else { panic!("create: {answer:?}") };
@@ -1312,7 +1313,7 @@ fn text(out: &Out, object: u32) -> String {
 fn a_pane_of_the_shared_instance_sends_its_state() {
     if isolation::isolated() { return; }
     let mut live = Live::new("shared");
-    let id = live.create(Some("printf pty-e2e; exec sleep 30"));
+    let id = live.create(Some("/bin/sh -c 'printf pty-e2e; exec sleep 30'"));
     live.pty(1, commands::PtyOpen::ID, api::PtyOpenParams { object: 3, pane: id, grid: None, above: None }.encoded());
     assert!(live.until(3, "pty-e2e").contains("pty-e2e"));
     let results: Vec<&api::EnvelopeResult> = live.out.envelopes.iter().filter_map(|e| match e { api::Envelope::Result(r) => Some(r), _ => None }).collect();
@@ -1363,7 +1364,7 @@ fn typing_reaches_the_pty() {
 fn focus_and_visibility_reach_the_program() {
     if isolation::isolated() { return; }
     let mut live = Live::new("focus");
-    let id = live.create(Some("printf '\\033[?1004h\\033[?2033h'; exec cat -v"));
+    let id = live.create(Some("/bin/sh -c \"printf '\\033[?1004h\\033[?2033h'; exec cat -v\""));
     live.pty(1, commands::PtyOpen::ID, api::PtyOpenParams { object: 7, pane: id, grid: None, above: None }.encoded());
     // Its modes set (the state shows it took them) before the focus moves.
     let start = std::time::Instant::now();
@@ -1385,7 +1386,7 @@ fn focus_and_visibility_reach_the_program() {
 fn captured_terminal_exit_finishes_its_leased_view() {
     if isolation::isolated() { return; }
     let mut live = Live::new("exit");
-    let id = live.create(Some("printf EXIT_READY; IFS= read -r line; exit 17"));
+    let id = live.create(Some("/bin/sh -c 'printf EXIT_READY; IFS= read -r line; exit 17'"));
     // The phone grants native lifecycle explicitly; an unrestricted local client masked losing the node at exit.
     *live.pty.helper.policy().borrow_mut() = Some([api::permission_capability_names::SHELL_LIFECYCLE.to_owned()].into_iter().collect());
     live.pty(1, commands::PtyOpen::ID, api::PtyOpenParams { object: 1, pane: id, grid: None, above: None }.encoded());
@@ -1570,7 +1571,7 @@ fn control_mode_reaches_the_shared_mux() {
     }
     let native = notified(&live).into_iter().rev().find_map(|n| match n { api::Notify::Mux(notify::Mux::Backends(v)) => v.backends.backends.into_iter().find(|b| b.kind == api::MuxKind::NATIVE).map(|b| b.id), _ => None }).expect("the native backend");
     assert_eq!(live.mux(commands::MuxOpen::ID, api::MuxOpenParams { features: None, object: 2, key: api::MuxKey::Backend(api::MuxKeyBackend { id: native }) }.encoded()), Outcome::Ok(Vec::new()));
-    let id = live.create(Some("exec /bin/sh"));
+    let id = live.create(Some("/bin/sh"));
     let source = |live: &Live| tree(live, 2).and_then(|t| t.sessions.into_iter().flat_map(|s| s.windows).flat_map(|w| w.panes).find(|p| p.id == id));
     let wait = |live: &mut Live, done: &dyn Fn(&Live) -> bool, what: &str| {
         let start = std::time::Instant::now();
@@ -1619,7 +1620,7 @@ fn holding(pty: &Pty, pane: u16) -> bool { pty.helper.native().borrow().holding(
 fn slow_connection_mode_pauses_a_native_program_while_its_state_waits() {
     if isolation::isolated() { return; }
     let mut live = Live::new("window");
-    let id = live.create(Some("exec yes flood"));
+    let id = live.create(Some("yes flood"));
     live.pty(1, commands::PtyOpen::ID, api::PtyOpenParams { object: 1, pane: id, grid: None, above: None }.encoded());
     assert!(live.until(1, "flood").contains("flood"));
     // Whether the terminal took output over `passes` passes.
@@ -1649,12 +1650,26 @@ fn slow_connection_mode_pauses_a_native_program_while_its_state_waits() {
     live.out.timing.set_window(true);
     hold(&mut live);
     assert!(holding(&live.pty, id));
+    let pid = pane(&live.pty, id, |p| p.pid()).unwrap();
     live.pty(2, commands::PtySend::ID, api::PtySendParams { object: 1, bytes: vec![3] }.encoded());
+    // Ended: reaped, or (Darwin) still exiting while held. Darwin lets a session leader finish its exit only once its
+    // terminal's output is read, and a held pane's is not, so there its end is seen once the hold is let go.
     let start = std::time::Instant::now();
-    while pane(&live.pty, id, |p| p.ended.is_none()) {
+    while pane(&live.pty, id, |p| p.ended.is_none()) && !exiting(pid) {
         assert!(start.elapsed().as_secs() < 10, "an interrupt typed while held did not reach the program");
         live.pass();
     }
+    live.out.busy.clear();
+    while pane(&live.pty, id, |p| p.ended.is_none()) {
+        assert!(start.elapsed().as_secs() < 20, "the program's end is seen once it is no longer held");
+        live.pass();
+    }
+}
+
+/// Whether `pid` is ending or has ended but is not reaped yet (ps: Z, or Darwin's E: "trying to exit").
+fn exiting(pid: u32) -> bool {
+    let output = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+    output.stdout.iter().any(|state| matches!(state, b'Z' | b'E'))
 }
 
 /// Slow connection mode's holds are each client's: a pane is held while any client's view holds it, and released once
@@ -1729,7 +1744,7 @@ fn slow_connection_mode_pauses_a_tmux_pane_and_repaints_it_when_it_continues() {
     wait(&mut live, &|live| notified(live).iter().any(|n| matches!(n, api::Notify::Mux(notify::Mux::Backends(_)))), "the backend catalog");
     let native = notified(&live).into_iter().rev().find_map(|n| match n { api::Notify::Mux(notify::Mux::Backends(v)) => v.backends.backends.into_iter().find(|b| b.kind == api::MuxKind::NATIVE).map(|b| b.id), _ => None }).expect("the native backend");
     assert_eq!(live.mux(commands::MuxOpen::ID, api::MuxOpenParams { features: None, object: 2, key: api::MuxKey::Backend(api::MuxKeyBackend { id: native }) }.encoded()), Outcome::Ok(Vec::new()));
-    let id = live.create(Some("exec /bin/sh"));
+    let id = live.create(Some("/bin/sh"));
     let source = |live: &Live| tree(live, 2).and_then(|t| t.sessions.into_iter().flat_map(|s| s.windows).flat_map(|w| w.panes).find(|p| p.id == id));
     live.pty(1, commands::PtyOpen::ID, api::PtyOpenParams { object: 3, pane: id, grid: None, above: None }.encoded());
     wait(&mut live, &|live| value(&live.out, 3).is_some(), "the shell pane's state");

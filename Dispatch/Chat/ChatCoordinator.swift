@@ -54,6 +54,9 @@ final class ChatCoordinator {
     /// All coordinators install into shared profiles; teardown joins the same queue.
     var integrationChanges: Task<Void, Never>? { Self.integrationTail }
     static var integrationTail: Task<Void, Never>?
+    /// Integration work queued or running (`integrationWork`): a test's wait does not end while any is, as the work goes on
+    /// to reopen chats (TestSupport.settled), so what a test does next never races it.
+    static var integrationPending = 0
     /// Settings › Chat mode's choice for Return while the agent works (`returnSteers`).
     var sendWhileWorking = ChatSendWhileWorking.queue
     /// Settings › Chat mode: a tab whose terminal starts an agent shows Chat, or stays on its terminal.
@@ -302,7 +305,10 @@ final class ChatCoordinator {
     func requireTerminalAttention(_ session: ChatSession, status: String) {
         guard sessions[session.id] === session else { return }
         if session.terminalAttention == nil {
-            cancelSubmission(session)
+            // The menu a command in flight opens on purpose (/resume's picker) is its own effect, and its state can come
+            // before the command's reply: the command finishes as answered (its draft consumed, Terminal shown), whichever
+            // of the two the app handles first.
+            if session.command?.command?.opensTerminal != true { cancelSubmission(session) }
             session.relinquish()
             session.drafts.persist(flush: true)
         }

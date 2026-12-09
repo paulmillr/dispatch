@@ -4,6 +4,10 @@ pub(crate) mod registration;
 pub(crate) mod observed;
 pub(crate) mod parent;
 pub(crate) mod idle;
+#[cfg(test)]
+pub(crate) mod stand_in;
+#[cfg(test)]
+pub(crate) use stand_in::stand_in;
 use messages::api::{MuxProgram, SshProcess};
 use std::{io, os::fd::RawFd, path::Path};
 
@@ -41,12 +45,14 @@ pub fn snapshot(pid:u32)->io::Result<Snapshot>{snapshot_with(pid,raw,||Ok(uid())
 
 /// A child a test just spawned, once its new image is in place. Spawn returns when the child has left this process's
 /// memory, which Linux does before exec has finished: for a moment its executable, then its environment, are still
-/// this test binary's (or empty), so a sample taken then names another process. Needs a child with an environment.
+/// this test binary's (or empty), so a sample taken then names another process. Needs a child with an environment on
+/// Linux. Darwin's spawn returns once the new image is in place, and Darwin shows no environment of a platform binary
+/// (`/bin/sleep`, `/bin/bash`: KERN_PROCARGS2 holds only its arguments there), so there its arguments are what is read.
 #[cfg(test)]
 pub(crate) fn spawned(pid:u32)->SshProcess{
     let own=std::env::current_exe().unwrap();let until=std::time::Instant::now()+std::time::Duration::from_secs(5);
     loop{
-        if let Ok(process)=identity(pid)&&std::path::Path::new(&process.executable)!=own&&platform::argdata(pid,true).is_ok_and(|bytes|!bytes.is_empty())
+        if let Ok(process)=identity(pid)&&std::path::Path::new(&process.executable)!=own&&platform::argdata(pid,cfg!(target_os="linux")).is_ok_and(|bytes|!bytes.is_empty())
             &&identity(pid).is_ok_and(|again|again==process){return process}
         assert!(std::time::Instant::now()<until,"the spawned child {pid} finishes its exec");std::thread::sleep(std::time::Duration::from_millis(1));
     }
@@ -476,7 +482,81 @@ fn testing()->bool {
     #[cfg(not(feature="frames"))]
     {false}
 }
-pub fn home()->io::Result<PathBuf>{Ok(PathBuf::from(account(65_536)?.home))}
+/// The account's home (its passwd entry, not HOME); a test's helper's own (`test_home`).
+pub fn home()->io::Result<PathBuf>{
+    if let Some(root)=test_root(){return test_home(&root)}
+    Ok(PathBuf::from(account(65_536)?.home))
+}
+
+/// The HOME a helper keeps its own things under (`~/.dispatch`: its cache, run and UDP discovery folders, its stored
+/// builds): the environment's; a test's helper's own (`test_home`).
+pub fn home_variable()->Option<std::ffi::OsString>{
+    match test_root(){Some(root)=>test_home(&root).ok().map(PathBuf::into_os_string),None=>std::env::var_os("HOME")}
+}
+
+/// The root a test runner gave this helper (DISPATCH_TEST_ROOT: helper/.cargo/config.toml, the process tests, the app's
+/// XCTest runner test/xcode.py, the iPhone fixtures): a helper with one never writes the account's own home.
+pub fn test_root()->Option<PathBuf>{
+    std::env::var_os("DISPATCH_TEST_ROOT").map(PathBuf::from).filter(|root|root.is_absolute())
+}
+
+/// A test's helper's home: its HOME when that is a scratch folder (cargo's target/test-home, a process test's root), the
+/// root's `home` (as the app's tests' System.home) when HOME is the account's own home or holds it (the app's XCTest
+/// host and the iPhone fixtures run with the account's HOME: their helpers wrote the user's ~/.codex). Checked
+/// (`contained`): never outside the test's folders.
+fn test_home(root:&Path)->io::Result<PathBuf>{
+    let given=std::env::var_os("HOME").map(PathBuf::from).filter(|home|home.is_absolute());
+    let home=match given.filter(|home|!holds_account(home)){
+        Some(home)=>home,
+        None=>{let home=root.join("home");use std::os::unix::fs::DirBuilderExt;std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home)?;home}
+    };
+    contained(&home)?;Ok(home)
+}
+
+/// Whether `path` is the account's own home or a folder holding it.
+pub(crate) fn holds_account(path:&Path)->bool{
+    let Ok(account)=passwd_home() else{return true};
+    let real=|path:&Path|std::fs::canonicalize(path).unwrap_or_else(|_|path.to_path_buf());
+    real(&account).starts_with(real(path))
+}
+
+/// Fails loudly (logged, and an error for the call that would write) when `path`, in a test's helper, is outside the
+/// test's folders: its root, its scratch HOME, DISPATCH_FILE_TEST_ROOT and TMPDIR when none of these holds the account's
+/// own home. Outside a test, every path is.
+pub fn contained(path:&Path)->io::Result<()>{
+    let Some(root)=test_root() else{return Ok(())};
+    let real=|path:&Path|->PathBuf{
+        // The nearest folder that exists, its links resolved, then the rest as named.
+        let mut rest=Vec::new();let mut at=path.to_path_buf();
+        loop{
+            if let Ok(real)=std::fs::canonicalize(&at){return rest.iter().rev().fold(real,|path:PathBuf,name|path.join(name))}
+            match (at.file_name().map(ToOwned::to_owned),at.parent().map(Path::to_path_buf)){(Some(name),Some(parent))=>{rest.push(name);at=parent},_=>return path.to_path_buf()}
+        }
+    };
+    let roots=[Some(root),std::env::var_os("HOME").map(PathBuf::from),std::env::var_os("DISPATCH_FILE_TEST_ROOT").map(PathBuf::from),std::env::var_os("TMPDIR").map(PathBuf::from)]
+        .into_iter().flatten().filter(|folder|folder.is_absolute()&&!holds_account(folder)).map(|folder|real(&folder)).collect::<Vec<_>>();
+    let path=real(path);
+    if path.components().any(|part|part==std::path::Component::ParentDir)||!roots.iter().any(|root|path.starts_with(root)){
+        let error=io::Error::new(io::ErrorKind::PermissionDenied,format!("a test's helper writes only in its test folders, not {}",path.display()));
+        note!("dispatch-helper: {error}");
+        return Err(error)
+    }
+    Ok(())
+}
+
+/// The account's home as its passwd entry names it.
+fn passwd_home()->io::Result<PathBuf>{
+    let mut entry=std::mem::MaybeUninit::<Passwd>::zeroed();let mut bytes=vec![0 as c_char;65_536];let mut result=std::ptr::null_mut();
+    // SAFETY: the record and its strings live in our buffers, which outlive their use below.
+    let status=unsafe{getpwuid_r(getuid(),entry.as_mut_ptr(),bytes.as_mut_ptr(),bytes.len(),&mut result)};
+    if status!=0{return Err(io::Error::from_raw_os_error(status))}
+    if result.is_null(){return Err(io::ErrorKind::NotFound.into())}
+    let entry=unsafe{entry.assume_init()};
+    if entry.home.is_null(){return Err(invalid())}
+    let home=PathBuf::from(OsStr::from_bytes(unsafe{CStr::from_ptr(entry.home)}.to_bytes()));
+    if !home.is_absolute(){return Err(invalid())}
+    Ok(home)
+}
 pub fn host()->io::Result<messages::api::SshHost> {
     let testing=testing();
     let (host,boot,hostname)=if testing {

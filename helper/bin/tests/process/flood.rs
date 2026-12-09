@@ -16,7 +16,7 @@ fn flooded(flood: &str, then: &str) -> (App, u16) {
     app.heartbeat(0);
     let (go, done) = (app.root.join("go"), app.root.join("done"));
     let command = format!("while [ ! -e '{}' ]; do sleep 0.01; done; {flood}; : > '{}'; {then}", go.display(), done.display());
-    app.call(1, commands::MuxCreate::PART, commands::MuxCreate::ID, api::MuxCreateParams { parent: 0, login: Some(true), command: Some(command), ..Default::default() }.encoded());
+    app.call(1, commands::MuxCreate::PART, commands::MuxCreate::ID, api::MuxCreateParams { parent: 0, login: Some(true), command: Some(script(&command)), ..Default::default() }.encoded());
     let pane = commands::MuxCreate::read_result(&app.result(1)).unwrap().pane;
     app.call(2, commands::PtyOpen::PART, commands::PtyOpen::ID, api::PtyOpenParams { object: 2, pane, grid: None, above: None }.encoded());
     app.result(2);
@@ -110,7 +110,7 @@ fn a_bell_cleared_by_a_visit_is_never_sent_again() {
     app.result(2);
     let ring = app.root.join("ring");
     let command = format!("while [ ! -e '{0}' ]; do sleep 0.01; done; printf '\\a'; read x", ring.display());
-    app.call(3, commands::MuxCreate::PART, commands::MuxCreate::ID, api::MuxCreateParams { parent: 0, login: Some(true), command: Some(command), ..Default::default() }.encoded());
+    app.call(3, commands::MuxCreate::PART, commands::MuxCreate::ID, api::MuxCreateParams { parent: 0, login: Some(true), command: Some(script(&command)), ..Default::default() }.encoded());
     let pane = commands::MuxCreate::read_result(&app.result(3)).unwrap().pane;
     app.call(4, commands::MuxShow::PART, commands::MuxShow::ID, api::MuxShowParams { pane, shown: false, at: 0 }.encoded());
     app.result(4);
@@ -154,7 +154,7 @@ fn answers_to_a_program_that_ended_never_reach_the_next_reader() {
     let go = app.root.join("go");
     let command = format!("set -m; while [ ! -e '{}' ]; do sleep 0.01; done; python3 '{}'; stty raw -echo; exec cat > '{}'",
         go.display(), asker.display(), received.display());
-    app.call(1, commands::MuxCreate::PART, commands::MuxCreate::ID, api::MuxCreateParams { parent: 0, login: Some(true), command: Some(command), ..Default::default() }.encoded());
+    app.call(1, commands::MuxCreate::PART, commands::MuxCreate::ID, api::MuxCreateParams { parent: 0, login: Some(true), command: Some(script(&command)), ..Default::default() }.encoded());
     let pane = commands::MuxCreate::read_result(&app.result(1)).unwrap().pane;
     // A view's settings give the terminal its colours: colour queries are answered from then on.
     app.call(2, commands::PtyOpen::PART, commands::PtyOpen::ID, api::PtyOpenParams { object: 2, pane, grid: None, above: None }.encoded());

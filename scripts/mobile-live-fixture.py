@@ -436,6 +436,37 @@ def bootstrap_fault(root, action):
     start_sshd(root)
 
 
+# What no_multiplexer's sessions cannot read: any path ending in /tmux or /herdr (programs and links alike).
+NO_MULTIPLEXER = '(version 1)(allow default)(deny file-read* (regex #"/(tmux|herdr)$"))'
+
+
+def no_multiplexer(root, action):
+    """A host with neither tmux nor herdr ('on'), or the fixture's usual host (''). Moving the fixture's own links away
+    is not enough: the helper also takes the login shell's PATH (on macOS /etc/zprofile adds /etc/paths.d, Homebrew's
+    folder among them) and appends the well-known folders it trusts (helper/bin/src/launch/search.rs `known`), so this
+    Mac's own tmux would be found. Every session instead runs the usual ForceCommand inside a sandbox that refuses to
+    read those names wherever they are installed; nothing outside the fixture changes."""
+    if action not in ('', 'on'):
+        raise ValueError(action)
+    config, saved = root / 'sshd_config', root / 'sshd_config.no-multiplexer'
+    before = saved.read_text() if saved.exists() else config.read_text()
+    command = root / 'no-multiplexer-command'
+    stop_sshd(root)
+    if not action:
+        config.write_text(before)
+        saved.unlink(missing_ok=True)
+        command.unlink(missing_ok=True)
+    else:
+        saved.write_text(before)
+        forced = next(line.split(' ', 1)[1] for line in before.splitlines() if line.startswith('ForceCommand '))
+        command.write_text('#!/bin/sh\nexec /usr/bin/sandbox-exec -p ' + shlex.quote(NO_MULTIPLEXER) + ' "$SHELL" -c '
+                           + shlex.quote(forced) + '\n')
+        command.chmod(0o700)
+        # First: sshd keeps the first ForceCommand.
+        config.write_text('ForceCommand ' + str(command) + '\n' + before)
+    start_sshd(root)
+
+
 def platform(root, name):
     """Change the fixture login's uname through PATH, leaving the real helper/SSH untouched."""
     profile = root / 'home/.zshenv'
@@ -522,7 +553,9 @@ def codex_fixture(root, action, dry_run=False):
     """The existing local Responses fixture, advertised only for cases that start Codex."""
     assert action in ('start', 'stop'), action
     live = json.loads((root / 'live.json').read_text())
-    state = root / 'cx'
+    # Under the helper's test root (DISPATCH_TEST_ROOT): a test's helper installs hooks only in its test folders
+    # (helper process.rs `contained`).
+    state = root / 'dt' / 'cx'
     home = Path(live['home'])
     wrapper = home / '.local/bin/codex'
     profile_line = f'export CODEX_HOME={shlex.quote(str(state / "codex-home"))}\n'
@@ -1025,6 +1058,7 @@ def git_signature(root, action):
 COMMANDS = {'git-signature': git_signature, 'bootstrap-fault': bootstrap_fault, 'chat-readback': chat_readback, 'codex-goal': codex_goal, 'fixture-helper': fixture_helper, 'herdr-fixture': fixture_herdr, 'codex-fixture': codex_fixture, 'chat-thread': chat_thread, 'git-cut': git_cut, 'review-index': lambda root, action: subprocess.run(
                 ['/usr/bin/git', '-C', str(Path(json.loads((root / 'live.json').read_text())['work']) / 'files/review')]
                 + (['add', '-N', '.'] if action == 'intent' else ['reset', '-q', 'HEAD', '--', '.']), check=True), 'claude-reply': claude_reply, 'git-audit': git_audit, 'git-gate': git_gate, 'platform': platform,
+            'no-multiplexer': no_multiplexer,
             'authorize': lambda root, text: (root / 'authorized_keys').write_text(
                 (root / 'user_ed25519.pub').read_text() if text == 'allow' else ''),
             'stop-sshd': lambda root, _: stop_sshd(root), 'start-sshd': lambda root, _: start_sshd(root),

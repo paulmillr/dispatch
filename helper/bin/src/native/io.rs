@@ -4,8 +4,14 @@ use std::{fs::File,io::{self,Read,Write},os::unix::{net::UnixStream,process::Exi
 
 /// The master is None once hung up: the child, unreaped, stays until its end is seen.
 pub struct Physical {pub child:Child,pub master:Option<File>,pub gate:Option<UnixStream>,pub tty:Vec<u8>}
+impl Physical {
+ /// Waits for the child's end, its terminal closed first: Darwin does not let a session leader's end be reaped while
+ /// its terminal holds output nobody read (even a SIGKILLed one: wait4 blocks for as long as the master stays open and
+ /// unread), so a wait with the master open could block the helper forever.
+ fn wait(&mut self)->io::Result<std::process::ExitStatus>{self.master=None;self.gate=None;self.child.wait()}
+}
 struct Live {physical:Physical,reaped:bool}
-impl Drop for Live {fn drop(&mut self){if !self.reaped{let _=self.physical.child.kill();let _=self.physical.child.wait();}}}
+impl Drop for Live {fn drop(&mut self){if !self.reaped{let _=self.physical.child.kill();let _=self.physical.wait();}}}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Status {pub code:Option<i32>,pub signal:Option<i32>,pub core:bool}
 impl Status {
@@ -79,7 +85,7 @@ impl Terminal {
   self.master=None;self.gate=None;Ok(())
  }
  pub fn kill(&mut self)->io::Result<()>{let live=&mut self.live;self.tape.fact(&self.section,"signal",value::list(vec![value::unsigned(self.pid.into()),value::signed(9)]).encoded(),||{live.as_mut().ok_or(io::ErrorKind::NotConnected)?.physical.child.kill()?;Ok(Vec::new())},unit)?;Ok(())}
- pub fn wait(&mut self)->io::Result<Status>{if let Some(status)=&self.status{return Ok(status.clone())}let live=&mut self.live;let status=self.tape.fact(&self.section,"wait",value::unsigned(self.pid.into()).encoded(),||{let p=live.as_mut().ok_or(io::ErrorKind::NotConnected)?;let status=p.physical.child.wait()?;p.reaped=true;Ok(Status::encode(status))},Status::decode)?;self.status=Some(status.clone());Ok(status)}
+ pub fn wait(&mut self)->io::Result<Status>{if let Some(status)=&self.status{return Ok(status.clone())}let live=&mut self.live;let status=self.tape.fact(&self.section,"wait",value::unsigned(self.pid.into()).encoded(),||{let p=live.as_mut().ok_or(io::ErrorKind::NotConnected)?;let status=p.physical.wait()?;p.reaped=true;Ok(Status::encode(status))},Status::decode)?;self.status=Some(status.clone());Ok(status)}
  pub fn close(&mut self)->io::Result<()>{
   if self.master.is_none(){return Ok(())}if self.status.is_none(){return Err(io::ErrorKind::WouldBlock.into())}
   let args=value::list(vec![value::signed(self.fd()?.into()),value::unsigned(self.pid.into()),self.gate.as_ref().map_or_else(value::null,|fd|value::signed(fd.id().into()))]).encoded();

@@ -27,6 +27,15 @@ pub mod host;
 pub(crate) mod native;
 #[cfg(feature = "local")]
 pub(crate) mod process;
+
+/// The HOME this helper keeps its own things under (`process::home_variable`: a test's helper's is its test home);
+/// without local processes, the environment's.
+pub(crate) fn home_variable() -> Option<std::ffi::OsString> {
+    #[cfg(feature = "local")]
+    { process::home_variable() }
+    #[cfg(not(feature = "local"))]
+    { std::env::var_os("HOME") }
+}
 pub mod parts;
 mod plain;
 pub mod relay;

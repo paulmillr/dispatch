@@ -6,6 +6,15 @@ use messages::api::{Call, EnvelopeCall};
 use ssp::transport::Role;
 use crate::udp::key::Key;
 
+/// The readiness of `stream`'s socket once what was sent to it arrived (at most 5 s): loopback delivers a datagram a
+/// moment after its send on Darwin, not during it as Linux does, so a receive right after a send can find nothing yet.
+fn arrived(stream: &Stream) -> Vec<(bool, bool)> {
+    let fds = stream.descriptors().into_iter().map(|(fd, read, write)| (fd.host().unwrap(), read, write)).collect::<Vec<_>>();
+    let ready = crate::io::wait_on(&fds, Some(5000));
+    assert!(ready.iter().any(|(read, _)| *read), "the datagram arrives");
+    ready
+}
+
 fn opens() -> Vec<Envelope> {
     (1..=2).map(|object| {
         let command = messages::api::commands::PtyOpen::command(messages::api::PtyOpenParams { object, pane: object as u16, ..Default::default() });
@@ -496,7 +505,7 @@ fn unauthenticated_and_old_epoch_datagrams_leave_the_session_and_peer_unchanged(
             let mut next = Lanes::new(Way::udp(Key([7;16]),Role::Client,conn::VIEWER,Some(epoch)).unwrap(),true);
             next.push(first.clone());
             for packet in next.datagrams(100).unwrap() { client.send_to(&packet,address).unwrap(); }
-            assert_eq!(server.receive(100,&[(true,false)]).unwrap(),Some(vec![first.clone()]));
+            assert_eq!(server.receive(100,&arrived(&server)).unwrap(),Some(vec![first.clone()]));
             if epoch == 1 { old = Some(next.bye(100).unwrap()); }
             else { current = Some(next); }
         }
@@ -504,7 +513,7 @@ fn unauthenticated_and_old_epoch_datagrams_leave_the_session_and_peer_unchanged(
         for packet in &rejected {
             let before = snapshot(&server);
             stranger.send_to(packet,address).unwrap();
-            let got = server.receive(100,&[(true,false)]).unwrap();
+            let got = server.receive(100,&arrived(&server)).unwrap();
             assert_eq!((got,snapshot(&server)),(Some(Vec::new()),before));
         }
     }
@@ -513,7 +522,7 @@ fn unauthenticated_and_old_epoch_datagrams_leave_the_session_and_peer_unchanged(
     let mut current = current.unwrap();
     current.push(second.clone());
     for packet in current.datagrams(100).unwrap() { client.send_to(&packet,address).unwrap(); }
-    assert_eq!(server.receive(100,&[(true,false)]).unwrap(),Some(vec![second]));
+    assert_eq!(server.receive(100,&arrived(&server)).unwrap(),Some(vec![second]));
 }
 
 /// A recorded UDP server (its socket and discovery kept on the reactor's tape, tape.rs) runs again on what it read, with
@@ -716,7 +725,7 @@ fn a_server_is_unattended_once_its_viewer_is_quiet_and_attended_again_when_heard
     let first = opens().remove(0);
     viewer.push(first.clone());
     for packet in viewer.datagrams(100).unwrap() { client.send_to(&packet,address).unwrap(); }
-    assert_eq!(server.receive(100,&[(true,false)]).unwrap(),Some(vec![first.clone()]));
+    assert_eq!(server.receive(100,&arrived(&server)).unwrap(),Some(vec![first.clone()]));
     let heard = server.heard().unwrap();
     server.flush(heard + UNATTENDED - 1).unwrap();
     assert!(server.lanes.timing.attended(),"heard within UNATTENDED");
@@ -726,7 +735,7 @@ fn a_server_is_unattended_once_its_viewer_is_quiet_and_attended_again_when_heard
     if let Envelope::Call(call) = &mut again { call.call += 1; }
     viewer.push(again.clone());
     for packet in viewer.datagrams(heard + UNATTENDED + 1).unwrap() { client.send_to(&packet,address).unwrap(); }
-    assert_eq!(server.receive(heard + UNATTENDED + 1,&[(true,false)]).unwrap(),Some(vec![again]));
+    assert_eq!(server.receive(heard + UNATTENDED + 1,&arrived(&server)).unwrap(),Some(vec![again]));
     server.flush(heard + UNATTENDED + 1).unwrap();
     assert!(server.lanes.timing.attended(),"heard again");
 }
@@ -738,6 +747,7 @@ fn a_remote_password_state_protects_keys_on_its_udp_link() {
     if isolation::isolated() { return; }
     use messages::api::{PtyOpenParams, PtySendParams, PtyState, PtyStatus, PtyUpdate};
     use crate::surface::{Peer, Reactor};
+    use std::os::fd::AsRawFd;
     for route in [17, 87] {
         let (viewer, mut server) = pair();
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -748,25 +758,29 @@ fn a_remote_password_state_protects_keys_on_its_udp_link() {
         stream.lanes = viewer;
         let parts = crate::parts::replay(Default::default(), route, Box::new(stream)).unwrap();
         let mut reactor = Reactor::new(parts, Peer::App);
-        let step = |reactor: &mut Reactor, now, input| {
+        // `wait`: ms for something to arrive (loopback delivers a datagram a moment after its send on Darwin).
+        let step = |reactor: &mut Reactor, now, input, wait| {
             let fds = reactor.descriptors();
-            let ready = crate::io::wait_on(&fds.iter().map(|(fd,r,w)| Ok((fd.host()?,*r,*w))).collect::<io::Result<Vec<_>>>().unwrap(), Some(0));
+            let ready = crate::io::wait_on(&fds.iter().map(|(fd,r,w)| Ok((fd.host()?,*r,*w))).collect::<io::Result<Vec<_>>>().unwrap(), Some(wait));
             reactor.step(now, input, &ready, |_| 65536).unwrap()
         };
+        // What the link sent: everything that arrives until 500 ms pass with nothing more.
         let drain = |server: &mut Lanes, now| {
             let mut got = Vec::new();
             let mut buffer = [0;65536];
-            loop {
-                match peer.recv(&mut buffer) {
-                    Ok(size) => got.extend(server.open(now, &buffer[..size]).unwrap().0),
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(error) => panic!("UDP receiver: {error}"),
+            while crate::io::wait(&[(peer.as_raw_fd(), false)], Some(500))[0].0 {
+                loop {
+                    match peer.recv(&mut buffer) {
+                        Ok(size) => got.extend(server.open(now, &buffer[..size]).unwrap().0),
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(error) => panic!("UDP receiver: {error}"),
+                    }
                 }
             }
             got
         };
         let call = |call, command, params| Envelope::Call(EnvelopeCall { route, call, part: commands::PtyOpen::PART, command, params });
-        step(&mut reactor, 80, vec![call(1, commands::PtyOpen::ID, PtyOpenParams { object:7, pane:1, grid:None,above:None }.encoded())]);
+        step(&mut reactor, 80, vec![call(1, commands::PtyOpen::ID, PtyOpenParams { object:7, pane:1, grid:None,above:None }.encoded())], 0);
         let opened = drain(&mut server, 80);
         let object = opened.iter().find_map(|e| match e {
             Envelope::Call(c) if c.command == commands::PtyOpen::ID => PtyOpenParams::decode(&c.params).map(|p| p.object),
@@ -777,13 +791,13 @@ fn a_remote_password_state_protects_keys_on_its_udp_link() {
         let (part, notify) = state.id();
         server.push(Envelope::Notify(EnvelopeNotify { route:0, part, notify, data:state.encoded() }));
         for datagram in server.datagrams(90).unwrap() { peer.send_to(&datagram, address).unwrap(); }
-        let heard = step(&mut reactor, 90, vec![]);
+        let heard = step(&mut reactor, 90, vec![], 5000);
         assert!(heard.iter().any(|e| matches!(e, Envelope::Notify(n) if n.route == route && matches!(Notify::read(n.part,n.notify,&n.data), Some(Notify::Pty(notify::Pty::State(PtyUpdate { state:Some(PtyState { status:PtyStatus { password_input:true, .. }, .. }), .. })))))), "the app heard the remote password state");
         drain(&mut server, 90);
         let key = call(2, commands::PtySend::ID, PtySendParams { object:7, bytes:b"secret".to_vec() }.encoded());
-        step(&mut reactor, 101, vec![key.clone()]);
+        step(&mut reactor, 101, vec![key.clone()], 0);
         assert!(drain(&mut server, 101).is_empty(), "a password key must not expose its arrival time on UDP");
-        step(&mut reactor, 120, vec![]);
+        step(&mut reactor, 120, vec![], 0);
         let delivered = drain(&mut server, 120);
         assert!(delivered.iter().any(|e| matches!(e, Envelope::Call(c) if c.command == commands::PtySend::ID && PtySendParams::decode(&c.params).is_some_and(|p| p.object == object && p.bytes == b"secret"))), "the queued password key reaches its pane on the next tick: {delivered:?}");
     }
