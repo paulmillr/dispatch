@@ -340,6 +340,13 @@ final class ChatPatchTests: RecordedCase {
         var complex = wrapper; complex.text = "if (enabled) { " + code + " }"
         session.turns[0].items = [complex, actual]
         XCTAssertTrue(visible().contains(where: ToolOrchestration.isWrapper), "Do not flatten computed/control-flow wrappers")
+
+        let manyCalls = String(repeating: #"await tools.exec_command({cmd:"a"}) "#, count: 32) + "x"
+        XCTAssertNil(ToolOrchestration.sequentialRequests(in: manyCalls))
+        let padded = #"tools.apply_patch("*** Begin Patch\n*** End Patch")"# + String(repeating: " ", count: 20_000) + "x"
+        let paddedWrapper = ChatItem(id: "padded", kind: .tool, text: padded, title: "exec")
+        let dummyPatch = ChatItem(id: "patch", kind: .tool, text: "", title: "apply_patch")
+        XCTAssertFalse(ChatPatch.duplicates(wrapper: paddedWrapper, patch: dummyPatch))
     }
 
 }

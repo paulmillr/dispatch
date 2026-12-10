@@ -109,9 +109,18 @@ struct ChatApprovalView: View {
 
     var body: some View {
         let presentation = approval.interaction.approvalPresentation
+        let header = approval.interaction.questions.first?.header ?? ""
+        let toolTitle = approval.interaction.permission?.title
+            ?? (header.isEmpty ? "" : header.hasSuffix("?") ? header : "Allow \(header)?")
+        let visibleTitle = TextRendering.visible(toolTitle)
         VStack(spacing: 5) {
             ChatBubble(side: .agent) {
                 VStack(alignment: .leading, spacing: 8) {
+                    if !visibleTitle.isEmpty, visibleTitle != presentation.text {
+                        Text(visibleTitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
                     Text(presentation.text)
                     if let code = presentation.code {
                         Text(code)

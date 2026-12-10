@@ -560,6 +560,15 @@ final class ChatSessionTests: RecordedCase {
         let presentation = try interaction(["Allow", "Deny"]).approvalPresentation
         XCTAssertEqual(presentation.text, "Allow the local fixture to print its test marker?")
         XCTAssertEqual(presentation.code, "printf 'DISPATCH_LOCAL_TOOL_OK\\n'")
+
+        var writeFixture = ChatFixture.approval(options: ["Allow", "Deny"])
+        let writeOp = "Write\n" + #"{"file_path":"/tmp/a.txt","content":"secret","description":"Safe \u202E text"}"#
+        writeFixture["questions"] = [["id": "approval", "header": "Write", "text": writeOp, "secret": false, "multiple": false,
+                                      "custom": false, "options": ["Allow", "Deny"].map { ["id": $0, "label": $0, "detail": NSNull()] }]]
+        let writeInteraction = try JSONDecoder().decode(HelperChat.Interaction.self, from: JSONSerialization.data(withJSONObject: writeFixture))
+        let writePresentation = writeInteraction.approvalPresentation
+        XCTAssertTrue(writePresentation.text.contains("⟦RLO⟧"))
+        XCTAssertTrue(writePresentation.code?.contains("secret") == true, "Extra fields such as written content must not be omitted")
     }
 
     func testAMessageTheHelperConsumedLeavesTheDevice() async throws {

@@ -44,7 +44,9 @@ final class ToolReadCommandTests: RecordedCase {
             "sed -n '51,40p' file.swift", "sed -n '0,5p' file.swift", "sed -n '1,,5p' file.swift",
             "head -c 40 file.swift", "tail -f file.swift", "head -n -5 file.swift", "tail -n +20 file.swift",
             "head -n 999999999999999999999999 file.swift", "cat 'unclosed", "cat file\\",
-            "cat \"\"", "cat", "env cat file.swift"
+            "cat \"\"", "cat", "env cat file.swift",
+            "./cat file.swift", "/tmp/evil/cat file.swift", "/usr/bin/../tmp/cat file.swift",
+            "cat 'x'\u{034F}; id # /README.md'", "cat 'x'\u{0301}; id # /README.md'"
         ] {
             XCTAssertNil(ToolReadCommand(command), command)
             let tool = presentation(command)

@@ -482,4 +482,15 @@ final class GitDiffTests: RecordedCase {
         XCTAssertEqual(GitChangesText.emptySource(rename, kind: .modified, read: true), "The file is empty",
                        "a file read and found empty")
     }
+
+    func testNonMonotonicHunksCannotMultiplyGapRows() {
+        var hostile = "diff --git a/x b/x\n--- a/x\n+++ b/x\n"
+        for _ in 0..<200 {
+            hostile += "@@ -1,0 +1,0 @@\n@@ -1,0 +5000,0 @@\n"
+        }
+        let parsed = GitDiffPresentation.parse(hostile)
+        XCTAssertEqual(parsed.gaps.count, 1)
+        let rows = parsed.rows(allOpen: true, sourceLines: 5_000)
+        XCTAssertLessThanOrEqual(rows.filter { if case .gapLine = $0 { return true }; return false }.count, 5_000)
+    }
 }

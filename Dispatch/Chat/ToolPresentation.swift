@@ -165,10 +165,11 @@ struct ToolPresentation: Sendable {
         } else if let command, let label = labelCommand {
             input = command; language = "shell"
             let executable = label.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
-            let base = (executable as NSString).lastPathComponent
-            if ["cat", "head", "tail", "sed"].contains(base) { title = "Read"; symbol = "doc.text" }
-            else if ["rg", "grep", "find"].contains(base) { title = "Search"; symbol = "magnifyingglass" }
-            else { title = "Shell"; symbol = "terminal" }
+            if let base = ToolCommandWords.systemCommand(executable) {
+                if ["cat", "head", "tail", "sed"].contains(base) { title = "Read"; symbol = "doc.text" }
+                else if ["rg", "grep", "find"].contains(base) { title = "Search"; symbol = "magnifyingglass" }
+                else { title = "Shell"; symbol = "terminal" }
+            } else { title = "Shell"; symbol = "terminal" }
             summary = label.components(separatedBy: "\n").first ?? label
         } else if ["shell", "exec_command", "shell_command", "bash"].contains(name), value == nil {
             title = "Shell"; symbol = "terminal"; input = item.text; language = "shell"
@@ -194,7 +195,7 @@ struct ToolPresentation: Sendable {
         return summary
     }
 
-    var usesRawDetails: Bool { readCommand != nil || commandPresentation != nil }
+    var usesRawDetails: Bool { readCommand != nil || commandPresentation?.partial == false }
     var displayTitle: String {
         !completed && !failed ? commandPresentation?.runningTitle ?? title : title
     }
@@ -217,7 +218,8 @@ struct ToolPresentation: Sendable {
         guard let args = value as? [String], !args.isEmpty else { return nil }
         // Only unwrap the exact shell -c / -lc form. Preserve argv otherwise,
         // including empty arguments, embedded quotes, and shell metacharacters.
-        if args.count == 3, ["sh", "bash", "zsh", "dash", "fish"].contains((args[0] as NSString).lastPathComponent),
+        if args.count == 3, let shell = ToolCommandWords.systemCommand(args[0]),
+           ["sh", "bash", "zsh", "dash", "fish"].contains(shell),
            ["-c", "-lc"].contains(args[1]) { return args[2] }
         return args.map { argument in
             if !argument.isEmpty && argument.range(of: #"^[a-zA-Z0-9_./:@%+=,-]+$"#, options: .regularExpression) != nil { return argument }

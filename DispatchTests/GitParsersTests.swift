@@ -120,6 +120,23 @@ final class GitParsersTests: RecordedCase {
         XCTAssertEqual(headers.compactMapValues(\.signature), [a: .gpg, b: .ssh])
         XCTAssertEqual(headers[a]?.author, GitPerson(name: "P", email: "p@x", date: Date(timeIntervalSince1970: 1), zone: "+0000"))
         XCTAssertNil(headers[c]?.author, "no author header")
+
+        let spoofed = """
+        commit \(a)
+        tree 1111111111111111111111111111111111111111
+        gpgsig -----BEGIN PGP SIGNATURE-----
+         iQEzBAABCAAdFiEE
+         -----END PGP SIGNATURE-----
+
+            Victim
+
+        commit \(b)
+        tree 1111111111111111111111111111111111111111
+        commit \(a)
+
+            Attacker custom header
+        """
+        XCTAssertEqual(GitParsers.rawHeaders(spoofed)[a]?.signature, .gpg, "Custom commit header inside another commit must not overwrite victim")
     }
 
     /// The raw headers' author and committer: name, email, time and the offset git wrote, a name with `<` in it too.
@@ -192,6 +209,19 @@ final class GitParsersTests: RecordedCase {
         let ssh = GitParsers.signatureCheck("Good \"git\" signature for sam@x.com with ED25519 key SHA256:abcDEF", status: 0)
         XCTAssertEqual(ssh, GitSignatureCheck(verdict: .good(certified: true), kind: .ssh, signer: "sam@x.com", key: "SHA256:abcDEF"))
         XCTAssertEqual(GitParsers.signatureCheck("No principal matched.", status: 1).verdict, .unknownKey)
+        XCTAssertEqual(GitParsers.signatureCheck("Good \"git\" signature with ED25519 key SHA256:abcDEF\nNo principal matched.", status: 1).verdict,
+                       .unknownKey, "Unlisted SSH key must remain unknownKey even with check-novalidate output")
+        if case .good = GitParsers.signatureCheck("Good \"git\" signature for sam@x.com with ED25519 key SHA256:abcDEF", status: 1).verdict {
+            XCTFail("Non-zero git status must not produce a good SSH verdict")
+        }
+        if case .good = GitParsers.signatureCheck(good, status: 1).verdict {
+            XCTFail("Non-zero git status must not produce a good GPG verdict")
+        }
+        if case .good = GitParsers.signatureCheck("[GNUPG:] GOODSIG 0123456789ABCDEF Sam <s@x>\n[GNUPG:] TRUST_ULTIMATE 0 pgp", status: 0).verdict {
+            XCTFail("GOODSIG without VALIDSIG must not produce a good GPG verdict")
+        }
+        XCTAssertEqual(GitParsers.signatureCheck("[GNUPG:] BADSIG 1111 A <a@x>\n" + good, status: 1).verdict, .bad,
+                       "A later GOODSIG must not overwrite BADSIG")
         XCTAssertEqual(GitParsers.signatureCheck("", status: 1).verdict, .unsigned)
         let unchecked = GitParsers.signatureCheck("error: cannot run /nonexistent: No such file or directory", status: 1)
         XCTAssertEqual(unchecked.verdict, .unchecked("cannot run /nonexistent: No such file or directory"))

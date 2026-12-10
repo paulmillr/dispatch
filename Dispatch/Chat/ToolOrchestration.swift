@@ -14,10 +14,69 @@ enum ToolOrchestration {
         guard !parsed.isEmpty else { return nil }
         var chars = Array(source)
         for request in parsed.reversed() { chars.replaceSubrange(request.range, with: Array("REQUEST")) }
-        let remainder = String(chars).replacingOccurrences(of: #"(?s)/\*.*?\*/|//[^\r\n]*"#, with: "", options: .regularExpression)
-        let pattern = #"\A(?:\s*(?:text\s*\(\s*)?await\s+REQUEST\s*\)?\s*;?\s*)+\z"#
-        guard remainder.range(of: pattern, options: .regularExpression) != nil || isPrintedBatch(remainder) else { return nil }
+        let remainder = stripComments(chars)
+        guard isSequentialStatements(remainder) || isPrintedBatch(remainder) else { return nil }
         return parsed.map(\.item)
+    }
+
+    private static func stripComments(_ chars: [Character]) -> String {
+        var out: [Character] = []
+        out.reserveCapacity(chars.count)
+        var noBlockCommentClose = false
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "/", i + 1 < chars.count {
+                if chars[i + 1] == "/" {
+                    i += 2
+                    while i < chars.count && chars[i] != "\n" && chars[i] != "\r" { i += 1 }
+                    continue
+                }
+                if !noBlockCommentClose, chars[i + 1] == "*" {
+                    var j = i + 2
+                    while j + 1 < chars.count && !(chars[j] == "*" && chars[j + 1] == "/") { j += 1 }
+                    if j + 1 < chars.count { i = j + 2; continue }
+                    noBlockCommentClose = true
+                }
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        return String(out)
+    }
+
+    /// Linear-time matcher for one or more `(text()? await REQUEST )? ;?` statements.
+    private static func isSequentialStatements(_ remainder: String) -> Bool {
+        let chars = Array(remainder)
+        var i = 0, count = 0
+        func skipWhitespace() { while i < chars.count && chars[i].isWhitespace { i += 1 } }
+        func consume(_ literal: String) -> Bool {
+            let target = Array(literal)
+            guard i + target.count <= chars.count else { return false }
+            for offset in 0..<target.count where chars[i + offset] != target[offset] { return false }
+            i += target.count
+            return true
+        }
+        skipWhitespace()
+        while i < chars.count {
+            let saved = i
+            if consume("text") {
+                skipWhitespace()
+                if i < chars.count, chars[i] == "(" {
+                    i += 1; skipWhitespace()
+                } else {
+                    i = saved
+                }
+            }
+            guard consume("await") else { return false }
+            let beforeSpace = i
+            skipWhitespace()
+            guard i > beforeSpace, consume("REQUEST") else { return false }
+            skipWhitespace()
+            if i < chars.count, chars[i] == ")" { i += 1; skipWhitespace() }
+            if i < chars.count, chars[i] == ";" { i += 1; skipWhitespace() }
+            count += 1
+        }
+        return count > 0
     }
 
     private static func isPrintedBatch(_ source: String) -> Bool {

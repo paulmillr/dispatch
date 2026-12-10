@@ -134,5 +134,9 @@ final class CodeSyntaxTests: RecordedCase {
         XCTAssertEqual(lines[3].runs.first?.foregroundColor, CodeSyntax.Role.keyword.color)
         XCTAssertEqual(String(CodeSyntax.lines("let safe = 1 // \u{202E} hidden", language: "swift")[0].characters),
                        "let safe = 1 // ⟦RLO⟧ hidden")
+        let dense = String(repeating: "1,", count: 10_000)
+        let denseLines = CodeSyntax.lines(dense, language: "js")
+        XCTAssertEqual(denseLines.count, 1)
+        XCTAssertEqual(String(denseLines[0].characters), dense)
     }
 }

@@ -74,7 +74,8 @@ final class ToolCommandPresentationTests: RecordedCase {
     func testCompoundCommandsAndUnrecognizedFlagsStayVisible() {
         for command in ["rg foo src | head", "rg -v foo src", "rg --replace bar foo src", "rg -n \"$QUERY\" src",
                         "git status; git diff", "git diff --no-index a b", "git diff HEAD~1", "git diff -- ':!vendor'",
-                        "swift test && swift build", "swift test --filter Foo", "cargo test --help", "env swift build"] {
+                        "swift test && swift build", "swift test --filter Foo", "cargo test --help", "env swift build",
+                        "./swift test", "/tmp/evil/git status", "/tmp/evil/rg foo src"] {
             let tool = presentation(command)
             XCTAssertNil(tool.commandPresentation, command)
             XCTAssertFalse(tool.usesRawDetails, command)
@@ -108,7 +109,9 @@ final class ToolCommandPresentationTests: RecordedCase {
         let partial = presentation(complex)
         XCTAssertEqual(partial.summary, "Check working-tree changes · additional commands")
         XCTAssertEqual(partial.input, complex)
+        XCTAssertFalse(partial.usesRawDetails, "Partial multiline summaries must keep the full command visible")
         XCTAssertNil(partial.confirmedResult)
+        XCTAssertEqual(ToolPresentation.command(["/tmp/evil/sh", "-c", "cat README.md"]), "/tmp/evil/sh -c 'cat README.md'")
         XCTAssertNil(presentation("printf 'first\ngit status --short\nlast'").commandPresentation)
         XCTAssertNil(presentation("git status --short\\\nswift test").commandPresentation)
     }

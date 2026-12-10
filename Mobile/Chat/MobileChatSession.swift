@@ -2274,10 +2274,26 @@ extension HelperChat.Interaction {
         let object = ToolPresentation.json(operation) as? [String: Any]
         let title = permission?.title ?? (question.header.hasSuffix("?") ? question.header : "Allow \(question.header)?")
         let text = (object?["description"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? title
-        let code = ToolPresentation.command(object?["command"] ?? object?["cmd"])
-            ?? object?["file_path"] as? String ?? object?["path"] as? String ?? object?["url"] as? String
-            ?? object?["pattern"] as? String ?? (object == nil ? operation : nil)
-        return (text, code ?? (object != nil ? operation : nil))
+        let code: String?
+        if let object {
+            let candidates: [(String, String?)] = [
+                ("command", ToolPresentation.command(object["command"])),
+                ("cmd", ToolPresentation.command(object["cmd"])),
+                ("file_path", object["file_path"] as? String),
+                ("path", object["path"] as? String),
+                ("url", object["url"] as? String),
+                ("pattern", object["pattern"] as? String),
+            ]
+            if let matched = candidates.first(where: { $0.1 != nil }), let value = matched.1,
+               Set(object.keys).subtracting(["description", matched.0]).isEmpty {
+                code = value
+            } else {
+                code = TranscriptParser.printable(object)
+            }
+        } else {
+            code = operation
+        }
+        return (TextRendering.visible(text), code.map(TextRendering.visible))
     }
 }
 

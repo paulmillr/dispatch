@@ -47,12 +47,12 @@ struct ChatTypingLayout: Equatable {
     static let jitter = 0.25
 
     @MainActor init(_ arrived: String, ended: Bool) {
-        source = ended ? arrived : String(arrived[..<Self.stableEnd(arrived)])
-        let rendered = TextRendering.rich(source)
-        truncated = rendered.truncated
+        let bounded = TextRendering.rich(arrived)
+        source = ended ? bounded.text : String(bounded.text[..<Self.stableEnd(bounded.text)])
+        truncated = bounded.truncated
         var blocks: [Block] = []
         var costs: [Double] = []
-        for (index, block) in ChatMarkdownBlock.parse(rendered.text).enumerated() {
+        for (index, block) in ChatMarkdownBlock.parse(source).enumerated() {
             let start = costs.count
             var plain: [Character] = []
             func add(_ cost: Double) {
@@ -313,6 +313,11 @@ struct ChatTypingLayout: Equatable {
             return j - i
         }
         func near(_ i: Int) -> Bool { characters.count - i <= openReach }
+        var noAngleClose = false
+        var nextBracket: Int? = -1
+        var failedParenClose = -1
+        var failedBacktick: Set<Int> = []
+        var failedEmphasis: [Character: Int] = [:]
         var i = 0
         while i < characters.count {
             let c = characters[i]
@@ -325,26 +330,42 @@ struct ChatTypingLayout: Equatable {
             case "<":
                 // An autolink (`<https://…>`) shows its brackets until it closes.
                 guard i + 1 >= characters.count || characters[i + 1].isLetter else { i += 1; continue }
-                if let close = characters[(i + 1)...].firstIndex(of: ">") { i = close + 1 }
-                else if near(i) { return indices[i] } else { i += 1 }
+                if !noAngleClose, let close = characters[(i + 1)...].firstIndex(of: ">") { i = close + 1 }
+                else {
+                    noAngleClose = true
+                    if near(i) { return indices[i] }
+                    i += 1
+                }
             case "`":
                 let length = run(at: i)
-                var j = i + length, closed: Int?
-                while j < characters.count {
-                    if characters[j] == "`" {
-                        let other = run(at: j)
-                        // A closing run that ends the text may still grow (and then not close).
-                        if other == length { closed = j + other < characters.count ? j + other : nil; break }
-                        j += other
-                    } else { j += 1 }
+                var closed: Int?
+                if !failedBacktick.contains(length) {
+                    let limit = !near(i) && length > 3 ? min(characters.count, i + length + openReach) : characters.count
+                    var j = i + length
+                    while j < limit {
+                        if characters[j] == "`" {
+                            let other = run(at: j)
+                            // A closing run that ends the text may still grow (and then not close).
+                            if other == length { closed = j + other < characters.count ? j + other : nil; break }
+                            j += other
+                        } else { j += 1 }
+                    }
+                    if closed == nil && limit == characters.count { failedBacktick.insert(length) }
                 }
                 if let closed { i = closed } else if near(i) { return indices[i] } else { i += length }
             case "[":
                 // A link's text, then `](`, then `)`; text in brackets alone may still be followed by `(`.
-                if let close = characters[(i + 1)...].firstIndex(of: "]"), close + 1 < characters.count {
+                if let known = nextBracket, known <= i {
+                    nextBracket = characters[(i + 1)...].firstIndex(of: "]")
+                }
+                if let close = nextBracket, close + 1 < characters.count {
                     if characters[close + 1] != "(" { i = close + 1 }
-                    else if let paren = Self.closingParenthesis(characters, from: close + 2) { i = paren + 1 }
-                    else if near(i) { return indices[i] } else { i += 1 }
+                    else if close != failedParenClose, let paren = Self.closingParenthesis(characters, from: close + 2) { i = paren + 1 }
+                    else {
+                        failedParenClose = close
+                        if near(i) { return indices[i] }
+                        i += 1
+                    }
                 } else if near(i) { return indices[i] } else { i += 1 }
             case "*", "_", "~":
                 let length = run(at: i)
@@ -356,15 +377,22 @@ struct ChatTypingLayout: Equatable {
                 if opens {
                     // A closer: a later run of the same marker right after a non-space, as long as the opener and not
                     // still growing at the text's end. Scanning goes on after it.
-                    var j = i + length, closer: Int?
-                    while j < characters.count {
-                        if characters[j] == c {
-                            let other = run(at: j)
-                            if !characters[j - 1].isWhitespace && other >= length && j + other < characters.count {
-                                closer = j + other; break
-                            }
-                            j += other
-                        } else { j += 1 }
+                    var closer: Int?
+                    if length < (failedEmphasis[c] ?? Int.max) {
+                        let limit = !near(i) && length > 3 ? min(characters.count, i + length + openReach) : characters.count
+                        var j = i + length
+                        while j < limit {
+                            if characters[j] == c {
+                                let other = run(at: j)
+                                if !characters[j - 1].isWhitespace && other >= length && j + other < characters.count {
+                                    closer = j + other; break
+                                }
+                                j += other
+                            } else { j += 1 }
+                        }
+                        if closer == nil && limit == characters.count {
+                            failedEmphasis[c] = min(failedEmphasis[c] ?? Int.max, length)
+                        }
                     }
                     if let closer { after = closer } else if near(i) { return indices[i] }
                 }

@@ -503,7 +503,7 @@ struct ChatStepOutput: View {
             let operation = ToolPresentation(request)
             if let read = operation.readCommand {
                 Label(read.summary(in: directory), systemImage: "doc.text").font(.caption).foregroundStyle(.secondary)
-            } else if let action = operation.commandPresentation {
+            } else if let action = operation.commandPresentation, !action.partial {
                 let summary = operation.displaySummary(in: directory)
                 Label(action.title + (summary.isEmpty ? "" : " · " + summary), systemImage: action.symbol)
                     .font(.caption).foregroundStyle(.secondary)

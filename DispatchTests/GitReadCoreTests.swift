@@ -118,6 +118,18 @@ final class GitReadCoreTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(GitContent.lineCount(Data("one\nlast\n".utf8)), 2)
         XCTAssertTrue(GitContent.untracked(path: "empty", data: Data(), size: 0).text.hasSuffix("+++ b/empty\n"))
         XCTAssertFalse(GitContent.untracked(path: "long", data: Data("partial".utf8), size: 100).text.contains("@@"))
+
+        let crlfData = Data("first\r\n@@ -1,0 +1,0 @@\r\nBinary files a and b differ\r\n".utf8)
+        let crlf = GitContent.untracked(path: "win.txt", data: crlfData, size: UInt64(crlfData.count))
+        let parsed = GitDiffPresentation.parse(crlf.text)
+        XCTAssertFalse(parsed.binary)
+        XCTAssertEqual(parsed.hunks.count, 1)
+        XCTAssertEqual(parsed.lines.map(\.text), ["first", "@@ -1,0 +1,0 @@", "Binary files a and b differ"])
+
+        let newlinePath = GitContent.untracked(path: "bad\nBinary files a and b differ", data: Data("ok\n".utf8), size: 3)
+        let parsedName = GitDiffPresentation.parse(newlinePath.text)
+        XCTAssertFalse(parsedName.binary)
+        XCTAssertEqual(parsedName.lines.map(\.text), ["ok"])
     }
 
     func testTheBinaryProbeUsesGitsFirstEightThousandBytes() {

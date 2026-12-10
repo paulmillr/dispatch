@@ -67,49 +67,38 @@ enum CodeSyntax {
     /// a string or comment that spans lines keeps its colour on every line.
     static func lines(_ code: String, language: String, colors: Colors = .standard) -> [AttributedString] {
         let code = TextRendering.visible(code)
-        let source = code as NSString
+        let utf16 = code.utf16
         var lines: [AttributedString] = []
-        var starts: [Int] = []
-        var start = 0
-        while true {
-            starts.append(start)
-            let next = source.range(of: "\n", range: NSRange(location: start, length: source.length - start))
-            let end = next.location == NSNotFound ? source.length : next.location
-            var line = AttributedString(source.substring(with: NSRange(location: start, length: end - start)))
-            line.foregroundColor = colors[.plain]
-            lines.append(line)
-            guard next.location != NSNotFound else { break }
-            start = end + 1
-        }
-        var index = 0
-        for token in tokens(code, language: language) {
-            // Paint the token on every line it touches.
-            while index + 1 < starts.count, starts[index + 1] <= token.range.location { index += 1 }
-            var line = index
-            while line < lines.count, starts[line] < NSMaxRange(token.range) {
-                let lineStart = starts[line]
-                let lineLength = (line + 1 < starts.count ? starts[line + 1] - 1 : source.length) - lineStart
-                let lower = max(token.range.location, lineStart) - lineStart
-                let upper = min(NSMaxRange(token.range), lineStart + lineLength) - lineStart
-                if upper > lower {
-                    if let range = Self.range(lower..<upper, in: lines[line]) { lines[line][range].foregroundColor = colors[token.role] }
+        var line = AttributedString()
+        var position = 0, index = code.startIndex
+        func append(to end: String.Index, offset: Int, color: Color) {
+            let parts = code[index..<end].split(separator: "\n", omittingEmptySubsequences: false)
+            for (number, part) in parts.enumerated() {
+                if number > 0 {
+                    lines.append(line)
+                    line = AttributedString()
                 }
-                line += 1
+                guard !part.isEmpty else { continue }
+                var piece = AttributedString(String(part))
+                piece.foregroundColor = color
+                line.append(piece)
             }
+            position = offset
+            index = end
         }
+        for token in tokens(code, language: language) {
+            let lower = token.range.location, upper = NSMaxRange(token.range)
+            guard lower >= position, upper > lower, upper <= utf16.count else { continue }
+            let start = utf16.index(index, offsetBy: lower - position)
+            let end = utf16.index(start, offsetBy: upper - lower)
+            guard start.samePosition(in: code.unicodeScalars) != nil, end.samePosition(in: code.unicodeScalars) != nil
+            else { continue }
+            append(to: start, offset: lower, color: colors[.plain])
+            append(to: end, offset: upper, color: colors[token.role])
+        }
+        append(to: code.endIndex, offset: utf16.count, color: colors[.plain])
+        lines.append(line)
         return lines
-    }
-
-    /// A UTF-16 range of `text` as its own indices.
-    private static func range(_ offsets: Range<Int>, in text: AttributedString) -> Range<AttributedString.Index>? {
-        let string = String(text.characters)
-        let utf16 = string.utf16
-        guard let lower = utf16.index(utf16.startIndex, offsetBy: offsets.lowerBound, limitedBy: utf16.endIndex),
-              let upper = utf16.index(utf16.startIndex, offsetBy: offsets.upperBound, limitedBy: utf16.endIndex),
-              let from = String.Index(lower, within: string), let to = String.Index(upper, within: string),
-              let start = AttributedString.Index(from, within: text), let end = AttributedString.Index(to, within: text)
-        else { return nil }
-        return start..<end
     }
 }
 

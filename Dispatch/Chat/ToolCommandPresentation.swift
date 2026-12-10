@@ -8,15 +8,17 @@ struct ToolCommandPresentation: Sendable {
     let symbol: String
     let runningTitle: String
     var swiftTests = false
+    /// True when a multi-line script has additional unrecognized commands past the summarized prefix.
+    var partial = false
 
     static let waiting = Self(title: "Wait for command", summary: "", symbol: "hourglass",
                               runningTitle: "Waiting for the command…")
 
     static func parse(_ command: String, directory: String = "") -> Self? {
         guard command.utf8.count <= 8_192 else { return nil }
-        if command.contains(where: \.isNewline) { return multiline(command, directory: directory) }
-        guard var words = ToolCommandWords.parse(command), !words.isEmpty else { return nil }
-        let executable = (words.removeFirst() as NSString).lastPathComponent
+        if command.utf8.contains(0x0A) { return multiline(command, directory: directory) }
+        guard var words = ToolCommandWords.parse(command), !words.isEmpty,
+              let executable = ToolCommandWords.systemCommand(words.removeFirst()) else { return nil }
         if ["rg", "grep"].contains(executable) {
             if executable == "rg", words.first == "--files" {
                 words.removeFirst()
@@ -61,7 +63,7 @@ struct ToolCommandPresentation: Sendable {
     }
 
     private static func multiline(_ command: String, directory: String) -> Self? {
-        let lines = command.split(whereSeparator: \.isNewline).map(String.init)
+        let lines = command.utf8.split(separator: 0x0A).map { String(decoding: $0, as: UTF8.self) }
         guard lines.count > 1 else { return lines.first.flatMap { parse($0, directory: directory) } }
         var descriptions: [String] = [], reads: [String] = []
         for line in lines.prefix(3) {
@@ -82,10 +84,11 @@ struct ToolCommandPresentation: Sendable {
             return Self(title: "Read files", summary: reads.joined(separator: " · "), symbol: "doc.text",
                         runningTitle: "Reading files…")
         }
-        if descriptions.count < lines.count { descriptions.append("additional commands") }
+        let partial = descriptions.count < lines.count
+        if partial { descriptions.append("additional commands") }
         // Mixed output is not a single source excerpt or an overall test result.
         return Self(title: "Run commands", summary: descriptions.joined(separator: " · "), symbol: "terminal",
-                    runningTitle: "Running commands…")
+                    runningTitle: "Running commands…", partial: partial)
     }
 
     private static func location(_ paths: [String]) -> String {

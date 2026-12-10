@@ -488,6 +488,12 @@ final class ChatFormattingTests: RecordedCase {
             return XCTFail("Wide table was not parsed")
         }
         XCTAssertEqual(bounded.first?.count, ChatMarkdownBlock.tableColumnsLimit)
+        let tall = wide + "\n| --- |\n" + String(repeating: "|\n", count: 500)
+        guard case .table(let tallRows)? = ChatMarkdownBlock.parse(tall).first?.kind else {
+            return XCTFail("Tall table was not parsed")
+        }
+        XCTAssertLessThanOrEqual(tallRows.count * ChatMarkdownBlock.tableColumnsLimit, ChatMarkdownBlock.tableCellsLimit + ChatMarkdownBlock.tableColumnsLimit)
+        XCTAssertEqual(tallRows.last, ["…"])
         let rich = TextRendering.rich(String(repeating: "line\n", count: TextRendering.richLineLimit + 20))
         XCTAssertTrue(rich.truncated)
         XCTAssertEqual(rich.text.filter { $0 == "\n" }.count, TextRendering.richLineLimit - 1)

@@ -91,9 +91,9 @@ struct GitDiffPresentation: Equatable, Sendable {
     /// diff of a merge (`@@@`) reads its first parent as the old side.
     static func parse(_ text: String) -> GitDiffPresentation {
         var result = GitDiffPresentation()
-        var raw = text.contains("\r\n") ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
-        if raw.hasSuffix("\n") { raw.removeLast() }
-        guard !raw.isEmpty else { return result }
+        var rawLines = text.utf8.split(separator: 0x0a, omittingEmptySubsequences: false)
+        if rawLines.last?.isEmpty == true { rawLines.removeLast() }
+        guard !rawLines.isEmpty else { return result }
 
         // The hunk being read: the next numbers and how many lines of each side it still holds.
         var inHunk = false
@@ -108,8 +108,9 @@ struct GitDiffPresentation: Equatable, Sendable {
             inHunk = false
         }
 
-        for piece in raw.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = String(piece)
+        for piece in rawLines {
+            let trimmed = piece.last == 0x0d ? piece.dropLast() : piece[...]
+            let line = String(decoding: trimmed, as: UTF8.self)
             if line.hasPrefix("@@"), let header = Self.hunkHeader(line) {
                 closeHunk()
                 result.hunks.append(Hunk(oldStart: header.oldStart, oldCount: header.oldCount, newStart: header.newStart,
@@ -248,13 +249,20 @@ struct GitDiffPresentation: Equatable, Sendable {
         func after(start: Int, count: Int) -> Int { count == 0 ? start + 1 : start + count }
         func first(start: Int, count: Int) -> Int { count == 0 ? start + 1 : start }
         var result: [Gap] = []
+        var maxNew = after(start: hunks[0].newStart, count: hunks[0].newCount)
+        var maxOld = after(start: hunks[0].oldStart, count: hunks[0].oldCount)
         for index in 1..<hunks.count {
             let previous = hunks[index - 1], next = hunks[index]
             let new = after(start: previous.newStart, count: previous.newCount)
-            let count = first(start: next.newStart, count: next.newCount) - new
-            guard count > 0 else { continue }
-            result.append(Gap(hunk: index, old: after(start: previous.oldStart, count: previous.oldCount), new: new,
-                              count: count))
+            let old = after(start: previous.oldStart, count: previous.oldCount)
+            let nextFirst = first(start: next.newStart, count: next.newCount)
+            let nextOldFirst = first(start: next.oldStart, count: next.oldCount)
+            let count = nextFirst - new
+            if new >= maxNew, old >= maxOld, nextFirst >= maxNew, nextOldFirst >= maxOld, count > 0 {
+                result.append(Gap(hunk: index, old: old, new: new, count: count))
+            }
+            maxNew = max(maxNew, after(start: next.newStart, count: next.newCount))
+            maxOld = max(maxOld, after(start: next.oldStart, count: next.oldCount))
         }
         return result
     }
@@ -272,9 +280,12 @@ struct GitDiffPresentation: Equatable, Sendable {
         if !allOpen { for fold in folds where !opened.contains(fold.start) { closed[fold.start] = fold.count } }
         var gapBefore: [Int: Gap] = [:]
         for gap in gaps { gapBefore[gap.hunk] = gap }
+        var emittedGapLines = 0
         for (number, hunk) in hunks.enumerated() {
             if let gap = gapBefore[number] {
-                if allOpen || openedGaps.contains(number), let sourceLines, gap.new + gap.count - 1 <= sourceLines {
+                if allOpen || openedGaps.contains(number), let sourceLines,
+                   gap.new + gap.count - 1 <= sourceLines, emittedGapLines + gap.count <= sourceLines {
+                    emittedGapLines += gap.count
                     for offset in 0..<gap.count { result.append(.gapLine(old: gap.old + offset, new: gap.new + offset)) }
                 } else {
                     result.append(.gap(hunk: number, count: gap.count))

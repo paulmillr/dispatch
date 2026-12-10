@@ -293,7 +293,8 @@ enum GitParsers {
             out.append(diff(section))
             section = []
         }
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        for bytes in text.utf8.split(separator: 0x0a, omittingEmptySubsequences: false) {
+            let line = Substring(String(decoding: bytes, as: UTF8.self))
             if line.hasPrefix("diff --git ") || line.hasPrefix("diff --cc ") || line.hasPrefix("diff --combined ") {
                 flush()
             }
@@ -541,7 +542,8 @@ extension GitParsers {
     static func newSide(_ patch: String) -> String? {
         var lines: [Substring] = []
         var inHunk = false, endsWithNewline = true, last: Character?
-        for line in patch.split(separator: "\n", omittingEmptySubsequences: false) {
+        for bytes in patch.utf8.split(separator: 0x0a, omittingEmptySubsequences: false) {
+            let line = Substring(String(decoding: bytes, as: UTF8.self))
             if line.hasPrefix("diff --git ") {
                 if inHunk { return nil }
                 continue
@@ -572,8 +574,9 @@ extension GitParsers {
     static func rawHeaders(_ raw: String) -> [String: GitRawHeaders] {
         var result: [String: GitRawHeaders] = [:]
         var hash: String?, inHeaders = false, signature = false
-        for line in raw.split(separator: "\n", omittingEmptySubsequences: false) {
-            if line.hasPrefix("commit "), let word = line.dropFirst(7).split(separator: " ").first,
+        for bytes in raw.utf8.split(separator: 0x0a, omittingEmptySubsequences: false) {
+            let line = Substring(String(decoding: bytes, as: UTF8.self))
+            if !inHeaders, line.hasPrefix("commit "), let word = line.dropFirst(7).split(separator: " ").first,
                isObjectName(String(word)) {
                 hash = String(word); inHeaders = true; signature = false
                 result[String(word)] = GitRawHeaders()
@@ -613,38 +616,49 @@ extension GitParsers {
     /// `verify-commit --raw`'s answer: gpg's status lines (`[GNUPG:] GOODSIG …`) or ssh-keygen's words, and git's
     /// status (0 for a signature good enough).
     static func signatureCheck(_ output: String, status: Int64) -> GitSignatureCheck {
-        let lines = output.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }
+        let lines = output.utf8.split(separator: 0x0a).map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let gnupg = lines.compactMap { $0.hasPrefix("[GNUPG:] ") ? String($0.dropFirst(9)) : nil }
         if !gnupg.isEmpty {
-            var check = GitSignatureCheck(verdict: .unchecked(lines.first { !$0.hasPrefix("[GNUPG:]") } ?? "gpg gave no verdict"),
-                                          kind: .gpg)
-            var certified = false
+            let fallback = lines.first { !$0.hasPrefix("[GNUPG:]") } ?? "gpg gave no verdict"
+            var check = GitSignatureCheck(verdict: .unchecked(fallback), kind: .gpg)
+            var certified = false, sawGood = false, sawValid = false, unknownKey = false, sigVerdicts = 0
+            var failure: GitSignatureCheck.Verdict?
             for line in gnupg {
                 let words = line.split(separator: " ", maxSplits: 2).map(String.init)
                 let rest = words.count > 2 ? words[2] : nil
                 switch words.first {
-                case "GOODSIG": check.verdict = .good(certified: false); check.key = check.key ?? words[safe: 1]; check.signer = rest
-                case "BADSIG": check.verdict = .bad; check.key = words[safe: 1]; check.signer = rest
-                case "EXPSIG": check.verdict = .expiredSignature; check.key = words[safe: 1]; check.signer = rest
-                case "EXPKEYSIG": check.verdict = .expiredKey; check.key = words[safe: 1]; check.signer = rest
-                case "REVKEYSIG": check.verdict = .revokedKey; check.key = words[safe: 1]; check.signer = rest
+                case "GOODSIG":
+                    sawGood = true; sigVerdicts += 1
+                    if failure == nil { check.key = check.key ?? words[safe: 1]; check.signer = rest }
+                case "BADSIG":
+                    sigVerdicts += 1; failure = .bad; check.key = words[safe: 1]; check.signer = rest
+                case "EXPSIG":
+                    sigVerdicts += 1
+                    if failure != .bad, failure != .revokedKey { failure = .expiredSignature; check.key = words[safe: 1]; check.signer = rest }
+                case "EXPKEYSIG":
+                    sigVerdicts += 1
+                    if failure != .bad, failure != .revokedKey { failure = .expiredKey; check.key = words[safe: 1]; check.signer = rest }
+                case "REVKEYSIG":
+                    sigVerdicts += 1
+                    if failure != .bad { failure = .revokedKey; check.key = words[safe: 1]; check.signer = rest }
                 case "ERRSIG", "NO_PUBKEY":
-                    if case .unchecked = check.verdict { check.verdict = .unknownKey; check.key = check.key ?? words[safe: 1] }
-                case "VALIDSIG": check.key = words[safe: 1]
-                case "TRUST_FULLY", "TRUST_ULTIMATE": certified = true
+                    unknownKey = true
+                    if check.key == nil { check.key = words[safe: 1] }
+                case "VALIDSIG":
+                    sawValid = true
+                    if failure == nil { check.key = words[safe: 1] }
+                case "TRUST_FULLY", "TRUST_ULTIMATE":
+                    certified = true
                 default: break
                 }
             }
-            if case .good = check.verdict { check.verdict = .good(certified: certified) }
-            return check
-        }
-        // ssh-keygen: `Good "git" signature for <principal> with <type> key SHA256:…`.
-        if let good = lines.first(where: { $0.hasPrefix("Good \"git\" signature") }) {
-            var check = GitSignatureCheck(verdict: .good(certified: good.contains(" for ")), kind: .ssh)
-            if let range = good.range(of: " for "), let with = good.range(of: " with ", range: range.upperBound..<good.endIndex) {
-                check.signer = String(good[range.upperBound..<with.lowerBound])
+            if let failure {
+                check.verdict = failure
+            } else if sawGood, sawValid, !unknownKey, sigVerdicts == 1 {
+                check.verdict = status == 0 ? .good(certified: certified) : .unchecked(fallback)
+            } else if unknownKey {
+                check.verdict = .unknownKey
             }
-            check.key = good.split(separator: " ").last.map(String.init).flatMap { $0.hasPrefix("SHA256:") ? $0 : nil }
             return check
         }
         if lines.contains(where: { $0.contains("No principal matched") }) {
@@ -652,6 +666,15 @@ extension GitParsers {
         }
         if lines.contains(where: { $0.contains("Could not verify signature") || $0.contains("Signature verification failed") }) {
             return GitSignatureCheck(verdict: .bad, kind: .ssh)
+        }
+        // ssh-keygen: `Good "git" signature for <principal> with <type> key SHA256:…`.
+        if status == 0, let good = lines.first(where: { $0.hasPrefix("Good \"git\" signature") }) {
+            var check = GitSignatureCheck(verdict: .good(certified: good.contains(" for ")), kind: .ssh)
+            if let range = good.range(of: " for "), let with = good.range(of: " with ", range: range.upperBound..<good.endIndex) {
+                check.signer = String(good[range.upperBound..<with.lowerBound])
+            }
+            check.key = good.split(separator: " ").last.map(String.init).flatMap { $0.hasPrefix("SHA256:") ? $0 : nil }
+            return check
         }
         if status != 0, lines.isEmpty { return GitSignatureCheck(verdict: .unsigned) }
         let said = lines.first.map { $0.hasPrefix("error: ") ? String($0.dropFirst(7)) : $0 } ?? "git gave no verdict"

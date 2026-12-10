@@ -2,8 +2,9 @@ import Foundation
 
 /// Markdown blocks of an agent message, line by line (the Mac's `ChatMarkdown` and the iPhone's thread draw them).
 struct ChatMarkdownBlock: Equatable {
-    /// A rendered table is a view per cell. Bound adversarial rows before they can create tens of thousands of views.
+    /// A rendered table is a view per cell. Bound adversarial rows and columns before they can create tens of thousands of views.
     static let tableColumnsLimit = 64
+    static let tableCellsLimit = 1_024
     static let fenceInfoLimit = 128
 
     enum Kind: Equatable {
@@ -50,9 +51,20 @@ struct ChatMarkdownBlock: Equatable {
             } else if index < lines.count, line.contains("|"), isTableDivider(lines[index]) {
                 flush(); index += 1
                 var rows = [cells(line)]
+                var maxColumns = rows[0].count
+                var truncated = false
                 while index < lines.count && lines[index].contains("|") && !lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
-                    rows.append(cells(lines[index])); index += 1
+                    let row = cells(lines[index])
+                    index += 1
+                    let nextColumns = max(maxColumns, row.count)
+                    if (rows.count + 1) * nextColumns > tableCellsLimit {
+                        truncated = true
+                        continue
+                    }
+                    maxColumns = nextColumns
+                    rows.append(row)
                 }
+                if truncated { rows.append(["…"]) }
                 blocks.append(.init(kind: .table(rows), text: ""))
             } else if trimmed.hasPrefix("#"), (1...6).contains(trimmed.prefix(while: { $0 == "#" }).count), trimmed.drop(while: { $0 == "#" }).first == " " {
                 flush()

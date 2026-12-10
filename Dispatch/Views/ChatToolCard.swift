@@ -55,15 +55,15 @@ struct ChatToolCard: View {
                     Text(patch.state == .generating ? "Generating changes…" : "Applying changes…")
                         .font(theme.typography.detail).foregroundStyle(theme.muted)
                 }
-                if !tool.input.isEmpty && item.patch == nil && !tool.usesRawDetails {
+                if !tool.input.isEmpty && item.patch == nil && (requested || !tool.usesRawDetails) {
                     ChatCodeBlock(code: tool.input, language: tool.language, title: tool.language == "shell" ? "Command" : "Input")
                 }
                 ForEach(tool.requests) { request in
                     let operation = ToolPresentation(request)
-                    if let read = operation.readCommand {
+                    if !requested, let read = operation.readCommand {
                         Label(read.summary(in: directory), systemImage: "doc.text")
                             .font(theme.typography.detail).foregroundStyle(theme.muted)
-                    } else if let action = operation.commandPresentation {
+                    } else if !requested, let action = operation.commandPresentation, !action.partial {
                         let summary = operation.displaySummary(in: directory)
                         Label(action.title + (summary.isEmpty ? "" : " · " + summary), systemImage: action.symbol)
                             .font(theme.typography.detail).foregroundStyle(theme.muted)

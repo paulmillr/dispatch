@@ -62,12 +62,61 @@ extension ChatPatch {
         let code = object?["code"] as? String ?? wrapper.text
         // Only a single literal call, optionally awaited and printed. A wrapper
         // with other commands or computed arguments retains its own Tools row.
-        let pattern = #"^\s*(?:text\s*\(\s*)?(?:await\s+)?tools\.apply_patch\s*\(\s*("(?:[^"\\]|\\.)*")\s*\)\s*\)?\s*;?\s*$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)),
-              let range = Range(match.range(at: 1), in: code),
-              let input = ToolPresentation.json(String(code[range])) as? String else { return false }
+        guard let literal = singleApplyPatchLiteral(in: code),
+              let input = ToolPresentation.json(literal) as? String else { return false }
         return sameEdits(request: ChatItem(id: "request", kind: .tool, text: input, title: "apply_patch"), patch: patch)
+    }
+
+    /// Linear-time parser for `^\s*(?:text\s*\(\s*)?(?:await\s+)?tools\.apply_patch\s*\(\s*"..."\s*\)\s*\)?\s*;?\s*$`.
+    private static func singleApplyPatchLiteral(in code: String) -> String? {
+        let chars = Array(code)
+        var i = 0
+        func skipWhitespace() { while i < chars.count && chars[i].isWhitespace { i += 1 } }
+        func consume(_ literal: String) -> Bool {
+            let target = Array(literal)
+            guard i + target.count <= chars.count else { return false }
+            for offset in 0..<target.count where chars[i + offset] != target[offset] { return false }
+            i += target.count
+            return true
+        }
+        skipWhitespace()
+        let beforeText = i
+        if consume("text") {
+            skipWhitespace()
+            if i < chars.count, chars[i] == "(" { i += 1; skipWhitespace() }
+            else { i = beforeText }
+        }
+        let beforeAwait = i
+        if consume("await") {
+            let afterAwait = i
+            skipWhitespace()
+            if i == afterAwait { i = beforeAwait }
+        }
+        guard consume("tools.apply_patch") else { return nil }
+        skipWhitespace()
+        guard i < chars.count, chars[i] == "(" else { return nil }
+        i += 1; skipWhitespace()
+        guard i < chars.count, chars[i] == "\"" else { return nil }
+        let start = i
+        i += 1
+        while i < chars.count {
+            if chars[i] == "\\" {
+                guard i + 1 < chars.count else { return nil }
+                i += 2; continue
+            }
+            if chars[i] == "\n" || chars[i] == "\r" { return nil }
+            if chars[i] == "\"" { break }
+            i += 1
+        }
+        guard i < chars.count, chars[i] == "\"" else { return nil }
+        i += 1
+        let literal = String(chars[start..<i])
+        skipWhitespace()
+        guard i < chars.count, chars[i] == ")" else { return nil }
+        i += 1; skipWhitespace()
+        if i < chars.count, chars[i] == ")" { i += 1; skipWhitespace() }
+        if i < chars.count, chars[i] == ";" { i += 1; skipWhitespace() }
+        return i == chars.count ? literal : nil
     }
 
     static func duplicatedRequests(wrapper: ChatItem, patch: ChatItem) -> Set<String> {
