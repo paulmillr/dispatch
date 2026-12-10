@@ -721,10 +721,13 @@ fn a_native_windows_name_starts_at_its_command_and_resets_to_it() {
     app.end();
 }
 
+/// A remote helper reads its login profile (to find programs) only once a grant names an integration that needs them,
+/// once: an empty or statistics-only grant never runs it, a relevant one runs it once, a repeated one not again. A grant
+/// only narrows within a connection (permission.rs `ceiling`), so each grant tried first is its own connection's.
 #[test]
 fn a_remote_profile_is_read_once_and_only_after_a_relevant_grant() {
     use std::os::unix::fs::PermissionsExt;
-    let mut app=App::configured(true,|root,command|{
+    let start=||App::configured(true,|root,command|{
         let bin=root.join("profile-only/bin");std::fs::create_dir_all(&bin).unwrap();
         let shell=root.join("login-shell");
         std::fs::write(&shell,r#"#!/bin/sh
@@ -740,10 +743,13 @@ esac
         std::fs::write(root.join(".zprofile"),format!("export PATH='{}:/usr/bin:/bin'\n",bin.display())).unwrap();
         command.env("SHELL",shell).env("PATH","/usr/bin:/bin");
     });
-    for (call,capabilities) in [(1,Vec::new()),(2,vec![api::permission_capability_names::STATS_SAMPLE.into()])] {
-        app.call(call,commands::PermissionSet::PART,commands::PermissionSet::ID,api::PermissionGrant{capabilities}.encoded());app.result(call);
+    for capabilities in [Vec::new(),vec![api::permission_capability_names::STATS_SAMPLE.to_owned()]] {
+        let mut app=start();
+        app.call(1,commands::PermissionSet::PART,commands::PermissionSet::ID,api::PermissionGrant{capabilities}.encoded());app.result(1);
         assert!(!app.root.join("profile-read").exists(),"empty and statistics-only grants must not run a login profile");
+        app.end();
     }
+    let mut app=start();
     for call in [3,4] {
         app.call(call,commands::PermissionSet::PART,commands::PermissionSet::ID,
             api::PermissionGrant{capabilities:vec![api::permission_capability_names::BACKEND_REGISTER.into(),api::permission_capability_names::SHELL_LIFECYCLE.into()]}.encoded());app.result(call);

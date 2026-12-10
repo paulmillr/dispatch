@@ -408,6 +408,9 @@ pub trait Link {
     fn restarted(&mut self) -> bool { false }
     /// Consume a takeover whose new epoch was explicitly authorized by SSH discovery (safe to reset policy ceilings).
     fn authorized_restart(&mut self) -> bool { false }
+    /// A UDP server's port and the client epoch it runs on now: after an authorized restart, the epoch that took over,
+    /// which the reactor matches against the epochs its own `udp.open` calls were issued (`Reactor::restarted`).
+    fn epoch(&self) -> Option<(u16, u64)> { None }
     fn report(&self) -> Option<messages::api::LocalLink> { None }
     fn rto(&self) -> Option<u64> { None }
     fn password(&mut self, _enabled: bool) {}
@@ -1293,7 +1296,7 @@ pub fn serve_on<L:Link>(build:impl FnOnce(&crate::tape::Tape,&crate::io::Inputs)
     let output = reactor.end(now);
     #[cfg(feature = "capture")]
     if let Some(recording) = &mut recording {
-        recording.push(&crate::record::Pass { now,stop:true,restart:false,closing:None,ready:Vec::new(),room:[0;Class::ALL.len()],busy:Vec::new(),rto:link.rto(),link:link.report(),linked:Vec::new(),failed:None },&[],&output)?;
+        recording.push(&crate::record::Pass { now,stop:true,restart:false,closing:None,ready:Vec::new(),room:[0;Class::ALL.len()],busy:Vec::new(),rto:link.rto(),link:link.report(),linked:Vec::new(),failed:None,authorized_restart:false,authorized_at:None },&[],&output)?;
     }
     let sent = link.send(now, output);
     // Cleanup first, its link's end last: a UDP server answers its viewer's bye from there (user 19264). Its recording
@@ -1348,7 +1351,14 @@ impl Reactor {
     }
 
     pub(crate) fn permissions(&mut self,grants:parts::permission::Grants){self.out.permissions=grants;}
-    pub(crate) fn restarted(&mut self){for part in &mut self.parts{part.restarted();}}
+    /// An authorized restart took the link over (`Link::authorized_restart`), onto the epoch `at` when the link names it.
+    /// An epoch this connection's own `udp.open` was issued (a part's `issued`: the same principal, as a local taking a
+    /// login's route over through it) keeps the connection's grant, narrowed to what it was when that call was admitted;
+    /// any other (another login's discovery) starts with none (permission.rs `restarted`).
+    pub fn restarted(&mut self, at: Option<(u16, u64)>) {
+        let kept = at.and_then(|at| self.parts.iter_mut().find_map(|part| part.issued(at)));
+        for part in &mut self.parts { part.restarted(kept.as_ref()); }
+    }
 
     /// Replace client adapters, preserving the backend held by the factory. Old output belongs to the old client.
     pub fn reset(&mut self,now: u64,factory: &mut impl FnMut() -> io::Result<Vec<Box<dyn Part>>>) -> io::Result<()> {
@@ -1577,7 +1587,7 @@ fn drain(link: &mut impl Link, reactor: &mut Reactor, reason: parts::Close, star
                 observed=Some(progress);
             }
             if let Err(failure)=recording.push(&crate::record::Pass { now,stop:false,restart:false,closing:Some(reason),
-                ready,room:[0;Class::ALL.len()],busy:Vec::new(),rto:link.rto(),link:link.report(),linked:if first {linked.clone()} else {Vec::new()},failed:None },
+                ready,room:[0;Class::ALL.len()],busy:Vec::new(),rto:link.rto(),link:link.report(),linked:if first {linked.clone()} else {Vec::new()},failed:None,authorized_restart:false,authorized_at:None },
                 if first {input} else {&[]},&output) { error.get_or_insert(failure); }
         }
         if reason==parts::Close::End { if let Err(failure)=link.send(now,output) { error.get_or_insert(failure); } }
@@ -1612,7 +1622,10 @@ fn pass(link: &mut impl Link, reactor: &mut Reactor, start: std::time::Instant,
         // (udp.rs), the session's parts and objects stay; the receiver syncs again (spec "State machines"). Only a new
         // server process starts fresh.
         let restart = link.restarted();
-        if link.authorized_restart() { reactor.restarted(); }
+        let authorized_restart = link.authorized_restart();
+        // Which epoch took over decides what the grant becomes (`Reactor::restarted`); taped with the pass.
+        let authorized_at = if authorized_restart { link.epoch() } else { None };
+        if authorized_restart { reactor.restarted(authorized_at); }
         let ready = &ready[mine..];
         let (rto,report) = (link.rto(),link.report());
         reactor.network(rto,report.clone());
@@ -1626,7 +1639,7 @@ fn pass(link: &mut impl Link, reactor: &mut Reactor, start: std::time::Instant,
         #[cfg(feature = "capture")]
         if let Some(recording) = recording {
             recording.push(&crate::record::Pass { now,stop:false,restart,closing:None,ready:ready.to_vec(),room,busy:busy.into_iter().collect(),rto,link:report,linked,
-                failed:stepped.as_ref().err().map(ToString::to_string) },&input,stepped.as_deref().unwrap_or_default())?;
+                failed:stepped.as_ref().err().map(ToString::to_string),authorized_restart,authorized_at },&input,stepped.as_deref().unwrap_or_default())?;
         }
         link.password(reactor.out.password());
         let sent = link.send(now, stepped?);

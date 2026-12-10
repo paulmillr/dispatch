@@ -5,7 +5,7 @@
 use crate::parts::Part;
 use crate::surface::Out;
 use messages::api::{Call, Outcome, UdpCloseParams, commands};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::work::Worker;
 
@@ -23,11 +23,31 @@ pub struct Udp {
     tape: crate::tape::Tape,
     startup:Option<std::rc::Rc<crate::native::startup::Startup>>,
     closing:bool,
+    /// The grant in force when each udp.open in flight was admitted (an SSH client's; the app's own has none).
+    admitted: BTreeMap<u64, BTreeSet<String>>,
+    /// The epochs those calls were issued, by server port and epoch, with that grant: when one of them takes this
+    /// connection's link over (an authorized restart), it is this connection's own and keeps it (`issued`).
+    issued: BTreeMap<(u16, u64), BTreeSet<String>>,
 }
 
 impl Udp {
     pub fn new(tape:crate::tape::Tape,startup:std::rc::Rc<crate::native::startup::Startup>)->Self{Self{tape,startup:Some(startup),..Default::default()}}
     fn stop(&mut self){self.closing=true;self.queue.retain(|(owner,_)|owner.is_none());if let Some((_,owner,_))=&mut self.active{*owner=None;}}
+    /// A job done (`None`: cancelled): its call answered; a server one of this connection's calls was issued is kept,
+    /// and its epoch with the grant that call was admitted under (`issued`).
+    fn finish(&mut self,call:Option<u64>,client:Option<String>,result:Option<std::io::Result<Done>>,out:&mut Out){
+        let grant=call.and_then(|call|self.admitted.remove(&call));
+        let Some(result)=result else{return};
+        let outcome=match result{
+            Ok(Done::Open(at))if call.is_some()=>{
+                if let (Some(epoch),Some(grant))=(at.epoch,grant){self.issued.insert((at.port,epoch),grant);}
+                self.servers.insert(at.port,(client,at.clone()));let mut bytes=Vec::new();commands::UdpOpen::write_result(&at,&mut bytes);Outcome::Ok(bytes)
+            },
+            Ok(Done::Open(at))=>{self.queue.push_front((None,Job::Close(UdpCloseParams{port:at.port,epoch:at.epoch,client,key:Some(at.key)})));Outcome::Ok(Vec::new())},
+            Ok(Done::Close)=>Outcome::Ok(Vec::new()),Err(error)=>Outcome::Error(error.to_string()),
+        };
+        if let Some(call)=call{out.result(0,call,outcome);}
+    }
 }
 
 impl Part for Udp {
@@ -40,7 +60,11 @@ impl Part for Udp {
         if self.closing{out.error(0,call,"UDP discovery is closing");return}
         let outcome = match command {
             commands::UdpOpen::ID => match messages::api::UdpOpenParams::decode(params) {
-                Some(params) => { self.queue.push_back((Some(call), Job::Open(params))); return; },
+                Some(params) => {
+                    if let Some(grant) = out.permissions.borrow().clone() { self.admitted.insert(call, grant); }
+                    self.queue.push_back((Some(call), Job::Open(params)));
+                    return;
+                },
                 None => Outcome::Error("udp.open params do not read".into()),
             },
             commands::UdpClose::ID => {
@@ -81,13 +105,7 @@ impl Part for Udp {
             for completion in done{
                 let (id,call,client)=self.active.take().ok_or(std::io::ErrorKind::InvalidData)?;
                 if id!=completion.id{return Err(std::io::ErrorKind::InvalidData.into())}
-                let Some(result)=completion.value else{continue};
-                let outcome=match result{
-                    Ok(Done::Open(at))if call.is_some()=>{self.servers.insert(at.port,(client,at.clone()));let mut bytes=Vec::new();commands::UdpOpen::write_result(&at,&mut bytes);Outcome::Ok(bytes)},
-                    Ok(Done::Open(at))=>{self.queue.push_front((None,Job::Close(UdpCloseParams{port:at.port,epoch:at.epoch,client,key:Some(at.key)})));Outcome::Ok(Vec::new())},
-                    Ok(Done::Close)=>Outcome::Ok(Vec::new()),Err(error)=>Outcome::Error(error.to_string()),
-                };
-                if let Some(call)=call{out.result(0,call,outcome);}
+                self.finish(call,client,completion.value,out);
             }
         }
         if self.active.is_none()&&let Some((call,job))=self.queue.pop_front(){
@@ -114,7 +132,7 @@ impl Part for Udp {
     fn cancel(&mut self,call: u64,_now: u64,out: &mut Out) -> bool {
         let taken = if let Some((_,owner,_)) = self.active.as_mut().filter(|(_,owner,_)| *owner == Some(call)) { *owner = None; true }
             else if let Some(index) = self.queue.iter().position(|(owner,_)| *owner == Some(call)) { self.queue.remove(index); true } else { false };
-        if taken { out.error(0,call,"UDP discovery cancelled"); }
+        if taken { self.admitted.remove(&call); out.error(0,call,"UDP discovery cancelled"); }
         taken
     }
 
@@ -124,4 +142,9 @@ impl Part for Udp {
         if let Some(worker)=&mut self.worker{worker.close()?;if !worker.finish()?{return Ok(false)}}self.worker=None;Ok(true)
     }
     fn end(&mut self,_now:u64){self.stop();}
+    fn issued(&mut self,at:(u16,u64))->Option<BTreeSet<String>>{self.issued.remove(&at)}
 }
+
+#[cfg(test)]
+#[path = "udp.test.rs"]
+mod tests;

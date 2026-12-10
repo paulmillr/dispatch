@@ -67,6 +67,21 @@ final class ChatPatchTests: RecordedCase {
         XCTAssertEqual(ToolOrchestration.sequentialRequests(in: indexed)?.count, 2)
     }
 
+    /// A line comment ends at any line terminator: CR LF (one Character in Swift), LS and PS too. Otherwise the comment
+    /// swallowed the next statement and a wrapper with other code passed as its requests alone.
+    func testALineCommentEndsAtEveryLineTerminator() {
+        let request = #"await tools.exec_command({cmd:"echo one"});"#
+        for terminator in ["\r\n", "\u{2028}", "\u{2029}", "\n", "\r"] {
+            let hidden = request + terminator + "// note" + terminator + "somethingElse();" + terminator
+            XCTAssertNil(ToolOrchestration.sequentialRequests(in: hidden), "\(terminator.unicodeScalars.map { $0.value }): the statement after the comment is code")
+            let second = request + terminator + "// note" + terminator + #"await tools.exec_command({cmd:"echo two"});"# + terminator
+            XCTAssertEqual(ToolOrchestration.sequentialRequests(in: second)?.count, 2, "\(terminator.unicodeScalars.map { $0.value }): the request after the comment is one")
+        }
+        let patch = ChatItem(id: "patch", kind: .tool, text: "", title: "apply_patch")
+        let split = ChatItem(id: "split", kind: .tool, text: "tools.apply_patch(\"*** Begin Patch\r\n*** End Patch\")", title: "exec")
+        XCTAssertFalse(ChatPatch.duplicates(wrapper: split, patch: patch), "a literal holding a raw CR LF is no patch literal")
+    }
+
     func testDelayedExecutionsUseProcessIdentityAndReplaceEmptyPolling() async throws {
         let source = #"text(await tools.exec_command({cmd:"build"}));"#
         let first = ChatItem(id: "first", kind: .tool, text: source, title: "exec", output: #"{"session_id":42,"output":"starting"}"#, completed: true)

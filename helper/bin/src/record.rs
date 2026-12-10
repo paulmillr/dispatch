@@ -26,6 +26,14 @@ pub struct Pass {
     /// The step's error that ended serving: this pass's input came and nothing went out (appended: older captures
     /// dropped such a pass, its tape rows going to the cleanup after it).
     pub failed: Option<String>,
+    /// The link's restart was a takeover SSH discovery authorized (`Link::authorized_restart`): the reactor's parts
+    /// started again (`Reactor::restarted`). Appended, and written only when set: a pass without one keeps its layout,
+    /// and older captures have none (a replay takes the replayed link's own answer, checked against this when present).
+    pub authorized_restart: bool,
+    /// The UDP server port and epoch that restart took the link over onto (`Link::epoch`), which decides whether the
+    /// connection keeps its grant (`Reactor::restarted`). Appended, written only when set: a pass without one, and an
+    /// older capture's authorized restart, reset the grant as before.
+    pub authorized_at: Option<(u16, u64)>,
 }
 
 fn pairs(ready: &[(bool, bool)]) -> SystemValue {
@@ -52,6 +60,8 @@ impl Pass {
             ("link",link.as_deref().map_or_else(value::null,value::bytes)),("linked",pairs(&self.linked)),
             ("failed",self.failed.as_deref().map_or_else(value::null,value::text)),
         ];
+        if self.authorized_restart{fields.push(("authorized_restart",value::boolean(true)));}
+        if let Some((port,epoch))=self.authorized_at{fields.push(("authorized_at",value::list(vec![value::unsigned(port.into()),value::unsigned(epoch)])));}
         if let Some(progress)=progress{fields.push(("close_progress",progress));}
         Ok(value::map(fields).encoded())
     }
@@ -71,7 +81,13 @@ impl Pass {
             let rto = if rto.is_null() {None} else {Some(rto.unsigned()?)};
             let link = value.get("link")?;
             let link = if link.is_null() {None} else {Some(LocalLink::decode(link.bytes()?)?)};
-            Some(Self { now:value.get("now")?.unsigned()?,stop:value.get("stop")?.boolean()?,restart:value.get("restart")?.boolean()?,closing:match value.get("closing") { None=>None,Some(v) if v.is_null()=>None,Some(v)=>Some(match v.string()? { "reset"=>crate::parts::Close::Reset,"end"=>crate::parts::Close::End,_=>return None }) },ready,room,busy,rto,link,linked:read_pairs(value.get("linked")?)?,failed:match value.get("failed") { None=>None,Some(v) if v.is_null()=>None,Some(v)=>Some(v.string()?.into()) } })
+            Some(Self { now:value.get("now")?.unsigned()?,stop:value.get("stop")?.boolean()?,restart:value.get("restart")?.boolean()?,closing:match value.get("closing") { None=>None,Some(v) if v.is_null()=>None,Some(v)=>Some(match v.string()? { "reset"=>crate::parts::Close::Reset,"end"=>crate::parts::Close::End,_=>return None }) },ready,room,busy,rto,link,linked:read_pairs(value.get("linked")?)?,failed:match value.get("failed") { None=>None,Some(v) if v.is_null()=>None,Some(v)=>Some(v.string()?.into()) },
+                authorized_restart:match value.get("authorized_restart") { None=>false,Some(v)=>v.boolean()? },
+                authorized_at:match value.get("authorized_at") { None=>None,Some(v)=>{
+                    let mut at=v.array()?;
+                    let pair=(u16::try_from(at.next()?.unsigned()?).ok()?,at.next()?.unsigned()?);
+                    at.next().is_none().then_some(pair)?.into()
+                } } })
         })();
         parsed.ok_or_else(||io::Error::other("current reactor control fields do not read"))
     }

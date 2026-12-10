@@ -115,6 +115,11 @@ struct Calls {
     /// capture: the receiver kept the ones it held before, which can have come over another carrier (a route a
     /// reconnect moved onto this link sends a changed state's changed chunks only).
     acknowledged: BTreeSet<(StateKey,Vec<u8>)>,
+    /// A files read's state by its lease (stream, route, lease: the read's answer names both), and the states whose read
+    /// was released: the reader is done with that read, and the sender stops streaming its state, which may then end
+    /// before its last chunk (the reader had what it read from chunks it held already). Settled, as acknowledged ones.
+    leases: BTreeMap<(String,u64,u64),StateKey>,
+    released: BTreeSet<StateKey>,
     /// States this capture cannot complete, with the root each stopped at: incomplete unless the receiver acknowledged
     /// that root whole (`acknowledged`, settled at the capture's end).
     unsettled: Vec<(String,StateKey,Vec<u8>)>,
@@ -131,7 +136,7 @@ struct Calls {
 }
 
 impl Calls {
-    fn new() -> Self {Self {methods:BTreeMap::new(),models:BTreeMap::new(),roots:BTreeMap::new(),acknowledged:BTreeSet::new(),unsettled:Vec::new(),versions:BTreeMap::new(),files:BTreeMap::new(),problems:BTreeSet::new(),incomplete:BTreeSet::new(),matcher:Matcher::new(Vec::new()),limit:crate::LIMIT,environment:BTreeMap::new()}}
+    fn new() -> Self {Self {methods:BTreeMap::new(),models:BTreeMap::new(),roots:BTreeMap::new(),acknowledged:BTreeSet::new(),leases:BTreeMap::new(),released:BTreeSet::new(),unsettled:Vec::new(),versions:BTreeMap::new(),files:BTreeMap::new(),problems:BTreeSet::new(),incomplete:BTreeSet::new(),matcher:Matcher::new(Vec::new()),limit:crate::LIMIT,environment:BTreeMap::new()}}
     fn unsettle(&mut self, problem: String, key: &StateKey) {
         let root=self.roots.get(key).cloned().unwrap_or_default();
         self.unsettled.push((problem,key.clone(),root));
@@ -264,10 +269,22 @@ fn frame(stream: &str, direction: &str, bytes: &[u8], calls: &mut Calls, render:
     let envelope = Envelope::decode(body)?;
     if let Envelope::Call(call)=&envelope {
         if let Some(command)=SCHEMA.command((call.part,call.command)) {calls.have(stream,direction,call.route,call.part,command.2,&call.params);}
+        if (call.part,call.command)==(<api::commands::FilesRelease as api::Call>::PART,<api::commands::FilesRelease as api::Call>::ID)
+            && let Some(api::Command::Files(api::command::Files::Release(release)))=api::Command::read(call.part,call.command,&call.params)
+            && let Some(key)=release.lease.and_then(|lease|calls.leases.get(&(stream.to_owned(),call.route,lease))) {
+            calls.released.insert(key.clone());
+        }
         if call.part==<api::commands::FilesOpen as api::Call>::PART && let Some(api::Command::Files(command))=api::Command::read(call.part,call.command,&call.params) {
             let opened=match command {api::command::Files::Open(p)=>Some((p.object,false)),api::command::Files::Read(p)=>Some((p.object,true)),_=>None};
             if let Some((object,bytes))=opened {calls.files.insert((stream.to_owned(),direction!="in",call.route,call.part,object),bytes);}
         }
+    }
+    // A read's answer: the state it streams (its root's object) under the lease the reader releases it by.
+    if let Envelope::Result(reply)=&envelope && let Outcome::Ok(bytes)=&reply.outcome
+        && calls.methods.get(&(stream.to_owned(),direction!="in",reply.route,reply.call)).copied()==Some((<api::commands::FilesRead as api::Call>::PART,<api::commands::FilesRead as api::Call>::ID))
+        && let Some(read)=<api::commands::FilesRead as api::Call>::read_result(bytes)
+        && let (Some(root),Some(lease))=(read.root,read.lease) {
+        calls.leases.insert((stream.to_owned(),reply.route,lease),(stream.to_owned(),direction=="in",reply.route,<api::commands::FilesRead as api::Call>::PART,root.object));
     }
     let fields=match &envelope {
         Envelope::Call(call)=>SCHEMA.command((call.part,call.command)).map(|c|calls.fields(&SCHEMA,&name((call.part,call.command)),c.2,&call.params)),
@@ -429,7 +446,7 @@ fn walk(input: impl Read, limit: usize, mut output: impl Write, render: bool, ne
         if let Some(error)=replica.failed(){calls.problems.insert(format!("state {key:?}: {error}"));}
     }
     for (problem,key,root) in std::mem::take(&mut calls.unsettled) {
-        if !calls.acknowledged.contains(&(key,root)) {calls.incomplete.insert(problem);}
+        if !calls.released.contains(&key) && !calls.acknowledged.contains(&(key,root)) {calls.incomplete.insert(problem);}
     }
     // A killed process's states can stop anywhere, as a lossy link's can.
     if !lossy && !cut {calls.problems.append(&mut calls.incomplete);}

@@ -295,3 +295,40 @@ fn idle_host_answers_after_long_idle() {
     }
     app.end();
 }
+
+/// A read with no sibling to borrow chunks from, on a UDP host route that is otherwise quiet, finishes on its own: every
+/// chunk comes (or the read completes) within a bound, also when the link had been idle for seconds before it began;
+/// and so does an upload the other way. Nothing else is sent meanwhile that could carry what a paced link left unsaid
+/// (package D: the paced link says what it took only after news; a stall here would wait for the peer to speak).
+#[test]
+fn a_lone_read_and_an_upload_over_a_quiet_udp_link_finish() {
+    let mut app = App::configured(false, |_, _| {});
+    let route = udp_host(&mut app, "127.0.0.1");
+    let bound = Duration::from_secs(30);
+    let mut read = |app: &mut App, call: u64, object: u32, seed: u8| {
+        let file = app.root.join(format!("lone-{object}.bin"));
+        std::fs::write(&file, noise(2_000_000, seed)).unwrap();
+        let start = Instant::now();
+        let params = api::FilesReadParams { object, path: file.as_os_str().as_encoded_bytes().to_vec(), offset: 0, ..Default::default() };
+        call_on(app, route, call, commands::FilesRead::PART, commands::FilesRead::ID, params.encoded());
+        let outcome = finished(app, call);
+        let Outcome::Ok(bytes) = outcome else { panic!("files.read {object}: {outcome:?}") };
+        let read = commands::FilesRead::read_result(&bytes).unwrap();
+        assert_eq!(std::fs::read(std::ffi::OsStr::from_bytes(&read.path)).unwrap(), noise(2_000_000, seed), "read {object} whole");
+        assert!(start.elapsed() < bound, "read {object} took {:?}", start.elapsed());
+    };
+    read(&mut app, 100, 50, 1);
+    // The link goes quiet (nothing but what it says on its own), then a read begins.
+    let quiet = Instant::now();
+    while quiet.elapsed() < Duration::from_secs(5) { io::wait(&[], Some(100)); }
+    read(&mut app, 101, 51, 2);
+    let start = Instant::now();
+    let upload = noise(1_000_000, 3);
+    call_on(&mut app, route, 102, commands::ChatAttachmentPut::PART, commands::ChatAttachmentPut::ID,
+        api::ChatAttachmentPutParams { name: "lone.bin".into(), bytes: upload }.encoded());
+    let outcome = finished(&mut app, 102);
+    let Outcome::Ok(bytes) = outcome else { panic!("chat.attachment.put: {outcome:?}") };
+    assert_eq!(commands::ChatAttachmentPut::read_result(&bytes).unwrap().size, 1_000_000);
+    assert!(start.elapsed() < bound, "the upload took {:?}", start.elapsed());
+    app.end();
+}

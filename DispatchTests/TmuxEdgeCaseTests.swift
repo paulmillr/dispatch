@@ -1124,6 +1124,9 @@ final class TmuxWalkthrough {
         }
     }
 
+    /// Nothing of the walkthrough's helpers is in flight (a resize, a focus, a creation).
+    var settled: Bool { runtime.helpers.values.allSatisfy { $0.operations == 0 } }
+
     func attach(command: String? = nil) async throws {
         try await wait { self.runtime.helpers.values.allSatisfy { $0.operations == 0 } }
         let id = try XCTUnwrap(workspace.activeTab?.id)
@@ -1320,7 +1323,9 @@ extension TmuxWalkthrough {
     /// An interactive SSH login to the test server in `surface`'s shell; returns once its link has the remote shell.
     /// The local shell prints LOCAL_EXIT_<status> when ssh ends.
     func login(_ server: SSHTestServer, surface: UUID) async throws -> SSHCoordinator.Link {
-        try await wait { self.runtime.views[surface].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
+        // A layout's resize in flight (a sidebar appearing) blanks the screen until the shell draws its prompt again: the
+        // screen counts once nothing of the walkthrough's is in flight.
+        try await wait { self.settled && self.runtime.views[surface].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[surface])
         TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ") + "; printf 'LOCAL_EXIT_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "SSH screen: \(TerminalTestSupport.screen(terminal: terminal)); sessions: \(runtime.ssh.links.values.map { ($0.grant.selectedFeatures, $0.shellPID) })") {

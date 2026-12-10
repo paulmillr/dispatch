@@ -131,9 +131,9 @@ final class TabsCommandTests: RecordedCase {
     }
 
     /// A rename shows before the topology does, in every list (the workspace's own name), until a snapshot after the
-    /// answer names it otherwise (the server's name wins); a refusal or a lost connection puts the server's name back
-    /// (upstream 678d023). The server's other name is another client's rename of the same window; the refusal is real
-    /// (the shell grant withdrawn); the connection is lost with no tree after the rename.
+    /// answer names it otherwise (the server's name wins); a lost connection puts the server's name back (upstream
+    /// 678d023). The server's other name is another client's rename of the same window; the connection is lost with no
+    /// tree after the rename. A refusal: `testARefusedRenameShowsTheServersNameAgain`.
     func testRenameShowsTheNewNameUntilTheServerNamesIt() async throws {
         let fixture = try await native(), workspace = fixture.workspace
         let route = fixture.terminal.feed.route
@@ -143,6 +143,22 @@ final class TabsCommandTests: RecordedCase {
         XCTAssertEqual(dev.name, "server", "the new name shows")
         _ = try await AppHelper.call(Api.Commands.MuxRename.self, .init(node: try Mux.node(dev.node), name: "server-1"), route: route)
         try await TestSupport.eventually { dev.name == "server-1" }
+        let named = space.name
+        fixture.stop()
+        try await workspace.rename(space: space, to: "web")
+        XCTAssertEqual(space.name, "web")
+        workspace.connect(nil)
+        XCTAssertEqual(space.name, named, "the connection gone: the server's last name")
+    }
+
+    /// A refused rename puts the server's name back (upstream 678d023). The refusal is real: the shell grant withdrawn,
+    /// which a connection cannot get back (its grant only narrows, and routed calls need it), so this is its own fixture.
+    func testARefusedRenameShowsTheServersNameAgain() async throws {
+        let fixture = try await native(), workspace = fixture.workspace
+        let route = fixture.terminal.feed.route
+        let dev = try XCTUnwrap(workspace.tab(containing: fixture.terminal.feed.terminal))
+        _ = try await AppHelper.call(Api.Commands.MuxRename.self, .init(node: try Mux.node(dev.node), name: "server-1"), route: route)
+        try await TestSupport.eventually { dev.name == "server-1" }
         _ = try await AppHelper.call(Api.Commands.PermissionSet.self,
                                     .init(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.shellLifecycle }), route: route)
         do {
@@ -150,13 +166,6 @@ final class TabsCommandTests: RecordedCase {
             XCTFail("refused")
         } catch {}
         XCTAssertEqual(dev.name, "server-1", "refused: the server's name back")
-        _ = try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: HelperGrant.capabilities), route: route)
-        let named = space.name
-        fixture.stop()
-        try await workspace.rename(space: space, to: "web")
-        XCTAssertEqual(space.name, "web")
-        workspace.connect(nil)
-        XCTAssertEqual(space.name, named, "the connection gone: the server's last name")
     }
 
     func testCloseSpaceAlwaysDetaches() async throws {

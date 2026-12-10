@@ -14,7 +14,7 @@ fn case_reads_every_observed_pass_and_whole_output() {
             _=>{},
         }
     }
-    let pass = Pass { now:0,stop:false,restart:false,closing:None,ready:Vec::new(),room:[1200;5],busy:Vec::new(),rto:None,link:None,linked:Vec::new(),failed:None };
+    let pass = Pass { now:0,stop:false,restart:false,closing:None,ready:Vec::new(),room:[1200;5],busy:Vec::new(),rto:None,link:None,linked:Vec::new(),failed:None,authorized_restart:false,authorized_at:None };
     let mut recorder = Recorder::new(Vec::new(),Peer::App,b"helper-%p.rpl.zst").unwrap();
     recorder.push(&pass,&input,&output).unwrap();
     // A step that failed is still its pass: what came, and the error that ended serving (no output went out).
@@ -49,7 +49,7 @@ fn a_reactors_tape_travels_in_its_capture() {
     let io = crate::source::Files::record(recorder.tape.clone());
     io.clock(0);
     let live = read(&io);
-    let pass = Pass { now:0,stop:false,restart:false,closing:None,ready:Vec::new(),room:[1200;5],busy:Vec::new(),rto:None,link:None,linked:Vec::new(),failed:None };
+    let pass = Pass { now:0,stop:false,restart:false,closing:None,ready:Vec::new(),room:[1200;5],busy:Vec::new(),rto:None,link:None,linked:Vec::new(),failed:None,authorized_restart:false,authorized_at:None };
     recorder.push(&pass,&[],&[]).unwrap();
     recorder.push(&Pass { stop:true,now:1,..pass.clone() },&[],&[]).unwrap();
     io.finish().unwrap();
@@ -110,4 +110,55 @@ fn key_inspection_derives_its_answer_from_recorded_input() {
         let changed = helper::tape::Tape::replay(changed.into_iter().map(|r| (0, r)).collect());
         assert!(matches!(inspect(changed, &masked), Outcome::Error(_)), "inspection must run on the recorded raw input");
     }
+}
+
+/// A host helper whose link was taken over with SSH discovery's authorization starts its parts again (the grant
+/// ceiling with them) on that pass, and its capture says so: the replay starts them again at the same pass and
+/// replays identically. The same capture without the mark (as made before the field) is not this helper's run.
+#[test]
+fn an_authorized_takeover_replays_identically() {
+    use messages::api::{EnvelopeCall, PermissionGrant, permission_capability_names as cap};
+    let set = |call: u64, capabilities: &[&str]| Envelope::Call(EnvelopeCall { route: 0, call, part: commands::PermissionSet::PART,
+        command: commands::PermissionSet::ID, params: PermissionGrant { capabilities: capabilities.iter().map(|c| (*c).into()).collect() }.encoded() });
+    let record = |authorized_mark: bool| {
+        let mut recorder = Recorder::new(Vec::new(), Peer::Ssh, b"helper-%p.rpl.zst").unwrap();
+        let io = crate::source::Files::record(recorder.tape.clone());
+        let mut factory = helper::parts::factory(helper::ssh::Provider::default(), Peer::Ssh, std::sync::Arc::new(io.clone()), recorder.tape.clone()).unwrap();
+        let mut reactor = Reactor::new(factory().unwrap(), Peer::Ssh);
+        let pass = Pass { now:0,stop:false,restart:false,closing:None,ready:Vec::new(),room:[1200;5],busy:Vec::new(),rto:None,link:None,linked:Vec::new(),failed:None,authorized_restart:false,authorized_at:None };
+        let mut outputs = Vec::new();
+        // The first grant sets the ceiling; after the takeover the wider one is taken whole (live: surface.rs `pass`).
+        for (now, input, authorized) in [(0, vec![set(1, &[cap::CANCEL])], false), (1, vec![set(2, &[cap::CANCEL, cap::EVENTS])], true)] {
+            if authorized { reactor.restarted(None); }
+            let ready = vec![(false, false); reactor.descriptors().len()];
+            let output = reactor.step(now, input.clone(), &ready, |_| 1200).unwrap();
+            recorder.push(&Pass { now, restart:authorized, authorized_restart:authorized && authorized_mark, ready, ..pass.clone() }, &input, &output).unwrap();
+            outputs.push(output);
+        }
+        // Its end, as the surface closes it (surface.rs `serve`): close passes until the parts are done, then the stop.
+        let mut now = 2;
+        for first in [true].into_iter().chain(std::iter::repeat(false)) {
+            let ready = if first { Vec::new() } else { vec![(false, false); reactor.descriptors().len()] };
+            let (done, output) = reactor.close(helper::parts::Close::End, now, &ready).unwrap();
+            recorder.push(&Pass { now, closing:Some(helper::parts::Close::End), ready, ..pass.clone() }, &[], &output).unwrap();
+            now += 1;
+            if done { break }
+            assert!(now < 2_000, "the reactor's close did not finish");
+            helper::io::wait(&[], Some(5));
+        }
+        recorder.push(&Pass { stop:true, now, ..pass.clone() }, &[], &[]).unwrap();
+        io.finish().unwrap();
+        (recorder.finish().unwrap(), outputs)
+    };
+    let scratch = std::env::temp_dir().join(format!("replay-takeover-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let (marked, outputs) = record(true);
+    let (_, without) = record(false);
+    assert_eq!(outputs, without, "the live run is the same either way; only its capture differs");
+    let replayed = replay(Capture::read(&marked[..]).unwrap(), None, &scratch.join("marked"));
+    let (unmarked, _) = record(false);
+    let unmarked = replay(Capture::read(&unmarked[..]).unwrap(), None, &scratch.join("unmarked"));
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(replayed.is_ok(), "{replayed:?}");
+    assert!(unmarked.is_err(), "a capture that does not say its parts started again cannot replay this run");
 }

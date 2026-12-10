@@ -56,8 +56,12 @@ pub trait Part {
     fn new_object(&self, _command: u16, _params: &[u8]) -> bool { false }
     /// Reset shared physical owners before any consumer advances this reactor pass.
     fn begin(&mut self) {}
-    /// An authenticated new client epoch took over the link (UDP reconnect): reset per-epoch policy ceilings.
-    fn restarted(&mut self) {}
+    /// An authenticated new client epoch took over the link (UDP reconnect): reset per-epoch policy ceilings, or with
+    /// `kept` (the epoch came of this connection's own `udp.open`: `issued`) narrow them to it (`Reactor::restarted`).
+    fn restarted(&mut self, _kept: Option<&std::collections::BTreeSet<String>>) {}
+    /// Whether this part's `udp.open`, called on this connection, was issued the UDP server epoch `at` (port, epoch):
+    /// the grant in force when that call was admitted (taken: an epoch takes over once).
+    fn issued(&mut self, _at: (u16, u64)) -> Option<std::collections::BTreeSet<String>> { None }
     /// The same ordered readiness slots, with recorded resources kept separate from host descriptors.
     fn descriptors(&mut self) -> Vec<(crate::io::Descriptor,bool,bool)> {Vec::new()}
     fn attachment(&self, _path: &[u8]) -> bool { false }

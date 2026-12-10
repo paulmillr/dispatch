@@ -75,12 +75,23 @@ impl Permission {
 }
 
 impl Part for Permission {
-    fn restarted(&mut self) {
-        self.ceiling = None;
-        self.queue.clear();
-        if let Some(grants) = self.grants.borrow_mut().as_mut() {
-            grants.clear();
-        }
+    /// An epoch another client's discovery authorized starts with no grant and no ceiling, until its own permission.set.
+    /// One this connection's own `udp.open` was issued (`kept`: the grant in force when that call was admitted) is the
+    /// same principal's: the grant and the ceiling become what both allowed, never more (that call needed udp, so a
+    /// grant was set); a change still queued applies under it. No pass runs with an empty grant then, so what the
+    /// connection was allowed is not withdrawn (its state, its calls in flight) only to be given back.
+    fn restarted(&mut self, kept: Option<&BTreeSet<String>>) {
+        let Some(kept) = kept else {
+            self.ceiling = None;
+            self.queue.clear();
+            if let Some(grants) = self.grants.borrow_mut().as_mut() { grants.clear(); }
+            return;
+        };
+        let mut grants = self.grants.borrow_mut();
+        let Some(current) = grants.as_mut() else { return };
+        current.retain(|capability| kept.contains(capability));
+        self.ceiling = Some(current.clone());
+        for change in &mut self.queue { change.grant.capabilities.retain(|capability| current.contains(capability)); }
     }
     #[cfg(feature = "local")]
     fn reduce(&mut self,call:u64,_removed:&[String],phase:super::Reduction,_now:u64,_out:&mut Out)->std::io::Result<bool>{

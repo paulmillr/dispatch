@@ -184,6 +184,8 @@ pub fn replay_on(capture:Capture,files:Option<&Path>,scratch:&Path,carrier:Optio
                 let ended=step.pass.stop||step.pass.closing==Some(helper::parts::Close::End);
                 if got.is_none()!=ended {return Err(differs(step,"its end"))}
                 if link.restarted() != step.pass.restart { return Err(differs(step,"a restart")) }
+                // Taken only to clear it, as live: whether the parts start again is the recorded pass's (below).
+                let _ = link.authorized_restart();
                 if (link.rto(),link.report()) != (step.pass.rto,step.pass.link.clone()) { return Err(differs(step,"its report")) }
                 if !step.pass.stop && step.pass.closing.is_none() && helper::surface::Class::ALL.map(|class|link.budget(now,class)) != step.pass.room { return Err(differs(step,"its room")) }
                 if !step.pass.stop && step.pass.closing.is_none() && link.busy().into_iter().collect::<Vec<_>>() != step.pass.busy { return Err(differs(step,"its busy streams")) }
@@ -194,6 +196,12 @@ pub fn replay_on(capture:Capture,files:Option<&Path>,scratch:&Path,carrier:Optio
             _ => held.clone().unwrap_or_else(||step.input.clone()),
         };
         if input!=step.input {return Err(differs(step,"its buffered input"))}
+        // A takeover SSH discovery authorized starts the parts again before the step, as live (surface.rs `pass`), where
+        // the capture recorded one. The recorded pass decides, not the replayed link: its authorization (udp/way.rs
+        // `authorize`, from the live server's discovery) does not come out as it did live. A capture made before the
+        // field has none, and its parts never start again: as every replay did before it. The epoch it took over onto is
+        // the recorded one too (`authorized_at`; none in a capture made before it, whose grant reset as recorded).
+        if step.pass.authorized_restart { reactor.restarted(step.pass.authorized_at); }
         let input=if let Some(harness)=&mut harness{harness.carry(0,input)?}else{input};
         reactor.network(step.pass.rto,step.pass.link.clone());
         let actual=if let Some(reason)=step.pass.closing {

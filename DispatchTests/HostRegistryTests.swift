@@ -36,15 +36,18 @@ final class HostRegistryTests: RecordedCase {
         let id = HostID.authenticated("one", uid: 501)
         XCTAssertEqual(hosts.terminals[first]?.host, id)
         XCTAssertEqual(hosts.terminals[second]?.host, id)
-        XCTAssertEqual(hosts.record(id).name, "build", "The earliest destination remains the display name, regardless of reply order")
-        XCTAssertEqual(Set(hosts.record(id).destinations), ["alice@build", "alice@build-alias"])
+        // An identity is the host's own claim, so a second login authenticated while another of a different (or no)
+        // login scope is live joins the host but changes nothing of its record (e976ca45): the first to authenticate
+        // names it and gives its destination; the alias is neither added nor renames it.
+        XCTAssertEqual(hosts.record(id).name, "build-alias", "The first login to authenticate keeps naming the host")
+        XCTAssertEqual(hosts.record(id).destinations, ["alice@build-alias"])
 
         hosts.begin(third, generation: c, destination: "root@build")
         hosts.update(third, generation: c, destination: "root@build", greeting: greeting("one", uid: 0), state: .connected)
         let root = HostID.authenticated("one", uid: 0)
         XCTAssertEqual(hosts.terminals[third]?.host, root, "Another account on the machine is another host")
         XCTAssertEqual(hosts.record(root).destinations, ["root@build"])
-        XCTAssertEqual(hosts.record(id).name, "alice@build", "Logins on one machine say their account")
+        XCTAssertEqual(hosts.record(id).name, "alice@build-alias", "Logins on one machine say their account")
         XCTAssertEqual(hosts.record(root).name, "root@build")
         XCTAssertNotNil(hosts.record(id).color)
         XCTAssertEqual(hosts.record(root).color, hosts.record(id).color, "Logins on one machine share its color")

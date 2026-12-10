@@ -21,7 +21,8 @@ import XCTest
     private func smoke(options: [String], destination: String, profile: SSHIntegrationProfile, platform: String) async throws {
         let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let origin = try XCTUnwrap(app.workspace.activeTab?.id)
-        try await app.wait { app.runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
+        // As `login`: the screen counts once no resize of the walkthrough's is in flight (it blanks it for a moment).
+        try await app.wait { app.settled && app.runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[origin])
         try await SSHTestServer.authorize(arguments: options + [destination], grant: .init(profile: profile))
         TerminalTestSupport.send("ssh " + (options + [destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)

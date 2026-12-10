@@ -349,10 +349,13 @@ impl Chat {
             Some(out)
         };
         let candidate = normalize(raw, false).ok_or("invalid_input: invalid transcript path")?;
-        let home = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| self.helper.home());
-        let env_root = |var: &str, default: &str| -> Vec<PathBuf> {
+        // The helper's environment as its startup read it, kept on the tape: a replay judges the path as live did.
+        let inputs = self.helper.native().borrow().startup.inputs();
+        let variable = |key: &'static str| inputs.input(key, || Ok(std::env::var_os(key))).ok().flatten().filter(|v| !v.is_empty());
+        let home = variable("HOME").map(PathBuf::from).unwrap_or_else(|| self.helper.home());
+        let env_root = |var: &'static str, default: &str| -> Vec<PathBuf> {
             let mut roots = vec![home.join(default), self.helper.home().join(default)];
-            if let Some(val) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            if let Some(val) = variable(var) {
                 let p = PathBuf::from(val);
                 roots.push(match p.strip_prefix("~") { Ok(rel) => home.join(rel), Err(_) => p });
             }

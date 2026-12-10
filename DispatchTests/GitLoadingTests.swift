@@ -534,8 +534,12 @@ final class GitLoadingTests: RecordedCase {
                 .dropLast() + "\0\nM\0CHANGELOG.md\0")
         source.gitAnswers["show --format= -U3 \(Self.hash) -- CHANGELOG.md"] = ok(Self.diff("CHANGELOG.md"))
         source.gitAnswers["show --stat --format= \(Self.hash) -- CHANGELOG.md"] = ok(Self.stat("CHANGELOG.md"))
+        // As gpg says a good signature: GOODSIG, then VALIDSIG (fingerprint, signature date and time, expiry, version,
+        // reserved, RSA, SHA-512, class 00, primary key's fingerprint), then the trust; a good verdict needs both.
         source.gitAnswers["verify-commit --raw \(Self.hash)"] = ok(
-            "[GNUPG:] GOODSIG 0123456789ABCDEF Sam Example <sam@example.com>\n[GNUPG:] TRUST_ULTIMATE 0 pgp\n")
+            "[GNUPG:] GOODSIG 0123456789ABCDEF Sam Example <sam@example.com>\n"
+            + "[GNUPG:] VALIDSIG 89ABCDEF0123456789ABCDEF0123456789ABCDEF 2025-10-09 1760000000 0 4 0 1 10 00 89ABCDEF0123456789ABCDEF0123456789ABCDEF\n"
+            + "[GNUPG:] TRUST_ULTIMATE 0 pgp\n")
         let f = fixture(source, directory: api)
         try await TestSupport.eventually { f.session.status != nil }
         f.session.tab = .commits

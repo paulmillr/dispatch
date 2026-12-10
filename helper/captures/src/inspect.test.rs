@@ -168,3 +168,42 @@ fn states_the_receiver_acknowledges_whole_are_complete_without_every_chunk() {
     let refused = strict(&capture(&[Some(&versions[0].1), None])).unwrap_err();
     assert!(refused.contains("incomplete state"), "{refused}");
 }
+
+/// A files read the reader released before its state's last chunk (it had what it read from chunks it held, another
+/// read of the same file having brought them): the sender stops streaming a released read, so the state ends short and
+/// no have-set acknowledges it. Released, it is settled; the same state with no release (nobody done with it, nobody
+/// acknowledging it) is still refused.
+#[test]
+fn a_files_read_released_before_its_last_chunk_is_settled() {
+    use messages::api::{self, Call, Envelope, Notify, commands::{FilesRead, FilesRelease}, notify};
+    let mut sender = state::State::default();
+    let pieces = sender.send(7, &vec![b'f'; 3 * state::CHUNK], state::Recovery::Ask);
+    let root = pieces.iter().find_map(|piece| match piece { state::Notify::Root(root) => Some(root.clone()), _ => None }).unwrap();
+    let sized = |envelope: Envelope| { let mut bytes = Vec::new(); messages::wire::sized(&mut bytes, |out| envelope.write(out)); bytes };
+    let read = sized(Envelope::Call(api::EnvelopeCall { route: 0, call: 5, part: FilesRead::PART, command: FilesRead::ID,
+        params: api::FilesReadParams { object: 7, path: b"/fixture/file".to_vec(), ..Default::default() }.encoded() }));
+    let mut answer = Vec::new();
+    FilesRead::write_result(&api::FilesReadResult { path: b"/fixture/file".to_vec(), root: Some(root), size: 3 * state::CHUNK as u64, lease: Some(3), ..Default::default() }, &mut answer);
+    let answer = sized(Envelope::Result(api::EnvelopeResult { route: 0, call: 5, outcome: api::Outcome::Ok(answer) }));
+    let release = sized(Envelope::Call(api::EnvelopeCall { route: 0, call: 6, part: FilesRelease::PART, command: FilesRelease::ID,
+        params: api::FilesReleaseParams { path: b"/fixture/file".to_vec(), lease: Some(3) }.encoded() }));
+    let capture = |released: bool| {
+        let mut writer = crate::Writer::new(Vec::new()).unwrap();
+        writer.push(&crate::Entry { stream: "link".into(), clock: 0, event: Event::Open(crate::Open { kind: Kind::FRAMES, ..Default::default() }), error: None }).unwrap();
+        writer.frames("link", 1, false, &read).unwrap();
+        writer.frames("link", 1, true, &answer).unwrap();
+        // Every piece but the last chunk.
+        for piece in &pieces[..pieces.len() - 1] {
+            let notify = Notify::Files(match piece.clone() { state::Notify::Root(v) => notify::Files::Root(v), state::Notify::Chunk(v) => notify::Files::Chunk(v),
+                state::Notify::Hashes(v) => notify::Files::Hashes(v), state::Notify::Gone(v) => notify::Files::Gone(v) });
+            let (part, id) = notify.id();
+            writer.frames("link", 1, true, &sized(Envelope::Notify(api::EnvelopeNotify { route: 0, part, notify: id, data: notify.encoded() }))).unwrap();
+        }
+        if released { writer.frames("link", 1, false, &release).unwrap(); }
+        writer.finish().unwrap()
+    };
+    let strict = |bytes: &[u8]| walk(bytes, super::super::LIMIT, std::io::sink(), false, &[], true).map(|_| ()).map_err(|e| e.to_string());
+    assert_eq!(strict(&capture(true)), Ok(()));
+    let refused = strict(&capture(false)).unwrap_err();
+    assert!(refused.contains("incomplete state") && refused.contains("(\"link\", true, 0, 4, 7)"), "{refused}");
+}

@@ -703,6 +703,9 @@ impl Stream {
         self.lanes.way.authorize(epoch);
     }
 
+    /// The client epoch the link runs on now (a restart's new one once it took over).
+    pub fn epoch(&self) -> Option<u64> { self.lanes.way.conn().map(|conn| conn.epoch()) }
+
     fn expires(&self) -> Option<u64> {
         self.server.then(|| self.heard().map_or(LONELY, |at| at.saturating_add(self.idle)))
     }

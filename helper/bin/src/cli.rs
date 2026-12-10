@@ -268,6 +268,7 @@ impl<L: surface::Link> surface::Link for Told<L> {
     fn taped(&mut self,tape:&crate::tape::Tape,inputs:&crate::io::Inputs)->std::io::Result<()>{self.tape=tape.clone();self.link.taped(tape,inputs)?;self.told.taped(tape,"link.told".into())}
     fn restarted(&mut self) -> bool { self.link.restarted() }
     fn authorized_restart(&mut self) -> bool { self.link.authorized_restart() }
+    fn epoch(&self) -> Option<(u16, u64)> { self.link.epoch() }
     fn report(&self) -> Option<messages::api::LocalLink> { self.link.report() }
     fn rto(&self) -> Option<u64> { self.link.rto() }
     fn timing(&mut self, timing: &crate::timing::Timing) { self.link.timing(timing) }

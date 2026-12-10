@@ -104,7 +104,8 @@ extension ChatPatch {
                 guard i + 1 < chars.count else { return nil }
                 i += 2; continue
             }
-            if chars[i] == "\n" || chars[i] == "\r" { return nil }
+            // No line terminator in a string literal (a CR LF pair is one Character, neither "\n" nor "\r").
+            if chars[i].isNewline { return nil }
             if chars[i] == "\"" { break }
             i += 1
         }

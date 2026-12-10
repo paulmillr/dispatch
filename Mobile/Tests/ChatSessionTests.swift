@@ -636,8 +636,8 @@ final class ChatSessionTests: RecordedCase {
         try await TestSupport.release(barrier)
     }
 
-    /// A refused remove brings the row back, with the reason (upstream 678d023; a real refusal: the grant to submit to
-    /// agents withdrawn, as testAFailedReorderPutsTheRowsBack).
+    /// A refused remove brings the row back, with the reason (upstream 678d023; a real refusal: the grant to edit
+    /// agents' queues withdrawn, as testAFailedReorderPutsTheRowsBack).
     func testARefusedQueueRemoveBringsTheRowBack() async throws {
         let barrier = TestSupport.barrier()
         let chat = try await opened("\(barrier) Plan the migration")
@@ -648,7 +648,7 @@ final class ChatSessionTests: RecordedCase {
         let held = try await AppHelper.call(Api.Commands.ChatQueueAdd.self, .init(chat: id, text: "Also cover invoice.paid"), route: route)
         try await TestSupport.eventually { chat.queue.count == 1 }
         _ = try await AppHelper.call(Api.Commands.PermissionSet.self,
-                                    .init(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.agentSubmit }), route: route)
+                                    .init(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.agentQueue }), route: route)
         chat.removeQueued(chat.queueRows[0])
         XCTAssertTrue(chat.queueRows.isEmpty, "The row goes at once")
         try await TestSupport.eventually { chat.failure != nil && !chat.queueBusy }
@@ -872,7 +872,7 @@ final class ChatSessionTests: RecordedCase {
         try await TestSupport.eventually { chat.queue.count == 2 }
         // A real refusal, with the queue and conversation still readable; no scripted helper response.
         _ = try await AppHelper.call(Api.Commands.PermissionSet.self,
-                                    .init(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.agentSubmit }), route: route)
+                                    .init(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.agentQueue }), route: route)
         chat.moveQueued(from: 1, to: 0)
         try await TestSupport.eventually { chat.failure != nil && !chat.queueBusy }
         XCTAssertEqual(chat.queue.map(\.id), ids)

@@ -43,9 +43,13 @@ final class SwiftTerminalSessionTests: RecordedCase {
         XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 2, "New output's match is found by a later frame")
     }
 
+    /// Only a web address with a host opens without asking; everything else confirms, by its scheme or, without one, as a
+    /// local target (a path `/usr/bin/open` would open, an app or a script among them).
     func testTerminalLinksConfirmNonWebSchemes() {
         XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "https://example.com"))
-        XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "/tmp/report.txt"))
+        XCTAssertEqual(TerminalLinkPolicy.confirmationScheme(for: "/tmp/report.txt"), "local")
+        XCTAssertEqual(TerminalLinkPolicy.confirmationScheme(for: "report.txt"), "local")
+        XCTAssertEqual(TerminalLinkPolicy.confirmationScheme(for: "https:///no-host"), "https", "a web scheme without a host asks")
         XCTAssertEqual(TerminalLinkPolicy.confirmationScheme(for: "file:///Applications/App.app"), "file")
         XCTAssertEqual(TerminalLinkPolicy.confirmationScheme(for: "ssh://host"), "ssh")
     }

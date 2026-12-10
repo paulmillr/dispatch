@@ -1,5 +1,6 @@
 import AppKit
 import Term
+import os
 import XCTest
 @testable import DispatchApp
 
@@ -255,6 +256,15 @@ final class SSHLinuxIntegrationTests: RecordedCase {
                     })
             }
             try await SSHChatTestSupport.waitForEditor(session: session, terminal: terminal)
+            if hooks {
+                // Trusting the hooks installs them for the agent, which then reopens its chat on its own time: a message
+                // sent while that reopen reads the history waits in the queue. Send once it is done.
+                // Bounded, as any wait: a recording made before this wait never lets that reopen end before the send.
+                let integration = runtime.chat.integrationChanges, done = OSAllocatedUnfairLock(initialState: false)
+                Task { await integration?.value; done.withLock { $0 = true } }
+                try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "The hooks' reopen did not end") { done.withLock { $0 } }
+                try await SSHChatTestSupport.waitForEditor(session: session, terminal: terminal)
+            }
             if backend == "tmux" {
                 let mode = try await remote([tmuxBinary, "-S", tmuxSocket, "display-message", "-p", "#{bracket_paste_flag}"])
                 let compatibility = String(decoding: mode, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

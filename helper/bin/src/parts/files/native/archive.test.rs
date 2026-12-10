@@ -348,10 +348,13 @@ fn remove_at_handles_deep_directory_tree_with_bounded_fds() {
     let scratch = Scratch::new("deep-remove");
     let mut current = scratch.0.join("deep");
     fs::create_dir(&current).unwrap();
-    for i in 0..300 {
-        current = current.join(format!("d{i}"));
+    // 300 levels of one-letter names: deep enough to need bounded descriptors, short enough for the tree's own setup by
+    // paths (macOS's PATH_MAX is 1024 bytes; `d0/` … `d299/` was past it).
+    for _ in 0..300 {
+        current = current.join("d");
         fs::create_dir(&current).unwrap();
     }
+    assert!(current.as_os_str().len() < 1000, "{} bytes", current.as_os_str().len());
     fs::write(current.join("leaf.txt"), b"ok").unwrap();
     remove_tree(&scratch.0.join("deep")).unwrap();
     assert!(!scratch.0.join("deep").exists());

@@ -9,7 +9,13 @@ final class SSHTransportTests: RecordedCase {
     func testRemoteTranscriptPagingMatchesLocalAndDetectsReplacement() async throws {
         try await remote { app, server, _ in
             let link = try XCTUnwrap(app.runtime.ssh.links.values.first)
-            let path = server.root.appendingPathComponent("history.jsonl"), id = System.uuid().uuidString
+            // Where Codex keeps a session's transcript on the host (its CODEX_HOME's sessions): the helper reads no
+            // transcript outside the agents' session roots unless a live session names it (parts/chat.rs
+            // `transcript_allowed`).
+            let id = System.uuid().uuidString
+            let sessions = server.agents.appendingPathComponent("codex/sessions/2000/01/01")
+            try await System.directory(sessions)
+            let path = sessions.appendingPathComponent("rollout-2000-01-01T00-00-00-\(id).jsonl")
             func line(_ type: String, _ payload: [String: String]) throws -> Data {
                 try JSONSerialization.data(withJSONObject: ["type": type, "timestamp": "2000-01-01T00:00:00Z", "payload": payload], options: [.sortedKeys]) + Data([10])
             }

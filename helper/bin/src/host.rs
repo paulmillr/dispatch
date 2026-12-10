@@ -386,6 +386,7 @@ impl Link for Server {
     fn timing(&mut self,timing: &crate::timing::Timing) { self.link.timing(timing) }
     fn restarted(&mut self) -> bool { self.link.restarted() }
     fn authorized_restart(&mut self) -> bool { self.link.authorized_restart() }
+    fn epoch(&self) -> Option<(u16, u64)> { Some((self.offered.port, self.link.epoch()?)) }
     fn budget(&self,now: u64,class: surface::Class) -> usize { self.link.budget(now,class) }
     fn busy(&self) -> std::collections::BTreeSet<surface::Stream> { self.link.busy() }
     fn deadline(&self,now: u64) -> Option<u64> { self.link.deadline(now).into_iter().chain(self.clients.iter().filter_map(|client|client.deadline(&self.limits))).min() }

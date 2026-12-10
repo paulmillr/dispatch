@@ -153,7 +153,10 @@ fn a_reconnecting_viewer_finds_its_objects_as_it_left_them() -> io::Result<()> {
     let (_left,opened)=view(&first,vec![grant,call(2,api::Command::Mux(api::command::Mux::Open(api::MuxOpenParams{features:None,object:1,key:api::MuxKey::Backends})))])?;
     let again=open(&mut app,2);
     assert_eq!((again.port,&again.key,again.epoch>first.epoch),(first.port,&first.key,true));
-    let (_viewer,back)=view(&again,vec![call(1,api::Command::Mux(api::command::Mux::Have(api::StateHaveParams{object:1,..Default::default()})))])?;
+    // A reconnect is an authorized restart: the server forgets the grant its last viewer set (permission.rs
+    // `restarted`), so the viewer coming back grants it again first, as every client does after a takeover.
+    let regrant=call(1,api::Command::Permission(api::command::Permission::Set(api::PermissionGrant{capabilities:vec![api::permission_capability_names::SHELL_LIFECYCLE.into()]})));
+    let (_viewer,back)=view(&again,vec![regrant,call(2,api::Command::Mux(api::command::Mux::Have(api::StateHaveParams{object:1,..Default::default()})))])?;
     // The object it opened, not gone (a new server would have none): as it left it, or (the host's world changed
     // meanwhile, as a multiplexer's availability check ending) newer, its version going on.
     let root=|n:&Notify|match n{Notify::Mux(notify::Mux::Root(r))=>Some(r.clone()),_=>None};
@@ -342,7 +345,10 @@ fn a_viewers_bye_returns_once_its_session_ended_what_it_owned() -> io::Result<()
     let again=open(&mut app,2);
     assert_eq!((again.port,&again.key,alive(pid),alive(process)),(server.port,&server.key,true,true),"a dropped viewer's session ended");
     let mut back=viewer(&again)?;
-    ask(&mut back,1,api::Command::Mux(api::command::Mux::Process(api::MuxProcessParams{pane})))?;
+    // Its new epoch is an authorized restart: the grant goes with the old one (permission.rs `restarted`), so the viewer
+    // coming back grants it again before it calls, as every client does after a takeover.
+    ask(&mut back,1,api::Command::Permission(api::command::Permission::Set(api::PermissionGrant{capabilities:vec![api::permission_capability_names::SHELL_LIFECYCLE.into()]})))?;
+    ask(&mut back,2,api::Command::Mux(api::command::Mux::Process(api::MuxProcessParams{pane})))?;
     back.end(start.elapsed().as_millis() as u64);
     assert!(!alive(pid),"the viewer's close returned while its session's pane program {pid} still ran");
     let after=std::time::Instant::now();

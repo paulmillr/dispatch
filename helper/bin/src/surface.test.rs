@@ -718,7 +718,8 @@ fn what_came_from_a_host_goes_through_its_part() {
 /// A host's route that ends (`Out::end`): what already came on it is heard first, in the order it came (an answer past
 /// a pass's settle; a notification its part has not looked at yet, here of a part this helper does not have; an answer
 /// not settled yet), then the end, then each call still unanswered is lost: the app's to the app, a part's own through
-/// its `heard`. An end notice its grants do not let the app hear is not heard; an ssh one always is.
+/// its `heard`. An end notice its grants do not let the app hear is not heard: an ssh one needs shell.lifecycle as every
+/// ssh notification does (permission policy `notified`), and is heard with it.
 #[test]
 fn a_route_that_ends_answers_what_came_then_loses_the_rest() {
     let kept = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -740,7 +741,11 @@ fn a_route_that_ends_answers_what_came_then_loses_the_rest() {
     out.end(6, Some(&Notify::Mux(api::notify::Mux::Backends(api::MuxBackendsState::default()))));
     out.end(8, Some(&ended(8)));
     settle(&mut parts, 0, &mut out);
-    assert_eq!(out.take().unwrap(), vec![notice(&ended(8))]);
+    assert_eq!(out.take().unwrap(), Vec::new());
+    *out.permissions.borrow_mut() = Some([api::permission_capability_names::SHELL_LIFECYCLE.to_owned()].into());
+    out.end(9, Some(&ended(9)));
+    settle(&mut parts, 0, &mut out);
+    assert_eq!(out.take().unwrap(), vec![notice(&ended(9))]);
 }
 
 /// The session's own login terminal (a mux.create saying `login`: `dispatch-helper ssh`'s shell, upstream core's Login

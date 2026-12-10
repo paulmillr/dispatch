@@ -325,6 +325,24 @@ fn discovery_is_closed_before_the_server_backend_ends() {
     let key = Key([7;16]);
     let way = Way::udp(key,Role::Server,conn::CONFIG,None).unwrap();
     let mut server = crate::host::Server::new(Stream::server(socket,way).unwrap(),Some(listener),at.port(),key,None).unwrap();
+    // A server with discovery takes only an epoch its discovery issued (udp.open): the viewer's, 1, as udp.open answers it.
+    let mut client = UnixStream::connect(&address).unwrap();
+    let mut request = Vec::new();
+    messages::wire::sized(&mut request,|out| Envelope::Call(EnvelopeCall { route:0,call:1,part:commands::UdpOpen::PART,command:commands::UdpOpen::ID,params:messages::api::UdpOpenParams { client: None, ..Default::default() }.encoded() }).write(out));
+    std::io::Write::write_all(&mut client,&request).unwrap();
+    let mut answer = Vec::new();
+    for now in 0..50 {
+        let ready = crate::io::wait_on(&server.descriptors().into_iter().map(|(fd,r,w)|(fd.host().unwrap(),r,w)).collect::<Vec<_>>(),Some(100));
+        server.receive(now,&ready).unwrap();
+        client.set_nonblocking(true).unwrap();
+        let mut bytes = [0;4096];
+        if let Ok(n) = std::io::Read::read(&mut client,&mut bytes) { answer.extend_from_slice(&bytes[..n]); }
+        if let Some(Envelope::Result(r)) = crate::surface::envelopes(&mut answer).unwrap().pop() {
+            let messages::api::Outcome::Ok(bytes) = r.outcome else { panic!("udp.open answered {:?}", r.outcome) };
+            assert_eq!(commands::UdpOpen::read_result(&bytes).unwrap().epoch, Some(1));
+            break;
+        }
+    }
     let mut viewer = Lanes::new(Way::udp(key,Role::Client,conn::VIEWER,Some(1)).unwrap(),true);
     let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.send_to(&viewer.bye(100).unwrap(),at).unwrap();
@@ -554,6 +572,28 @@ fn a_recorded_udp_server_replays_on_its_datagrams() {
     // Each pass: what the viewer sent arrives, the server answers with what came; its readiness and clock kept, and
     // where the rows of its answers start (a receive sends too: its acknowledgements).
     let (mut passes,mut came,mut rows,mut answers) = (Vec::new(),Vec::new(),Vec::new(),Vec::new());
+    // The viewer sends once udp.open answered, as a real one learns its epoch from that answer: a server with discovery
+    // takes only an epoch its discovery issued (udp/way.rs), and before that answer epoch 1 is not one yet. These
+    // passes (the discovery request read and answered) are the recording's too.
+    client.set_nonblocking(true).unwrap();
+    let mut answer = Vec::new();
+    for now in (0..100).step_by(10) {
+        let ready = crate::io::wait_on(&server.descriptors().into_iter().map(|(fd,r,w)|(fd.host().unwrap(),r,w)).collect::<Vec<_>>(),Some(100));
+        let got = server.receive(now,&ready).unwrap().unwrap();
+        rows.extend(tape.take());
+        answers.push(rows.len());
+        server.send(now,got.clone()).unwrap();
+        rows.extend(tape.take());
+        passes.push((now,ready));
+        came.push(got);
+        let mut bytes = [0;4096];
+        if let Ok(n) = std::io::Read::read(&mut client,&mut bytes) { answer.extend_from_slice(&bytes[..n]); }
+        if let Some(Envelope::Result(r)) = crate::surface::envelopes(&mut answer).unwrap().pop() {
+            let messages::api::Outcome::Ok(bytes) = r.outcome else { panic!("udp.open answered {:?}", r.outcome) };
+            assert_eq!(commands::UdpOpen::read_result(&bytes).unwrap().epoch, Some(1));
+            break;
+        }
+    }
     for now in (100..500).step_by(50) {
         for datagram in viewer.datagrams(now).unwrap() { peer.send_to(&datagram,at).unwrap(); }
         let ready = crate::io::wait_on(&server.descriptors().into_iter().map(|(fd,r,w)|(fd.host().unwrap(),r,w)).collect::<Vec<_>>(),Some(200));

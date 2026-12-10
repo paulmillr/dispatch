@@ -28,7 +28,9 @@ enum ToolOrchestration {
             if chars[i] == "/", i + 1 < chars.count {
                 if chars[i + 1] == "/" {
                     i += 2
-                    while i < chars.count && chars[i] != "\n" && chars[i] != "\r" { i += 1 }
+                    // Any line terminator ends it: a CR LF pair is one Character, equal to neither "\n" nor "\r", and
+                    // JavaScript also ends a line at U+2028 and U+2029. Ending early (at NEL, VT, FF) judges more as code.
+                    while i < chars.count && !chars[i].isNewline { i += 1 }
                     continue
                 }
                 if !noBlockCommentClose, chars[i + 1] == "*" {
@@ -120,7 +122,7 @@ enum ToolOrchestration {
             if char == "\"" || char == "'" { guard quoted() else { return [] }; continue }
             if char == "/" {
                 if index + 1 < chars.count && chars[index + 1] == "/" {
-                    while index < chars.count && chars[index] != "\n" { index += 1 }
+                    while index < chars.count && !chars[index].isNewline { index += 1 }
                     continue
                 }
                 if index + 1 < chars.count && chars[index + 1] == "*" {

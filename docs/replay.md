@@ -242,7 +242,10 @@ Keep the original captures private. Find the private values yourself and name th
      its last chunk) is refused, except in a cut capture or one with a datagram stream (a UDP link sends chunks without
      acks), and except a version whose receiver acknowledged it whole (a have-set naming that root with every chunk
      held): a route a reconnect moves onto another link carries only a state's changed chunks there, the receiver
-     keeping the rest from the earlier carrier. `--dry-run` stops there. Files keep their relative paths, with needles replaced in the path too, as new private
+     keeping the rest from the earlier carrier. A files read's content counts as settled once the reader released its
+     lease (`files.release` naming the lease its read answered with): the reader is done with it, and a host may then
+     drop the chunks it had not sent yet, so a short or cancelled read leaves its state incomplete by design. A state
+     nobody released and nobody acknowledged whole is still refused. `--dry-run` stops there. Files keep their relative paths, with needles replaced in the path too, as new private
      files; a symbolic link among the paths is an error.
    - Then the helper (reactor) captures replay as recorded (`tmp/review/attempt-1.replay-original/`) and as rewritten
      (`.replay-candidate/`): any that does not replay is printed `NOT REPLAYING` and the command fails, as it does when

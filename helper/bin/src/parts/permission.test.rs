@@ -78,7 +78,7 @@ fn permission_set_is_registered_and_enforces_monotonic_shrink_within_an_epoch() 
         ]);
     }
     // After an authenticated new epoch (`restarted`), a fresh ceiling can be established.
-    reactor.restarted();
+    reactor.restarted(None);
     let fresh = PermissionGrant { capabilities: vec!["file.text".into(), "file.write".into()] };
     let mut calls = vec![Envelope::Call(api::EnvelopeCall { route: 0, call: 10, part: commands::PermissionSet::PART, command: commands::PermissionSet::ID, params: fresh.encoded() })];
     let mut got = Vec::new();
@@ -132,7 +132,7 @@ fn permission_monotonic_ceiling_and_epoch_reset() {
     set(&mut part, 3, &["file.text", "file.write", "shell.lifecycle"], &mut out);
     assert_eq!(*grants.borrow(), Some(BTreeSet::from(["file.text".into()])));
     // After an authenticated epoch restart, a fresh ceiling can be set.
-    part.restarted();
+    part.restarted(None);
     set(&mut part, 4, &["file.text", "file.write"], &mut out);
     assert_eq!(*grants.borrow(), Some(BTreeSet::from(["file.text".into(), "file.write".into()])));
 }
@@ -405,7 +405,7 @@ fn udp_unauthorized_epoch_cannot_reset_ceiling_and_restarted_clears_grants() {
     assert_eq!(part.reduction(), Some((1, Vec::new())));
     part.reduced(1, Ok(()), 0, &mut out);
     assert!(grants.borrow().as_ref().unwrap().contains("shell.lifecycle"));
-    part.restarted();
+    part.restarted(None);
     assert!(grants.borrow().as_ref().unwrap().is_empty());
     assert!(part.ceiling.is_none());
 }
@@ -421,4 +421,72 @@ fn ssh_route_notifications_require_shell_lifecycle() {
     let granted = std::rc::Rc::new(std::cell::RefCell::new(Some(BTreeSet::from(["shell.lifecycle".into()]))));
     assert!(notified(&granted, &owners, &notify));
     assert!(notified(&granted, &owners, &ssh_notify));
+}
+
+/// A takeover onto an epoch this connection's own udp.open was issued (a local taking a login's UDP route over through it)
+/// keeps the connection's grant, narrowed to what the call was admitted under: no pass runs with an empty one, so a call
+/// admitted before it still answers, and a wider grant after it is clamped to the kept one; one narrowed between the
+/// udp.open and the takeover stays narrowed. Any other authorized restart (another login's discovery) starts from nothing:
+/// the call in flight is refused, and the next grant sets a new ceiling.
+#[test]
+fn a_takeover_onto_its_own_udp_open_epoch_keeps_the_grant_and_another_starts_from_nothing() {
+    use crate::parts::Part;
+    use std::{cell::Cell, rc::Rc};
+    const AT: (u16, u64) = (60001, 2);
+    /// The UDP part's stand-in: the epoch its udp.open was issued, with the grant that call was admitted under.
+    struct Issuer(Option<BTreeSet<String>>);
+    impl Part for Issuer {
+        fn id(&self) -> u16 { commands::UdpOpen::PART }
+        fn call(&mut self, call: u64, _: u16, _: &[u8], _: u64, out: &mut crate::surface::Out) { out.result(0, call, Outcome::Unsupported) }
+        fn issued(&mut self, at: (u16, u64)) -> Option<BTreeSet<String>> { if at == AT { self.0.take() } else { None } }
+    }
+    /// A stats.sample call answered only once released: in flight across the takeover.
+    struct Held { call: Option<u64>, release: Rc<Cell<bool>> }
+    impl Part for Held {
+        fn id(&self) -> u16 { commands::StatsGet::PART }
+        fn call(&mut self, call: u64, _: u16, _: &[u8], _: u64, _: &mut crate::surface::Out) { self.call = Some(call) }
+        fn deadline(&self, now: u64) -> Option<u64> { (self.call.is_some() && self.release.get()).then_some(now) }
+        fn step(&mut self, _: u64, _: &[(bool, bool)], out: &mut crate::surface::Out) -> std::io::Result<()> {
+            if self.release.get() && let Some(call) = self.call.take() { out.result(0, call, Outcome::Ok(Vec::new())) }
+            Ok(())
+        }
+    }
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>();
+    let call = |call, part, command, params| Envelope::Call(api::EnvelopeCall { route: 0, call, part, command, params });
+    let run = |reactor: &mut crate::surface::Reactor, mut calls: Vec<Envelope>, want: u64| {
+        let mut got = Vec::new();
+        for _ in 0..1000 {
+            let ready = vec![(false, false); reactor.descriptors().len()];
+            got.extend(reactor.step(0, std::mem::take(&mut calls), &ready, |_| usize::MAX).unwrap());
+            if got.iter().any(|e| matches!(e, Envelope::Result(r) if r.call == want)) { break }
+        }
+        got.into_iter().find_map(|e| match e { Envelope::Result(r) if r.call == want => Some(r.outcome), _ => None }).unwrap()
+    };
+    let set = |n, granted: &[&str]| call(n, commands::PermissionSet::PART, commands::PermissionSet::ID, PermissionGrant { capabilities: names(granted).into_iter().collect() }.encoded());
+    let grant = |outcome: Outcome| match outcome { Outcome::Ok(bytes) => names(&commands::PermissionSet::read_result(&bytes).unwrap().capabilities.iter().map(String::as_str).collect::<Vec<_>>()), other => panic!("{other:?}") };
+    // `admitted`: the grant the udp.open was admitted under; `before`: the grant at the takeover; `at`: the epoch it took.
+    let takeover = |admitted: &[&str], before: &[&str], at: (u16, u64)| {
+        let helper = crate::parts::helper::Helper::fixture(false);
+        let grants = helper.policy();
+        let release = Rc::new(Cell::new(false));
+        let parts: Vec<Box<dyn Part>> = vec![Box::new(Permission::new(helper, crate::surface::Peer::Udp).unwrap()), Box::new(Held { call: None, release: release.clone() }), Box::new(Issuer(Some(names(admitted))))];
+        let mut reactor = crate::surface::Reactor::new(parts, crate::surface::Peer::Udp);
+        run(&mut reactor, vec![set(1, admitted)], 1);
+        if before != admitted { run(&mut reactor, vec![set(2, before)], 2); }
+        let ready = vec![(false, false); reactor.descriptors().len()];
+        assert!(reactor.step(0, vec![call(3, commands::StatsGet::PART, commands::StatsGet::ID, StatsGetParams {}.encoded())], &ready, |_| usize::MAX).unwrap().is_empty());
+        reactor.restarted(Some(at));
+        let during = grants.borrow().clone().unwrap();
+        release.set(true);
+        let answered = run(&mut reactor, Vec::new(), 3);
+        let after = grant(run(&mut reactor, vec![set(4, &["stats.sample", "shell.lifecycle", "file.text", "file.write"])], 4));
+        (during, answered, after)
+    };
+    let denied = Outcome::Error("permission_denied: This SSH feature is disabled".into());
+    let kept = names(&["stats.sample", "shell.lifecycle"]);
+    assert_eq!(takeover(&["stats.sample", "shell.lifecycle"], &["stats.sample", "shell.lifecycle"], AT), (kept.clone(), Outcome::Ok(Vec::new()), kept.clone()));
+    assert_eq!(takeover(&["stats.sample", "shell.lifecycle", "file.text"], &["stats.sample", "shell.lifecycle"], AT), (kept.clone(), Outcome::Ok(Vec::new()), kept.clone()));
+    let every = names(&["stats.sample", "shell.lifecycle", "file.text", "file.write"]);
+    assert_eq!(takeover(&["stats.sample", "shell.lifecycle"], &["stats.sample", "shell.lifecycle"], (60001, 3)), (BTreeSet::new(), denied.clone(), every.clone()));
+    assert_eq!(takeover(&["stats.sample", "shell.lifecycle"], &["stats.sample", "shell.lifecycle"], (60002, 2)), (BTreeSet::new(), denied, every));
 }
