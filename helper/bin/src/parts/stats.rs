@@ -41,7 +41,8 @@ pub(crate) fn hosted(notify: &notify::Stats) -> Result<(), String> {
             && bytes([s.swap_total, s.swap_used, s.memory_total, s.memory_used].into_iter().flatten().chain(s.memory.iter().flat_map(|m| [m.total, m.used]))),
         notify::Stats::Processes(p) => within(p.rows.iter().filter_map(|row| row.cpu), PERCENT) && bytes(p.rows.iter().filter_map(|row| row.rss)),
         notify::Stats::Disk(d) => bytes([d.total, d.available].into_iter().chain(d.volumes.iter().flatten().flat_map(|v| [v.total, v.available]))),
-        _ => true,
+        notify::Stats::Root(r) => r.version < super::pty::POSITION && r.count <= (crate::surface::LIMIT as usize).div_ceil(statistics::state::CHUNK) as u64,
+        notify::Stats::Chunk(c) => c.data.len() <= statistics::state::CHUNK && c.index < (crate::surface::LIMIT as usize).div_ceil(statistics::state::CHUNK) as u64,
     };
     if fine { Ok(()) } else { Err("a statistic is out of range".into()) }
 }
@@ -105,13 +106,24 @@ impl Part for Stats {
             return Vec::new();
         }
         let value = replica.state().expect("a replica that became complete holds its state").bytes();
-        let notes = statistics::decode(&value);
-        // As a whole one out of range (parts/ssh.rs `hosted_notify`): the send is dropped, its route goes on.
-        if let Some(why) = notes.iter().find_map(|n| match api::Notify::read(n.part, n.notify, &n.data) { Some(api::Notify::Stats(n)) => hosted(&n).err(), _ => None }) {
-            if !std::mem::replace(dropped, true) { note!("dispatch-helper: route {route}: the host's statistics: {why}; dropped (said once a route)"); }
-            return Vec::new();
+        // Every inner notification must belong to stats, decode as a whole stats notification (not nested state
+        // pieces), and pass `hosted`: anything else is dropped while valid stats notifications in the bundle pass.
+        let mut valid = Vec::new();
+        for n in statistics::decode(&value) {
+            if n.route != 0 || n.part != PART { continue }
+            match api::Notify::read(n.part, n.notify, &n.data) {
+                Some(api::Notify::Stats(inner)) if statistics::carried(inner.clone()).is_err() => match hosted(&inner) {
+                    Ok(()) => valid.push(Envelope::Notify(EnvelopeNotify { route, ..n })),
+                    Err(why) => if !std::mem::replace(dropped, true) {
+                        note!("dispatch-helper: route {route}: the host's statistics: {why}; dropped (said once a route)");
+                    },
+                },
+                _ => if !std::mem::replace(dropped, true) {
+                    note!("dispatch-helper: route {route}: the host's statistics: invalid inner notification; dropped (said once a route)");
+                },
+            }
         }
-        notes.into_iter().map(|n| Envelope::Notify(EnvelopeNotify { route, ..n })).collect()
+        valid
     }
 
     #[cfg(feature = "local")]

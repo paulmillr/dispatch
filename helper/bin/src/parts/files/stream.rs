@@ -5,8 +5,8 @@ use filestates::state::{Answer, Cached, Command, Disk, Notify, Object, Replica, 
 use messages::api::{self, Call, Envelope, Outcome, commands, notify};
 use std::{collections::{BTreeMap, VecDeque}, io, os::fd::{AsRawFd, RawFd}, path::{Path, PathBuf}};
 
-/// The largest file a host's read may declare (1 TiB): its cache entry and the cache's byte count stay in range.
-pub(crate) const SIZE: u64 = 1 << 40;
+/// The largest file a host's read may declare (4 GiB): keeps the cache and in-memory Merkle tree bounded.
+pub(crate) const SIZE: u64 = 4 << 30;
 
 struct Send { lease: u64, path: Vec<u8>, disk: Option<Disk>, resend: Resend, runs: Runs, at: u64, header: Option<Notify>, active: bool }
 impl Send {
@@ -122,6 +122,13 @@ impl Stream {
         self.send.remove(&object);
         self.ready.retain(|o|*o != object);
         if let Some((call,_)) = self.preparing.remove(&object) { out.error(0,call,"file read replaced or cancelled"); }
+    }
+
+    pub fn stop_matching(&mut self, mut stop: impl FnMut(u32, &[u8]) -> bool, out: &mut Out) {
+        let objects: Vec<u32> = self.send.iter().filter(|&(&object, s)| stop(object, &s.path)).map(|(&o, _)| o).collect();
+        for object in objects { self.stop(object, out); }
+        let preparing: Vec<u32> = self.preparing.keys().copied().filter(|&object| stop(object, &[])).collect();
+        for object in preparing { self.stop(object, out); }
     }
 
     pub fn answer(&mut self, request: &Command, now: u64, out: &mut Out) -> bool {
@@ -258,6 +265,15 @@ impl Stream {
         let Some(read) = self.receive.get_mut(&key) else { return false };
         let Some(replica) = read.replica.as_mut() else { read.before_cache(piece); return true };
         if let Notify::Root(root) = &piece && Some(root) != read.info.as_ref().and_then(|i|i.root.as_ref()) { return true }
+        if let Notify::Chunk(chunk) = &piece {
+            let Some(info) = read.info.as_ref() else { return true };
+            let count = info.size.div_ceil(CHUNK as u64);
+            let expected = info.size.saturating_sub(chunk.index.saturating_mul(CHUNK as u64)).min(CHUNK as u64) as usize;
+            if chunk.index >= count || chunk.data.len() != expected {
+                self.fail(key, "invalid file chunk", out);
+                return true;
+            }
+        }
         replica.apply(piece);
         if replica.gone() { self.fail(key,"file source ended",out); return true }
         self.check(key,out);

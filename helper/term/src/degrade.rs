@@ -224,7 +224,7 @@ fn cell(line: &Line, x: usize, target: &Target) -> Option<Fix> {
     if widths == [wide] {
         return None;
     }
-    if widths == [1, 1] {
+    if widths == [1, 1] && wide == 2 && x + 1 < line.cells.len() {
         return Some(Fix::Split(parts));
     }
     // The first code point when it has the cell's width and is not half of a flag, else a replacement character of
@@ -286,4 +286,21 @@ fn degrade_meta(meta: &Meta, target: &Target) -> Meta {
         out.drops = None;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cell::{CLUSTER, Cell, Wide};
+
+    #[test]
+    fn degrade_line_does_not_panic_splitting_wide_cluster_at_last_column() {
+        let mut line = Line::new(4, Color::Default);
+        line.clusters.push("\u{1F1FA}\u{1F1F8}".into());
+        // Hostile/corrupt last cell claiming Wide without a trailing Tail cell.
+        line.cells[3] = Cell { text: CLUSTER, attr: 0, wide: Wide::Wide };
+        let target = Target { clusters: false, ..Target::FULL };
+        let degraded = degrade_line(&line, &target, &[(0, 0, 0); 256]);
+        assert_eq!(degraded.as_ref().map_or(line.cells.len(), |l| l.cells.len()), 4);
+    }
 }

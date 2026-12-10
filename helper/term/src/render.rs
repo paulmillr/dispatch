@@ -319,6 +319,12 @@ impl Out<'_> {
             self.goto(x, y);
             self.pen(line.attr(cell));
             let text = line.text(cell);
+            let is_ctrl = |c: char| { let n = c as u32; n < 0x20 || (0x80..=0x9F).contains(&n) };
+            let text = if text.chars().any(is_ctrl) {
+                std::borrow::Cow::Owned(text.chars().map(|c| if is_ctrl(c) { '\u{FFFD}' } else { c }).collect())
+            } else {
+                std::borrow::Cow::Borrowed(text.as_str())
+            };
             let repeats = (x + 1..to).take_while(|next| line.cells[*next] == cell).count();
             if self.target.repeat && repeats >= 8 && cell.wide == Wide::Narrow && cell.text & CLUSTER == 0 {
                 self.emit(format!("{text}\x1b[{repeats}b").as_bytes());

@@ -12,6 +12,7 @@ const OBJECT: u32 = 7;
 struct Small(Vec<Vec<u8>>);
 impl Store for Small {
     const SPARES: usize = 2;
+    const MAX_CHUNKS: usize = 1024;
     fn chunk(&self, index: usize) -> std::io::Result<Option<std::borrow::Cow<'_, [u8]>>> { self.0.chunk(index) }
     fn put(&mut self, index: usize, data: Vec<u8>) -> std::io::Result<()> { self.0.put(index,data) }
     fn truncate(&mut self, count: usize) -> std::io::Result<()> { self.0.truncate(count); Ok(()) }
@@ -387,21 +388,31 @@ fn impossible_root() {
     assert_eq!(asked, vec![(top.clone(), top); 4]);
 }
 
-/// A root's count costs nothing until its chunks come (a broken peer's count must not take the memory it names): told
-/// of the largest state, a replica holds and acks exactly the chunks that came, naming the root of what it holds. A
-/// root that is not 8 bytes changes nothing: the replica holds no root of the sender's and names none.
+/// A root's count past the store's `MAX_CHUNKS` and chunks past `MAX_CHUNKS` or `CHUNK` bytes fail the replica up front;
+/// within `MAX_CHUNKS`, a root costs nothing until its chunks arrive and holds/acks only what arrived.
 #[test]
 fn lazy() {
-    let mut replica = Replica::default();
     let root = |count, root: Vec<u8>| Notify::Root(StateRoot { object: OBJECT, version: 1, count, root });
     let have = |root: Vec<u8>, count, held| Command::Have(StateHaveParams { object: OBJECT, root, count, held });
+    for bad in [
+        root(u64::MAX, vec![1; 8]),
+        Notify::Chunk(StateChunk { object: OBJECT, index: u64::MAX - 1, data: vec![1] }),
+        Notify::Chunk(StateChunk { object: OBJECT, index: 0, data: vec![0; CHUNK + 1] }),
+    ] {
+        let mut rejected = Replica::default();
+        assert!(!rejected.apply(bad));
+        assert!(rejected.failed().is_some());
+        assert_eq!((rejected.progress(), rejected.have(OBJECT)), ((0, 0), have(vec![], 0, vec![])));
+    }
+    let mut replica = Replica::default();
     replica.apply(root(3, vec![1; 7]));
     let short = (replica.progress(), replica.have(OBJECT));
-    replica.apply(root(u64::MAX, vec![1; 8]));
-    for index in [9, 0, u64::MAX - 1, 10, 1] { replica.apply(Notify::Chunk(StateChunk { object: OBJECT, index, data: vec![index as u8] })); }
-    let held = vec![(0, 2), (9, 2), (u64::MAX - 1, 1)];
+    let max = <Vec<Vec<u8>> as Store>::MAX_CHUNKS as u64;
+    replica.apply(root(max, vec![1; 8]));
+    for index in [9, 0, max - 1, 10, 1] { replica.apply(Notify::Chunk(StateChunk { object: OBJECT, index, data: vec![index as u8] })); }
+    let held = vec![(0, 2), (9, 2), (max - 1, 1)];
     let root = Tree::new(vec![leaf(&[0]), leaf(&[1])]).root().to_vec();
-    assert_eq!((short, replica.progress(), replica.have(OBJECT), replica.ask(OBJECT)), (((0, 0), have(vec![], 0, vec![])), (5, usize::MAX), have(root, u64::MAX, held), None));
+    assert_eq!((short, replica.progress(), replica.have(OBJECT), replica.ask(OBJECT)), (((0, 0), have(vec![], 0, vec![])), (5, max as usize), have(root, max, held), None));
 }
 
 /// What a send gives, unasked. Ask: a first value whole, the same again nothing, a changed one its root and the chunk

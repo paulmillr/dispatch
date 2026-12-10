@@ -40,9 +40,19 @@ pub(crate) fn hosted(notify: &notify::Git) -> Result<(), String> {
     let version = |version: u64| if version < super::pty::POSITION { Ok(()) } else { Err(format!("version {version} is out of range")) };
     match notify {
         notify::Git::State(update) => hosted_update(update),
-        notify::Git::Root(r) => { version(r.version)?; version(r.count) }
+        notify::Git::Root(r) => {
+            version(r.version)?;
+            if r.count > <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 { return Err("chunk count is out of range".into()) }
+            Ok(())
+        }
         notify::Git::Gone(g) => version(g.version),
-        notify::Git::Chunk(_) | notify::Git::Hashes(_) => Ok(()),
+        notify::Git::Chunk(c) => {
+            if c.data.len() > state::CHUNK || c.index >= <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 {
+                return Err("chunk is out of range".into());
+            }
+            Ok(())
+        }
+        notify::Git::Hashes(_) => Ok(()),
     }
 }
 
@@ -323,6 +333,14 @@ impl Part for Git {
     fn clock(&mut self, _now: u64) -> Option<u64> { None }
     fn id(&self) -> u16 {
         PART
+    }
+
+    #[cfg(feature = "local")]
+    fn reduce(&mut self, _call: u64, removed: &[String], _phase: super::Reduction, _now: u64, _out: &mut Out) -> std::io::Result<bool> {
+        if removed.iter().any(|c| c == api::permission_capability_names::GIT_READ) {
+            self.objects.clear();
+        }
+        Ok(true)
     }
 
     #[cfg(feature = "local")]

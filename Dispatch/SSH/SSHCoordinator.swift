@@ -603,6 +603,7 @@ final class SSHCoordinator {
         guard recipe.isLogin(machine: greeting.host, uid: greeting.uid) else {
             throw HerdrFailure("The authenticated host or account changed. Open a new connection.")
         }
+        guard recipe.sameBoot(greeting.boot) else { throw Self.restarted }
         runtime.hosts.reconnect.retain(.init(connection: request.connectionID, host: recipe.host,
             shell: recipe.shell, scope: recipe.scope, accountUID: recipe.accountUID, boot: recipe.boot,
             origin: recipe.origin, launcher: request.origin, surfaces: recipe.surfaces, backends: recipe.backends))
@@ -775,7 +776,7 @@ final class SSHCoordinator {
                 guard let previous = connections[pending.connection], !previous.isFinishing, !previous.originClosed,
                       runtime.hosts.reconnect.states[pending.connection]?.reconnecting == true else { return }
             }
-            guard pending.map({ $0.isLogin(machine: greeting.host, uid: greeting.uid) }) ?? true else { return }
+            guard pending.map({ $0.isLogin(machine: greeting.host, uid: greeting.uid) && $0.sameBoot(greeting.boot) }) ?? true else { return }
             let recovered = pending.flatMap { try? adopt($0, request: request, greeting: greeting) }
             let state = SSHConnectionState(request: request, source: request.origin.map { (epoch, link, terminal, $0) })
             (state.host, state.granted, state.greeting, state.pid, state.shell) = (opened, grant, greeting, UInt64(notice.pid), notice.shell)
@@ -1259,36 +1260,14 @@ final class SSHCoordinator {
         // Remote helper off (Settings › Features): nothing below starts a helper. A restored tab's own ssh (above) asks
         // consent, which answers plain SSH then.
         guard runtime.preferences.enableHostDetection else { throw Self.helperOff }
-        // A typed login whose route to its host is still open (a grant change withdrew some of its parts): the grant goes
-        // back over that route (spec "Small things": permission.set, the whole set, last one wins) and the withdrawn spaces
-        // reopen there, as upstream's replacement helper rebound them; nothing logs in again.
-        if let old, !own(old), !recipe.restored, let state = connections[recipe.connection],
-           let host = state.host, let scope = recipe.scope, let greeting = state.greeting {
-            let window = recipe.surfaces.compactMap { runtime.views[$0]?.window }.first
-                ?? runtime.workspace?.activeSurfaceID.flatMap { runtime.views[$0]?.window }
-            let grant = automatic ? permissions.remembered(scope)
-                : await permissions.choose(scope, present: { [weak self] in await self?.newHostSelection($0, window: window) })
-            guard let grant, grant.profile != .ordinary else { throw CancellationError() }
+        // Widening a live typed login's grant must re-authenticate through OpenSSH (re-checking `ssh -G` and starting a
+        // fresh capability ceiling on the host); detach the live route so `replacement:` (or `restore`) handles it.
+        if let old, !own(old), !recipe.restored, let state = connections[recipe.connection], state.host != nil {
+            await state.reduction?.value
             try Task.checkCancellation()
-            guard connections[recipe.connection] === state, state.host?.route == host.route else {
-                throw HerdrFailure("The SSH login ended while reconnecting.")
+            if connections[recipe.connection] === state, state.host != nil {
+                helperDisconnected(recipe.connection, recoverable: true)
             }
-            _ = try await SSHTimeout.run(SSHLinkTimeout.reply(for: recipe.connection, floor: 5), "permissions") {
-                try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: grant.capabilities.sorted()), route: host.route)
-            }
-            state.granted = grant
-            if grant.selectedFeatures.contains(.statistics) {
-                _ = SSHStatisticsStore.shared.register(RouteStatisticsProvider(id: recipe.connection, scope: scope, greeting: greeting, route: host.route),
-                                                       grant: grant, hostID: .authenticated(greeting.host, uid: greeting.uid))
-            }
-            // The host's workspace again with the widened grant, as a reconnect makes one (typed's adopt): the previous
-            // one's identities and retained spaces, reopened on the same route.
-            runtime.connect(recipe.connection, tab: old.tabID, granted: Set(grant.selectedFeatures.map(\.rawValue)),
-                            host: .authenticated(greeting.host, uid: greeting.uid), previous: runtime.disconnect(recipe.connection)?.workspace)
-            login(host.route)
-            try await rebound(spaces, on: recipe.connection, host: recipe.host)
-            runtime.hosts.reconnect.forget(recipe.connection)
-            return
         }
         // The helper owns the original broker and authenticates its replacement in a real Native pane.
         replacement: if launched(), let old, !own(old), !recipe.restored, let pane = runtime.views[recipe.origin]?.surface {

@@ -185,11 +185,15 @@ impl Incoming {
         Self { delivered: 0, held: BTreeMap::new(), window }
     }
 
+    pub fn buffered(&self) -> usize {
+        self.held.values().map(Vec::len).sum()
+    }
+
     /// The bytes that are now in order (each offset handed on once, ever). Bytes past the window are dropped (the
     /// sender keeps them).
     pub fn receive(&mut self, offset: u64, data: &[u8]) -> Vec<u8> {
-        let limit = self.delivered + self.window;
-        let (start, end) = (offset.max(self.delivered), (offset + data.len() as u64).min(limit));
+        let limit = self.delivered.saturating_add(self.window);
+        let (start, end) = (offset.max(self.delivered), offset.saturating_add(data.len() as u64).min(limit));
         if start < end {
             // Keep only what is not held yet.
             let mut fresh = Ranges::default();

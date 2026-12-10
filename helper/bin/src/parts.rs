@@ -56,6 +56,8 @@ pub trait Part {
     fn new_object(&self, _command: u16, _params: &[u8]) -> bool { false }
     /// Reset shared physical owners before any consumer advances this reactor pass.
     fn begin(&mut self) {}
+    /// An authenticated new client epoch took over the link (UDP reconnect): reset per-epoch policy ceilings.
+    fn restarted(&mut self) {}
     /// The same ordered readiness slots, with recorded resources kept separate from host descriptors.
     fn descriptors(&mut self) -> Vec<(crate::io::Descriptor,bool,bool)> {Vec::new()}
     fn attachment(&self, _path: &[u8]) -> bool { false }

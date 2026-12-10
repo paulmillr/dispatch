@@ -105,7 +105,17 @@ pub(crate) fn hosted(notify: &notify::Files) -> Result<(), String> {
     match notify {
         notify::Files::Listing(update) => hosted_listing(update),
         notify::Files::Progress(p) if p.held > p.count || p.count >= super::pty::POSITION => Err("progress is past its count".into()),
-        notify::Files::Root(r) => { version(r.version)?; version(r.count) }
+        notify::Files::Root(r) => {
+            version(r.version)?;
+            if r.count > stream::SIZE.div_ceil(filestates::state::CHUNK as u64) { return Err("chunk count is out of range".into()) }
+            Ok(())
+        }
+        notify::Files::Chunk(c) => {
+            if c.data.len() > filestates::state::CHUNK || c.index >= stream::SIZE.div_ceil(filestates::state::CHUNK as u64) {
+                return Err("chunk is out of range".into());
+            }
+            Ok(())
+        }
         notify::Files::Gone(g) => version(g.version),
         _ => Ok(()),
     }
@@ -538,7 +548,9 @@ impl Part for Files {
     fn owns_terminal(&self, id: u16, params: &[u8]) -> bool {
         use api::command::Files as C;
         let object = match api::Command::read(PART, id, params) {
-            Some(api::Command::Files(C::Read(p))) => return p.blob.as_ref().is_some_and(|source| self.image(source).is_some()),
+            Some(api::Command::Files(C::Read(p))) => return p.path.is_empty() && p.revision.is_none()
+                && !self.opened.contains_key(&p.object) && !self.stream.active(p.object)
+                && p.blob.as_ref().is_some_and(|source| self.image(source).is_some()),
             Some(api::Command::Files(C::Release(p))) => return self.images.keys().any(|&object| self.stream.leases(object, &p)) || p.lease.is_none() && self.copies.contains(&p.path),
             Some(api::Command::Files(C::Have(p))) => p.object,
             Some(api::Command::Files(C::GetHashes(p))) => p.object,
@@ -546,6 +558,33 @@ impl Part for Files {
             _ => return false,
         };
         self.images.get(&object).is_some_and(|source| self.image(source).is_some())
+    }
+
+    #[cfg(feature = "local")]
+    fn reduce(&mut self, _call: u64, removed: &[String], _phase: super::Reduction, _now: u64, out: &mut Out) -> std::io::Result<bool> {
+        let file_revoked = removed.iter().any(|c| c == api::permission_capability_names::FILE_TEXT);
+        let agent_revoked = removed.iter().any(|c| c == api::permission_capability_names::AGENT_INSPECT);
+        if !file_revoked && !agent_revoked { return Ok(true); }
+        let attachments = super::chat::attachments::root(&self.helper.storage());
+        let is_attachment = |path: &[u8]| std::str::from_utf8(path).is_ok_and(|p| super::chat::attachments::stored(&attachments, p).is_some());
+        if file_revoked {
+            let objects: Vec<u32> = self.opened.keys().copied().collect();
+            for object in objects {
+                self.opened.remove(&object);
+                out.objects.remove(&(PART, object));
+            }
+        }
+        let images = &self.images;
+        let mut revoked = Vec::new();
+        self.stream.stop_matching(|object, path| {
+            if images.contains_key(&object) { return false; }
+            let attachment = is_attachment(path);
+            let revoke = (file_revoked && !attachment) || (agent_revoked && attachment);
+            if revoke { revoked.push(object); }
+            revoke
+        }, out);
+        for object in revoked { out.objects.remove(&(PART, object)); }
+        Ok(true)
     }
 
     #[cfg(feature = "local")]

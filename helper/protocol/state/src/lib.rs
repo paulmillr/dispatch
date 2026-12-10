@@ -136,6 +136,8 @@ fn complement(runs: &Runs, n: usize) -> Runs {
 pub trait Store {
     /// How many chunks that came unplaced (before their root, during a walk) a replica keeps in memory.
     const SPARES: usize;
+    /// Maximum number of chunks a replica of this store may hold or track.
+    const MAX_CHUNKS: usize;
     /// Keeps a chunk that came for a position past the ones held (`index` at least the count) in the store itself,
     /// until the ones before it come; false: the store keeps none there (the replica's spares do).
     fn park(&mut self, _index: usize, _data: &[u8]) -> io::Result<bool> { Ok(false) }
@@ -150,7 +152,8 @@ pub trait Store {
 }
 
 impl Store for Vec<Vec<u8>> {
-    const SPARES: usize = usize::MAX;
+    const SPARES: usize = 12_000;
+    const MAX_CHUNKS: usize = 12_000;
     fn chunk(&self, index: usize) -> io::Result<Option<Cow<'_, [u8]>>> { Ok(self.get(index).map(|chunk| Cow::Borrowed(&chunk[..]))) }
     fn put(&mut self, index: usize, data: Vec<u8>) -> io::Result<()> {
         if index == self.len() { self.push(data) } else { self[index] = data }
@@ -357,6 +360,9 @@ impl<S: Store> Replica<S> {
             // Older or the same: a late announcement never takes the replica back (a fresh one is at 0: a state never
             // set is nothing to show).
             Notify::Root(StateRoot { version, count, root, .. }) if version > self.state.version && let Ok(root) = Hash::try_from(&root[..]) => {
+                if count > S::MAX_CHUNKS as u64 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "state chunk count exceeds limit"));
+                }
                 let (old, count) = (self.len(), count as usize);
                 self.due = Some(self.due == Some(true));
                 // Parked chunks past the count go first, so the store ends the file where the rest end.
@@ -384,7 +390,10 @@ impl<S: Store> Replica<S> {
                     self.walk()?;
                 }
             }
-            Notify::Chunk(StateChunk { index, data, .. }) => self.chunk(index as usize, data)?,
+            Notify::Chunk(StateChunk { index, data, .. }) => {
+                let index = usize::try_from(index).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "state chunk index out of range"))?;
+                self.chunk(index, data)?;
+            }
             // Older roots and gones.
             Notify::Root(_) | Notify::Gone(_) => {}
         }
@@ -400,6 +409,9 @@ impl<S: Store> Replica<S> {
     /// count, once a root said it) is parked in the store when it keeps one there; else one it cannot place that is not
     /// the chunk held there is a spare.
     fn chunk(&mut self, index: usize, data: Vec<u8>) -> io::Result<()> {
+        if data.len() > CHUNK || index >= S::MAX_CHUNKS {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "state chunk out of bounds"));
+        }
         let hash = leaf(&data);
         let open = matches!(self.phase, Phase::Open) && index < self.len();
         let hole = self.holes.contains(&index);

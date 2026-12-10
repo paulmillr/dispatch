@@ -99,7 +99,7 @@ impl Transfers {
             F::Mkdir(p)=>{let path=path(p.path)?;plain(&path)?;if path.parent().is_none(){return Err(io::ErrorKind::InvalidInput.into())}fs::create_dir_all(path)?;Vec::new()}
             F::Move(p)=>{let from=path(p.from)?;let to=path(p.to)?;plain(&from)?;plain(&to)?;
                 let (Some(source),Some(name),Some(target),Some(renamed))=(from.parent(),from.file_name(),to.parent(),to.file_name()) else {return Err(io::ErrorKind::InvalidInput.into())};
-                match unix::rename(&unix::directory(source,false)?,name,&unix::directory(target,false)?,renamed) {Ok(())=>{},Err(e) if e.kind()==io::ErrorKind::CrossesDevices=>archive::moved(&from,&to)?,Err(e)=>return Err(e)}Vec::new()}
+                match unix::rename(&unix::directory(source,false)?,name,&unix::directory(target,false)?,renamed) {Ok(())=>{},Err(e) if e.kind()==io::ErrorKind::CrossesDevices=>archive::moved(&from,&to,stop)?,Err(e)=>return Err(e)}Vec::new()}
             F::Remove(p)=>{let path=path(p.path)?;plain(&path)?;archive::remove_tree(&path)?;Vec::new()}
             F::Pack(p)=>{
                 if p.transfer.is_empty() || p.paths.is_empty() || self.packs.contains_key(&p.transfer) {return Err(io::ErrorKind::InvalidInput.into())}

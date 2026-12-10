@@ -38,6 +38,8 @@ impl Way {
             return c.open(now, rest).map(|opened| Arrived { opened, restart: false }).map_err(Drop::Conn);
         }
         if self.role == Role::Client || self.conn.as_ref().is_some_and(|c| epoch < c.epoch()) { return Err(Drop::Epoch) }
+        // Reject datagrams too short to hold sequence + tag + timestamps (8 + 16 + 4 = 28 bytes) or oversized before deriving keys.
+        if rest.len() < 28 || rest.len() > 65_507 { return Err(Drop::Conn(conn::Drop::Datagram(ssp::transport::Drop::Size))) }
         let mut fresh = Conn::new(self.key.aead(epoch).map_err(|_| Drop::Epoch)?, self.role, epoch, self.config);
         if let Some(maximum) = self.maximum { fresh.discover(maximum) }
         let opened = fresh.open(now, rest).map_err(Drop::Conn)?;

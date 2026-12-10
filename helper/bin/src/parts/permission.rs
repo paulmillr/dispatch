@@ -50,6 +50,8 @@ struct Change { call: u64, grant: PermissionGrant, removed: Vec<String>, cancell
 
 pub struct Permission {
     grants: Grants, queue: VecDeque<Change>,
+    /// Monotonic capability ceiling for the current connection/epoch: None before the first permission.set.
+    ceiling: Option<BTreeSet<String>>,
     #[cfg(feature = "local")]
     helper: Helper,
     #[cfg(feature = "local")]
@@ -64,15 +66,16 @@ impl Permission {
         let grants = helper.policy();
         if peer != crate::surface::Peer::App { *grants.borrow_mut() = Some(BTreeSet::new()); }
         let searched=peer!=crate::surface::Peer::Ssh||helper.native().borrow().startup.context()?.mode.is_some();
-        Ok(Self { grants, queue: VecDeque::new(), attachments:super::chat::attachments::root(&helper.storage()), helper, searched })
+        Ok(Self { grants, queue: VecDeque::new(), ceiling: None, attachments:super::chat::attachments::root(&helper.storage()), helper, searched })
     }
     #[cfg(not(feature = "local"))]
     pub fn new(peer: crate::surface::Peer) -> Self {
-        Self { grants: Rc::new(RefCell::new((peer != crate::surface::Peer::App).then(BTreeSet::new))), queue: VecDeque::new() }
+        Self { grants: Rc::new(RefCell::new((peer != crate::surface::Peer::App).then(BTreeSet::new))), queue: VecDeque::new(), ceiling: None }
     }
 }
 
 impl Part for Permission {
+    fn restarted(&mut self) { self.ceiling = None; }
     #[cfg(feature = "local")]
     fn reduce(&mut self,call:u64,_removed:&[String],phase:super::Reduction,_now:u64,_out:&mut Out)->std::io::Result<bool>{
         if phase!=super::Reduction::Release{return Ok(true)}
@@ -94,9 +97,17 @@ impl Part for Permission {
     fn call(&mut self, call: u64, id: u16, params: &[u8], _now: u64, out: &mut Out) {
         if id != commands::PermissionSet::ID { return out.result(0, call, Outcome::Unsupported) }
         let Some(grant) = PermissionGrant::decode(params) else { return out.error(0, call, "permission.set params do not read") };
-        let grant = PermissionGrant { capabilities: grant.capabilities.into_iter().collect::<BTreeSet<_>>().into_iter().collect() };
         if self.grants.borrow().is_none() { return out.error(0, call, "Only an SSH grant can be set") }
-        let requested: BTreeSet<_> = grant.capabilities.iter().cloned().collect();
+        let mut requested: BTreeSet<_> = grant.capabilities.into_iter().collect();
+        // Enforce monotonic shrink within a connection/epoch: only the first permission.set establishes the ceiling.
+        match &mut self.ceiling {
+            None => self.ceiling = Some(requested.clone()),
+            Some(ceiling) => {
+                requested.retain(|capability| ceiling.contains(capability));
+                *ceiling = requested.clone();
+            }
+        }
+        let grant = PermissionGrant { capabilities: requested.iter().cloned().collect() };
         let removed = {
             let mut current=self.grants.borrow_mut();
             let current=current.as_mut().expect("SSH grant checked above");

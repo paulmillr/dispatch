@@ -506,21 +506,34 @@ impl Backend {
 
     fn execute(&mut self,client:u64,call:u64,id:u64,command:&api::command::Chat,now:u64)->std::io::Result<bool>{
         if let api::command::Chat::Limits(params)=command {return self.limits(client,call,id,params.chat,now)}
-        if let Some(chat)=Self::target(command)&&self.live.get(&chat).is_some_and(|live|live.value.key=="pi")&&(!self.enabled("pi")||!self.pi.as_ref().is_some_and(|pi|pi.owned(chat))){
-            if matches!(command,api::command::Chat::Get(_)){if let Some(pi)=&mut self.pi{pi.refresh()?;}self.clients.entry(client).or_default().replies.push_back((call,Outcome::Ok(Vec::new())));return Ok(true)}
-            return Err(std::io::Error::other("setup: The native Chat integration is not ready. Continue in Terminal."))
+        if let Some(chat)=Self::target(command)&&self.live.get(&chat).is_some_and(|live|live.value.key=="pi") {
+            if !crate::parts::permission::permits(&self.policy,api::permission_capability_names::AGENT_PI) {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            if matches!(command,api::command::Chat::Model(_))&&!crate::parts::permission::permits(&self.policy,api::permission_capability_names::AGENT_PI_CONFIGURE) {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            if !self.enabled("pi")||!self.pi.as_ref().is_some_and(|pi|pi.owned(chat)){
+                if matches!(command,api::command::Chat::Get(_)){if let Some(pi)=&mut self.pi{pi.refresh()?;}self.clients.entry(client).or_default().replies.push_back((call,Outcome::Ok(Vec::new())));return Ok(true)}
+                return Err(std::io::Error::other("setup: The native Chat integration is not ready. Continue in Terminal."))
+            }
         }
         let attachments=self.pinned.get(&id).map(|p|p.attachments.clone()).unwrap_or_default();
         if let Some(chat)=Self::target(command).filter(|chat|self.live[chat].value.key!="codex") {
             let binding=self.live[&chat].binding.clone();
             if matches!(command,api::command::Chat::Stop(_)) {if let Some(queues)=&mut self.queues{queues.stop(&binding)?;}}
+            let queue_op=matches!(command,api::command::Chat::QueueAdd(_)|api::command::Chat::QueueEdit(_)|api::command::Chat::QueueOrder(_)|api::command::Chat::QueueSend(_)|api::command::Chat::QueueHold(_)|api::command::Chat::QueueEditing(_)|api::command::Chat::QueueResume(_));
+            if queue_op&&!crate::parts::permission::permits(&self.policy,api::permission_capability_names::AGENT_QUEUE){return Err(std::io::ErrorKind::PermissionDenied.into())}
             if self.queues.as_mut().is_some_and(|queues|match queues.command(client,call,&binding,command,&attachments){Ok(accepted)=>accepted,Err(error)=>{self.queue_failure.get_or_insert(error);false}}) {
                 self.requests.remove(&id);self.pinned.remove(&id);self.queue_events(now)?;return Ok(true)
             }
             if let Some(error)=self.queue_failure.take(){return Err(error)}
         }
-        if self.sides.call(id,command,!self.closing&&self.active("claude")&&["chat.open","chat.send"].iter().all(|name|crate::parts::permission::permits(&self.policy,crate::parts::permission::required(name))))? {
-            self.requests.insert(id,(client,call,crate::parts::permission::required(if matches!(command,api::command::Chat::Get(_)){"chat.open"}else{"chat.send"})));return Ok(true)
+        let side_allowed=!self.closing&&self.active("claude")
+            &&crate::parts::permission::permits(&self.policy,api::permission_capability_names::AGENT_SIDE)
+            &&["chat.open","chat.send"].iter().all(|name|crate::parts::permission::permits(&self.policy,crate::parts::permission::required(name)));
+        if self.sides.call(id,command,side_allowed)? {
+            self.requests.insert(id,(client,call,if matches!(command,api::command::Chat::Get(_)){crate::parts::permission::required("chat.open")}else{api::permission_capability_names::AGENT_SIDE}));return Ok(true)
         }
         if let Some(pi)=&mut self.pi&&pi.call(id,command,now)? {
             self.requests.insert(id,(client,call,crate::parts::permission::required(if matches!(command,api::command::Chat::Get(_)|api::command::Chat::LimitsRows(_)){"chat.open"}else{"chat.send"})));return Ok(true)
@@ -549,6 +562,7 @@ impl Backend {
             }
             api::command::Chat::Command(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="claude")=>self.navigate(id,params.chat,claude::menu::Goal::Send{text:params.text.clone(),mode:api::ChatMode::PROMPT,command:true},now)?,
             api::command::Chat::Side(params)=>{
+                if !crate::parts::permission::permits(&self.policy,api::permission_capability_names::AGENT_SIDE){return Err(std::io::ErrorKind::PermissionDenied.into())}
                 let parent=&self.live[&params.chat];
                 if parent.value.key=="claude" {
                     self.owner(&parent.binding,None)?;
@@ -556,7 +570,7 @@ impl Backend {
                     let chat=u32::try_from(self.serial).map_err(|_|std::io::ErrorKind::InvalidData)?;
                     let revision=self.claude.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.refresh()?;
                     self.sides.open(id,parent.binding.clone(),chat,parent.value.clone(),params.question.clone(),params.read_only,self.tape.clone(),revision,now)?;
-                    self.requests.insert(id,(client,call,crate::parts::permission::required("chat.send")));return Ok(true)
+                    self.requests.insert(id,(client,call,api::permission_capability_names::AGENT_SIDE));return Ok(true)
                 }
                 if parent.value.key!="codex"{return Ok(false)}
                 let standalone=parent.standalone==Ok(true);
@@ -910,7 +924,7 @@ impl Backend {
             }
             self.rehook(&current);refreshed=Some((revision,current));self.listed();
         }
-        let pi_allowed=!self.closing&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
+        let pi_allowed=!self.closing&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"))&&crate::parts::permission::permits(&self.policy,api::permission_capability_names::AGENT_PI);
         if let Some((found,ended))=self.pi.as_mut().map_or(Ok(None),|pi|pi.discover(pi_allowed,now))? {
             self.forget("pi",&ended);let failed=self.pi.as_mut().unwrap().forget(&ended);self.deliver(failed);
             for found in found {
@@ -1038,7 +1052,9 @@ impl Backend {
             !live.retired&&live.value.key=="claude"&&live.binding.process==binding.process&&live.binding.session==binding.session
             &&live.binding.terminal==binding.terminal&&self.hooked.contains(&live.binding)&&self.owner(&live.binding,None).is_ok())
             .map(|live|(live.binding.clone(),live.value.clone()))).collect::<Vec<_>>();
-        let allowed=!self.closing&&self.active("claude")&&["chat.open","chat.send"].iter().all(|name|crate::parts::permission::permits(&self.policy,crate::parts::permission::required(name)));
+        let allowed=!self.closing&&self.active("claude")
+            &&crate::parts::permission::permits(&self.policy,api::permission_capability_names::AGENT_SIDE)
+            &&["chat.open","chat.send"].iter().all(|name|crate::parts::permission::permits(&self.policy,crate::parts::permission::required(name)));
         let mut events=self.sides.step(&valid,self.claude_revision,allowed,now)?;
         if self.sides.refresh_needed(){let revision=self.claude.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.refresh()?;self.sides.refresh(revision);}
         events.extend(self.codex.as_mut().map_or(Ok(Vec::new()),|codex|codex.step(now))?);
@@ -1314,13 +1330,15 @@ impl Backend {
             let calls=self.requests.iter().filter_map(|(&id,(_,_,capability))|removed.iter().any(|removed|removed==capability).then_some(id)).collect();
             self.reductions.insert(owner,(call,Reduction{connections,calls}));
         }
-        if withdrawn("chat.open")||withdrawn("chat.send"){self.sides.close()?;if let Some(queues)=&mut self.queues{queues.revoke()?;}}
+        let cap_withdrawn=|cap:&str|removed.iter().any(|name|name==cap);
+        if withdrawn("chat.open")||withdrawn("chat.send")||cap_withdrawn(api::permission_capability_names::AGENT_SIDE){self.sides.close()?;}
+        if withdrawn("chat.open")||withdrawn("chat.send")||cap_withdrawn(api::permission_capability_names::AGENT_QUEUE){if let Some(queues)=&mut self.queues{queues.revoke()?;}}
         let connections=self.reductions[&owner].1.connections.clone();
         self.fallback(&connections)?;
         self.step(now)?;
         if connections.iter().any(|id|self.questions.contains_key(id)||self.answered.contains_key(id))
             ||self.reductions[&owner].1.calls.iter().any(|id|self.requests.contains_key(id)){return Ok(false)}
-        if (withdrawn("chat.open")||withdrawn("chat.send"))&&!self.sides.finished(){return Ok(false)}
+        if (withdrawn("chat.open")||withdrawn("chat.send")||cap_withdrawn(api::permission_capability_names::AGENT_SIDE))&&!self.sides.finished(){return Ok(false)}
         if matches!(phase,Phase::Release)&&withdrawn("chat.open")&&let Some(claude)=&mut self.claude {
             claude.close();if !claude.finished()?{return Ok(false)}
         }
@@ -1330,7 +1348,7 @@ impl Backend {
         if matches!(phase,Phase::Release)&&withdrawn("chat.open")&&let Some(summaries)=&mut self.summaries {
             summaries.close();if !summaries.finish()?{return Ok(false)}
         }
-        if matches!(phase,Phase::Release)&&withdrawn("chat.open")&&let Some(pi)=&mut self.pi {if !pi.pause()?{return Ok(false)}}
+        if matches!(phase,Phase::Release)&&(withdrawn("chat.open")||cap_withdrawn(api::permission_capability_names::AGENT_PI))&&let Some(pi)=&mut self.pi {if !pi.pause()?{return Ok(false)}}
         if matches!(phase,Phase::Release)&&withdrawn("chat.open")
             &&let Some(codex)=&mut self.codex {
                 codex.pause()?;

@@ -22,9 +22,12 @@ fn components(name: &[u8]) -> io::Result<Vec<&[u8]>> {
     }
 }
 
-/// One extraction into `<staging>/tree/`.
+/// Maximum trailing zero padding allowed after a tar archive's two EOF blocks (64 KiB).
+const TRAILING_ZERO_LIMIT: usize = 64 * 1024;
+
+/// One extraction into `<staging>/tree/` through pinned directory descriptors.
 struct Tree {
-    root: PathBuf,
+    root_dir: File,
     /// Every folder in the tree, named or implied by a deeper entry: its mode and, when named, its mtime.
     directories: BTreeMap<Vec<u8>, (u32, Option<(i64, u32)>)>,
     /// Symbolic links (name, target), made once everything else is.
@@ -43,8 +46,13 @@ struct Tree {
 }
 
 impl Tree {
-    fn path(&self, name: &[u8]) -> PathBuf {
-        self.root.join(OsStr::from_bytes(name))
+    /// Walk `parts` beneath the pinned `root_dir` via `openat(O_DIRECTORY | O_NOFOLLOW)`.
+    fn dir(&self, parts: &[&[u8]]) -> io::Result<File> {
+        let mut current = self.root_dir.try_clone()?;
+        for part in parts {
+            current = native::folder(&current, OsStr::from_bytes(part))?;
+        }
+        Ok(current)
     }
 
     /// `bytes` more of names kept until the end.
@@ -56,14 +64,19 @@ impl Tree {
         Ok(())
     }
 
-    /// A folder `name` exists (made 0700 when new; its own mode comes last).
+    /// A folder `name` exists (made 0700 when new through its pinned parent; its own mode comes last).
     fn folder(&mut self, name: &[u8], mode: u32, modified: Option<(i64, u32)>) -> io::Result<()> {
         if self.links.contains_key(name) {
             return Err(refused("an entry inside or over a symbolic link"));
         }
         if !self.directories.contains_key(name) {
             self.hold(name.len())?;
-            match fs::DirBuilder::new().mode(0o700).create(self.path(name)) {
+            let parts: Vec<&[u8]> = name.split(|&b| b == b'/').collect();
+            let Some((&last, above)) = parts.split_last() else {
+                return Err(refused("an empty name"));
+            };
+            let parent = self.dir(above)?;
+            match native::mkdir(&parent, OsStr::from_bytes(last), 0o700) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     return Err(refused("a folder and a file of the same name"));
@@ -135,12 +148,8 @@ impl Tree {
                     return Err(limited("not enough free space in the target folder"));
                 }
                 // The kernel applies the umask to the mode; set-id bits are never restored.
-                let mut file = File::options()
-                    .write(true)
-                    .create_new(true)
-                    .mode(header.mode & 0o777)
-                    .custom_flags(native::O_NOFOLLOW | native::O_CLOEXEC)
-                    .open(self.path(&name))
+                let parent = self.dir(above)?;
+                let mut file = native::open(&parent, OsStr::from_bytes(last), Some(header.mode & 0o777))
                     .map_err(|e| if e.kind() == io::ErrorKind::AlreadyExists { refused("a duplicate file") } else { e })?;
                 let mut left = header.size;
                 while left > 0 {
@@ -182,14 +191,17 @@ pub(in super::super) fn unpack(job: &UnpackJob) -> io::Result<Unpacked> {
     let staging_dir = staging_dir.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the staging folder is gone"))?;
     let (mut stranded, mut kept) = (false, false);
     let result = (|| {
-        let root = staging.join("tree");
-        fs::DirBuilder::new().mode(0o777).create(&root)?;
+        let archive_name = archive.strip_prefix(staging).ok()
+            .and_then(|rel| (rel.components().count() == 1).then(|| rel.as_os_str()))
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        native::mkdir(&staging_dir, OsStr::new("tree"), 0o777)?;
+        let tree_dir = directory(&staging_dir, OsStr::new("tree"))?;
         // The account's umask, as the kernel applied it to the folder just made: folder modes are set after
         // their content, so they cannot come from mkdir.
-        let umask = !fs::symlink_metadata(&root)?.mode() & 0o777;
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        let umask = !tree_dir.metadata()?.mode() & 0o777;
+        tree_dir.set_permissions(fs::Permissions::from_mode(0o700))?;
         let mut tree = Tree {
-            root,
+            root_dir: tree_dir.try_clone()?,
             directories: BTreeMap::new(),
             links: BTreeMap::new(),
             tops: BTreeSet::new(),
@@ -200,10 +212,10 @@ pub(in super::super) fn unpack(job: &UnpackJob) -> io::Result<Unpacked> {
             room: stats::available(staging)?.saturating_sub(RESERVE),
             stop: job.stop.clone(),
         };
-        let input = File::options()
-            .read(true)
-            .custom_flags(native::O_NOFOLLOW | native::O_NONBLOCK | native::O_CLOEXEC)
-            .open(archive)?;
+        let input = native::open(&staging_dir, archive_name, None)?;
+        if !input.metadata()?.is_file() {
+            return Err(refused("the staged archive is not a regular file"));
+        }
         // Content and headers (each at most a pax header and its block) of the most entries one extraction takes.
         let expanded = CONTENT.saturating_add(UNPACK_LIMIT.saturating_mul(66 << 10));
         let expanded = usize::try_from(expanded).unwrap_or(usize::MAX);
@@ -212,10 +224,14 @@ pub(in super::super) fn unpack(job: &UnpackJob) -> io::Result<Unpacked> {
             tree.entry(&header, &mut reader)?;
         }
         // The rest of the stream: zstd checks its content checksum at its end, so a damaged archive fails here,
-        // still before anything moved. Only zero padding may follow the end blocks.
+        // still before anything moved. Only bounded zero padding may follow the end blocks.
         let mut decoder = reader.into_inner();
         let mut rest = [0u8; 8192];
+        let mut trailing = 0usize;
         loop {
+            if tree.stop.is_set() {
+                return Err(stopped());
+            }
             let n = decoder.read(&mut rest)?;
             if n == 0 {
                 break;
@@ -223,15 +239,23 @@ pub(in super::super) fn unpack(job: &UnpackJob) -> io::Result<Unpacked> {
             if rest[..n].iter().any(|&b| b != 0) {
                 return Err(refused("data after the end of the archive"));
             }
+            trailing = trailing.saturating_add(n);
+            if trailing > TRAILING_ZERO_LIMIT {
+                return Err(refused("excessive trailing padding after the end of the archive"));
+            }
         }
         if tree.stop.is_set() {
             return Err(stopped());
         }
         for (name, link) in std::mem::take(&mut tree.links) {
-            std::os::unix::fs::symlink(OsStr::from_bytes(&link), tree.path(&name))
+            let parts: Vec<&[u8]> = name.split(|&b| b == b'/').collect();
+            let Some((&last, above)) = parts.split_last() else {
+                return Err(refused("an empty name"));
+            };
+            let parent = tree.dir(above)?;
+            native::symlink(&parent, &link, OsStr::from_bytes(last))
                 .map_err(|e| if e.kind() == io::ErrorKind::AlreadyExists { refused("a symbolic link over another entry") } else { e })?;
         }
-        let tree_dir = directory(&staging_dir, OsStr::new("tree"))?;
         let (mut moved, mut settled) = (BTreeMap::new(), Unpacked::default());
         let outcome = place(
             &tree,

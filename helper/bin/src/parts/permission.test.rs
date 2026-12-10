@@ -49,14 +49,22 @@ fn an_attachment_reads_object_is_heard_under_its_reads_grant_only() {
 }
 
 #[test]
-fn permission_set_is_registered_and_replaces_whole_sets_in_both_directions() {
+fn permission_set_is_registered_and_enforces_monotonic_shrink_within_an_epoch() {
     if isolation::isolated() { return; }
     let mut parts = crate::parts::all(crate::ssh::Provider::default(), crate::surface::Peer::Ssh).unwrap();
     let at = parts.iter().position(|p| p.id() == commands::PermissionSet::PART).expect("permission registered");
     // A grant change is answered after the reactor's reduction (cancel, release) has run over its parts.
     let mut reactor = crate::surface::Reactor::new(vec![parts.remove(at)], crate::surface::Peer::Ssh);
-    for (call, capabilities) in [vec!["stats.sample", "tmux.pane"], vec!["stats.sample"], vec!["file.text", "file.write"], vec![]].into_iter().enumerate() {
-        let grant = PermissionGrant { capabilities: capabilities.into_iter().map(String::from).collect() };
+    let steps = [
+        (vec!["stats.sample", "tmux.pane"], vec!["stats.sample", "tmux.pane"]),
+        (vec!["stats.sample"], vec!["stats.sample"]),
+        // Attempting to widen within the same connection/epoch is clamped to the narrowed ceiling.
+        (vec!["stats.sample", "file.text", "file.write"], vec!["stats.sample"]),
+        (vec![], vec![]),
+    ];
+    for (call, (requested, expected)) in steps.into_iter().enumerate() {
+        let grant = PermissionGrant { capabilities: requested.into_iter().map(String::from).collect() };
+        let effective = PermissionGrant { capabilities: expected.into_iter().map(String::from).collect() };
         let mut calls = vec![Envelope::Call(api::EnvelopeCall { route: 0, call: call as u64, part: commands::PermissionSet::PART, command: commands::PermissionSet::ID, params: grant.encoded() })];
         let mut got = Vec::new();
         for _ in 0..1000 {
@@ -65,12 +73,68 @@ fn permission_set_is_registered_and_replaces_whole_sets_in_both_directions() {
             if got.iter().any(|e| matches!(e, Envelope::Result(r) if r.call == call as u64)) { break }
         }
         assert_eq!(got, vec![
-            Envelope::Notify(EnvelopeNotify { route: 0, part: commands::PermissionSet::PART, notify: 0, data: grant.encoded() }),
-            Envelope::Result(EnvelopeResult { route: 0, call: call as u64, outcome: Outcome::Ok(grant.encoded()) }),
+            Envelope::Notify(EnvelopeNotify { route: 0, part: commands::PermissionSet::PART, notify: 0, data: effective.encoded() }),
+            Envelope::Result(EnvelopeResult { route: 0, call: call as u64, outcome: Outcome::Ok(effective.encoded()) }),
         ]);
     }
+    // After an authenticated new epoch (`restarted`), a fresh ceiling can be established.
+    reactor.restarted();
+    let fresh = PermissionGrant { capabilities: vec!["file.text".into(), "file.write".into()] };
+    let mut calls = vec![Envelope::Call(api::EnvelopeCall { route: 0, call: 10, part: commands::PermissionSet::PART, command: commands::PermissionSet::ID, params: fresh.encoded() })];
+    let mut got = Vec::new();
+    for _ in 0..1000 {
+        let ready = vec![(false, false); reactor.descriptors().len()];
+        got.extend(reactor.step(0, std::mem::take(&mut calls), &ready, |_| usize::MAX).unwrap());
+        if got.iter().any(|e| matches!(e, Envelope::Result(r) if r.call == 10)) { break }
+    }
+    assert_eq!(got, vec![
+        Envelope::Notify(EnvelopeNotify { route: 0, part: commands::PermissionSet::PART, notify: 0, data: fresh.encoded() }),
+        Envelope::Result(EnvelopeResult { route: 0, call: 10, outcome: Outcome::Ok(fresh.encoded()) }),
+    ]);
     reactor.end(0);
     parts.iter_mut().for_each(|p| p.end(0));
+}
+
+#[test]
+fn chat_side_and_queue_require_their_own_capabilities() {
+    use crate::parts::permission::policy::capability;
+    use messages::api::permission_capability_names as cap;
+    let side = api::Command::Chat(api::command::Chat::Side(api::ChatSideParams::default()));
+    let queue_add = api::Command::Chat(api::command::Chat::QueueAdd(api::ChatQueueAddParams::default()));
+    let queue_send = api::Command::Chat(api::command::Chat::QueueSend(api::ChatQueueSendParams::default()));
+    let cap_of = |c: &api::Command| {
+        let (part, id) = c.id();
+        capability(part, id, &c.encoded(), false)
+    };
+    assert_eq!(cap_of(&side), cap::AGENT_SIDE);
+    assert_eq!(cap_of(&queue_add), cap::AGENT_QUEUE);
+    assert_eq!(cap_of(&queue_send), cap::AGENT_QUEUE);
+}
+
+#[test]
+fn permission_monotonic_ceiling_and_epoch_reset() {
+    use crate::parts::Part;
+    let mut part = Permission::new(crate::parts::helper::Helper::fixture(false), crate::surface::Peer::Ssh).unwrap();
+    let grants = part.grants.clone();
+    let mut out = crate::surface::Out::default();
+    let set = |part: &mut Permission, call: u64, caps: &[&str], out: &mut crate::surface::Out| {
+        let params = PermissionGrant { capabilities: caps.iter().map(|s| (*s).into()).collect() }.encoded();
+        part.call(call, commands::PermissionSet::ID, &params, 0, out);
+        assert!(part.reduction().is_some());
+        part.reduced(call, Ok(()), 0, out);
+    };
+    set(&mut part, 1, &["file.text", "file.write"], &mut out);
+    assert_eq!(*grants.borrow(), Some(BTreeSet::from(["file.text".into(), "file.write".into()])));
+    // Shrink narrows ceiling.
+    set(&mut part, 2, &["file.text"], &mut out);
+    assert_eq!(*grants.borrow(), Some(BTreeSet::from(["file.text".into()])));
+    // Attempt to re-widen in the same epoch is clamped to the narrowed ceiling.
+    set(&mut part, 3, &["file.text", "file.write", "shell.lifecycle"], &mut out);
+    assert_eq!(*grants.borrow(), Some(BTreeSet::from(["file.text".into()])));
+    // After an authenticated epoch restart, a fresh ceiling can be set.
+    part.restarted();
+    set(&mut part, 4, &["file.text", "file.write"], &mut out);
+    assert_eq!(*grants.borrow(), Some(BTreeSet::from(["file.text".into(), "file.write".into()])));
 }
 
 #[test]

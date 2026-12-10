@@ -13,22 +13,27 @@ use ssp::zlib::Zlib;
 pub const ZSTD: u8 = 2;
 
 /// The codecs a side has: the one it sends with (by its flag), and all it reads.
+/// Zstd contexts (~200 KB) are allocated lazily on first use so unauthenticated epoch probes allocate none.
 pub struct Codecs {
     send: u8,
-    zstd: Zstd,
+    zstd: Option<Zstd>,
 }
 
 impl Codecs {
     pub fn new(send: u8) -> Codecs {
-        Codecs { send, zstd: Zstd::new() }
+        Codecs { send, zstd: None }
+    }
+
+    fn zstd(&mut self) -> &mut Zstd {
+        self.zstd.get_or_insert_with(Zstd::new)
     }
 
     fn compress(&mut self, body: &[u8], out: &mut Vec<u8>) {
-        if self.send == ZSTD { self.zstd.compress(body, out) } else { Zlib.compress(body, out) }
+        if self.send == ZSTD { self.zstd().compress(body, out) } else { Zlib.compress(body, out) }
     }
 
     fn decompress(&mut self, flags: u8, data: &[u8], out: &mut Vec<u8>) -> Option<()> {
-        if flags == ZSTD { self.zstd.decompress(data, LIMIT, out) } else { Zlib.decompress(data, LIMIT, out).ok() }
+        if flags == ZSTD { self.zstd().decompress(data, LIMIT, out) } else { Zlib.decompress(data, LIMIT, out).ok() }
     }
 }
 /// The spec's padding increment, after compression, bounded by the working MTU.

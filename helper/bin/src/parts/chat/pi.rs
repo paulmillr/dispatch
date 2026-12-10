@@ -625,7 +625,10 @@ impl Pi {
             let result=(||->io::Result<()>{
                 if connection.closed{return if connection.call.is_some(){Err(io::Error::other("The Pi conversation ended before its request completed."))}else{Ok(())}}
                 let required=crate::parts::permission::required(if matches!(connection.effect,Effect::Subscribe|Effect::State|Effect::Catalog(_)|Effect::Limits){"chat.open"}else{"chat.send"});
-                if !crate::parts::permission::permits(&self.policy,required){return Err(io::ErrorKind::PermissionDenied.into())}
+                let pi_cap=if matches!(connection.effect,Effect::Model){api::permission_capability_names::AGENT_PI_CONFIGURE}else{api::permission_capability_names::AGENT_PI};
+                if !crate::parts::permission::permits(&self.policy,required)
+                    ||!crate::parts::permission::permits(&self.policy,api::permission_capability_names::AGENT_PI)
+                    ||!crate::parts::permission::permits(&self.policy,pi_cap){return Err(io::ErrorKind::PermissionDenied.into())}
                 if connection.deadline.is_some_and(|at|now>=at){return Err(io::ErrorKind::TimedOut.into())}
                 let Some(event)=connection.channel.step()?else{return Ok(())};
                 match event {

@@ -70,17 +70,18 @@ pub fn encode(send: &[notify::Stats]) -> Vec<u8> {
     out
 }
 
-/// A send's notifications from its value, as the link frames them (route 0), which its root vouches for: bytes that do
-/// not frame so are a broken sender's (a host's word, never a panic of the helper that hears it): none of that send.
-/// They pass as they are, read or not (one of a newer sender's is the app's to skip).
+/// A send's notifications from its value, as the link frames them (route 0, stats part only), which its root vouches
+/// for: malformed framing drops the send; envelopes naming another part, route, or kind are discarded.
 pub fn decode(bytes: &[u8]) -> Vec<EnvelopeNotify> {
+    let part = <messages::api::commands::StatsGet as messages::api::Call>::PART;
     let mut cursor = Cursor::new(bytes);
     let mut send = Vec::new();
     for _ in 0..bytes.len() {
         if !cursor.more() { break }
         match cursor.bytes().and_then(Envelope::decode) {
-            Some(Envelope::Notify(n)) => send.push(n),
-            _ => return Vec::new(),
+            Some(Envelope::Notify(n)) if n.route == 0 && n.part == part => send.push(n),
+            Some(_) => {}
+            None => return Vec::new(),
         }
     }
     send

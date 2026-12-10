@@ -78,7 +78,15 @@ enum FilesLink {
     guard let source = read.revision else { throw HelperFailure(code: "unsupported", message: "The helper did not say which revision it read.") }
     // The copy is the helper's file, outside the app: its bytes are the app's I/O (replay answers the recorded ones).
     let copy = String(decoding: read.path, as: UTF8.self)
-    return (try await AppReplay.call("file.read", copy) { try Data(contentsOf: URL(fileURLWithPath: copy)) }, Self.revision(source))
+    return (try await AppReplay.call("file.read", copy) {
+      if let length {
+        let attributes = try FileManager.default.attributesOfItem(atPath: copy)
+        guard let size = (attributes[.size] as? NSNumber)?.uint64Value, size <= length else {
+          throw HelperFailure.tooLarge
+        }
+      }
+      return try Data(contentsOf: URL(fileURLWithPath: copy))
+    }, Self.revision(source))
   }
 
   static func summary(_ route: UInt64, path: String) async throws -> FolderSummary {

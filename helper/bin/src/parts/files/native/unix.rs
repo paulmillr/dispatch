@@ -78,6 +78,21 @@ pub(super) fn append(parent: &File, name: &OsStr) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
+/// Create one symbolic link through a pinned parent without traversing paths outside it.
+pub(super) fn symlink(parent: &File, target: &[u8], name: &OsStr) -> io::Result<()> {
+    let target = std::ffi::CString::new(target).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let name = component(name)?;
+    unsafe extern "C" {
+        fn symlinkat(target: *const c_char, fd: i32, path: *const c_char) -> i32;
+    }
+    // SAFETY: validated NUL-terminated target and one-component child name beneath borrowed pinned directory.
+    if unsafe { symlinkat(target.as_ptr(), parent.as_raw_fd(), name.as_ptr()) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// Create one child directory through a pinned parent.
 pub(super) fn mkdir(parent: &File, name: &OsStr, mode: u32) -> io::Result<()> {
     let name = component(name)?;

@@ -112,7 +112,11 @@ fn message(header: &str, client: u32, data: &[u8], base64: bool, bell: bool) -> 
     }
     let chunks: Vec<&[u8]> = data.chunks(if base64 { RAW } else { PLAIN }).collect();
     chunks.iter().enumerate().map(|(at, chunk)| {
-        let text = if base64 { crate::base64::encode(chunk) } else { String::from_utf8_lossy(chunk).into_owned() };
+        let text = if base64 {
+            crate::base64::encode(chunk)
+        } else {
+            String::from_utf8_lossy(chunk).chars().filter(|c| !c.is_control()).collect()
+        };
         format!("\x1b]72;{header}{id}:m={};{text}{end}", u8::from(at + 1 < chunks.len()))
     }).collect()
 }

@@ -38,7 +38,7 @@ impl Codex {
     }
     pub(in crate::parts::chat) fn owned(&self,chat:u32)->bool{self.connections.get(&chat).is_some_and(Connection::owned)}
     pub(in crate::parts::chat) fn side(&mut self,call:u64,parent:Binding,chat:u32,value:api::ChatValue,question:String,read_only:bool,standalone:bool,now:u64)->io::Result<()> {
-        if self.ending||!permission::permits(&self.policy,permission::required("chat.send")){return Err(io::ErrorKind::PermissionDenied.into())}
+        if self.ending||!permission::permits(&self.policy,permission::required("chat.send"))||!permission::permits(&self.policy,api::permission_capability_names::AGENT_SIDE){return Err(io::ErrorKind::PermissionDenied.into())}
         let parent=if standalone {self.verify(&parent)?;parent}else{
         let current=self.connections.get(&parent.chat).filter(|connection|!connection.closed&&connection.ready
             &&connection.binding.process==parent.process&&connection.binding.terminal==parent.terminal

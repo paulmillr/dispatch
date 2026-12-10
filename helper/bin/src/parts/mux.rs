@@ -29,9 +29,19 @@ pub(crate) fn hosted(notify: &notify::Mux) -> Result<(), String> {
             if v.backends.backends.iter().any(|backend| !ids.insert(backend.id)) { return Err("a backend id repeats".into()) }
             Ok(())
         }
-        notify::Mux::Root(r) => { version(r.version)?; version(r.count) }
+        notify::Mux::Root(r) => {
+            version(r.version)?;
+            if r.count > <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 { return Err("chunk count is out of range".into()) }
+            Ok(())
+        }
         notify::Mux::Gone(g) => version(g.version),
-        notify::Mux::Chunk(_) | notify::Mux::Hashes(_) => Ok(()),
+        notify::Mux::Chunk(c) => {
+            if c.data.len() > state::CHUNK || c.index >= <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 {
+                return Err("chunk is out of range".into());
+            }
+            Ok(())
+        }
+        notify::Mux::Hashes(_) => Ok(()),
     }
 }
 

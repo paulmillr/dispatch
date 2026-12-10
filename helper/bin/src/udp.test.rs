@@ -1212,3 +1212,38 @@ fn bench_echo_during_upload() {
         println!("UDPSIM upload {name}: echo {echo_at:?} ms after the key, upload {upload_at:?} ms, sent {:?}, idle {}", path.sent, path.idle);
     }
 }
+
+#[test]
+fn way_open_rejects_short_preauth_datagrams() {
+    let mut server = Way::udp(Key([9; 16]), Role::Server, conn::CONFIG, None).unwrap();
+    let short = [0u8; 20];
+    assert!(matches!(
+        server.open(100, &short),
+        Err(crate::udp::way::Drop::Conn(crate::udp::conn::Drop::Datagram(ssp::transport::Drop::Size)))
+    ));
+}
+
+#[test]
+fn incoming_ordered_stream_enforces_aggregate_byte_cap() {
+    let mut server = Lanes::new(Way::udp(Key([7; 16]), Role::Server, conn::CONFIG, None).unwrap(), true);
+    let mut viewer = Way::udp(Key([7; 16]), Role::Client, conn::VIEWER, Some(1)).unwrap();
+    let mut tripped = false;
+    let payload = vec![0x41u8; 1024];
+    for stream in 1..=64u16 {
+        for chunk in 0..600u64 {
+            let offset = 1 + chunk * 1024;
+            let mut frame = Vec::new();
+            Frame::Stream(frame::Stream { object: stream, kind: ORDERED, offset, data: payload.clone() }).encode(&mut frame);
+            let candidate = Candidate { frame, item: None, eliciting: true, class: class::INPUT };
+            let now = 100 + u64::from(stream) * 1000 + chunk;
+            if let Some((dgram, _)) = viewer.send(now, &[candidate]) {
+                if server.open(now, &dgram).is_err() {
+                    tripped = true;
+                    break;
+                }
+            }
+        }
+        if tripped { break; }
+    }
+    assert!(tripped, "aggregate incoming ordered stream byte cap must reject unbounded out-of-order buffering");
+}

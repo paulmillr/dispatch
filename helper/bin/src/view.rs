@@ -354,7 +354,9 @@ impl Client {
 pub fn snapshot(state: &messages::api::PtyState) -> std::io::Result<term::Snapshot> {
     let broken = || std::io::Error::new(std::io::ErrorKind::InvalidData, "the pty's drawing state does not read");
     // A host's state builds a terminal of its size here: past any a helper makes (65535 a side is gigabytes).
-    if state.cols > crate::parts::pty::GRID || state.rows > crate::parts::pty::GRID { return Err(broken()) }
+    if state.cols == 0 || state.rows == 0 || state.cols > crate::parts::pty::GRID || state.rows > crate::parts::pty::GRID { return Err(broken()) }
+    if state.lines.len() > usize::from(state.rows) { return Err(broken()) }
+    if let Some(c) = &state.cursor && (c.x >= state.cols || c.y >= state.rows) { return Err(broken()) }
     let mut result = term::Term::new(term::Config { cols: state.cols, rows: state.rows, scrollback: 0, ..Default::default() }).snapshot();
     let d = &mut result.frame.display;
     let flags = &state.flags;
@@ -378,7 +380,9 @@ pub fn snapshot(state: &messages::api::PtyState) -> std::io::Result<term::Snapsh
     result.meta.cursor = state.cursor_color.as_ref().map(rgb);
     result.meta.palette = state.palette.iter().map(|c| (c.index, (c.red, c.green, c.blue))).collect();
     for (row, encoded) in result.buffers[usize::from(flags.alt)].iter_mut().zip(&state.lines) {
-        row.line = line(encoded)?;
+        let decoded = line(encoded)?;
+        if decoded.cells.len() != usize::from(state.cols) { return Err(broken()) }
+        row.line = decoded;
     }
     Ok(result)
 }

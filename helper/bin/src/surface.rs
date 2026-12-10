@@ -1313,6 +1313,7 @@ impl Reactor {
     }
 
     pub(crate) fn permissions(&mut self,grants:parts::permission::Grants){self.out.permissions=grants;}
+    pub(crate) fn restarted(&mut self){for part in &mut self.parts{part.restarted();}}
 
     /// Replace client adapters, preserving the backend held by the factory. Old output belongs to the old client.
     pub fn reset(&mut self,now: u64,factory: &mut impl FnMut() -> io::Result<Vec<Box<dyn Part>>>) -> io::Result<()> {
@@ -1576,6 +1577,7 @@ fn pass(link: &mut impl Link, reactor: &mut Reactor, start: std::time::Instant,
         // (udp.rs), the session's parts and objects stay; the receiver syncs again (spec "State machines"). Only a new
         // server process starts fresh.
         let restart = link.restarted();
+        if restart { reactor.restarted(); }
         let ready = &ready[mine..];
         let (rto,report) = (link.rto(),link.report());
         reactor.network(rto,report.clone());
@@ -1637,18 +1639,23 @@ fn take(parts: &mut [Box<dyn Part>], envelope: Envelope, now: u64, out: &mut Out
     if let Envelope::Call(c) = &envelope && c.route == 0 && let Some(admitted) = &mut out.admitted {
         admitted.insert(c.call, (c.part, capability.expect("a local call has a capability")));
     }
-    // A files object an attachment's read opens is heard under that read's capability, one a read the part owns opens (an
-    // image a view shows) with none; any other open or close of it ends that.
-    if let (Envelope::Call(c), Some((object, attachment))) = (&envelope, files) {
-        if attachment || capability == Some("") { out.objects.insert((c.part, object), capability.expect("a local call has a capability")); } else { out.objects.remove(&(c.part, object)); }
-    }
     match envelope {
         // The app's own helper (no grant set) is unrestricted; a granted client closes only what it owns.
         Envelope::Call(c) if unowned && out.permissions.borrow().is_some() => out.error(0, c.call, "permission_denied: this connection does not own that object"),
         Envelope::Call(c) if c.route == 0 && !crate::parts::permission::permits(&out.permissions, capability.expect("a local call has a capability")) => out.error(0, c.call, "permission_denied: This SSH feature is disabled"),
         Envelope::Call(c) if c.route == 0 => match parts.iter_mut().find(|p| p.id() == c.part) {
             Some(part) if !part.ready(c.command,&c.params)=>{out.waiting.push_back(c);},
-            Some(part) => part.call(c.call, c.command, &c.params, now, out),
+            Some(part) => {
+                let before = out.envelopes.len();
+                part.call(c.call, c.command, &c.params, now, out);
+                let rejected = out.envelopes[before..].iter().any(|e| matches!(e, Envelope::Result(r) if r.call == c.call && !matches!(r.outcome, Outcome::Ok(_))));
+                // A files object an attachment's read opens is heard under that read's capability, one a read the part
+                // owns opens (an image a view shows) with none; any other accepted open or close of it ends that.
+                if !rejected && let Some((object, attachment)) = files {
+                    if attachment || capability == Some("") { out.objects.insert((c.part, object), capability.expect("a local call has a capability")); }
+                    else { out.objects.remove(&(c.part, object)); }
+                }
+            }
             None => out.result(0, c.call, Outcome::Unsupported),
         },
         Envelope::Cancel(c) if c.route == 0 => {if let Some(at)=out.waiting.iter().position(|call|call.call==c.call){out.waiting.remove(at);out.error(0,c.call,"cancelled")}else{drop(parts.iter_mut().any(|p| p.cancel(c.call, now, out)))}},
@@ -1716,7 +1723,7 @@ fn settle(parts: &mut [Box<dyn Part>], now: u64, out: &mut Out) {
             // in pieces frames notices of its own), and never a journal row: system.row is the app's own journal's (a
             // replay's, its ticket the app's: it names no route), which no host has to give.
             if let Some(from) = from.filter(|from| *from != 0) {
-                passed.retain(|e| !matches!(e, Envelope::Notify(n) if n.route != from || n.part == commands::SystemOpen::PART));
+                passed.retain(|e| !matches!(e, Envelope::Notify(n) if n.route != from || n.part == commands::SystemOpen::PART || owner.is_some_and(|id| n.part != id)));
             }
             out.envelopes.extend(passed);
         }

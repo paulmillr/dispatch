@@ -194,7 +194,7 @@ final class ChatLink {
 
   /// A stored attachment's bytes on `route`, read as any host file (files.read; the chat's grant reads its stored copies).
   static func bytes(route: UInt64, path: String) async throws -> Data {
-    try await FilesLink.read(route, path: path, offset: 0, length: nil).data
+    try await FilesLink.read(route, path: path, offset: 0, length: UInt64(ChatAttachment.limit)).data
   }
 
   /// chat.setup on `route`: a harness's hooks audited (`enabled` nil) or turned on or off, for the account or (`terminal`,

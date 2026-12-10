@@ -166,7 +166,17 @@ pub(crate) fn hosted(notify: &api::notify::Chat) -> Result<(), String> {
         }
         N::Catalog(v) => version(v.version),
         N::Text(v) => version(v.version),
-        N::Root(r) => { version(r.version)?; version(r.count) }
+        N::Root(r) => {
+            version(r.version)?;
+            if r.count > <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 { return Err("chunk count is out of range".into()) }
+            Ok(())
+        }
+        N::Chunk(c) => {
+            if c.data.len() > state::CHUNK || c.index >= <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 {
+                return Err("chunk is out of range".into());
+            }
+            Ok(())
+        }
         N::Gone(g) => version(g.version),
         _ => Ok(()),
     }

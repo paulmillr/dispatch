@@ -54,7 +54,7 @@ mod tests {
             Tmux::command(&mut adapter,&mut BTreeMap::new(),&mut BTreeMap::new(),false,&mut false,&BTreeSet::new(),&mut model,&request,None,None,&mut out).map(|()|out.len())
         };
         for text in ["select-pane -L","resize-pane -Z","select-window -t :=1","select-layout even-horizontal","send-prefix"]{assert_eq!(run(text),Ok(1),"{text}");}
-        for text in ["select-pane -t %1 && touch x","select-pane $(touch x)","select-pane `touch x`","select-pane -t x | sh","select-pane > x","select-pane < x","select-pane;touch x","select-pane -t x;"]{
+        for text in ["select-pane -t %1 && touch x","select-pane $(touch x)","select-pane `touch x`","select-pane (touch x)","select-pane !touch","select-pane $HOME","select-pane -t x | sh","select-pane > x","select-pane < x","select-pane;touch x","select-pane -t x;"]{
             assert!(run(text).is_err(),"{text}");
         }
     }
@@ -232,7 +232,7 @@ impl Tmux {
             C::Command(p)=>{
                 let words:Vec<&str>=p.text.split(' ').collect();
                 if !FORWARDABLE.contains(&words[0])||p.text.chars().any(char::is_control)||words.iter().any(|w|*w=="{"||*w=="}"||w.ends_with(';'))
-                    ||p.text.contains(['`',';','|','&','<','>'])||p.text.contains("$("){return Err("unsupported: this tmux command cannot run from Dispatch".into())}
+                    ||p.text.contains(['`',';','|','&','<','>','(',')','!','$']){return Err("unsupported: this tmux command cannot run from Dispatch".into())}
                 adapter.request(p.text.clone(),out);return Ok(())
             },
             C::Focus(p)=>{let Some(id)=p.pane else{return Ok(())};Command::Focus(id)},C::Detach(p)=>Command::Detach(p.node),

@@ -290,9 +290,12 @@ impl Line {
         }
     }
 
-    /// `point` joins the cluster of cell `x`.
+    /// `point` joins the cluster of cell `x` (bounded to `CLUSTER_POINTS` code points).
     pub fn join(&mut self, x: usize, point: u32) {
         let mut text = self.text(self.cells[x]);
+        if text.chars().count() >= crate::print::CLUSTER_POINTS {
+            return;
+        }
         text.extend(char::from_u32(point));
         if self.clusters.len() > self.cells.len() {
             self.compact();

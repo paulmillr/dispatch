@@ -164,6 +164,8 @@ fn command(settings: &Settings, program: &Path, path: &Path, filters: &[String],
     command.env("GIT_TERMINAL_PROMPT", "0");
     command.env("GIT_PAGER", "cat");
     command.env("GIT_NO_LAZY_FETCH", "1");
+    // On Git < 2.45 (where GIT_NO_LAZY_FETCH is ignored), GIT_ALLOW_PROTOCOL="" overrides repo-local protocol.<name>.allow.
+    command.env("GIT_ALLOW_PROTOCOL", "");
     // User and system configuration are not needed to read repository state and add independent executable
     // configuration sources. Repository-local configuration is inspected afresh immediately below.
     command.env("GIT_CONFIG_GLOBAL", "/dev/null");
@@ -187,4 +189,18 @@ fn command(settings: &Settings, program: &Path, path: &Path, filters: &[String],
     }
     command.args(&args[1..]);
     command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn git_command_disables_all_protocols() {
+        let cmd = command(&crate::parts::git::native::Settings::default(), Path::new("/usr/bin/git"), Path::new("."), &[], &[], &["status"]);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs.iter().any(|(k, v)| *k == "GIT_ALLOW_PROTOCOL" && *v == Some(OsStr::new(""))));
+        assert!(envs.iter().any(|(k, v)| *k == "GIT_NO_LAZY_FETCH" && *v == Some(OsStr::new("1"))));
+    }
 }

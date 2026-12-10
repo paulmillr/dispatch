@@ -12,6 +12,8 @@ use store::{Locked, Record, entries, error, guard, lock, same};
 
 /// Incomplete entries expire after a day without a request or new data.
 const GRACE: Duration = Duration::from_secs(24 * 60 * 60);
+/// Cap on abandoned partial downloads when `limit == 0` disables completed-entry retention (512 MiB).
+const PARTIAL_LIMIT: u64 = 512 << 20;
 /// Shared wall clock for requests, cleanup and outstanding writers.
 pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 
@@ -258,10 +260,11 @@ impl Cache {
         // Still over the limit with what LRU could evict gone: the partials no download holds go too, the oldest first,
         // so downloads left unfinished (a host's declared sizes, up to the read's bound) never hold the disk past the
         // limit for their grace. One a writer holds stays (its lock).
-        if self.limit != 0 && result.bytes > self.limit {
+        let partial_limit = if self.limit == 0 { PARTIAL_LIMIT } else { self.limit };
+        if result.bytes > partial_limit {
             resumable.sort_by_key(|(activity, entry)| (*activity, entry.name.clone()));
             for (_, entry) in resumable {
-                if result.bytes <= self.limit { break }
+                if result.bytes <= partial_limit { break }
                 let file = match lock(&entry.path, false, false) {
                     Ok(file) => file,
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,

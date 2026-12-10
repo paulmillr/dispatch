@@ -572,12 +572,13 @@ pub(crate) fn decode_line(r: &mut Reader) -> Option<Line> {
                 continue;
             }
             1 | 4 => {
-                let text = r.string().filter(|text| !text.is_empty())?;
+                let text = r.string().filter(|text| !text.is_empty() && !text.chars().any(is_terminal_control))?;
                 line.clusters.push(text);
                 (CLUSTER | (line.clusters.len() - 1) as u32, marker == 4)
             }
-            2 | 5 => (decode_char(r, None).filter(|point| (*point < 0x20) == (marker == 5))?, marker == 2),
-            _ => (decode_char(r, Some(marker)).filter(|point| *point >= 0x20)?, false),
+            2 => (decode_char(r, None).filter(|point| !char::from_u32(*point).is_none_or(is_terminal_control))?, true),
+            5 => return None,
+            _ => (decode_char(r, Some(marker)).filter(|point| !char::from_u32(*point).is_none_or(is_terminal_control))?, false),
         };
         line.cells[x] = Cell { text, attr: 0, wide: if wide { Wide::Wide } else { Wide::Narrow } };
         if wide {
@@ -602,6 +603,12 @@ pub(crate) fn decode_line(r: &mut Reader) -> Option<Line> {
     }
     line.compact();
     Some(line)
+}
+
+/// C0 (0x00..=0x1F) and C1 (0x80..=0x9F) control characters that must never appear in terminal cell text.
+fn is_terminal_control(c: char) -> bool {
+    let n = c as u32;
+    n < 0x20 || (0x80..=0x9F).contains(&n)
 }
 
 /// A UTF-8 code point: its first byte given, or read.

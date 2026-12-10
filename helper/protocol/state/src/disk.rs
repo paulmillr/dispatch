@@ -60,11 +60,17 @@ fn fill(file: &dyn Source, at: u64, buffer: &mut [u8]) -> io::Result<usize> {
     Ok(done)
 }
 
+/// Maximum file size supported by on-disk Merkle state sync (4 GiB; keeps the in-memory hash tree bounded).
+pub const MAX_FILE: u64 = 4 << 30;
+
 /// Hashes a file window in one pass, `FANOUT` chunks a read: its chunks' leaves, and the length read.
 fn leaves(file: &dyn Source, offset: u64, length: u64) -> io::Result<(Vec<Hash>, u64)> {
     // Bound the window at the current EOF. Callers that need a revision check metadata around this read.
     let length = file.length()?.saturating_sub(offset).min(length);
-    let hint = length.div_ceil(CHUNK as u64) as usize;
+    if length > MAX_FILE {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file exceeds maximum state size"));
+    }
+    let hint = (length.div_ceil(CHUNK as u64) as usize).min(1 << 18);
     let (mut leaves, mut buffer, mut size) = (Vec::with_capacity(hint), vec![0; FANOUT * CHUNK], 0);
     for _ in 0.. {
         let take = (length-size).min(buffer.len() as u64) as usize;
@@ -155,8 +161,18 @@ impl Cached {
 
     /// Writes `data` at chunk `index`'s offset.
     fn write(&mut self, index: usize, data: &[u8]) -> io::Result<()> {
-        self.file.write_all_at(data, (index * CHUNK) as u64)?;
-        self.length = self.length.max((index * CHUNK + data.len()) as u64);
+        if data.len() > CHUNK {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "cached chunk exceeds maximum size"));
+        }
+        let offset = u64::try_from(index).ok().and_then(|i| i.checked_mul(CHUNK as u64))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cached chunk offset overflow"))?;
+        let end = offset.checked_add(data.len() as u64)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cached chunk end overflow"))?;
+        if end > MAX_FILE {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "cached file exceeds maximum size"));
+        }
+        self.file.write_all_at(data, offset)?;
+        self.length = self.length.max(end);
         Ok(())
     }
 
@@ -175,6 +191,7 @@ impl Cached {
 impl Store for Cached {
     /// One tree group of chunks: what a walk keeps waiting, in memory (the ones past the end are parked on disk).
     const SPARES: usize = FANOUT;
+    const MAX_CHUNKS: usize = (MAX_FILE as usize).div_ceil(CHUNK);
 
     fn park(&mut self, index: usize, data: &[u8]) -> io::Result<bool> {
         assert!(index >= self.count, "a parked chunk is past the ones held");

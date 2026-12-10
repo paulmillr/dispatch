@@ -405,6 +405,19 @@ impl Lanes {
                     let (inc, buffer) = self.inc.entry(s.object).or_insert_with(|| (Incoming::new(crate::udp::WINDOW), Vec::new()));
                     buffer.extend(inc.receive(s.offset, &s.data));
                     envelopes.extend(crate::surface::envelopes(buffer)?);
+                    let mut active = 0usize;
+                    let mut buffered = 0usize;
+                    for (inc, buf) in self.inc.values() {
+                        let bytes = inc.buffered().saturating_add(buf.len());
+                        if bytes > 0 { active += 1; }
+                        buffered = buffered.saturating_add(bytes);
+                    }
+                    if active > INCOMING_STREAMS {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "too many buffered incoming ordered streams"));
+                    }
+                    if buffered > INCOMING_BYTES {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "incoming ordered stream buffer limit exceeded"));
+                    }
                 }
                 // A broken one is a datagram's loss, not the link's.
                 Frame::Stream(s) if s.object == 0 && s.kind == ONCE => envelopes.extend(Envelope::decode(&s.data)),
@@ -415,7 +428,13 @@ impl Lanes {
                     let (lowest, taken) = &mut self.taken;
                     *lowest = (*lowest).max(floor);
                     taken.retain(|n| *n >= *lowest);
-                    if s.offset >= *lowest && taken.insert(s.offset) { envelopes.extend(Envelope::decode(c.rest())); }
+                    if s.offset >= *lowest && !taken.contains(&s.offset) {
+                        if taken.len() >= TAKEN_LIMIT {
+                            return Err(io::Error::new(io::ErrorKind::InvalidData, "resend tracking limit exceeded"));
+                        }
+                        taken.insert(s.offset);
+                        envelopes.extend(Envelope::decode(c.rest()));
+                    }
                 }
                 Frame::Bye(_) => { self.ended = true; self.heard_bye = true; }
                 _ => {}
@@ -846,6 +865,9 @@ pub mod socket;
 pub mod bind;
 
 const WINDOW: u64 = 1 << 20;
+const INCOMING_STREAMS: usize = 4096;
+const INCOMING_BYTES: usize = 32 << 20;
+const TAKEN_LIMIT: usize = 4096;
 
 #[cfg(test)]
 mod fixture;

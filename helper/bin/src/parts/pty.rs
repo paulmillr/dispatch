@@ -36,9 +36,19 @@ pub(crate) fn hosted(notify: &notify::Pty) -> Result<(), String> {
     match notify {
         notify::Pty::State(update) => hosted_update(update),
         notify::Pty::History(update) => { position(update.version, "version")?; hosted_history(&update.history) }
-        notify::Pty::Root(root) => { position(root.version, "version")?; position(root.count, "chunk count") }
+        notify::Pty::Root(root) => {
+            position(root.version, "version")?;
+            if root.count > <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 { return Err("chunk count is out of range".into()) }
+            Ok(())
+        }
         notify::Pty::Gone(gone) => position(gone.version, "version"),
-        notify::Pty::Event(_) | notify::Pty::Chunk(_) | notify::Pty::Hashes(_) => Ok(()),
+        notify::Pty::Chunk(chunk) => {
+            if chunk.data.len() > state::CHUNK || chunk.index >= <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 {
+                return Err("chunk is out of range".into());
+            }
+            Ok(())
+        }
+        notify::Pty::Event(_) | notify::Pty::Hashes(_) => Ok(()),
     }
 }
 

@@ -614,4 +614,39 @@ mod bounded {
         let reply = term.feed(format!("\x1bP+q{names}\x1b\\").as_bytes());
         assert_eq!(reply, b"\x1bP1+r436F=323536\x1b\\");
     }
+
+    #[test]
+    fn cluster_stops_growing_when_mode_2027_is_disabled() {
+        let mut term = Term::new(Config::default());
+        let mut input = Vec::from(&b"\x1b[?2027la"[..]);
+        for _ in 0..10_000 { input.extend_from_slice("\u{0301}".as_bytes()); }
+        let start = Instant::now();
+        term.feed(&input);
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+        let line = term.line(0);
+        assert!(line.text(line.cells[0]).chars().count() <= crate::print::CLUSTER_POINTS);
+    }
+
+    #[test]
+    fn wire_decode_line_rejects_control_characters_and_marker_five() {
+        let mut bad_cluster = Vec::new();
+        crate::wire::varint(&mut bad_cluster, 4); // cols
+        crate::wire::varint(&mut bad_cluster, 1 << 2); // written = 1
+        bad_cluster.push(1); // narrow cluster
+        let payload = b"a\x1b]52;c;eA==\x07";
+        crate::wire::varint(&mut bad_cluster, payload.len() as u64);
+        bad_cluster.extend_from_slice(payload);
+        crate::wire::varint(&mut bad_cluster, 0);
+        crate::wire::varint(&mut bad_cluster, 0);
+        assert!(crate::wire::decode_line(&mut crate::wire::Reader { data: &bad_cluster, at: 0 }).is_none());
+
+        let mut bad_marker5 = Vec::new();
+        crate::wire::varint(&mut bad_marker5, 4);
+        crate::wire::varint(&mut bad_marker5, 1 << 2);
+        bad_marker5.push(5);
+        bad_marker5.push(0x1b);
+        crate::wire::varint(&mut bad_marker5, 0);
+        crate::wire::varint(&mut bad_marker5, 0);
+        assert!(crate::wire::decode_line(&mut crate::wire::Reader { data: &bad_marker5, at: 0 }).is_none());
+    }
 }

@@ -88,6 +88,10 @@ pub(crate) fn capability(part: u16, id: u16, params: &[u8], attachment: bool) ->
             command::Chat::Pace(_) | command::Chat::Background(_) => "",
             command::Chat::Setup(_) => required("installation.install"),
             command::Chat::AttachmentPut(_) => required("attachments.put"),
+            command::Chat::Side(_) => cap::AGENT_SIDE,
+            command::Chat::QueueAdd(_) | command::Chat::QueueEdit(_) | command::Chat::QueueOrder(_)
+                | command::Chat::QueueSend(_) | command::Chat::QueueHold(_) | command::Chat::QueueEditing(_)
+                | command::Chat::QueueResume(_) => cap::AGENT_QUEUE,
             command::Chat::Open(_) | command::Chat::Launches(_) | command::Chat::Projects(_) | command::Chat::Have(_) | command::Chat::GetHashes(_) | command::Chat::Cancel(_)
                 | command::Chat::Get(_) | command::Chat::Limits(_) | command::Chat::LimitsRows(_) => required("chat.open"),
             _ => required("chat.send"),

@@ -6,8 +6,8 @@ use crate::term::{Term, mode};
 use crate::unicode::{EXTENDED_PICTOGRAPHIC, breaks, props};
 
 /// DEC special graphics for 0x60..=0x7E (VT100 line drawing).
-/// Code points one grapheme cluster holds at most (`attach`).
-const CLUSTER_POINTS: usize = 32;
+/// Code points one grapheme cluster holds at most (`attach` and `Line::join`).
+pub(crate) const CLUSTER_POINTS: usize = 32;
 
 const DEC: [u32; 31] = [
     0x25C6, 0x2592, 0x2409, 0x240C, 0x240D, 0x240A, 0x00B0, 0x00B1, 0x2424, 0x240B, 0x2518, 0x2510, 0x250C, 0x2514, 0x253C, 0x23BA,

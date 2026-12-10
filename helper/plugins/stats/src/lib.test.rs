@@ -112,3 +112,20 @@ fn pieces_give_back_whole_sends_or_nothing() {
     }
     assert_eq!(small.iter().cloned().map(carried).collect::<Vec<_>>(), small.into_iter().map(Err).collect::<Vec<_>>());
 }
+
+#[test]
+fn decode_discards_non_stats_and_nonzero_routes() {
+    use messages::api::{Envelope, EnvelopeNotify};
+    let sample = Notify::Stats(notify::Stats::Sample(Default::default()));
+    let (stats_part, sample_id) = sample.id();
+    let encoded = sample.encoded();
+    let smuggled = Envelope::Notify(EnvelopeNotify { route: 0, part: stats_part + 1, notify: 0, data: vec![1, 2, 3] });
+    let wrong_route = Envelope::Notify(EnvelopeNotify { route: 9, part: stats_part, notify: sample_id, data: encoded.clone() });
+    let legit = Envelope::Notify(EnvelopeNotify { route: 0, part: stats_part, notify: sample_id, data: encoded.clone() });
+    let mut bundle = Vec::new();
+    for env in [&smuggled, &wrong_route, &legit] {
+        messages::wire::sized(&mut bundle, |out| env.write(out));
+    }
+    let decoded = decode(&bundle);
+    assert_eq!(decoded, vec![EnvelopeNotify { route: 0, part: stats_part, notify: sample_id, data: encoded }]);
+}

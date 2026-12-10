@@ -191,7 +191,7 @@ impl<'a> Record<'a> {
     }
 }
 
-/// An argument for a command line: in double quotes, with `\`, `"`, `$` and control characters escaped.
+/// An argument for a command line: in double quotes, with `\`, `"`, `$`, `` ` ``, `!` and control characters escaped.
 pub fn quote(text: &str) -> String {
     let mut quoted = String::from("\"");
     for character in text.chars() {
@@ -200,6 +200,7 @@ pub fn quote(text: &str) -> String {
                 quoted.push('\\');
                 quoted.push(character);
             }
+            '`' | '!' => quoted.push_str(&format!("\\{:03o}", character as u32)),
             control if (control as u32) < 32 || control == '\x7f' => {
                 quoted.push_str(&format!("\\{:03o}", control as u32))
             }
@@ -208,4 +209,14 @@ pub fn quote(text: &str) -> String {
     }
     quoted.push('"');
     quoted
+}
+
+#[cfg(test)]
+mod quote_tests {
+    use super::quote;
+
+    #[test]
+    fn quote_escapes_backticks_and_bangs() {
+        assert_eq!(quote("$(id)`id`!1"), "\"\\$(id)\\140id\\140\\0411\"");
+    }
 }

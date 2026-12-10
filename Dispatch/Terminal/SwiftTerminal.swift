@@ -188,13 +188,15 @@ final class SwiftBackend: TerminalBackend {
 /// TerminalEvents, the clipboard follows TerminalClipboard. Called on the main queue.
 enum TerminalLinkPolicy {
     static func confirmationScheme(for value: String) -> String? {
-        guard let scheme = URLComponents(string: value)?.scheme?.lowercased() else { return nil }
-        return ["http", "https"].contains(scheme) ? nil : scheme
+        if opensHyperlink(value) { return nil }
+        if let scheme = URLComponents(string: value)?.scheme?.lowercased(), !scheme.isEmpty { return scheme }
+        return "local"
     }
 
     /// Whether an OSC 8 hyperlink's target may open: a web address with a host. Its text can say anything, so it is
     /// never opened without asking (`openHyperlink`).
     static func opensHyperlink(_ value: String) -> Bool {
+        guard !value.isEmpty, !value.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return false }
         guard let url = URLComponents(string: value), let scheme = url.scheme?.lowercased() else { return false }
         return ["http", "https"].contains(scheme) && !(url.host ?? "").isEmpty
     }
@@ -307,10 +309,14 @@ private final class SwiftHost: SurfaceHost {
     func open(_ kind: SurfaceAction.OpenKind, _ url: [UInt8]) throws {
         guard kind != .osc8 else { throw CocoaError(.featureUnsupported) }
         let value = String(decoding: url, as: UTF8.self)
-        if let scheme = TerminalLinkPolicy.confirmationScheme(for: value) {
+        guard !value.isEmpty, !value.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
+            throw CocoaError(.fileReadInvalidFileName)
+        }
+        let scheme = TerminalLinkPolicy.confirmationScheme(for: value)
+        if let scheme {
             let allowed = MainActor.assumeIsolated {
                 let alert = NSAlert()
-                alert.messageText = "Open \(scheme) link?"
+                alert.messageText = scheme == "local" ? "Open local target?" : "Open \(scheme) link?"
                 alert.informativeText = String(value.prefix(512))
                 alert.addButton(withTitle: "Cancel")
                 alert.addButton(withTitle: "Open")
@@ -318,9 +324,12 @@ private final class SwiftHost: SurfaceHost {
             }
             guard allowed else { throw CocoaError(.userCancelled) }
         }
+        // Schemeless local targets become absolute paths so `/usr/bin/open` never parses a leading `-` as an option.
+        let target = scheme == "local" ? URL(fileURLWithPath: value).path : value
+        guard !target.hasPrefix("-") else { throw CocoaError(.fileReadInvalidFileName) }
         let opener = Process()
         opener.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        opener.arguments = (kind == .text ? ["-t"] : []) + [value]
+        opener.arguments = (kind == .text ? ["-t"] : []) + [target]
         try opener.run()
     }
 

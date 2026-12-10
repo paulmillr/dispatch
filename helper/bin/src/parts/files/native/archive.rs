@@ -374,41 +374,119 @@ pub(super) fn append(staging: &Staging, bytes: &[u8]) -> io::Result<u64> {
 }
 
 /// Job::Rename across volumes, as a move there is (Foundation's moveItem): `from` copied to `to`, which must not exist
-/// (AlreadyExists), with each file's bytes, permissions and modification time, folders with what is in them and
-/// symbolic links as links; then `from` removed. A copy that fails is removed again, `from` left as it was.
-pub(super) fn moved(from: &Path, to: &Path) -> io::Result<()> {
-    // `made`: this copy made the entry at its path (only then may a failure remove it).
-    fn copy(from: &Path, to: &Path, made: &mut bool) -> io::Result<()> {
-        let metadata = fs::symlink_metadata(from)?;
-        let kind = metadata.file_type();
-        if kind.is_symlink() {
-            std::os::unix::fs::symlink(fs::read_link(from)?, to)?;
-            *made = true;
-            return Ok(());
-        }
-        if kind.is_dir() {
-            fs::create_dir(to)?;
-            *made = true;
-            for entry in fs::read_dir(from)? {
-                let name = entry?.file_name();
-                copy(&from.join(&name), &to.join(&name), &mut false)?;
-            }
-        } else if kind.is_file() {
-            let mut target = File::options().write(true).create_new(true).mode(0o600).open(to)?;
-            *made = true;
-            io::copy(&mut File::open(from)?, &mut target)?;
-        } else {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "only files, folders and symbolic links move to another volume"));
-        }
-        fs::set_permissions(to, fs::Permissions::from_mode(metadata.permissions().mode() & 0o7777))?;
-        File::open(to)?.set_modified(metadata.modified()?)
-    }
+/// (AlreadyExists), iteratively through pinned directory descriptors (`O_NOFOLLOW | O_NONBLOCK`, bounded by `CONTENT`,
+/// `UNPACK_LIMIT`, `RESERVE`, and `stop`, stripping set-id bits), then `from` removed. A copy that fails is removed
+/// again, `from` left as it was.
+pub(super) fn moved(from: &Path, to: &Path, stop: &Stop) -> io::Result<()> {
+    let (Some(src_parent), Some(src_name), Some(dst_parent), Some(dst_name)) =
+        (from.parent(), from.file_name(), to.parent(), to.file_name())
+    else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let src_root = native::directory(src_parent, false)?;
+    let dst_root = native::directory(dst_parent, false)?;
+    let room = stats::available(dst_parent)?.saturating_sub(RESERVE);
     let mut made = false;
-    if let Err(error) = copy(from, to, &mut made) {
-        if made { let _ = remove_tree(to); }
+    let mut entries = 0u64;
+    let mut copied = 0u64;
+    let mut buffer = vec![0u8; 65_536];
+    let mut finish_dirs: Vec<(File, u32, std::time::SystemTime)> = Vec::new();
+
+    let copy_one = |src_dir: &File,
+                    src_entry: &OsStr,
+                    dst_dir: &File,
+                    dst_entry: &OsStr,
+                    top: bool,
+                    made: &mut bool,
+                    entries: &mut u64,
+                    copied: &mut u64,
+                    buffer: &mut [u8],
+                    dirs: &mut Vec<(File, File)>,
+                    finish_dirs: &mut Vec<(File, u32, std::time::SystemTime)>|
+     -> io::Result<()> {
+        if stop.is_set() {
+            return Err(stopped());
+        }
+        *entries += 1;
+        if *entries > UNPACK_LIMIT {
+            return Err(exceeded());
+        }
+        match native::read_link(src_dir, src_entry) {
+            Ok(target) => {
+                native::symlink(dst_dir, &target, dst_entry)?;
+                if top { *made = true; }
+                return Ok(());
+            }
+            Err(e) if e.raw_os_error() == Some(22) => {} // EINVAL: not a symlink.
+            Err(e) => return Err(e),
+        }
+        let mut src_file = native::open(src_dir, src_entry, None)?;
+        let metadata = src_file.metadata()?;
+        let kind = metadata.file_type();
+        let mode = metadata.permissions().mode() & 0o777;
+        let modified = metadata.modified()?;
+        if kind.is_dir() {
+            native::mkdir(dst_dir, dst_entry, 0o700)?;
+            if top { *made = true; }
+            let src_child = native::folder(src_dir, src_entry)?;
+            let dst_child = native::folder(dst_dir, dst_entry)?;
+            finish_dirs.push((dst_child.try_clone()?, mode, modified));
+            dirs.push((src_child, dst_child));
+            Ok(())
+        } else if kind.is_file() {
+            let mut dst_file = native::open(dst_dir, dst_entry, Some(0o600))?;
+            if top { *made = true; }
+            loop {
+                if stop.is_set() {
+                    return Err(stopped());
+                }
+                let n = src_file.read(buffer)?;
+                if n == 0 {
+                    break;
+                }
+                let total = copied.checked_add(n as u64).filter(|&t| t <= CONTENT)
+                    .ok_or_else(|| limited("more than 64 GiB of content"))?;
+                if total > room {
+                    return Err(limited("not enough free space in the target folder"));
+                }
+                dst_file.write_all(&buffer[..n])?;
+                *copied = total;
+            }
+            dst_file.set_permissions(fs::Permissions::from_mode(mode))?;
+            dst_file.set_times(fs::FileTimes::new().set_modified(modified))
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "only files, folders and symbolic links move to another volume",
+            ))
+        }
+    };
+
+    let result = (|| -> io::Result<()> {
+        let mut pending: Vec<(File, File)> = Vec::new();
+        copy_one(&src_root, src_name, &dst_root, dst_name, true, &mut made, &mut entries, &mut copied, &mut buffer, &mut pending, &mut finish_dirs)?;
+        while let Some((src_dir, dst_dir)) = pending.pop() {
+            if stop.is_set() {
+                return Err(stopped());
+            }
+            for (name, _) in native::entries_bounded(&src_dir, UNPACK_LIMIT as usize)? {
+                copy_one(&src_dir, &name, &dst_dir, &name, false, &mut made, &mut entries, &mut copied, &mut buffer, &mut pending, &mut finish_dirs)?;
+            }
+        }
+        // Apply directory permissions and timestamps deepest-first after populating contents.
+        for (dir, mode, modified) in finish_dirs.into_iter().rev() {
+            dir.set_times(fs::FileTimes::new().set_modified(modified))?;
+            dir.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        if made {
+            let _ = remove_at(&dst_root, dst_name);
+        }
         return Err(error);
     }
-    remove_tree(from)
+    remove_at(&src_root, src_name)
 }
 
 /// Job::RemoveTree: the entry at `path`, through its pinned parent (see remove_at).
