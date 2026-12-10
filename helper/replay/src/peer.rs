@@ -1201,8 +1201,24 @@ impl Peer {
                     f.envelope.as_ref().map_or("close".into(), described))));
             }
         }
+        // The app sends nothing on a route after its ssh.close: its calls there that the recording had and it has not
+        // sent never come. Its own work on that route (an integration's next query, started when a call before it was
+        // answered) reached the helper before the route ended in the recording, not here: whether it did was its own
+        // timing, so it holds no step and no helper frame after it.
+        if let Envelope::Call(call) = &envelope && let Some(route) = ssh_close(call) { self.closing(route) }
         let reply = self.take(&envelope)?;
         Ok(reply.into_iter().chain(self.emit()?).collect())
+    }
+
+    /// The app closed host `route`: its recorded calls on it not sent pass by with their results, listed on standard
+    /// error (as the app's close passes its unsent ones: `unsent`).
+    fn closing(&mut self, route: u64) {
+        for index in (0..self.frames.len()).filter(|&i| self.required(i, false)).collect::<Vec<_>>() {
+            let Some(Envelope::Call(c)) = &self.frames[index].envelope else { continue };
+            if c.route != route || system(c) { continue }
+            eprintln!("replay-peer relaxed: unsent before its route's close {}", described(&Envelope::Call(c.clone())));
+            self.pass(index);
+        }
     }
 
     /// Where the helper's fixture I/O holds the link: the place of its first frame not done (a request not asked yet, an

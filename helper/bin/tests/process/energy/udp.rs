@@ -104,14 +104,19 @@ fn finished(app: &mut App, call: u64) -> Outcome {
             n => n.unwrap(),
         };
         assert_ne!(n, 0, "helper ended: {}", std::fs::read_to_string(app.root.join("helper.log")).unwrap());
+        // An app that says what it took (its link paced: `App::heartbeat`) says it after each read, as `App::take` does.
+        if let Some(received) = app.received { app.heartbeat(received + n as u64); }
         app.bytes.extend_from_slice(&bytes[..n]);
         app.records.extend(envelopes(&mut app.bytes).unwrap());
     }
 }
 
 /// Opens a host on UDP through the ssh fixture, at `address` (the host's name ssh resolves): its route.
-fn udp_host(app: &mut App, address: &str) -> u64 {
-    let login = fixture(app, false);
+fn udp_host(app: &mut App, address: &str) -> u64 { host(app, address, false) }
+
+/// Opens a host through the ssh fixture, on UDP or (`pipe`) on ssh's channel: its route.
+fn host(app: &mut App, address: &str, pipe: bool) -> u64 {
+    let login = fixture(app, pipe);
     let ssh = app.root.join("ssh-fixture");
     std::fs::write(&ssh, std::fs::read_to_string(&ssh).unwrap().replace("hostname 127.0.0.1", &format!("hostname {address}"))).unwrap();
     app.call(1, commands::MuxOpen::PART, commands::MuxOpen::ID, api::MuxOpenParams { features: None, object: 1, key: api::MuxKey::Backends }.encoded());
@@ -140,7 +145,7 @@ fn udp_host(app: &mut App, address: &str) -> u64 {
             }
             Envelope::Notify(n) => {
                 let Some(Notify::Ssh(notify::Ssh::Opened(opened))) = Notify::read(n.part, n.notify, &n.data) else { unreachable!() };
-                assert_eq!(opened.transport, api::HostTransport::UDP, "the host is on UDP");
+                assert_eq!(opened.transport, if pipe { api::HostTransport::SSH } else { api::HostTransport::UDP }, "the host's transport");
                 return opened.route;
             }
             _ => unreachable!(),
@@ -206,5 +211,87 @@ fn energy_udp_bulk() {
         let Outcome::Ok(bytes) = outcome else { panic!("chat.attachment.put: {outcome:?}") };
         assert_eq!(commands::ChatAttachmentPut::read_result(&bytes).unwrap().size, 4_000_000);
     });
+    app.end();
+}
+
+/// A host on ssh's channel (the paced link between two helpers) and the app's own link left idle: what each helper
+/// process costs per second meanwhile (CPU, interrupt wakeups), after one exchange. `DISPATCH_ENERGY_SECONDS` long.
+#[test]
+#[ignore = "a measurement over the ssh fixture (docs/benchmarks.md)"]
+fn energy_paced_idle() {
+    println!();
+    let helper = std::fs::canonicalize(App::helper()).unwrap();
+    let mut app = App::new();
+    let route = host(&mut app, "127.0.0.1", true);
+    call_on(&mut app, route, 50, commands::SshHost::PART, commands::SshHost::ID, api::SshHostParams {}.encoded());
+    assert!(matches!(finished(&mut app, 50), Outcome::Ok(_)), "ssh.host");
+    // As the app, which says what it took (DispatchLink `heartbeat: true`): its link is paced from then on.
+    app.heartbeat(0);
+    let seconds = std::env::var("DISPATCH_ENERGY_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(30);
+    let pids = helpers(&helper);
+    let before: Vec<(u64, u64, u64)> = pids.iter().map(|pid| usage(*pid)).collect();
+    let start = Instant::now();
+    let mut read = 0usize;
+    while start.elapsed() < Duration::from_secs(seconds) {
+        if !io::wait(&[(app.output.as_raw_fd(), false)], Some(200))[0].0 { continue }
+        let mut bytes = [0; 1 << 16];
+        if let Ok(n) = app.output.read(&mut bytes) { read += n; }
+    }
+    let elapsed = start.elapsed().as_secs_f64();
+    println!("ENERGY idle app_bytes_per_s {:.1}", read as f64 / elapsed);
+    for (pid, (cpu, idle, interrupts)) in pids.iter().zip(before) {
+        let (cpu2, idle2, interrupts2) = usage(*pid);
+        println!("ENERGY idle cpu_percent[{}] {:.3}", arguments(*pid), (cpu2 - cpu) as f64 / 1e9 / elapsed * 100.0);
+        println!("ENERGY idle interrupt_wakeups_per_s[{}] {:.2}", arguments(*pid), (interrupts2 - interrupts) as f64 / elapsed);
+        println!("ENERGY idle idle_wakeups_per_s[{}] {:.2}", arguments(*pid), (idle2 - idle) as f64 / elapsed);
+    }
+    app.end();
+}
+
+/// A host on ssh's channel (the paced link between two helpers) left idle twice for `DISPATCH_IDLE_SECONDS` (360 by
+/// default: longer than anything else waits; the link says nothing meanwhile), each time then used both ways: a 2 MB
+/// host file read (the read that once stalled when only heartbeats went one way), a 1 MB attachment stored on the host,
+/// and ssh.host. Each must finish in normal time. A measurement-length run: ignored, run by name.
+#[test]
+#[ignore = "waits two long idle periods (docs/benchmarks.md)"]
+fn idle_host_answers_after_long_idle() {
+    let idle = std::env::var("DISPATCH_IDLE_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(360);
+    let mut app = App::new();
+    // As the app: it says what it took after each read (DispatchLink `heartbeat: true`), so its link is paced.
+    app.received = Some(0);
+    let route = host(&mut app, "127.0.0.1", true);
+    let file = app.root.join("idle.bin");
+    let data = noise(2_000_000, 3);
+    std::fs::write(&file, &data).unwrap();
+    let mut call = 200;
+    for round in 1..=2u8 {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(idle) {
+            if !io::wait(&[(app.output.as_raw_fd(), false)], Some(1000))[0].0 { continue }
+            let mut bytes = [0; 1 << 16];
+            if let Ok(n) = app.output.read(&mut bytes) && n > 0 && let Some(received) = app.received { app.heartbeat(received + n as u64); }
+        }
+        let started = Instant::now();
+        call += 1;
+        call_on(&mut app, route, call, commands::SshHost::PART, commands::SshHost::ID, api::SshHostParams {}.encoded());
+        assert!(matches!(finished(&mut app, call), Outcome::Ok(_)), "round {round}: ssh.host");
+        println!("IDLE round {round}: ssh.host {:?}", started.elapsed());
+        call += 1;
+        let params = api::FilesReadParams { object: 60 + u32::from(round), path: file.as_os_str().as_encoded_bytes().to_vec(), offset: 0, ..Default::default() };
+        call_on(&mut app, route, call, commands::FilesRead::PART, commands::FilesRead::ID, params.encoded());
+        let Outcome::Ok(bytes) = finished(&mut app, call) else { panic!("round {round}: files.read failed") };
+        let read = commands::FilesRead::read_result(&bytes).unwrap();
+        assert_eq!(std::fs::read(std::ffi::OsStr::from_bytes(&read.path)).unwrap(), data, "round {round}: the read is exact");
+        let read_took = started.elapsed();
+        println!("IDLE round {round}: files.read {read_took:?}");
+        call += 1;
+        call_on(&mut app, route, call, commands::ChatAttachmentPut::PART, commands::ChatAttachmentPut::ID,
+            api::ChatAttachmentPutParams { name: format!("upload-{round}.bin"), bytes: noise(1_000_000, round) }.encoded());
+        let Outcome::Ok(bytes) = finished(&mut app, call) else { panic!("round {round}: chat.attachment.put failed") };
+        assert_eq!(commands::ChatAttachmentPut::read_result(&bytes).unwrap().size, 1_000_000);
+        let took = started.elapsed();
+        println!("IDLE round {round} after {idle} s: read {read_took:?}, all three {took:?}");
+        assert!(took < Duration::from_secs(10), "round {round}: answered in normal time after the idle period ({took:?})");
+    }
     app.end();
 }

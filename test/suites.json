@@ -1332,6 +1332,7 @@
     "DispatchTests/SSHHerdrIntegrationTests/testRemovingOnlyHerdrPermissionRetainsRecovery": "full",
     "DispatchTests/SSHHerdrIntegrationTests/testTmuxThenHerdrRevocationRetainsBothSessions": "full",
     "DispatchTests/SSHHostIsolationIntegrationTests/testDistinctAuthenticatedHostsIsolateCollidingHerdrAndCodexIdentities": "full",
+    "DispatchTests/SSHIdleLinkTests/testAnIdleHostAnswersEverythingAfterwards": "disabled",
     "DispatchTests/SSHIntegrationPolicyTests/testAgentSetupChoicesPersistBothAnswersWithoutTreatingAbsenceAsRefusal": "full",
     "DispatchTests/SSHIntegrationPolicyTests/testCanceledAgentSetupWaitersCannotSaveLateAnswers": "fast",
     "DispatchTests/SSHIntegrationPolicyTests/testCapabilitiesAndLiveReductions": "fast",
@@ -3593,6 +3594,7 @@
     "DispatchTests/SSHConsumerCleanupTests/testUpstreamFinalWorkspaceCloseReleasesRetainedMasterAndHelper": "udp",
     "DispatchTests/SSHHerdrIntegrationTests/testRemoteHerdrAutoCloseKeepsConnectionUntilLastViewDetaches": "udp",
     "DispatchTests/SSHHerdrIntegrationTests/testRemoteHerdrAutoCloseOnSSHKeepsOneSpaceUntilLastViewDetaches": "ssh",
+    "DispatchTests/SSHIdleLinkTests/testAnIdleHostAnswersEverythingAfterwards": "ssh",
     "DispatchTests/SSHReconnectIntegrationTests/testShellRecoveryPreservesSurfacesAndHealthyConnectionsAcrossSpaces": "ssh"
   }
 }

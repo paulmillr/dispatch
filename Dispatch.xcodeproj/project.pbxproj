@@ -271,6 +271,7 @@
 		58395701C5279B53F68AC044 /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E37AE1FB07B78C68D78581C /* MainView.swift */; };
 		58500067368270368AA74A28 /* FilesHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62ACEA41E5A16E3A77BB1204 /* FilesHeader.swift */; };
 		5865C5BB836C9ADD1558A4FC /* zstd_compress_sequences.c in Sources */ = {isa = PBXBuildFile; fileRef = 43C070CA0CCACC4A61444586 /* zstd_compress_sequences.c */; };
+		58A73CB1398287A74F1DA5D1 /* SSHIdleLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DA7C0D7F4DDCD163877F028 /* SSHIdleLinkTests.swift */; };
 		59D24D955A694D3D2D996185 /* TabOverflow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5EF404A5682D3F774589417 /* TabOverflow.swift */; };
 		5A19C68731B0B1BE4C5AD6DA /* Hasklig-Regular.otf in Resources */ = {isa = PBXBuildFile; fileRef = 18F97F499A76CFA7148D971F /* Hasklig-Regular.otf */; };
 		5AC5341A4A99A9CCA65F208A /* TerminalFontScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9856D367AF0C5D6A2ECAEB95 /* TerminalFontScale.swift */; };
@@ -1210,6 +1211,7 @@
 		6C8AB4C40A3A88E2A37D1121 /* NativeChatCommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatCommandTests.swift; sourceTree = "<group>"; };
 		6CAF89FEB9C2068486AA5BAA /* ChatCoordinator+Helper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ChatCoordinator+Helper.swift"; sourceTree = "<group>"; };
 		6CC2A0E4EDB77D2DEC497706 /* ChatBlankTranscriptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatBlankTranscriptTests.swift; sourceTree = "<group>"; };
+		6DA7C0D7F4DDCD163877F028 /* SSHIdleLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHIdleLinkTests.swift; sourceTree = "<group>"; };
 		6DB28856124E6406BF4EF4F5 /* TerminalSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSettingsTests.swift; sourceTree = "<group>"; };
 		6E00485C5DBEAAD2156F8E39 /* Unicode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Unicode.swift; sourceTree = "<group>"; };
 		6E91D90D902FB28BBDBB4CFC /* SourceCodePro-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SourceCodePro-Regular.ttf"; sourceTree = "<group>"; };
@@ -2008,6 +2010,7 @@
 				84C8BF8394B9FB5A175E231E /* SSHFileConsistencyTests.swift */,
 				60A1CAA077F4323405645465 /* SSHHerdrIntegrationTests.swift */,
 				0BE8F2161826A94A67E7B203 /* SSHHostIsolationIntegrationTests.swift */,
+				6DA7C0D7F4DDCD163877F028 /* SSHIdleLinkTests.swift */,
 				1DBC6F0B84A5789EF924000E /* SSHIntegrationPolicyTests.swift */,
 				8B436DBAF60E6B063961C118 /* SSHLinuxClaudeIntegrationTests.swift */,
 				3877F13F40663EBA89955BA0 /* SSHLinuxIntegrationTests.swift */,
@@ -3565,6 +3568,7 @@
 				894ED755E8F0C6E7D8F319D6 /* SSHFileConsistencyTests.swift in Sources */,
 				A677CB06BB7D140ADEA18BC4 /* SSHHerdrIntegrationTests.swift in Sources */,
 				C446A6590AEBE2E00C25F891 /* SSHHostIsolationIntegrationTests.swift in Sources */,
+				58A73CB1398287A74F1DA5D1 /* SSHIdleLinkTests.swift in Sources */,
 				D3F6773D05C50074D455A234 /* SSHIntegrationPolicyTests.swift in Sources */,
 				E6D12B11781A07C805DC9569 /* SSHLinuxClaudeIntegrationTests.swift in Sources */,
 				B63B2A4949F17A671BE8A5D1 /* SSHLinuxIntegrationTests.swift in Sources */,

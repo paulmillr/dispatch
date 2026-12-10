@@ -37,6 +37,29 @@ fn revocation_cancels_pending_calls_and_discards_late_results() {
 }
 
 #[test]
+fn a_call_whose_part_drops_what_was_queued_before_it_is_answered() {
+    // A part may drop envelopes queued before its call while it answers (permission.set's grant change `retain`s the
+    // queue): the call is still answered once, and judging that answer reads no index past the queue's end.
+    struct Dropping(Outcome);
+    impl Part for Dropping {
+        fn id(&self) -> u16 { commands::FilesRead::PART }
+        fn call(&mut self, call: u64, _: u16, _: &[u8], _: u64, out: &mut Out) {
+            out.envelopes.retain(|_| false);
+            out.result(0, call, self.0.clone());
+        }
+    }
+    for outcome in [Outcome::Ok(vec![]), Outcome::Error("refused".into())] {
+        let mut parts: Vec<Box<dyn Part>> = vec![Box::new(Dropping(outcome.clone()))];
+        let mut out = Out::default();
+        out.result(0, 7, Outcome::Ok(vec![]));
+        out.result(0, 8, Outcome::Ok(vec![]));
+        let read = messages::api::FilesReadParams { object: 3, ..Default::default() };
+        take(&mut parts, call::<commands::FilesRead>(0, 1, read.encoded()), 0, &mut out);
+        assert_eq!(out.envelopes, vec![answer(1, outcome)]);
+    }
+}
+
+#[test]
 fn owned_releases_survive_revocation_without_authorizing_other_objects() {
     use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
     struct Releases { owned: Rc<RefCell<BTreeSet<u32>>> }
@@ -454,8 +477,8 @@ fn bytes_that_do_not_read_end_the_link() {
     }
 }
 
-/// A parent helper on ssh's channel hears how many bytes this side received (ssh.received on route 0): the first
-/// heartbeat after a call's answer counts every byte up to that call, its length too.
+/// A parent helper on ssh's channel hears how many bytes this side received (ssh.received on route 0): the heartbeat a
+/// call causes counts every byte up to that call, its length too, and the call is answered.
 #[test]
 fn a_parent_helper_hears_every_byte_received() {
     if isolation::isolated() { return; }
@@ -464,12 +487,9 @@ fn a_parent_helper_hears_every_byte_received() {
     let mut bytes = Vec::new();
     messages::wire::sized(&mut bytes, |out| other.write(out));
     send(&mut app, &[other]);
-    let received = |e: &Envelope| matches!(e, Envelope::Notify(n) if n.part == commands::SshOpen::PART && n.notify == 1);
-    let got = read(&mut app, |got| got.iter().skip_while(|e| received(e)).skip(1).any(received));
-    // One that went before the call arrived (a slow start) counted less.
-    let got: Vec<_> = got.into_iter().skip_while(received).collect();
-    let heard = EnvelopeNotify { route: 0, part: commands::SshOpen::PART, notify: 1, data: SshReceived { bytes: bytes.len() as u64 }.encoded() };
-    assert_eq!(got, vec![answer(1, Outcome::Unsupported), Envelope::Notify(heard)]);
+    let heard = Envelope::Notify(EnvelopeNotify { route: 0, part: commands::SshOpen::PART, notify: 1, data: SshReceived { bytes: bytes.len() as u64 }.encoded() });
+    let got = read(&mut app, |got| got.contains(&heard) && got.contains(&answer(1, Outcome::Unsupported)));
+    assert!(got.contains(&heard), "{got:?}");
     drop(app);
     server.join().unwrap().unwrap();
 }
@@ -1066,4 +1086,124 @@ fn a_hosts_pending_calls_fill_only_its_own_routes_budget() {
     let refused=out.take().unwrap();
     assert!(matches!(&refused[..],[Envelope::Result(r)] if r.route==7 && matches!(&r.outcome,Outcome::Error(why) if why.starts_with("busy:"))),"{refused:?}");
     assert_eq!(*ran.borrow(),vec![2],"the app's call on route 0 ran");
+}
+
+/// The envelopes waiting at `end` now (none when nothing came).
+fn waiting(end: &mut UnixStream) -> Vec<Envelope> {
+    use std::io::Read as _;
+    end.set_nonblocking(true).unwrap();
+    let (mut bytes, mut chunk) = (Vec::new(), [0u8; 1 << 16]);
+    loop {
+        match end.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    envelopes(&mut bytes).unwrap()
+}
+
+fn heartbeat(bytes: u64) -> Envelope {
+    let (part, notify) = RECEIVED;
+    Envelope::Notify(EnvelopeNotify { route: 0, part, notify, data: SshReceived { bytes }.encoded() })
+}
+
+fn write_to(end: &mut UnixStream, envelopes: &[Envelope]) -> u64 {
+    use std::io::Write as _;
+    let mut bytes = Vec::new();
+    for envelope in envelopes { messages::wire::sized(&mut bytes, |out| envelope.write(out)); }
+    end.write_all(&bytes).unwrap();
+    bytes.len() as u64
+}
+
+/// A paced link left idle sends nothing after its last exchange (60 s of its clock): it says what it took when
+/// something came, never again for nothing; its peer's own heartbeats are no news either.
+#[test]
+fn an_idle_paced_link_says_nothing() {
+    let (mine, mut far) = UnixStream::pair().unwrap();
+    let mut link = pipe(mine).unwrap();
+    let call = Envelope::Call(EnvelopeCall { route: 0, call: 1, part: 99, command: 0, params: vec![7; 30] });
+    let mut taken = write_to(&mut far, &[heartbeat(0), call.clone()]);
+    assert_eq!(link.receive(0, &[(true, false)]).unwrap(), Some(vec![call]));
+    assert_eq!(waiting(&mut far), vec![heartbeat(taken)], "the call is acknowledged at once");
+    for now in (100..60_000).step_by(100) {
+        assert_eq!(link.deadline(now), None, "an idle link has no timer");
+        if now == 30_000 { taken += write_to(&mut far, &[heartbeat(0)]); link.receive(now, &[(true, false)]).unwrap(); }
+        link.receive(now, &[(false, false)]).unwrap();
+    }
+    assert_eq!(waiting(&mut far), vec![], "nothing more: the peer's heartbeat is no news");
+    // Files after the idle period: news, acknowledged (at once: the last word was long ago), and then quiet again.
+    let file = Envelope::Notify(EnvelopeNotify { route: 0, part: commands::FilesOpen::PART, notify: 0, data: vec![1; 100] });
+    taken += write_to(&mut far, &[file.clone()]);
+    assert_eq!(link.receive(60_000, &[(true, false)]).unwrap(), Some(vec![file]));
+    assert_eq!((waiting(&mut far), link.deadline(60_000)), (vec![heartbeat(taken)], None));
+}
+
+/// What goes after an idle period is still paced: past the window it waits, and the peer's next heartbeat opens it.
+#[test]
+fn data_after_an_idle_period_is_still_paced() {
+    let (mine, mut far) = UnixStream::pair().unwrap();
+    let mut link = pipe(mine).unwrap();
+    write_to(&mut far, &[heartbeat(0)]);
+    link.receive(0, &[(true, false)]).unwrap();
+    for now in (100..60_000).step_by(1000) { link.receive(now, &[(false, false)]).unwrap(); }
+    let file = |n: u8| Envelope::Notify(EnvelopeNotify { route: 0, part: commands::FilesOpen::PART, notify: 0, data: vec![n; 1000] });
+    link.send(60_000, (0..20).map(file).collect()).unwrap();
+    let files = |got: Vec<Envelope>| got.into_iter().filter(|e| Class::of(e) == Class::Files).collect::<Vec<_>>();
+    let first = files(waiting(&mut far));
+    assert!(!first.is_empty() && first.len() < 20, "within the window: {} of 20", first.len());
+    assert_eq!(link.budget(60_000, Class::Files), 0, "the rest waits for the peer");
+    write_to(&mut far, &[heartbeat(link.sent)]);
+    link.receive(60_050, &[(true, false)]).unwrap();
+    for now in (60_050..61_000).step_by(5) { link.receive(now, &[(false, false)]).unwrap(); }
+    assert!(!files(waiting(&mut far)).is_empty(), "its heartbeat opened the window");
+}
+
+/// Two helpers on one channel, each paced by the other: one exchange, then nothing more for a minute; neither answers
+/// the other's heartbeat.
+#[test]
+fn two_helpers_do_not_answer_each_others_heartbeats() {
+    let (a, b) = UnixStream::pair().unwrap();
+    let (mut near, mut far) = (pipe(a).unwrap(), pipe(b).unwrap());
+    let call = Envelope::Call(EnvelopeCall { route: 0, call: 1, part: 99, command: 0, params: vec![7; 30] });
+    near.send(0, vec![call.clone()]).unwrap();
+    let mut got = Vec::new();
+    let sent = |link: &Pipe| link.sent;
+    let mut before = (0, 0);
+    let ready = |link: &Pipe| {
+        let fds: Vec<_> = link.descriptors().into_iter().map(|(fd, read, write)| (fd.host().unwrap(), read, write)).collect();
+        crate::io::wait_on(&fds, Some(0))
+    };
+    for now in (1..60_000).step_by(20) {
+        let r = ready(&far);
+        got.extend(far.receive(now, &r).unwrap().unwrap());
+        let r = ready(&near);
+        near.receive(now, &r).unwrap();
+        if now > 10_000 && before == (0, 0) { before = (sent(&near), sent(&far)); }
+    }
+    assert_eq!(got, vec![call]);
+    assert_eq!((sent(&near), sent(&far)), before, "nothing was said after the first ten seconds");
+    assert_eq!((near.deadline(60_000), far.deadline(60_000)), (None, None));
+}
+
+/// An end that only acknowledges what comes (a long download: a heartbeat for each run of files) keeps its window
+/// open: the other end says nothing back for heartbeats, and those are not in flight for this end's pace.
+#[test]
+fn unsaid_heartbeats_do_not_close_the_window() {
+    let (mine, mut far) = UnixStream::pair().unwrap();
+    let mut link = pipe(mine).unwrap();
+    write_to(&mut far, &[heartbeat(0)]);
+    link.receive(0, &[(true, false)]).unwrap();
+    let file = Envelope::Notify(EnvelopeNotify { route: 0, part: commands::FilesOpen::PART, notify: 0, data: vec![1; 1000] });
+    for n in 0..500u64 {
+        write_to(&mut far, &[file.clone()]);
+        link.receive(n * 10 + 1, &[(true, false)]).unwrap();
+        link.receive(n * 10 + 6, &[(false, false)]).unwrap();
+        waiting(&mut far);
+    }
+    assert!(link.sent > FLOOR as u64, "its heartbeats alone are more than the floor window: {}", link.sent);
+    let call = Envelope::Call(EnvelopeCall { route: 0, call: 1, part: 99, command: 0, params: vec![7; 30] });
+    link.send(5_000, vec![call.clone()]).unwrap();
+    assert_eq!(waiting(&mut far), vec![call], "the call goes at once");
 }

@@ -29,8 +29,11 @@ corpus that every carried operation survives the move.
   `swift/Sources/CDispatchHelper`) runs the same loop in the app's process, over a socket pair. It is also what
   `ssh.open` runs on a host (below), asking it for its heartbeat (`DISPATCH_HELPER_HEARTBEAT` in its environment, taken
   out of it so its shells do not inherit it, as udp.open's key is). Both ends of that channel then say how many bytes
-  they received (`ssh.received` on route 0, never passed on) after each read that brought more than heartbeats, and once
-  a second; each paces by the other's (`surface::Paced`: udp/pace.rs: in flight the delivery rate times the
+  they received (`ssh.received` on route 0, never passed on) after each read that brought more than heartbeats, and at
+  most a second later when files' acknowledgement waits; nothing but heartbeats since, nothing said (an idle link is
+  quiet, as the app's own heartbeats are: DispatchLink `fresh`; nothing reads a heartbeat as a sign of life, a silent
+  link is its transport's to time out; a heartbeat in flight is not in flight for the pace, since the other end
+  may leave it unsaid); each paces by the other's (`surface::Paced`: udp/pace.rs: in flight the delivery rate times the
   round trip, and at most 10 ms of queue at the bottleneck), so a keystroke waits about a round trip there, not behind a
   buffer's worth of what went before it. Who is at the link's other end (`surface::Peer`: the app, a parent helper on
   ssh's channel, one over UDP) is on the parts' `Out`, for a part that sends differently by it.

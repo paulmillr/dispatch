@@ -441,6 +441,30 @@ fn requests_never_sent_end_with_the_link_and_a_late_cancel_is_dropped() {
     peer.finish().unwrap();
 }
 
+/// The app sends nothing on a route after its ssh.close: a call it has not sent there by then never comes (its own work,
+/// an integration's next query, reached the helper before the route ended only in the recording). It holds no step:
+/// the step recorded after it is answered once the app closed the route.
+#[test]
+fn a_call_unsent_when_the_app_closes_its_route_holds_no_step() {
+    let call = |route: u64, call: u64, command: Command| { let (part, id) = command.id(); Envelope::Call(EnvelopeCall { route, call, part, command: id, params: command.encoded() }) };
+    let result = |route: u64, call: u64| Envelope::Result(EnvelopeResult { route, call, outcome: Outcome::Ok(Vec::new()) });
+    let launches = || Command::Chat(command::Chat::Launches(messages::api::ChatLaunchesParams {}));
+    let close = || Command::Ssh(command::Ssh::Close(messages::api::SshRoute { route: 2, ..Default::default() }));
+    let items = || vec![(true, Some(call(2, 1, launches()))), (false, Some(result(2, 1))), (true, Some(call(0, 2, barrier("Test.swift:1")))),
+        (false, Some(result(0, 2))), (true, Some(call(0, 3, close()))), (false, Some(result(0, 3))), (false, None)];
+    let mut peer = captured(items());
+    peer.start().unwrap();
+    assert_eq!(peer.send(again(&call(0, 2, barrier("Test.swift:1")))).unwrap(), Vec::new(), "the step waits for the query");
+    let answered = peer.send(again(&call(0, 3, close()))).unwrap();
+    assert!(answered.iter().any(|e| matches!(e, Envelope::Result(r) if r.route == 0 && r.outcome == Outcome::Ok(Vec::new()))) && answered.len() == 2,
+        "the route's close passes the query by: the close and the held step are answered: {answered:?}");
+    peer.finish().unwrap();
+    let mut peer = captured(items());
+    peer.start().unwrap();
+    for frame in [call(2, 1, launches()), call(0, 2, barrier("Test.swift:1")), call(0, 3, close())] { peer.send(again(&frame)).unwrap(); }
+    peer.finish().unwrap();
+}
+
 /// A cancel the recording sent before anything came back for its request follows UI timing: a run sends it or not
 /// (upstream's inert cancels). Unsent, it holds nothing; sent, it matches. Its request still holds what follows it.
 #[test]

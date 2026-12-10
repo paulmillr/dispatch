@@ -212,6 +212,9 @@ final class HostNativeIntegrationTests: RecordedCase {
         TerminalTestSupport.send(command, to: view)
         try await TestSupport.eventually(timeout: .seconds(20)) { app.workspace.hosts.terminals[tab.id]?.authenticated == true }
         XCTAssertEqual(app.workspace.selectedSpace, manual)
+        // The login's integration work (its agents' hooks, one after the other) is done before its shell ends: whether
+        // that work or the route's end comes first is otherwise the app's own timing.
+        await app.runtime.chat.integrationChanges?.value
         TerminalTestSupport.send("exit", to: view)
         try await app.wait { app.workspace.hosts.terminals[tab.id] == nil }
         XCTAssertEqual(app.workspace.current?.hostID, .local)

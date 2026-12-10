@@ -676,7 +676,10 @@ impl Recording {
 }
 
 /// Both ends of ssh's channel between two helpers say how many bytes they received (`ssh.received`, the spec's
-/// heartbeat: it "allows pacing/prioritization"): after a read that brought more than heartbeats, and once a second.
+/// heartbeat: it "allows pacing/prioritization"): after a read that brought more than heartbeats, and within a second
+/// of an envelope they have not said yet (files whose acknowledgement waits). Nothing but heartbeats since, nothing
+/// said, as the app's link (DispatchLink `fresh`): an idle link is quiet, and two ends never answer each other's
+/// heartbeats. An envelope always goes whole (`drain`), so bytes of one that has not all come yet are said with it.
 /// From those each keeps in flight what sync's pace allows (pace.rs: the delivery rate times the round trip, and at
 /// most `QUEUE` ms of queue at the bottleneck), so what a person waits for waits about a round trip behind what went
 /// before it, not a buffer's worth: the rest still waits here, to be overtaken.
@@ -692,12 +695,35 @@ struct Paced {
     heard: u64,
     said: u64,
     beat: (u64, u64),
+    /// An envelope other than a heartbeat came since this end last said what it took.
+    fresh: bool,
+    /// Where this end's heartbeats lie in what it sent, past what the other end said it took: each run of them with no
+    /// batch between, its end and size (so at most one more than the batches in flight).
+    beats: VecDeque<(u64, u64)>,
     /// The due time and encoded bytes of complete file envelopes awaiting a cumulative acknowledgement.
     pending: Option<(u64, usize)>,
     /// Each state in flight: where its batch ended, its stream (its queue's `flying` until the other end took it).
     states: Vec<(u64, Stream)>,
     /// What this end sends is paced (built paced, or the other end said what it took); else it only says what it took.
     on: bool,
+}
+
+impl Paced {
+    /// Bytes in flight for the pace: what this end sent past what the other end said it took, but its heartbeats. They
+    /// are no news there, so the other end may leave them unsaid for long: a run of them (each a file's acknowledgement)
+    /// would otherwise close the window for good.
+    fn flight(&self, sent: u64) -> usize {
+        let beats: u64 = self.beats.iter().map(|(end, size)| end - (end - size).max(self.heard)).sum();
+        (sent - self.heard - beats) as usize
+    }
+
+    /// A heartbeat of `size` bytes went, ending at `end`.
+    fn beat(&mut self, end: u64, size: u64) {
+        match self.beats.back_mut() {
+            Some(run) if run.0 + size == end => *run = (end, run.1 + size),
+            _ => self.beats.push_back((end, size)),
+        }
+    }
 }
 
 impl Pipe {
@@ -741,8 +767,7 @@ impl Pipe {
     /// Bytes the next batch may take: a chunk; paced, what the pace has room for (none while it is full).
     fn room(&self) -> usize {
         let Some(paced) = self.paced.as_ref().filter(|p| p.on) else { return self.chunk.len() };
-        let flight = (self.sent - paced.heard) as usize;
-        paced.pace.window(FLOOR, CEILING).saturating_sub(flight)
+        paced.pace.window(FLOOR, CEILING).saturating_sub(paced.flight(self.sent))
     }
 
     /// Writes urgent traffic immediately; file envelopes are spread across a round trip, so a large window does
@@ -793,8 +818,12 @@ impl Pipe {
         }
         let Some(paced) = &mut self.paced else { return Ok(()) };
         paced.on = true;
-        let used = 2 * (self.sent - paced.heard) as usize >= paced.pace.window(FLOOR, CEILING);
+        let used = 2 * paced.flight(self.sent) >= paced.pace.window(FLOOR, CEILING);
         paced.heard = paced.heard.max(bytes);
+        for _ in 0..paced.beats.len() {
+            if paced.beats.front().is_none_or(|(end, _)| *end > paced.heard) { break }
+            paced.beats.pop_front();
+        }
         for (_, stream) in paced.states.extract_if(.., |(end, _)| *end <= bytes) { self.queue.flying.remove(&stream); }
         let acked = paced.marks.iter().take_while(|mark| mark.0 <= bytes).count();
         let last_bulk = paced.marks.iter().take(acked).rposition(|mark| mark.5);
@@ -823,14 +852,15 @@ impl Pipe {
             pending.1 += files;
         }
         let due = paced.pending.is_some_and(|(at, bytes)| bytes >= FLOOR / 2 || now >= at);
-        if !urgent && !due && now < self.timing.after(paced.beat) { return Ok(()); }
-        (paced.said, paced.beat, paced.pending) = (self.received, (now, BEAT), None);
+        if !urgent && !due && (!paced.fresh || now < self.timing.after(paced.beat)) { return Ok(()); }
+        (paced.said, paced.beat, paced.pending, paced.fresh) = (self.received, (now, BEAT), None, false);
         let notify = Notify::Ssh(messages::api::notify::Ssh::Received(messages::api::SshReceived { bytes: self.received }));
         let (part, id) = notify.id();
         let mut bytes = Vec::new();
         let envelope = Envelope::Notify(messages::api::EnvelopeNotify { route: 0, part, notify: id, data: notify.encoded() });
         messages::wire::sized(&mut bytes, |out| envelope.write(out));
         self.sent += bytes.len() as u64;
+        paced.beat(self.sent, bytes.len() as u64);
         #[cfg(feature = "frames")]
         self.capture.frames("link", false, &bytes);
         self.link.send(vec![bytes])
@@ -893,12 +923,13 @@ impl Link for Pipe {
     }
 
     fn deadline(&self, _now: u64) -> Option<u64> {
-        // An end the other has not paced yet beats only on what it reads: no timer of its own.
-        self.paced.as_ref().filter(|p| p.on).map(|paced| {
-            let beat = self.timing.after(paced.beat);
-            let beat = paced.pending.map_or(beat, |(due, _)| beat.min(due));
-            if self.queue.len() > 0 && (self.room() > 0 || self.queue.iter(Class::Keys).next().is_some_and(|(class, _)| class == Class::Keys)) && !self.link.busy() { beat.min(paced.pace.when()) } else { beat }
-        })
+        // An end the other has not paced yet beats only on what it reads: no timer of its own. Paced, its beat is due only
+        // while news came (`fresh`) or files wait to be acknowledged; an idle link has no timer.
+        let paced = self.paced.as_ref().filter(|p| p.on)?;
+        let beat = paced.fresh.then(|| self.timing.after(paced.beat));
+        let beat = [beat, paced.pending.map(|(due, _)| due)].into_iter().flatten().min();
+        let waiting = self.queue.len() > 0 && (self.room() > 0 || self.queue.iter(Class::Keys).next().is_some_and(|(class, _)| class == Class::Keys)) && !self.link.busy();
+        [beat, waiting.then(|| paced.pace.when())].into_iter().flatten().min()
     }
 
     /// The other end's envelopes; its heartbeats are this end's (taken, never passed on).
@@ -927,7 +958,8 @@ impl Link for Pipe {
                     Envelope::Notify(n) if n.route == 0 && (n.part, n.notify) == RECEIVED => {
                         // A peer that says what it took is paced from then on (the app's first heartbeat opts it in).
                         if let Some(Notify::Ssh(messages::api::notify::Ssh::Received(r))) = Notify::read(n.part, n.notify, &n.data) {
-                            self.paced.get_or_insert_with(Paced::default);
+                            // Made now, it has said nothing of what came before: that is news.
+                            self.paced.get_or_insert_with(|| Paced { fresh: true, ..Default::default() });
                             self.heard(now, r.bytes)?;
                         }
                     }
@@ -937,6 +969,7 @@ impl Link for Pipe {
                             messages::wire::sized(&mut bytes, |out| envelope.write(out));
                             files += bytes.len();
                         } else { urgent = true; }
+                        if let Some(paced) = &mut self.paced { paced.fresh = true; }
                         got.push(envelope);
                     }
                 }
@@ -1648,9 +1681,10 @@ fn take(parts: &mut [Box<dyn Part>], envelope: Envelope, now: u64, out: &mut Out
         Envelope::Call(c) if c.route == 0 => match parts.iter_mut().find(|p| p.id() == c.part) {
             Some(part) if !part.ready(c.command,&c.params)=>{out.waiting.push_back(c);},
             Some(part) => {
-                let before = out.envelopes.len();
                 part.call(c.call, c.command, &c.params, now, out);
-                let rejected = out.envelopes[before..].iter().any(|e| matches!(e, Envelope::Result(r) if r.call == c.call && !matches!(r.outcome, Outcome::Ok(_))));
+                // The whole queue, not what came after the call: a part may drop envelopes queued before it while it
+                // answers (a grant change, a closed object), and a call number is one call's on route 0.
+                let rejected = out.envelopes.iter().any(|e| matches!(e, Envelope::Result(r) if r.route == 0 && r.call == c.call && !matches!(r.outcome, Outcome::Ok(_))));
                 // A files object an attachment's read opens is heard under that read's capability, one a read the part
                 // owns opens (an image a view shows) with none; any other accepted open or close of it ends that.
                 if !rejected && let Some((object, attachment)) = files {

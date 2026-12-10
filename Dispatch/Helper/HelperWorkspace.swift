@@ -1577,9 +1577,11 @@
       // Not when the request was applied (a focus under the node it asked for came) and the focus has since left that node:
       // another client moved it back. A focus the server moved on its own meanwhile (a closed window's) is no such sign.
       // herdr's focus is applied once answered: its helper answers after publishing the snapshot it asked after herdr's
-      // reply, which can already show another client's focus (herdr's own came and went between two snapshots).
+      // reply, which can already show another client's focus (herdr's own came and went between two snapshots). Not
+      // when no tree came while it ran: an answer given before any tree (a replay gives a state report's answer as its
+      // run allows, ahead of the tree recorded before it) says nothing of the tree this app holds yet.
       let seen = focusSeen.removeValue(forKey: route) ?? []
-      let confirmed = answered && route.mux == UInt64(Api.MuxKind.herdr.rawValue)
+      let confirmed = answered && route.mux == UInt64(Api.MuxKind.herdr.rawValue) && !seen.isEmpty
       let movedBack = node.map { node in
         (confirmed || seen.contains { tree.under($0, node) }) && !(tree.focus.map { tree.under($0, node) } ?? false)
       } ?? false

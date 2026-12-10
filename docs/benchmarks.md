@@ -573,6 +573,13 @@ grow slowly). A first version of the last row made those pings more frequent (an
 256 numbers) and took 2.46–2.61 s in 5 of 6 runs; the last row is its replacement, measured alternating with the row
 before it (6 runs each, same spread).
 
+`energy_paced_idle` (same file) opens a host on ssh's channel (`--pipe`), makes one call, has the test say what it took
+as the app does, then leaves both links idle for `DISPATCH_ENERGY_SECONDS` (30 by default): the bytes the app's link
+received a second and each helper's CPU and wakeups. Measured 2026-12-10, 20 s windows, 3 runs each, before and after
+an idle paced link stopped saying what it took once a second: the app's link 9.4 → 0.4 bytes a second; the pane's
+`dispatch-helper ssh` 1.6–1.75 → 0.05 interrupt wakeups a second (CPU 0.03 → 0.003%); the Mac's `local` 42.4 → 38.9–39.6;
+the host's helper 32.2–32.4 → 29.5–30.0 (the rest is the helpers' own timers, not the link).
+
 ## The UDP link on a simulated path
 
 The lanes of both ends over a path simulated on a clock of its own (`udp/fixture.rs` `Path`: per direction a delay,

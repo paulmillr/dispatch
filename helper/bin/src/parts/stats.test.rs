@@ -63,7 +63,7 @@ fn a_job_that_cannot_be_stopped_ends_alone() {
 }
 
 /// The old HostTraffic assertion belongs to the helper: a real worker that has not produced its read must not
-/// hold the parts loop or its carrier's heartbeat. The child leaves its actual stdout open without writing;
+/// hold the parts loop or its carrier's heartbeat (said at once for what the other end sends). The child leaves its actual stdout open without writing;
 /// Sampler owns, polls and cancels it just as a blocked native disk read. Nothing manufactures a stats result.
 #[test]
 fn a_stalled_sample_does_not_hold_the_carrier_heartbeat() {
@@ -81,23 +81,29 @@ fn a_stalled_sample_does_not_hold_the_carrier_heartbeat() {
     let mut carrier = crate::surface::Pipe::new(File::from(OwnedFd::from(local.try_clone().unwrap())),
                                              File::from(OwnedFd::from(local)), None, true).unwrap();
     let start = Instant::now();
-    let mut bytes = Vec::new();
+    let (mut bytes, mut taken) = (Vec::new(), 0u64);
     for now in [0, 1_000, 2_000, 3_000] {
         let ready = vec![(false, false); parts.descriptors().len()];
         let outgoing = parts.step(now, Vec::new(), &ready, |_| usize::MAX).unwrap();
         assert!(outgoing.is_empty(), "no sample came from the blocked worker");
         assert_eq!(parts.deadline(now), Some(5_000), "the worker is still pending");
-        assert!(carrier.receive(now, &[]).unwrap().unwrap().is_empty());
+        // The other end says something each second: the carrier says at once what it took (an idle carrier says nothing).
+        let said = Envelope::Cancel(api::EnvelopeCancel { route: 0, call: 999 });
+        let mut frame = Vec::new();
+        messages::wire::sized(&mut frame, |out| said.write(out));
+        std::io::Write::write_all(&mut peer, &frame).unwrap();
+        taken += frame.len() as u64;
+        assert_eq!(carrier.receive(now, &[(true, false)]).unwrap().unwrap(), vec![said]);
         let mut chunk = [0; 256];
-        let n = peer.read(&mut chunk).expect("the carrier heartbeat leaves on each deadline");
+        let n = peer.read(&mut chunk).expect("the carrier heartbeat leaves at once");
         bytes.extend_from_slice(&chunk[..n]);
         let envelopes = crate::surface::envelopes(&mut bytes).unwrap();
         assert!(bytes.is_empty());
         assert_eq!(envelopes.len(), 1);
         let Envelope::Notify(n) = &envelopes[0] else { panic!("not a heartbeat: {:?}", envelopes[0]) };
         assert_eq!(api::Notify::read(n.part, n.notify, &n.data),
-                   Some(api::Notify::Ssh(notify::Ssh::Received(api::SshReceived { bytes: 0 }))));
-        assert_eq!(carrier.deadline(now), Some(now + 1_000));
+                   Some(api::Notify::Ssh(notify::Ssh::Received(api::SshReceived { bytes: taken }))));
+        assert_eq!(carrier.deadline(now), None, "nothing more to say");
     }
     assert!(start.elapsed() < std::time::Duration::from_secs(1), "sampling never waits for the physical worker");
     let until = Instant::now() + std::time::Duration::from_secs(2);
