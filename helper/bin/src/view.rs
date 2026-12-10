@@ -391,6 +391,8 @@ pub fn snapshot(state: &messages::api::PtyState) -> std::io::Result<term::Snapsh
 pub(crate) fn line(line: &messages::api::PtyLine) -> std::io::Result<term::Line> {
     use messages::api::PtyColor;
     let broken = || std::io::Error::new(std::io::ErrorKind::InvalidData, "the pty's row does not read");
+    if line.cols > crate::parts::pty::GRID { return Err(broken()); }
+    let written = line.runs.iter().try_fold(0u16, |acc, r| acc.checked_add(r.length)).ok_or_else(broken)?;
     let color = |c: &PtyColor| match c {
         PtyColor::Default => Some(messages::Color::Default),
         PtyColor::Index(i) => Some(messages::Color::Index(*i)),
@@ -403,7 +405,7 @@ pub(crate) fn line(line: &messages::api::PtyLine) -> std::io::Result<term::Line>
         Some(messages::Attr { flags, fg: color(&a.fg)?, bg: color(&a.bg)?, underline: color(&a.underline_color)?,
             link: a.link.as_ref().map(|l| messages::Hyperlink { id: l.id.clone(), uri: l.uri.clone() }) })
     }).collect::<Option<Vec<_>>>().ok_or_else(broken)?;
-    let line = messages::Line { columns: line.cols, written: line.runs.iter().map(|r| r.length).sum(), wrapped: line.wrapped,
+    let line = messages::Line { columns: line.cols, written, wrapped: line.wrapped,
         text: line.text.clone(), attrs, runs: line.runs.iter().map(|r| messages::Run { length: r.length, attr: r.attr }).collect(), prompt: messages::PromptMark(line.prompt.0) };
     let mut decoded = term::frames::read([messages::Frame::Row(Default::default(), line)]).ok_or_else(broken)?;
     let (_, term::Unit::Row(decoded)) = decoded.pop().ok_or_else(broken)? else { unreachable!("a row decodes as a row") };
@@ -436,9 +438,10 @@ impl History {
         // Existing sync log policy: only a new run seen after receiving history copies what this viewer holds.
         // The first run remains owed in full, even when another catalog arrives after its first page.
         let seen = self.runs;
+        const REFLOW_LIMIT: usize = 1 << 16;
         for range in state.history_reflow.iter().filter(|range| range.start >= seen) {
-            self.runs = self.runs.max(range.start + 1);
-            if self.holds { self.reflow.push(range.clone()); }
+            self.runs = self.runs.max(range.start.saturating_add(1));
+            if self.holds && self.reflow.len() < REFLOW_LIMIT { self.reflow.push(range.clone()); }
         }
         self.reflow.retain(|range| range.end > self.start);
     }
@@ -458,8 +461,9 @@ impl History {
         }
         self.next = Some(next);
         let Some(range) = self.ranges.iter().find(|range| range.end > next) else { return Ok(()) };
-        let end = self.reflow.iter().filter(|range| range.start > next).fold(range.end, |end, range| end.min(range.start));
-        let range = PtyHistoryRange { start: next.max(range.start), end };
+        let start = next.max(range.start);
+        let end = self.reflow.iter().filter(|range| range.start > next).fold(range.end, |end, range| end.min(range.start)).min(start.saturating_add(4096));
+        let range = PtyHistoryRange { start, end };
         let call = client.open(commands::PtyHistory::command(PtyHistoryParams { object: SECOND, pane, range: range.clone() }), commands::PtyClose::command(messages::api::PtyCloseParams { object: SECOND }))?;
         self.waiting = Some((call, range, version));
         Ok(())
@@ -473,9 +477,12 @@ impl History {
 
     fn heard(&mut self, history: &messages::api::PtyHistoryUpdate, client: &mut Client) -> std::io::Result<()> {
         if history.object != SECOND || self.waiting.as_ref().is_none_or(|(_, range, _)| *range != history.history.range) { return Ok(()); }
-        // A sealed history range holds every row; a host's that does not is no answer (never a panic of the viewer).
-        if history.history.lines.len() as u64 != history.history.range.end.saturating_sub(history.history.range.start) {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the host's history rows do not match their range"));
+        // A sealed history range holds every row within the page bound; a host's that does not is no answer.
+        if let Err(why) = crate::parts::pty::hosted_history(&history.history) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, why));
+        }
+        if history.history.lines.len() > 4096 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the host's history page exceeds the page limit"));
         }
         self.lines.extend(history.history.lines.iter().map(line).collect::<std::io::Result<Vec<_>>>()?);
         self.holds |= !history.history.lines.is_empty();

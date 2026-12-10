@@ -950,7 +950,7 @@ impl Backend {
         let listed=self.clients.values().any(|client|client.listing);
         // 019 overview reads never page a live Claude/Codex chat. Pi's list read is its page; a channel-less Codex state
         // still reads its recent page, as upstream chat.state does. A real open chat continues its own history.
-        let keys:BTreeSet<_>=self.live.iter().filter(|(chat,live)|history_allowed&&(self.shown(**chat)||listed&&(live.value.key=="pi"||live.value.key=="codex"&&live.standalone==Ok(true))))
+        let keys:BTreeSet<_>=self.live.iter().filter(|(chat,live)|history_allowed&&(live.value.key!="pi"||pi_allowed)&&(self.shown(**chat)||listed&&(live.value.key=="pi"||live.value.key=="codex"&&live.standalone==Ok(true))))
             .filter_map(|(_,live)|transcript_key(live)).collect();
         if let Some(history)=&mut self.history {
             if history_allowed&&history.resume()? {
@@ -1331,14 +1331,18 @@ impl Backend {
             self.reductions.insert(owner,(call,Reduction{connections,calls}));
         }
         let cap_withdrawn=|cap:&str|removed.iter().any(|name|name==cap);
-        if withdrawn("chat.open")||withdrawn("chat.send")||cap_withdrawn(api::permission_capability_names::AGENT_SIDE){self.sides.close()?;}
+        let side_withdrawn=withdrawn("chat.open")||withdrawn("chat.send")||cap_withdrawn(api::permission_capability_names::AGENT_SIDE);
+        if side_withdrawn{
+            self.sides.close()?;
+            if let Some(codex)=&mut self.codex{codex.close_sides()?;}
+        }
         if withdrawn("chat.open")||withdrawn("chat.send")||cap_withdrawn(api::permission_capability_names::AGENT_QUEUE){if let Some(queues)=&mut self.queues{queues.revoke()?;}}
         let connections=self.reductions[&owner].1.connections.clone();
         self.fallback(&connections)?;
         self.step(now)?;
         if connections.iter().any(|id|self.questions.contains_key(id)||self.answered.contains_key(id))
             ||self.reductions[&owner].1.calls.iter().any(|id|self.requests.contains_key(id)){return Ok(false)}
-        if (withdrawn("chat.open")||withdrawn("chat.send")||cap_withdrawn(api::permission_capability_names::AGENT_SIDE))&&!self.sides.finished(){return Ok(false)}
+        if side_withdrawn&&(!self.sides.finished()||!self.codex.as_mut().map_or(Ok(true),|codex|codex.sides_finished())?){return Ok(false)}
         if matches!(phase,Phase::Release)&&withdrawn("chat.open")&&let Some(claude)=&mut self.claude {
             claude.close();if !claude.finished()?{return Ok(false)}
         }
@@ -1348,7 +1352,15 @@ impl Backend {
         if matches!(phase,Phase::Release)&&withdrawn("chat.open")&&let Some(summaries)=&mut self.summaries {
             summaries.close();if !summaries.finish()?{return Ok(false)}
         }
-        if matches!(phase,Phase::Release)&&(withdrawn("chat.open")||cap_withdrawn(api::permission_capability_names::AGENT_PI))&&let Some(pi)=&mut self.pi {if !pi.pause()?{return Ok(false)}}
+        if matches!(phase,Phase::Release)&&(withdrawn("chat.open")||cap_withdrawn(api::permission_capability_names::AGENT_PI)) {
+            let pi_processes:Vec<_>=self.live.values().filter(|live|live.value.key=="pi").map(|live|live.binding.process.clone()).collect();
+            if !pi_processes.is_empty(){
+                self.forget("pi",&pi_processes);
+                if let Some(pi)=&mut self.pi{let failed=pi.forget(&pi_processes);self.deliver(failed);}
+                self.listed();
+            }
+            if let Some(pi)=&mut self.pi && !pi.pause()?{return Ok(false)}
+        }
         if matches!(phase,Phase::Release)&&withdrawn("chat.open")
             &&let Some(codex)=&mut self.codex {
                 codex.pause()?;

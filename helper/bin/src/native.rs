@@ -628,8 +628,8 @@ impl Pane {
     /// yet (a login's terminal just made); otherwise nothing changes.
     pub(crate) fn above(&mut self,above:&[api::PtyLine]){
         let shown=self.term.snapshot();let d=&shown.frame.display;let (cols,rows)=(usize::from(d.cols),usize::from(d.rows));
+        if above.is_empty()||above.len()>rows||d.alt||shown.frame.scrollback.1!=0||above.iter().any(|line|line.cols!=d.cols){return}
         let Ok(mut all)=above.iter().map(crate::view::line).collect::<io::Result<Vec<_>>>()else{return};
-        if all.is_empty()||all.len()>rows||d.alt||shown.frame.scrollback.1!=0||above.iter().any(|line|line.cols!=d.cols){return}
         for line in &mut all{line.cells.resize(cols,term::Cell::default());}
         let blank=|line:&term::Line|crate::parts::pty::view::line(line).text.iter().all(|b|matches!(b,0|b' '));
         let used=shown.buffers[0].iter().rposition(|row|!blank(&row.line)).map_or(0,|y|y+1).max(usize::from(d.y)+1);

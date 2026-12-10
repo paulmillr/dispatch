@@ -116,12 +116,14 @@ impl Codex {
         if !permission::permits(&self.policy,permission::required("chat.send"))&&!matches!(command,Chat::Get(_)|Chat::Limits(_)){return Err(io::ErrorKind::PermissionDenied.into())}
         let queue=match command {Chat::QueueAdd(p)=>Some(p.chat),Chat::QueueEdit(p)=>Some(p.chat),Chat::QueueOrder(p)=>Some(p.chat),Chat::QueueSend(p)=>Some(p.chat),Chat::QueueHold(p)=>Some(p.chat),Chat::QueueEditing(p)=>Some(p.chat),Chat::QueueResume(p)=>Some(p.chat),_=>None};
         if let Some(chat)=queue {
+            if !permission::permits(&self.policy,api::permission_capability_names::AGENT_QUEUE){return Err(io::ErrorKind::PermissionDenied.into())}
             let connection=self.connections.get_mut(&chat).filter(|c|!c.closed&&c.ready).ok_or(io::ErrorKind::NotConnected)?;
             connection.queue_allowed=true;
             if matches!(command,Chat::QueueHold(_)|Chat::QueueEditing(_)|Chat::QueueResume(_)){self.events.push(Event::Reply{call,outcome:api::Outcome::Unsupported});}
             else{connection.queue(call,command,attachments,now)?;}
             return Ok(true)
         }
+        let side_allowed=permission::permits(&self.policy,api::permission_capability_names::AGENT_SIDE);
         let (chat,operation)=match command {
             Chat::Get(p)=>{
                 if !permission::permits(&self.policy,permission::required("chat.open")){return Err(io::ErrorKind::PermissionDenied.into())}
@@ -132,10 +134,22 @@ impl Codex {
                 let Some(connection)=self.connections.get_mut(&p.chat) else {return Ok(false)};
                 if let Some(event)=connection.limits(call,now)?{self.events.push(event);}return Ok(true)
             }
-            Chat::SideClose(p)=>{self.connections.get_mut(&p.chat).filter(|connection|connection.owned()).ok_or(io::ErrorKind::NotFound)?.close(call)?;return Ok(true)}
-            Chat::Send(p) if self.owned(p.chat)=>{self.connections.get_mut(&p.chat).unwrap().send(call,p.text.clone(),attachments,now)?;return Ok(true)}
-            Chat::Stop(p) if self.owned(p.chat)=>{self.connections.get_mut(&p.chat).unwrap().stop(call,now)?;return Ok(true)}
-            Chat::Model(p)=>(p.chat,Operation::Model(p.clone())),
+            Chat::SideClose(p)=>{
+                if !side_allowed{return Err(io::ErrorKind::PermissionDenied.into())}
+                self.connections.get_mut(&p.chat).filter(|connection|connection.owned()).ok_or(io::ErrorKind::NotFound)?.close(call)?;return Ok(true)
+            }
+            Chat::Send(p) if self.owned(p.chat)=>{
+                if !side_allowed{return Err(io::ErrorKind::PermissionDenied.into())}
+                self.connections.get_mut(&p.chat).unwrap().send(call,p.text.clone(),attachments,now)?;return Ok(true)
+            }
+            Chat::Stop(p) if self.owned(p.chat)=>{
+                if !side_allowed{return Err(io::ErrorKind::PermissionDenied.into())}
+                self.connections.get_mut(&p.chat).unwrap().stop(call,now)?;return Ok(true)
+            }
+            Chat::Model(p)=>{
+                if self.owned(p.chat)&&!side_allowed{return Err(io::ErrorKind::PermissionDenied.into())}
+                (p.chat,Operation::Model(p.clone()))
+            }
             Chat::Command(p)=>{
                 if self.owned(p.chat){return Err(io::Error::other("commands: Owned side commands cannot drive the parent terminal."))}
                 let text=p.text.trim();
@@ -147,6 +161,7 @@ impl Codex {
                 (p.chat,Operation::Command(reading))
             }
             Chat::Answer(p) if self.connections.get(&p.chat).is_some_and(|connection|connection.question(&p.interaction))=>{
+                if self.owned(p.chat)&&!side_allowed{return Err(io::ErrorKind::PermissionDenied.into())}
                 if self.answers.values().any(|(binding,id)|binding.chat==p.chat&&id==&p.interaction){return Err(io::ErrorKind::AlreadyExists.into())}
                 let connection=self.connections.get_mut(&p.chat).unwrap();
                 if let Some(text)=connection.submission(p)? {
@@ -319,9 +334,10 @@ impl Codex {
         let mut ended=Vec::new();
         let allowed=!self.ending&&permission::permits(&self.policy,permission::required("chat.open"));
         let sending=!self.ending&&permission::permits(&self.policy,permission::required("chat.send"));
+        let queue_allowed=sending&&permission::permits(&self.policy,api::permission_capability_names::AGENT_QUEUE);
         for (catalog,connections) in [(false,&mut self.connections),(true,&mut self.catalogs)] {
             for (&chat,connection) in connections {
-                connection.queue_allowed=sending&&!catalog;
+                connection.queue_allowed=queue_allowed&&!catalog;
                 // Closing or ending one connection fails only its chat.
                 let lifecycle=(||->io::Result<()>{
                     if catalog&&!allowed{connection.begin_close()?;}
@@ -348,6 +364,15 @@ impl Codex {
     pub(in crate::parts::chat) fn __closing(&mut self,binding:Binding,channel:crate::channel::Channel,call:u64){self.connections.insert(binding.chat,Connection::__closing(binding,channel,call));}
     pub fn seal_discovery(&mut self) {self.ending=true;self.discovery.close()}
     pub fn begin_close(&mut self)->io::Result<()> {self.seal_discovery();self.pause()}
+    pub(in crate::parts::chat) fn close_sides(&mut self)->io::Result<()> {
+        for connection in self.connections.values_mut().filter(|c|c.owned()) {connection.begin_close()?;}
+        Ok(())
+    }
+    pub(in crate::parts::chat) fn sides_finished(&mut self)->io::Result<bool> {
+        let mut finished=true;
+        for connection in self.connections.values_mut().filter(|c|c.owned()) {finished&=connection.finished()?;}
+        Ok(finished)
+    }
     pub(in crate::parts::chat) fn pause(&mut self)->io::Result<()> {self.discovery.close();for chat in self.controls.keys().copied().collect::<Vec<_>>(){self.cancel(chat);}for connection in self.connections.values_mut().chain(self.catalogs.values_mut()){connection.begin_close()?}Ok(())}
     pub fn finished(&mut self)->io::Result<bool> {
         let mut finished=self.discovery.finished()?;for connection in self.connections.values_mut().chain(self.catalogs.values_mut()){finished&=connection.finished()?}Ok(finished)

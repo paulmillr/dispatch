@@ -123,8 +123,9 @@ pub(crate) fn notified(grants: &Rc<RefCell<Option<BTreeSet<String>>>>, objects: 
         p if p == commands::GitOpen::PART => cap::GIT_READ,
         p if p == commands::ChatOpen::PART => cap::AGENT_INSPECT,
         p if p == commands::MuxOpen::PART => cap::SHELL_LIFECYCLE,
+        p if p == commands::SshOpen::PART => cap::SHELL_LIFECYCLE,
         _ => "",
     };
     if !objects.is_empty() { api::Notify::objects(n.part, n.notify, &n.data, &mut |object| if let Some(own) = objects.get(&(n.part, object)) { capability = own }); }
-    n.route != 0 || permits(grants, capability)
+    if n.route != 0 { permits(grants, cap::SHELL_LIFECYCLE) } else { permits(grants, capability) }
 }

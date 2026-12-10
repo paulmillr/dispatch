@@ -95,6 +95,8 @@ pub struct Chat {
     uploading:BTreeMap<u64,u64>,
     #[cfg(feature="local")]
     uploadreduction:Option<(u64,bool)>,
+    #[cfg(feature="local")]
+    inspectreduction:Option<(u64,bool)>,
     /// Each chat's terminal and why it needs the user, as last seen (a new need raises the terminal's priority).
     #[cfg(feature="local")]
     needs:BTreeMap<u16,String>,
@@ -222,7 +224,7 @@ impl Chat {
         let transcripts=transcript::Manager::new(helper.io(),attachments::root(&helper.storage()),helper.tape(),format!("chat/{client}/transcripts/watch"));
         let uploads=attachments::Uploads::new(attachments::root(&helper.storage()),helper.tape(),format!("chat/{client}/uploads"));
         Self { backend, helper, opened:BTreeMap::new(),version:0,client,closing:false,failure:None,
-            installer,installing:BTreeMap::new(),cancelled:BTreeSet::new(),reduction:None,transcripts,uploads,uploading:Default::default(),uploadreduction:None,needs:BTreeMap::new(),udp:Default::default(),recovering:BTreeMap::new(),recoveries:BTreeMap::new(),projects }
+            installer,installing:BTreeMap::new(),cancelled:BTreeSet::new(),reduction:None,transcripts,uploads,uploading:Default::default(),uploadreduction:None,inspectreduction:None,needs:BTreeMap::new(),udp:Default::default(),recovering:BTreeMap::new(),recoveries:BTreeMap::new(),projects }
     }
 
     fn incoming(&mut self,now:u64)->std::io::Result<()> {
@@ -308,6 +310,65 @@ impl Chat {
 
     fn allowed(&self,harness:&str)->bool {
         crate::parts::permission::permits(&self.helper.policy(),crate::parts::permission::required("installation.install")) && self.backend.borrow().enabled(harness)
+    }
+
+    /// Confine remote `ChatKey::Transcript` opens to the harness's configured transcript roots or live sessions,
+    /// and enforce `agent.pi` on Pi transcripts. Local `Peer::App` (`policy == None`) remains unrestricted.
+    fn transcript_allowed(&self, key: &api::ChatKeyTranscript) -> Result<(), &'static str> {
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::{Component, Path, PathBuf};
+        let policy = self.helper.policy();
+        if policy.borrow().is_none() { return Ok(()) }
+        if key.key == "pi" && !crate::parts::permission::permits(&policy, api::permission_capability_names::AGENT_PI) {
+            return Err("permission_denied: This SSH feature is disabled");
+        }
+        let raw = Path::new(std::ffi::OsStr::from_bytes(&key.path));
+        if !raw.is_absolute() || key.path.contains(&0) {
+            return Err("invalid_input: transcript path must be absolute");
+        }
+        // Allow exact transcript paths already verified for a live discovered session of the same harness.
+        if self.backend.borrow().live.values().any(|live| {
+            live.value.key == key.key && live.binding.transcript.as_deref() == Some(raw)
+        }) {
+            return Ok(());
+        }
+        if raw.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            return Err("permission_denied: transcript path must be a .jsonl file inside an agent session directory");
+        }
+        let normalize = |path: &Path, allow_parent: bool| -> Option<PathBuf> {
+            let mut out = PathBuf::new();
+            for c in path.components() {
+                match c {
+                    Component::RootDir => out.push(c.as_os_str()),
+                    Component::CurDir => {}
+                    Component::ParentDir if allow_parent => { out.pop(); }
+                    Component::ParentDir | Component::Prefix(_) => return None,
+                    Component::Normal(p) => out.push(p),
+                }
+            }
+            Some(out)
+        };
+        let candidate = normalize(raw, false).ok_or("invalid_input: invalid transcript path")?;
+        let home = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| self.helper.home());
+        let env_root = |var: &str, default: &str| -> Vec<PathBuf> {
+            let mut roots = vec![home.join(default), self.helper.home().join(default)];
+            if let Some(val) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+                let p = PathBuf::from(val);
+                roots.push(match p.strip_prefix("~") { Ok(rel) => home.join(rel), Err(_) => p });
+            }
+            roots
+        };
+        let roots = match key.key.as_str() {
+            "claude" => env_root("CLAUDE_CONFIG_DIR", ".claude"),
+            "codex" | "nanocodex" => env_root("CODEX_HOME", ".codex"),
+            "pi" => env_root("PI_CODING_AGENT_DIR", ".pi/agent"),
+            _ => return Err("unsupported: unknown transcript harness"),
+        };
+        for root in roots {
+            let Some(norm_root) = normalize(&root, true) else { continue };
+            if candidate.starts_with(&norm_root) { return Ok(()) }
+        }
+        Err("permission_denied: transcript path is outside the agent's session directory")
     }
 
     fn install(&mut self,target:Destination,params:api::ChatSetupParams,process:Option<api::SshProcess>,then:Option<(api::ChatSetupParams,api::SshProcess)>)->std::io::Result<()> {
@@ -504,11 +565,16 @@ impl Part for Chat {
                 let p = api::ChatOpenParams::decode(params).expect("decoded above");
                 if matches!(p.key,ChatKey::Unknown(..)) { return out.result(0,call,Outcome::Unsupported) }
                 if let ChatKey::Transcript(key)=&p.key {
+                    if let Err(why)=self.transcript_allowed(key){return out.error(0,call,why)}
                     if let Err(error)=self.transcripts.open(key){return out.error(0,call,error.to_string())}
                 }else{
                     if let ChatKey::Catalog(key)=&p.key {
                         let mut backend=self.backend.borrow_mut();
-                        let result=match backend.pi.as_mut().map_or(Ok(false),|pi|pi.catalog_open(key.chat,now)) {
+                        let pi_allowed=crate::parts::permission::permits(&self.helper.policy(),api::permission_capability_names::AGENT_PI);
+                        if backend.live.get(&key.chat).is_some_and(|live|live.value.key=="pi")&&!pi_allowed {
+                            return out.error(0,call,"permission_denied: This SSH feature is disabled");
+                        }
+                        let result=match backend.pi.as_mut().filter(|_|pi_allowed).map_or(Ok(false),|pi|pi.catalog_open(key.chat,now)) {
                             Ok(true)=>Ok(()),Ok(false)=>backend.catalog_open(key,now),Err(error)=>Err(error),
                         };
                         if let Err(error)=result {return out.error(0,call,error.to_string())}
@@ -697,6 +763,46 @@ impl Part for Chat {
                     self.uploadreduction=Some((call,true));
                 }
             }
+        }
+        let inspect_revoked=removed.iter().any(|capability|capability==crate::parts::permission::required("chat.open"));
+        let pi_revoked=removed.iter().any(|capability|capability==api::permission_capability_names::AGENT_PI);
+        if inspect_revoked {
+            let objects:Vec<u32>=self.opened.keys().copied().collect();
+            for object in objects {
+                self.opened.remove(&object);
+                self.udp.close(object);
+                udp::discard(object,out);
+            }
+            if let Some(client)=self.backend.borrow_mut().clients.get_mut(&self.client){client.listing=false;}
+            let _=self.backend.borrow_mut().watch(self.client,BTreeSet::new());
+            if self.inspectreduction.is_none_or(|(id,_)|id!=call){self.inspectreduction=Some((call,false));}
+            if !self.inspectreduction.unwrap().1 {
+                self.transcripts.close();
+                self.projects.close();
+                let t_step=self.transcripts.step(now).map(|_|true);drained(&mut self.failure,t_step);
+                let p_step=self.listed(out).map(|()|true);drained(&mut self.failure,p_step);
+                let finished=drained(&mut self.failure,self.transcripts.finish())&drained(&mut self.failure,self.projects.finish());
+                done&=finished;
+                if finished && matches!(phase,crate::parts::Reduction::Release) {
+                    let _=self.transcripts.resume();
+                    self.projects=projects::Projects::new(self.helper.tape(),format!("chat/{}/projects",self.client),self.helper.home());
+                    self.inspectreduction=Some((call,true));
+                }
+            }
+        } else if pi_revoked {
+            let pi_objects:Vec<u32>=self.opened.iter().filter(|(_,opened)|match &opened.key {
+                ChatKey::Transcript(k)=>k.key=="pi",
+                ChatKey::Chat(k)=>self.backend.borrow().live.get(&k.chat).is_some_and(|l|l.value.key=="pi"),
+                ChatKey::Catalog(k)=>self.backend.borrow().live.get(&k.chat).is_some_and(|l|l.value.key=="pi"),
+                _=>false,
+            }).map(|(&o,_)|o).collect();
+            for object in pi_objects {
+                self.opened.remove(&object);
+                self.udp.close(object);
+                udp::discard(object,out);
+            }
+            let keep:BTreeSet<_>=self.opened.values().filter_map(|o|match &o.key {ChatKey::Transcript(k)=>Some(transcript::Key::from(k)),_=>None}).collect();
+            self.transcripts.retain(&keep);
         }
         done&=match self.backend.borrow_mut().reduce(self.client,call,removed,phase,now) {
             Ok(done)=>done,Err(error)=>{self.failure.get_or_insert(error);false},

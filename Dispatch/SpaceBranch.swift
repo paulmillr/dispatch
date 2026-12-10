@@ -24,10 +24,20 @@ struct SpaceBranchSource: Sendable {
         let observedHost = runtime.workspace?.hosts.terminals[tab.id]?.host ?? space.hostID
         if machine == .local, observedHost == .local { return Self(key: Key(directory: tab.directory, connection: nil)) }
         // A plain SSH terminal's inherited local cwd is not authoritative remote directory metadata;
-        // a helper pane on that host reads through the host's helper (its SSH connection with the git grant).
-        guard tab.terminal != nil, let connection = runtime.ssh.helperConnections(granting: .git).first(where: { id in
-            runtime.ssh.links[id].map { HostID.authenticated($0.greeting.host, uid: $0.greeting.uid) } == observedHost
-        }) else { return nil }
+        // a helper pane on that host reads through its own SSH connection (or one matching its verified scope).
+        guard tab.terminal != nil else { return nil }
+        let eligible = runtime.ssh.helperConnections(granting: .git)
+        let exact = runtime.ssh.connectionForOrigin(tab.id)
+            ?? runtime.workspace?.hosts.terminals[tab.id].map { SSHConnectionID($0.generation) }
+        if let exact, eligible.contains(exact) {
+            return Self(key: Key(directory: tab.directory, connection: exact))
+        }
+        guard let scope = runtime.ssh.presentationScope(for: tab.id),
+              let connection = eligible.first(where: { id in
+                  runtime.ssh.links[id].map {
+                      $0.scope.key == scope && HostID.authenticated($0.greeting.host, uid: $0.greeting.uid) == observedHost
+                  } == true
+              }) else { return nil }
         return Self(key: Key(directory: tab.directory, connection: connection))
     }
 }

@@ -374,3 +374,51 @@ fn limits_reads_need_agent_inspect_not_submission() {
     assert!(allowed(&grants,commands::ChatLimits::PART,commands::ChatLimits::ID,&messages::api::ChatLimitsParams{chat:1}.encoded()));
     assert!(allowed(&grants,commands::ChatLimitsRows::PART,commands::ChatLimitsRows::ID,&messages::api::ChatLimitRowsParams{chat:1,read:None}.encoded()));
 }
+
+#[test]
+fn udp_unauthorized_epoch_cannot_reset_ceiling_and_restarted_clears_grants() {
+    use crate::udp::{conn::{self, Candidate}, frame::{self, Frame}, key::Key, way::Way};
+    use ssp::transport::Role;
+    let key = Key::random().unwrap();
+    let mut server = Way::udp(key.clone(), Role::Server, conn::CONFIG, None).unwrap();
+    server.authorize(0);
+    let mut client0 = Way::udp(key.clone(), Role::Client, conn::CONFIG, Some(0)).unwrap();
+    let (d0, _) = client0.send(1, &[Candidate::new(Frame::Ping(frame::Ping {}), None, 0)]).unwrap();
+    assert!(server.open(1, &d0).is_ok());
+
+    // An unauthorized epoch 1 datagram must be dropped before key derivation or restart.
+    let mut client1 = Way::udp(key, Role::Client, conn::CONFIG, Some(1)).unwrap();
+    let (d1, _) = client1.send(2, &[Candidate::new(Frame::Ping(frame::Ping {}), None, 0)]).unwrap();
+    assert!(server.open(2, &d1).is_err());
+
+    // After discovery authorizes epoch 1, epoch 1 is accepted with authorized_restart = true.
+    server.authorize(1);
+    let arrived = server.open(3, &d1).expect("authorized epoch 1 accepted");
+    assert!(arrived.restart && arrived.authorized_restart);
+
+    // Permission::restarted clears both ceiling and active grants.
+    let helper = crate::parts::helper::Helper::fixture(false);
+    let grants = helper.policy();
+    let mut part = Permission::new(helper, crate::surface::Peer::Udp).unwrap();
+    let mut out = crate::surface::Out::default();
+    part.call(1, commands::PermissionSet::ID, &PermissionGrant { capabilities: vec!["shell.lifecycle".into()] }.encoded(), 0, &mut out);
+    assert_eq!(part.reduction(), Some((1, Vec::new())));
+    part.reduced(1, Ok(()), 0, &mut out);
+    assert!(grants.borrow().as_ref().unwrap().contains("shell.lifecycle"));
+    part.restarted();
+    assert!(grants.borrow().as_ref().unwrap().is_empty());
+    assert!(part.ceiling.is_none());
+}
+
+#[test]
+fn ssh_route_notifications_require_shell_lifecycle() {
+    let empty = std::rc::Rc::new(std::cell::RefCell::new(Some(BTreeSet::new())));
+    let owners = std::collections::BTreeMap::new();
+    let notify = Envelope::Notify(api::EnvelopeNotify { route: 1, part: commands::PtyOpen::PART, notify: 1, data: Vec::new() });
+    assert!(!notified(&empty, &owners, &notify));
+    let ssh_notify = Envelope::Notify(api::EnvelopeNotify { route: 0, part: commands::SshOpen::PART, notify: 1, data: Vec::new() });
+    assert!(!notified(&empty, &owners, &ssh_notify));
+    let granted = std::rc::Rc::new(std::cell::RefCell::new(Some(BTreeSet::from(["shell.lifecycle".into()]))));
+    assert!(notified(&granted, &owners, &notify));
+    assert!(notified(&granted, &owners, &ssh_notify));
+}

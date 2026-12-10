@@ -1920,3 +1920,52 @@ fn an_abandoned_synchronized_frame_is_released_after_the_last_begin() {
     assert_eq!(stage(1_899, b""), "", "each begin renews the hold");
     assert!(stage(1_900, b"").starts_with("abandoned"), "a dead program cannot leave the view frozen");
 }
+
+#[test]
+fn hosted_rejects_oversized_clipboard_and_receiver_drops_unsolicited_events() {
+    let huge = notify::Pty::Event(api::PtyEvent {
+        object: None,
+        position: 1,
+        what: api::PtyHappened::Copy(api::PtyHappenedCopy {
+            location: 0,
+            contents: vec![api::PtyData { mime: "text/plain".into(), data: vec![b'a'; (8 << 20) + 1] }],
+        }),
+    });
+    assert!(hosted(&huge).is_err());
+
+    let small = api::Notify::Pty(notify::Pty::Event(api::PtyEvent {
+        object: None,
+        position: 2,
+        what: api::PtyHappened::Copy(api::PtyHappenedCopy {
+            location: 0,
+            contents: vec![api::PtyData { mime: "text/plain".into(), data: b"hi".to_vec() }],
+        }),
+    }));
+    let (part, notify_id) = small.id();
+    let env = Envelope::Notify(EnvelopeNotify { route: 7, part, notify: notify_id, data: small.encoded() });
+    let mut recv = Receiver::default();
+    // Unsolicited event on a route with no open pty views is dropped.
+    assert!(recv.heard(7, env.clone(), 0).is_empty());
+    // Once a pty view is open on that route, object-less events pass through to the app policy check.
+    let open = Envelope::Call(api::EnvelopeCall {
+        route: 7,
+        call: 1,
+        part: PART,
+        command: commands::PtyOpen::ID,
+        params: api::PtyOpenParams { object: 1, pane: 1, grid: None, above: None }.encoded(),
+    });
+    assert!(recv.relay(open, 0).is_some());
+    assert_eq!(recv.heard(7, env, 1).len(), 1);
+}
+
+#[test]
+fn view_line_rejects_oversized_cols_and_overflowing_runs() {
+    let wide = api::PtyLine { cols: GRID + 1, ..Default::default() };
+    assert!(crate::view::line(&wide).is_err());
+    let overflow = api::PtyLine {
+        cols: 80,
+        runs: vec![api::PtyRun { length: 40_000, attr: 0 }, api::PtyRun { length: 40_000, attr: 0 }],
+        ..Default::default()
+    };
+    assert!(crate::view::line(&overflow).is_err());
+}

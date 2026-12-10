@@ -406,6 +406,8 @@ pub trait Link {
     fn taped(&mut self, _tape: &crate::tape::Tape,_inputs:&crate::io::Inputs)->io::Result<()> {Ok(())}
     /// Consume an authenticated client takeover; no per-client state may cross it.
     fn restarted(&mut self) -> bool { false }
+    /// Consume a takeover whose new epoch was explicitly authorized by SSH discovery (safe to reset policy ceilings).
+    fn authorized_restart(&mut self) -> bool { false }
     fn report(&self) -> Option<messages::api::LocalLink> { None }
     fn rto(&self) -> Option<u64> { None }
     fn password(&mut self, _enabled: bool) {}
@@ -1577,7 +1579,7 @@ fn pass(link: &mut impl Link, reactor: &mut Reactor, start: std::time::Instant,
         // (udp.rs), the session's parts and objects stay; the receiver syncs again (spec "State machines"). Only a new
         // server process starts fresh.
         let restart = link.restarted();
-        if restart { reactor.restarted(); }
+        if link.authorized_restart() { reactor.restarted(); }
         let ready = &ready[mine..];
         let (rto,report) = (link.rto(),link.report());
         reactor.network(rto,report.clone());
@@ -1659,6 +1661,9 @@ fn take(parts: &mut [Box<dyn Part>], envelope: Envelope, now: u64, out: &mut Out
             None => out.result(0, c.call, Outcome::Unsupported),
         },
         Envelope::Cancel(c) if c.route == 0 => {if let Some(at)=out.waiting.iter().position(|call|call.call==c.call){out.waiting.remove(at);out.error(0,c.call,"cancelled")}else{drop(parts.iter_mut().any(|p| p.cancel(c.call, now, out)))}},
+        Envelope::Call(c) if !crate::parts::permission::permits(&out.permissions, messages::api::permission_capability_names::SHELL_LIFECYCLE) => {
+            out.error(c.route, c.call, "permission_denied: This SSH feature is disabled");
+        }
         envelope @ (Envelope::Call(_) | Envelope::Cancel(_)) => {
             let route = route(&envelope).expect("a call or cancel has its route");
             let original = match &envelope { Envelope::Call(c) => c.call, Envelope::Cancel(c) => c.call, _ => unreachable!() };

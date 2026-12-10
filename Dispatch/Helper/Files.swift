@@ -192,14 +192,21 @@ actor PtyImageBlobs {
     bytes = bytes.filter { wanted.contains($0.key) }
     if !bytes.isEmpty { loaded(bytes) }
     var total = bytes.values.reduce(0) { $0 + $1.count }
+    var failedBytes = 0
+    var failures = 0
     for image in images.prefix(1024) {
       try Task.checkCancellation()
+      guard failures < 8 else { break }
       let hash = Data(image.hash)
       guard hash.count == 32, bytes[hash] == nil else { continue }
-      guard Int(image.size) <= 64 * 1024 * 1024 - total else { continue }
+      guard image.size <= 64 * 1024 * 1024,
+            Int(image.size) <= 64 * 1024 * 1024 - total,
+            Int(image.size) <= 64 * 1024 * 1024 - failedBytes else { continue }
       // One image that cannot be read (gone since its state, its bytes not its hash) leaves the others to read.
       let data: Data
       do { data = try await FilesLink.image(route, view: view, hash: hash, size: image.size) } catch let error as CancellationError { throw error } catch {
+        failures += 1
+        failedBytes += Int(image.size)
         diagnostic("Image read failed: \(String(describing: error))")
         continue
       }

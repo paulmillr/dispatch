@@ -48,7 +48,16 @@ pub(crate) fn hosted(notify: &notify::Pty) -> Result<(), String> {
             }
             Ok(())
         }
-        notify::Pty::Event(_) | notify::Pty::Hashes(_) => Ok(()),
+        notify::Pty::Event(e) => {
+            if let api::PtyHappened::Copy(copy) = &e.what {
+                let total = copy.contents.iter().try_fold(0usize, |acc, item| acc.checked_add(item.data.len()));
+                if total.is_none_or(|n| n > 8 << 20) {
+                    return Err("clipboard event is too large".into());
+                }
+            }
+            Ok(())
+        }
+        notify::Pty::Hashes(_) => Ok(()),
     }
 }
 
@@ -81,7 +90,7 @@ pub(crate) fn hosted_update(update: &api::PtyUpdate) -> Result<(), String> {
     Ok(())
 }
 
-fn hosted_history(history: &api::PtyHistory) -> Result<(), String> {
+pub(crate) fn hosted_history(history: &api::PtyHistory) -> Result<(), String> {
     let range = &history.range;
     position(range.end, "history position")?;
     if range.start > range.end || range.end - range.start > HISTORY || history.lines.len() as u64 != range.end - range.start {
@@ -333,6 +342,14 @@ impl Receiver {
                     // A view's history is pushed on its own object; a history object takes only its range.
                     if h.paused || h.history.as_ref().is_some_and(|range| *range != value.history.range) { return Vec::new(); }
                     h.reply = None;
+                }
+                return vec![envelope];
+            }
+            Err(notify::Pty::Event(e)) => {
+                if let Some(id) = e.object {
+                    if self.hosts.get(&(route, id)).is_none_or(|h| h.paused) { return Vec::new(); }
+                } else if !self.hosts.iter().any(|((r, _), h)| *r == route && !h.paused) {
+                    return Vec::new();
                 }
                 return vec![envelope];
             }

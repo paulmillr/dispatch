@@ -143,6 +143,8 @@ pub trait Store {
     fn park(&mut self, _index: usize, _data: &[u8]) -> io::Result<bool> { Ok(false) }
     /// A chunk `park` kept, given back and kept no more; none: none parked at `index`.
     fn unpark(&mut self, _index: usize) -> io::Result<Option<Vec<u8>>> { Ok(None) }
+    /// Discards all parked chunks at or past `from` without reading them back.
+    fn discard_parked(&mut self, _from: usize) -> io::Result<()> { Ok(()) }
     /// The chunk at `index`, as put; none past the end.
     fn chunk(&self, index: usize) -> io::Result<Option<Cow<'_, [u8]>>>;
     /// Puts the chunk at `index`, at most the count held (that one appends); one held there is replaced.
@@ -305,6 +307,128 @@ enum Phase {
     Pinned,
 }
 
+/// Maximum number of disjoint parked chunk runs tracked per replica. Contiguous out-of-order
+/// chunks coalesce into a single run; capping disjoint runs bounds both memory and `StateHaveParams.held`.
+const MAX_PARKED_RUNS: usize = 4096;
+
+/// Disjoint, non-adjacent half-open `[start, end)` intervals of parked chunk indices with O(1) total count.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Parked {
+    ranges: BTreeMap<usize, usize>,
+    count: usize,
+}
+
+impl Parked {
+    pub(crate) fn intervals(&self) -> usize { self.ranges.len() }
+
+    pub(crate) fn contains(&self, index: usize) -> bool {
+        self.ranges.range(..=index).next_back().is_some_and(|(_, &end)| index < end)
+    }
+
+    pub(crate) fn would_add_interval(&self, index: usize) -> bool {
+        if self.ranges.range(..=index).next_back().is_some_and(|(_, &end)| index <= end) {
+            return false;
+        }
+        if index.checked_add(1).is_some_and(|next| self.ranges.contains_key(&next)) {
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn insert(&mut self, index: usize) -> bool {
+        let prev = self.ranges.range(..=index).next_back().map(|(&s, &e)| (s, e));
+        if prev.is_some_and(|(_, e)| index < e) { return false; }
+        let merge_left = prev.filter(|(_, e)| *e == index).map(|(s, _)| s);
+        let merge_right = index.checked_add(1).and_then(|next| self.ranges.get(&next).copied().map(|end| (next, end)));
+        match (merge_left, merge_right) {
+            (Some(ls), Some((rs, re))) => {
+                self.ranges.remove(&rs);
+                *self.ranges.get_mut(&ls).expect("left range exists") = re;
+            }
+            (Some(ls), None) => {
+                *self.ranges.get_mut(&ls).expect("left range exists") = index + 1;
+            }
+            (None, Some((rs, re))) => {
+                self.ranges.remove(&rs);
+                self.ranges.insert(index, re);
+            }
+            (None, None) => {
+                self.ranges.insert(index, index + 1);
+            }
+        }
+        self.count += 1;
+        true
+    }
+
+    pub(crate) fn remove(&mut self, index: usize) -> bool {
+        let Some((&s, &e)) = self.ranges.range(..=index).next_back().filter(|&(_, &e)| index < e) else { return false };
+        self.ranges.remove(&s);
+        if s < index { self.ranges.insert(s, index); }
+        if index + 1 < e { self.ranges.insert(index + 1, e); }
+        self.count -= 1;
+        true
+    }
+
+    pub(crate) fn split_off(&mut self, from: usize) {
+        if let Some((_, e)) = self.ranges.range_mut(..from).next_back() && *e > from {
+            self.count -= *e - from;
+            *e = from;
+        }
+        for (s, e) in self.ranges.split_off(&from) {
+            self.count -= e - s;
+        }
+    }
+
+    pub(crate) fn last(&self) -> Option<usize> {
+        self.ranges.last_key_value().map(|(_, &e)| e - 1)
+    }
+
+    fn count_in(&self, range: std::ops::Range<usize>) -> usize {
+        if range.start >= range.end || self.count == 0 { return 0; }
+        if self.ranges.first_key_value().is_some_and(|(&s, _)| s >= range.start)
+            && self.ranges.last_key_value().is_some_and(|(_, &e)| e <= range.end)
+        {
+            return self.count;
+        }
+        let mut total = 0;
+        if let Some((_, &e)) = self.ranges.range(..range.start).next_back() && e > range.start {
+            total += e.min(range.end) - range.start;
+        }
+        for (&s, &e) in self.ranges.range(range.start..range.end) {
+            total += e.min(range.end) - s;
+        }
+        total
+    }
+
+    fn push_runs(&self, range: std::ops::Range<usize>, out: &mut Runs) {
+        if range.start >= range.end || self.count == 0 { return; }
+        if let Some((_, &e)) = self.ranges.range(..range.start).next_back() && e > range.start {
+            let stop = e.min(range.end);
+            out.push((range.start as u64, (stop - range.start) as u64));
+        }
+        for (&s, &e) in self.ranges.range(range.start..range.end) {
+            let stop = e.min(range.end);
+            out.push((s as u64, (stop - s) as u64));
+        }
+    }
+
+    fn clone_in(&self, range: std::ops::Range<usize>) -> Self {
+        let mut out = Self::default();
+        if range.start >= range.end || self.count == 0 { return out; }
+        if let Some((_, &e)) = self.ranges.range(..range.start).next_back() && e > range.start {
+            let stop = e.min(range.end);
+            out.ranges.insert(range.start, stop);
+            out.count += stop - range.start;
+        }
+        for (&s, &e) in self.ranges.range(range.start..range.end) {
+            let stop = e.min(range.end);
+            out.ranges.insert(s, stop);
+            out.count += stop - s;
+        }
+        out
+    }
+}
+
 /// The receiving side of one state. Its chunks at each index are the candidates for the state the sender announces:
 /// an unchanged state needs nothing, a changed one only the chunks that differ. Its chunks are in `S` (`Store`).
 #[derive(Clone, Debug)]
@@ -321,9 +445,9 @@ pub struct Replica<S = Vec<Vec<u8>>> {
     /// per index, the lowest `S::SPARES` indices: the next root takes them as if they came right after it, a hole the
     /// walk marks takes one with its hash.
     spares: BTreeMap<usize, Vec<u8>>,
-    /// The positions past the state's end whose chunks the store keeps (`Store::park`): every one that came, none
-    /// dropped (a file's on disk at its offset), each placed and hashed into the tree once the ones before it are in.
-    parked: BTreeSet<usize>,
+    /// The positions past the state's end whose chunks the store keeps (`Store::park`), coalesced into disjoint runs:
+    /// each placed and hashed into the tree once the ones before it are in.
+    parked: Parked,
     /// Why its store failed (a disk full): from then on it takes nothing and asks nothing; the part drops it.
     failed: Option<String>,
     /// Something came that `reply` answers (Some), and whether the stream is over, so a walk may start (true).
@@ -339,7 +463,7 @@ impl<S> From<State<S>> for Replica<S> {
     /// candidates, it is the sender's only once a root says so. Its version means nothing to this sender: 0.
     fn from(state: State<S>) -> Self {
         let state = State { version: 0, ..state };
-        Self { root: state.root(), count: state.len(), state, holes: BTreeSet::new(), phase: Phase::Fresh, spares: BTreeMap::new(), parked: BTreeSet::new(), failed: None, due: None }
+        Self { root: state.root(), count: state.len(), state, holes: BTreeSet::new(), phase: Phase::Fresh, spares: BTreeMap::new(), parked: Parked::default(), failed: None, due: None }
     }
 }
 
@@ -366,7 +490,8 @@ impl<S: Store> Replica<S> {
                 let (old, count) = (self.len(), count as usize);
                 self.due = Some(self.due == Some(true));
                 // Parked chunks past the count go first, so the store ends the file where the rest end.
-                for index in self.parked.split_off(&count) { self.state.chunks.unpark(index)?; }
+                self.parked.split_off(count);
+                self.state.chunks.discard_parked(count)?;
                 self.state.chunks.truncate(count.min(old))?;
                 self.state.tree.splice(count.min(old)..old, &[]);
                 self.holes.retain(|&i| i < count);
@@ -419,10 +544,13 @@ impl<S: Store> Replica<S> {
             self.state.chunks.put(index, data)?;
             if open { self.state.tree.set(&[(index, hash)]); }
             self.holes.remove(&index);
-        } else if index >= self.len() && (index < self.count || matches!(self.phase, Phase::Fresh | Phase::Gone)) && self.state.chunks.park(index, &data)? {
+        } else if index >= self.len() && (index < self.count || matches!(self.phase, Phase::Fresh | Phase::Gone))
+            && (self.parked.intervals() < MAX_PARKED_RUNS || !self.parked.would_add_interval(index))
+            && self.state.chunks.park(index, &data)?
+        {
             self.spares.remove(&index);
             self.parked.insert(index);
-        } else if hole || self.state.chunks.chunk(index)?.as_deref() != Some(&data[..]) {
+        } else if !self.parked.contains(index) && (hole || self.state.chunks.chunk(index)?.as_deref() != Some(&data[..])) {
             self.spares.insert(index, data);
         }
         Ok(())
@@ -432,7 +560,7 @@ impl<S: Store> Replica<S> {
     /// open replica places any chunk).
     fn grow(&mut self) -> io::Result<()> {
         for index in self.len()..self.count {
-            let parked = if self.parked.remove(&index) { self.state.chunks.unpark(index)? } else { None };
+            let parked = if self.parked.remove(index) { self.state.chunks.unpark(index)? } else { None };
             let Some(data) = self.spares.remove(&index).or(parked) else { break };
             let hash = leaf(&data);
             self.state.chunks.put(index, data)?;
@@ -509,18 +637,24 @@ impl<S> Replica<S> {
     /// names none: a request, never an ack, answered with the root and what it lacks.
     pub fn have(&self, object: u32) -> Command {
         let mut held = complement(&runs(self.holes.iter().copied()), self.len());
-        held.extend(runs(self.tail()));
+        let range = self.len()..self.count;
+        if self.spares.range(range.clone()).next().is_none() {
+            self.parked.push_runs(range, &mut held);
+        } else {
+            let mut merged = self.parked.clone_in(range.clone());
+            for (&index, _) in self.spares.range(range) { merged.insert(index); }
+            merged.push_runs(0..usize::MAX, &mut held);
+        }
         let root = if matches!(self.phase, Phase::Fresh | Phase::Gone) { Vec::new() } else { self.state.root().to_vec() };
         Command::Have(StateHaveParams { object, root, count: self.count as u64, held })
     }
 
     /// Chunks held, of the sender's count (unchecked ones count until a walk finds them wrong).
-    pub fn progress(&self) -> (usize, usize) { (self.len() - self.holes.len() + self.tail().count(), self.count) }
-
-    /// The positions past the state's end that a chunk came for, in order.
-    fn tail(&self) -> impl Iterator<Item = usize> + '_ {
+    pub fn progress(&self) -> (usize, usize) {
         let range = self.len()..self.count;
-        self.spares.range(range.clone()).map(|(&index, _)| index).chain(self.parked.range(range).copied()).collect::<BTreeSet<_>>().into_iter()
+        let parked = self.parked.count_in(range.clone());
+        let spares = self.spares.range(range).filter(|&(&index, _)| !self.parked.contains(index)).count();
+        (self.len() - self.holes.len() + parked + spares, self.count)
     }
 
     pub fn complete(&self) -> bool {

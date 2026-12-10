@@ -138,8 +138,9 @@ pub struct Cached {
     size: u64,
     /// Chunks before the last that are shorter than a chunk (an older state's last, until replaced), by index.
     short: BTreeMap<usize, usize>,
-    /// Chunks parked past the count (`Store::park`), in the file at their offsets: their lengths, by index.
-    parked: BTreeMap<usize, usize>,
+    /// Chunks parked past the count (`Store::park`), coalesced into disjoint intervals, with any non-full-size lengths in `parked_short`.
+    parked: crate::Parked,
+    parked_short: BTreeMap<usize, usize>,
     /// How far the file goes: past `end` only after what was written there went (it is cut back to `end` then).
     length: u64,
 }
@@ -149,14 +150,17 @@ impl Cached {
     /// in one pass, are a replica's candidates (`Replica::from`); a walk finds the wrong ones.
     pub fn open(file: File) -> io::Result<State<Cached>> {
         let (leaves, size) = leaves(&file, 0, u64::MAX)?;
-        Ok(State { version: 0, chunks: Cached { file, count: leaves.len(), size, short: BTreeMap::new(), parked: BTreeMap::new(), length: size }, tree: Tree::new(leaves) })
+        Ok(State { version: 0, chunks: Cached { file, count: leaves.len(), size, short: BTreeMap::new(), parked: crate::Parked::default(), parked_short: BTreeMap::new(), length: size }, tree: Tree::new(leaves) })
     }
 
     pub fn file(&self) -> &File { &self.file }
 
     /// Where the file ends: its last chunk held, or a parked one past it.
     fn end(&self) -> u64 {
-        self.parked.last_key_value().map_or(self.size, |(&index, &len)| self.size.max((index * CHUNK + len) as u64))
+        self.parked.last().map_or(self.size, |index| {
+            let len = self.parked_short.get(&index).copied().unwrap_or(CHUNK);
+            self.size.max((index * CHUNK + len) as u64)
+        })
     }
 
     /// Writes `data` at chunk `index`'s offset.
@@ -196,15 +200,24 @@ impl Store for Cached {
     fn park(&mut self, index: usize, data: &[u8]) -> io::Result<bool> {
         assert!(index >= self.count, "a parked chunk is past the ones held");
         self.write(index, data)?;
-        self.parked.insert(index, data.len());
+        self.parked.insert(index);
+        if data.len() != CHUNK { self.parked_short.insert(index, data.len()); }
+        else { self.parked_short.remove(&index); }
         Ok(true)
     }
 
     fn unpark(&mut self, index: usize) -> io::Result<Option<Vec<u8>>> {
-        let Some(len) = self.parked.remove(&index) else { return Ok(None) };
+        if !self.parked.remove(index) { return Ok(None) }
+        let len = self.parked_short.remove(&index).unwrap_or(CHUNK);
         let mut data = vec![0; len];
         self.file.read_exact_at(&mut data, (index * CHUNK) as u64)?;
         Ok(Some(data))
+    }
+
+    fn discard_parked(&mut self, from: usize) -> io::Result<()> {
+        self.parked.split_off(from);
+        self.parked_short.split_off(&from);
+        Ok(())
     }
 
     fn chunk(&self, index: usize) -> io::Result<Option<Cow<'_, [u8]>>> {

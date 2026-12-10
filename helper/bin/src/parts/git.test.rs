@@ -621,3 +621,25 @@ fn tagged_history_reads_only_commits_decorated_by_tags() {
     server.join().unwrap().unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn reduce_with_inflight_call_does_not_panic_on_late_answer() {
+    let root = repository("reduce-no-panic");
+    let mut part = Git::new(Helper::fixture(false)).unwrap();
+    let mut out = Out::default();
+    part.call(1, commands::GitOpen::ID, &api::GitOpenParams {
+        object: 1,
+        key: GitKey { root: root.as_os_str().as_encoded_bytes().to_vec(), item: GitItem::Repository },
+    }.encoded(), 0, &mut out);
+    part.step(0, &[], &mut out).unwrap();
+    let call = *part.calls.keys().next().unwrap();
+    // Revoke git capability while the native call is in flight.
+    let removed = [api::permission_capability_names::GIT_READ.to_string()];
+    assert!(part.reduce(0, &removed, crate::parts::Reduction::Cancel, 0, &mut out).unwrap());
+    assert!(part.objects.is_empty());
+    // A late answer or finish for the closed object must be ignored safely without panicking.
+    part.answered(native::Event { call, result: Err(native::Error { code: "cancelled", message: "revoked".into() }) }, 1, &mut out).unwrap();
+    part.finish(1, None, 2, &mut out);
+    part.end(2);
+    std::fs::remove_dir_all(root).unwrap();
+}

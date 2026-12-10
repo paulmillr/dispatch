@@ -144,7 +144,7 @@ impl Git {
 
     /// Finish a read. UDP holds the same key/update in state's Ask mode; other links keep their whole notification.
     fn finish(&mut self, id: u32, value: Option<(Option<GitState>, Option<String>)>, now: u64, out: &mut Out) {
-        let o = self.objects.get_mut(&id).expect("a finished read's object is open");
+        let Some(o) = self.objects.get_mut(&id) else { return };
         let kept = value.as_ref().is_some_and(|(state, _)| state.is_some()) && git::fixed(&o.key.item);
         o.waiting.clear();
         (o.done, o.next) = (Vec::new(), (!kept).then_some((now, PERIOD)));
@@ -294,7 +294,7 @@ impl Git {
                 return Ok(());
             }
         };
-        let o = self.objects.get_mut(&id).expect("a call's object is open");
+        let Some(o) = self.objects.get_mut(&id) else { return Ok(()) };
         match answer {
             Ran::Branch(branch) => self.finish(id, Some((Some(GitState::Branch(api::GitStateBranch { branch })), None)), now, out),
             Ran::Run(git) => {
@@ -336,9 +336,13 @@ impl Part for Git {
     }
 
     #[cfg(feature = "local")]
-    fn reduce(&mut self, _call: u64, removed: &[String], _phase: super::Reduction, _now: u64, _out: &mut Out) -> std::io::Result<bool> {
+    fn reduce(&mut self, _call: u64, removed: &[String], _phase: super::Reduction, _now: u64, out: &mut Out) -> std::io::Result<bool> {
         if removed.iter().any(|c| c == api::permission_capability_names::GIT_READ) {
-            self.objects.clear();
+            let ids: Vec<u32> = self.objects.keys().copied().collect();
+            for id in ids {
+                self.close(id);
+                discard(id, out);
+            }
         }
         Ok(true)
     }

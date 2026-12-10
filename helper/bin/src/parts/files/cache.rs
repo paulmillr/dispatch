@@ -223,6 +223,22 @@ impl Cache {
         true
     }
 
+    /// Immediately removes an invalidated partial entry (e.g., protocol violation or hash mismatch).
+    pub fn discard(&mut self, writer: Writer) -> io::Result<()> {
+        assert_eq!(self.root, writer.root, "writer belongs to another cache");
+        let _guard = guard(&self.root)?;
+        let partial = self.root.join(format!("{}.download", writer.name));
+        if same(&writer.file, &partial).is_ok() {
+            let _ = fs::remove_file(&partial);
+        }
+        for suffix in ["record", "record.new"] {
+            let record = self.root.join(format!("{}.{suffix}", writer.name));
+            let _ = fs::remove_file(record);
+        }
+        drop(writer);
+        Ok(())
+    }
+
     /// Call after reads/releases and periodically for abandoned partials. Pinned bytes can exceed the limit.
     pub fn clean(&mut self) -> io::Result<Clean> {
         let _guard = guard(&self.root)?;

@@ -561,14 +561,27 @@ final class PaneBackend: TerminalBackend {
   }
 
   /// A multiplexer's own clipboard (tmux's: no pane) to the pasteboard, by the one rule every tab follows; heard once.
-  private static let clipboard = AppHelper.objects.listen(part: Api.Commands.PtyOpen.part) { notify, _ in
-    guard case .pty(.event(let event)) = notify, case .copy(let copy) = event.what, let text = text(copy.contents) else { return }
-    TerminalClipboard.programWrite(text)
+  private static let clipboard = AppHelper.objects.listen(part: Api.Commands.PtyOpen.part) { notify, route in
+    guard case .pty(.event(let event)) = notify, event.object == nil, case .copy(let copy) = event.what,
+          let text = text(copy.contents) else { return }
+    if route == 0 {
+      TerminalClipboard.programWrite(text)
+      return
+    }
+    let epoch = AppHelper.objects.epoch
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        guard TerminalRuntime.shared.helpers.values.contains(where: { helper in
+          helper.route == route && helper.epoch == epoch && !helper.stopped && helper.granted?.contains("tmux") == true
+        }) else { return }
+        TerminalClipboard.programWrite(text)
+      }
+    }
   }
 
-  /// A copy's plain text (the policy's only type).
+  /// A copy's plain text (the policy's only type), bounded to 8 MiB.
   private nonisolated static func text(_ contents: [Api.PtyData]) -> String? {
-    contents.first { $0.mime == "text/plain" }.map { String(decoding: $0.data, as: UTF8.self) }
+    contents.first { $0.mime == "text/plain" && $0.data.count <= 8 << 20 }.map { String(decoding: $0.data, as: UTF8.self) }
   }
 
   /// The state's OSC 7501 records as the tab's program status, as the old engine listed them (ProgramStatusRecords.all):

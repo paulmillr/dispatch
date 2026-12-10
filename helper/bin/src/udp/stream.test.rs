@@ -88,3 +88,29 @@ fn a_late_ack_of_a_range_given_up_counts_once() {
     out.lost(50, 100);
     assert_eq!((out.pending(), out.floor(), out.idle()), (0, 100, true));
 }
+
+#[test]
+fn incoming_coalesces_segments_and_caps_disjoint_fragments() {
+    let mut inn = Incoming::new(1 << 20);
+    // Coalesce adjacent out-of-order segments into one.
+    assert!(inn.receive(10, b"cd").is_empty());
+    assert!(inn.receive(8, b"ab").is_empty());
+    assert!(inn.receive(12, b"ef").is_empty());
+    assert_eq!(inn.held.len(), 1);
+    assert_eq!(inn.buffered(), 6);
+    assert_eq!(inn.receive(0, b"01234567"), b"01234567abcdef");
+    assert_eq!(inn.buffered(), 0);
+    assert_eq!(inn.delivered(), 14);
+
+    // Flood disjoint 1-byte segments beyond MAX_SEGMENTS; map stays bounded and in-order delivery still works.
+    for i in 0..(MAX_SEGMENTS + 500) {
+        let offset = 14 + 1 + (i as u64) * 2;
+        assert!(inn.receive(offset, b"x").is_empty());
+    }
+    assert!(inn.held.len() <= MAX_SEGMENTS);
+    assert_eq!(inn.buffered(), inn.held.values().map(Vec::len).sum::<usize>());
+    // In-order byte at offset 14 must still be accepted and delivered immediately.
+    let delivered = inn.receive(14, b"A");
+    assert_eq!(delivered, b"Ax");
+    assert_eq!(inn.buffered(), inn.held.values().map(Vec::len).sum::<usize>());
+}

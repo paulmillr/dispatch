@@ -635,6 +635,13 @@ impl Ssh {
             Err(error)=>{self.errors.entry(route).or_insert_with(||error.to_string());},
         }
     }
+    fn permitted(&self) -> bool {
+        #[cfg(feature = "local")]
+        if let Some((helper, _)) = &self.local {
+            return super::permission::permits(&helper.policy(), api::permission_capability_names::SHELL_LIFECYCLE);
+        }
+        true
+    }
 }
 
 /// Where the helpers' run directories are (host.rs `directory`): beside this one's.
@@ -1229,6 +1236,12 @@ impl Part for Ssh {
 
     fn relay(&mut self, envelope: Envelope, now: u64, out: &mut Out) -> Option<Envelope> {
         let route = crate::surface::route(&envelope)?;
+        if !self.permitted() {
+            if let Envelope::Call(call) = &envelope {
+                out.error(route, call.call, "permission_denied: This SSH feature is disabled");
+            }
+            return None;
+        }
         let Some(host @ Opened { given: true, .. }) = self.hosts.get_mut(&route) else { return Some(envelope) };
         if let Envelope::Call(call)=&envelope
             && matches!(api::Command::read(call.part,call.command,&call.params),Some(api::Command::Mux(api::command::Mux::Create(p))) if p.environment.is_some()){
@@ -1535,7 +1548,7 @@ impl Part for Ssh {
         // The panes are looked at as often as the mux part samples them (a launcher's socket can come just after), and
         // as soon as a launcher's socket appears.
         #[cfg(feature = "local")]
-        if !self.closing && (appeared || now >= self.scan && (self.refused || self.looked != Some(self.panes.borrow().revision))) {
+        if !self.closing && self.permitted() && (appeared || now >= self.scan && (self.refused || self.looked != Some(self.panes.borrow().revision))) {
             self.scan = now.saturating_add(out.timing.period(crate::parts::mux::SAMPLE));
             self.looked = Some(self.panes.borrow().revision);
             self.find(now, appeared);
@@ -1639,6 +1652,40 @@ impl Part for Ssh {
             }
         }
         Ok(())
+    }
+
+    fn reduce(&mut self, _call: u64, removed: &[String], _phase: super::Reduction, now: u64, out: &mut Out) -> io::Result<bool> {
+        if !removed.iter().any(|c| c == api::permission_capability_names::SHELL_LIFECYCLE) {
+            return Ok(true);
+        }
+        for (route, opening) in std::mem::take(&mut self.opening) {
+            out.error(0, opening.call, "permission_denied: This SSH feature is disabled");
+            if let Err(error) = opening.close(&self.tape, route, out) {
+                self.errors.entry(route).or_insert_with(|| error.to_string());
+            }
+        }
+        for (_, exiting) in std::mem::take(&mut self.exiting) {
+            out.error(0, exiting.call, "permission_denied: This SSH feature is disabled");
+        }
+        for host in self.hosts.values_mut() {
+            host.again = None;
+        }
+        let routes: Vec<u64> = self.hosts.keys().copied().collect();
+        for route in routes {
+            if let Some(call) = self.hosts.get(&route).and_then(|h| (!h.given).then_some(h.open).flatten()) {
+                out.error(0, call, "permission_denied: This SSH feature is disabled");
+            }
+            self.gone(route, Some("permission_denied: This SSH feature is disabled".into()), now, out);
+        }
+        self.tried.clear();
+        if !self.hosts.is_empty() || !self.workers.is_empty() || !self.ordinary.is_empty() || !self.retired.is_empty() {
+            return Ok(false);
+        }
+        #[cfg(feature = "local")]
+        if !self.exits.is_empty() {
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     fn close(&mut self,_reason:super::Close,now:u64,out:&mut Out)->io::Result<bool> {

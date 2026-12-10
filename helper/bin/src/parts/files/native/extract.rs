@@ -1,4 +1,7 @@
 use super::*;
+/// Maximum directory nesting depth allowed inside an unpacked archive.
+const MAX_DEPTH: usize = 256;
+
 fn components(name: &[u8]) -> io::Result<Vec<&[u8]>> {
     if name.first() == Some(&b'/') {
         return Err(refused("an absolute name"));
@@ -12,7 +15,12 @@ fn components(name: &[u8]) -> io::Result<Vec<&[u8]>> {
             b"." => {}
             b"" => return Err(refused("an empty name or component")),
             b".." => return Err(refused("a name leaving its folder")),
-            part => parts.push(part),
+            part => {
+                if parts.len() >= MAX_DEPTH {
+                    return Err(refused("a path nested too deeply"));
+                }
+                parts.push(part);
+            }
         }
     }
     match parts.first() {
@@ -28,6 +36,8 @@ const TRAILING_ZERO_LIMIT: usize = 64 * 1024;
 /// One extraction into `<staging>/tree/` through pinned directory descriptors.
 struct Tree {
     root_dir: File,
+    /// Most recently opened parent directory beneath `root_dir`, avoiding repeated O(depth) `openat` walks.
+    last_dir: Option<(Vec<u8>, File)>,
     /// Every folder in the tree, named or implied by a deeper entry: its mode and, when named, its mtime.
     directories: BTreeMap<Vec<u8>, (u32, Option<(i64, u32)>)>,
     /// Symbolic links (name, target), made once everything else is.
@@ -46,12 +56,20 @@ struct Tree {
 }
 
 impl Tree {
-    /// Walk `parts` beneath the pinned `root_dir` via `openat(O_DIRECTORY | O_NOFOLLOW)`.
-    fn dir(&self, parts: &[&[u8]]) -> io::Result<File> {
+    /// Walk `parts` beneath the pinned `root_dir` via `openat(O_DIRECTORY | O_NOFOLLOW)`, caching the last opened folder.
+    fn dir(&mut self, parts: &[&[u8]]) -> io::Result<File> {
+        if parts.is_empty() {
+            return self.root_dir.try_clone();
+        }
+        let key = parts.join(&b'/');
+        if let Some((cached, file)) = &self.last_dir && cached == &key {
+            return file.try_clone();
+        }
         let mut current = self.root_dir.try_clone()?;
         for part in parts {
             current = native::folder(&current, OsStr::from_bytes(part))?;
         }
+        self.last_dir = Some((key, current.try_clone()?));
         Ok(current)
     }
 
@@ -110,14 +128,21 @@ impl Tree {
         let Some((last, above)) = parts.split_last() else {
             return Err(refused("an empty name"));
         };
-        // Each folder above the entry, its name grown by one component at a time.
+        // Each folder above the entry, its name grown by one component at a time; skip if parent is already created.
         let mut name = Vec::with_capacity(header.name.len());
-        for part in above {
-            if !name.is_empty() {
-                name.push(b'/');
+        if !above.is_empty() {
+            let parent_name = above.join(&b'/');
+            if self.directories.contains_key(&parent_name) {
+                name.extend_from_slice(&parent_name);
+            } else {
+                for part in above {
+                    if !name.is_empty() {
+                        name.push(b'/');
+                    }
+                    name.extend_from_slice(part);
+                    self.folder(&name, 0o777, None)?;
+                }
             }
-            name.extend_from_slice(part);
-            self.folder(&name, 0o777, None)?;
         }
         if !name.is_empty() {
             name.push(b'/');
@@ -202,6 +227,7 @@ pub(in super::super) fn unpack(job: &UnpackJob) -> io::Result<Unpacked> {
         tree_dir.set_permissions(fs::Permissions::from_mode(0o700))?;
         let mut tree = Tree {
             root_dir: tree_dir.try_clone()?,
+            last_dir: None,
             directories: BTreeMap::new(),
             links: BTreeMap::new(),
             tops: BTreeSet::new(),

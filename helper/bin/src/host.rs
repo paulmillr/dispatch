@@ -318,7 +318,8 @@ impl Server {
         Self::on(link,listener.map(|socket|crate::io::Resource::open(tape.clone(),"link.discovery/listener".into(),Some(socket))).transpose()?,port,key,discovery,tape,&inputs)
     }
 
-    pub(crate) fn on(link:crate::udp::Stream,listener:Option<crate::io::Resource<UnixListener>>,port:u16,key:crate::udp::key::Key,discovery:Option<String>,tape:crate::tape::Tape,inputs:&crate::io::Inputs)->io::Result<Self>{
+    pub(crate) fn on(mut link:crate::udp::Stream,listener:Option<crate::io::Resource<UnixListener>>,port:u16,key:crate::udp::key::Key,discovery:Option<String>,tape:crate::tape::Tape,inputs:&crate::io::Inputs)->io::Result<Self>{
+        if listener.is_some() { link.authorize(0); }
         let filesystem=crate::io::Filesystem{tape:tape.clone(),section:"link.server/fs".into()};
         let (discovery,client)=match discovery.filter(|name|name!="1"){
             Some(name)if listener.is_some()=>{
@@ -384,6 +385,7 @@ impl Link for Server {
     fn rto(&self) -> Option<u64> { self.link.rto() }
     fn timing(&mut self,timing: &crate::timing::Timing) { self.link.timing(timing) }
     fn restarted(&mut self) -> bool { self.link.restarted() }
+    fn authorized_restart(&mut self) -> bool { self.link.authorized_restart() }
     fn budget(&self,now: u64,class: surface::Class) -> usize { self.link.budget(now,class) }
     fn busy(&self) -> std::collections::BTreeSet<surface::Stream> { self.link.busy() }
     fn deadline(&self,now: u64) -> Option<u64> { self.link.deadline(now).into_iter().chain(self.clients.iter().filter_map(|client|client.deadline(&self.limits))).min() }
@@ -426,7 +428,9 @@ impl Link for Server {
                         let outcome = match (call.part,call.command) {
                             (commands::UdpOpen::PART,commands::UdpOpen::ID) => {
                                 self.link.network_timeout(api::UdpOpenParams::decode(&call.params).and_then(|params|params.network_timeout));
-                                self.offered.epoch = Some(self.offered.epoch.unwrap_or(0).checked_add(1).expect("UDP epochs exhausted"));
+                                let epoch = self.offered.epoch.unwrap_or(0).checked_add(1).expect("UDP epochs exhausted");
+                                self.offered.epoch = Some(epoch);
+                                self.link.authorize(epoch);
                                 let mut bytes = Vec::new();
                                 commands::UdpOpen::write_result(&self.offered,&mut bytes);
                                 Outcome::Ok(bytes)

@@ -22,6 +22,8 @@ struct Receive {
     writer: Option<Writer>, replica: Option<Replica<Cached>>,
     // At most one tree group of the initial prefix, only while the cache opens.
     first: BTreeMap<u64, Vec<u8>>,
+    /// Newest recovery command waiting while `RECOVERIES` probes are already in flight for this object.
+    queued: Option<Command>,
 }
 impl Receive {
     fn before_cache(&mut self, piece: Notify) {
@@ -197,7 +199,7 @@ impl Stream {
                         out.call(c.route,PART,commands::FilesCancel::ID,api::StateCancelParams { object: params.object }.encoded());
                     }
                     let own = out.call(c.route,PART,c.command,c.params.clone());
-                    self.receive.insert(key,Receive { call:c.call, own, params, info:None, writer:None, replica:None, first:BTreeMap::new() });
+                    self.receive.insert(key,Receive { call:c.call, own, params, info:None, writer:None, replica:None, first:BTreeMap::new(), queued:None });
                     return None;
                 }
                 if c.command == commands::FilesRelease::ID && let Some(p) = api::FilesReleaseParams::decode(&c.params) && self.release(&p,c.route,c.call,out) {
@@ -219,7 +221,10 @@ impl Stream {
     pub fn heard(&mut self, route: u64, envelope: &Envelope, _now: u64, out: &mut Out) -> bool {
         if let Envelope::Result(result) = envelope {
             if let Some(object) = self.probes.remove(&(route,result.call)) {
-                if !matches!(result.outcome,Outcome::Ok(_)) { self.fail((route,object),"file source lost",out); }
+                if !matches!(result.outcome,Outcome::Ok(_)) { self.fail((route,object),"file source lost",false,out); }
+                else if let Some(request) = self.receive.get_mut(&(route,object)).and_then(|r| r.queued.take()) {
+                    self.probe((route,object),request,out);
+                }
                 return true;
             }
             if let Some(object) = self.stale.remove(&(route,result.call)) {
@@ -270,37 +275,60 @@ impl Stream {
             let count = info.size.div_ceil(CHUNK as u64);
             let expected = info.size.saturating_sub(chunk.index.saturating_mul(CHUNK as u64)).min(CHUNK as u64) as usize;
             if chunk.index >= count || chunk.data.len() != expected {
-                self.fail(key, "invalid file chunk", out);
+                self.fail(key, "invalid file chunk", true, out);
                 return true;
             }
         }
         replica.apply(piece);
-        if replica.gone() { self.fail(key,"file source ended",out); return true }
+        if replica.gone() { self.fail(key,"file source ended",false,out); return true }
         self.check(key,out);
         true
     }
 
-    fn fail(&mut self, key: (u64,u32), why: &str, out: &mut Out) {
-        if let Some(read) = self.cancel(key,out) { out.error(key.0,read.call,why); }
+    fn fail(&mut self, key: (u64,u32), why: &str, discard: bool, out: &mut Out) {
+        if let Some(mut read) = self.cancel(key,out) {
+            drop(read.replica.take());
+            if discard && let Some(writer) = read.writer.take() {
+                self.job(For::Release(None),Op::Discard(writer));
+            }
+            out.error(key.0,read.call,why);
+        }
+    }
+
+    fn probe(&mut self, key: (u64,u32), request: Command, out: &mut Out) {
+        let inflight = self.probes.iter().filter(|((route,_),object)| (*route,**object) == key).count();
+        if inflight >= crate::relay::RECOVERIES {
+            if let Some(read) = self.receive.get_mut(&key) { read.queued = Some(request); }
+            return;
+        }
+        let request = api::Command::Files(filestates::request(request));
+        let (part,command) = request.id();
+        let call = out.call(key.0,part,command,request.encoded());
+        self.probes.insert((key.0,call),key.1);
     }
 
     fn check(&mut self, key: (u64,u32), out: &mut Out) {
-        let read = self.receive.get_mut(&key).unwrap();
-        let Some(replica) = &mut read.replica else { return };
-        if let Some(why) = replica.failed() { let why = why.to_owned(); self.fail(key,&why,out); return }
-        if let Some(request) = replica.reply(key.1) {
-            let request = api::Command::Files(filestates::request(request));
-            let (part,command) = request.id();
-            let call = out.call(key.0,part,command,request.encoded());
-            self.probes.insert((key.0,call),key.1);
-        }
-        let (held,count) = replica.progress();
-        self.progress.insert(key,(held as u64,count as u64));
-        if let Some(state) = replica.state() {
-            let root = state.root();
-            drop(read.replica.take());
-            let writer = read.writer.take().expect("a disk replica holds its cache writer");
-            let own = read.own;
+        let (failed, reply, progress, finished) = {
+            let read = self.receive.get_mut(&key).unwrap();
+            let Some(replica) = &mut read.replica else { return };
+            if let Some(why) = replica.failed() {
+                (Some(why.to_owned()), None, None, None)
+            } else {
+                let reply = replica.reply(key.1);
+                let progress = replica.progress();
+                let root = replica.state().map(|state| state.root());
+                let finished = root.map(|root| {
+                    drop(read.replica.take());
+                    let writer = read.writer.take().expect("a disk replica holds its cache writer");
+                    (writer, root, read.own)
+                });
+                (None, reply, Some(progress), finished)
+            }
+        };
+        if let Some(why) = failed { self.fail(key,&why,true,out); return }
+        if let Some(request) = reply { self.probe(key,request,out); }
+        if let Some((held,count)) = progress { self.progress.insert(key,(held as u64,count as u64)); }
+        if let Some((writer,root,own)) = finished {
             self.job(For::Finish(key,own),Op::Finish { writer,root });
         }
     }
@@ -323,7 +351,7 @@ impl Stream {
     pub fn descriptor(&self)->Option<(crate::io::Descriptor,bool)>{self.worker.as_ref().and_then(Worker::descriptor)}
     fn pending(&self) -> Option<usize> {
         let held = self.receive.values().filter_map(|read| read.writer.as_ref().map(Writer::spec))
-            .chain(self.queue.iter().filter_map(|(_, _, op)| match op { Op::Finish { writer, .. } => Some(writer.spec()), _ => None }))
+            .chain(self.queue.iter().filter_map(|(_, _, op)| match op { Op::Finish { writer, .. } | Op::Discard(writer) => Some(writer.spec()), _ => None }))
             .collect::<std::collections::BTreeSet<_>>();
         self.queue.iter().position(|(_, _, op)| !matches!(op, Op::Open { spec, .. } if held.contains(spec)))
     }
@@ -412,7 +440,7 @@ impl Stream {
                 }
                 (For::Open(key,own)|For::Finish(key,own),Ok(Ready::Ticket(ticket))) => self.ticket(key,own,ticket,out),
                 (For::Open(key,own)|For::Finish(key,own),Err(e)) => {
-                    if self.receive.get(&key).is_some_and(|r|r.own == own) { self.fail(key,&e.to_string(),out); }
+                    if self.receive.get(&key).is_some_and(|r|r.own == own) { self.fail(key,&e.to_string(),false,out); }
                 }
                 (For::Release(reply),result) => {
                     if let Some((route,call)) = reply { match result { Ok(Ready::Released) => out.result(route,call,Outcome::Ok(Vec::new())), Err(e) => out.error(route,call,e.to_string()), _ => unreachable!("release returns no file") } }

@@ -44,9 +44,13 @@ struct Block {
     cost: usize,
 }
 
-/// What a row takes decoded: the line, its cells (each a `Cell`), its attributes and its clusters' text.
+/// What a row takes decoded: the line, its cells (each a `Cell`), its attributes (including heap-allocated OSC 8
+/// hyperlink URIs/IDs) and its clusters' text.
 fn decoded(line: &Line) -> usize {
     size_of::<Line>() + line.cells.len() * size_of::<Cell>() + line.attrs.len() * size_of::<Attr>()
+        + line.attrs.iter().filter_map(|attr| attr.link.as_deref())
+            .map(|link| size_of::<crate::cell::Link>() + link.uri.len() + link.id.as_ref().map_or(0, String::len))
+            .sum::<usize>()
         + line.clusters.iter().map(|cluster| size_of::<String>() + cluster.len()).sum::<usize>()
 }
 

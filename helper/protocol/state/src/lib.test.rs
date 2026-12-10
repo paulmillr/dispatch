@@ -433,3 +433,26 @@ fn sends() {
         assert_eq!(got, expected, "{recovery:?}");
     }
 }
+
+#[test]
+fn parked_coalesces_runs_caps_disjoint_gaps_and_tracks_progress_in_o1() {
+    let mut parked = Parked::default();
+    for i in 1..10_000 {
+        assert!(parked.insert(i));
+    }
+    assert_eq!(parked.intervals(), 1);
+    assert_eq!(parked.count_in(0..10_000), 9_999);
+    assert_eq!(parked.last(), Some(9_999));
+    // Splitting off trims in O(log R) without iterating elements.
+    parked.split_off(500);
+    assert_eq!(parked.intervals(), 1);
+    assert_eq!(parked.count_in(0..10_000), 499);
+    assert_eq!(parked.last(), Some(499));
+    // Removing from the middle splits one interval into two; reinserting merges them back.
+    assert!(parked.remove(250));
+    assert_eq!(parked.intervals(), 2);
+    assert!(!parked.contains(250));
+    assert!(!parked.would_add_interval(250));
+    assert!(parked.insert(250));
+    assert_eq!(parked.intervals(), 1);
+}

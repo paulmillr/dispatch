@@ -75,7 +75,13 @@ impl Permission {
 }
 
 impl Part for Permission {
-    fn restarted(&mut self) { self.ceiling = None; }
+    fn restarted(&mut self) {
+        self.ceiling = None;
+        self.queue.clear();
+        if let Some(grants) = self.grants.borrow_mut().as_mut() {
+            grants.clear();
+        }
+    }
     #[cfg(feature = "local")]
     fn reduce(&mut self,call:u64,_removed:&[String],phase:super::Reduction,_now:u64,_out:&mut Out)->std::io::Result<bool>{
         if phase!=super::Reduction::Release{return Ok(true)}

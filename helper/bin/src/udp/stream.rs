@@ -170,23 +170,32 @@ impl Outgoing {
 
 }
 
+/// Maximum number of disjoint out-of-order segments kept in `Incoming::held`.
+/// A 1 MiB window holds ~900 full MTU datagrams; capping disjoint segments bounds
+/// map overhead and prevents 1-byte gap fragmentation attacks.
+const MAX_SEGMENTS: usize = 2048;
+
 /// The receiving side.
 #[derive(Clone, Debug)]
 pub struct Incoming {
     /// Offset handed on so far.
     delivered: u64,
-    /// Bytes beyond a gap, by offset, not overlapping.
+    /// Bytes beyond a gap, by offset, not overlapping and coalesced when adjacent.
     held: BTreeMap<u64, Vec<u8>>,
+    /// Total bytes across `held`, maintained in O(1).
+    buffered: usize,
     window: u64,
 }
 
 impl Incoming {
     pub fn new(window: u64) -> Self {
-        Self { delivered: 0, held: BTreeMap::new(), window }
+        Self { delivered: 0, held: BTreeMap::new(), buffered: 0, window }
     }
 
+    pub fn delivered(&self) -> u64 { self.delivered }
+
     pub fn buffered(&self) -> usize {
-        self.held.values().map(Vec::len).sum()
+        self.buffered
     }
 
     /// The bytes that are now in order (each offset handed on once, ever). Bytes past the window are dropped (the
@@ -195,20 +204,60 @@ impl Incoming {
         let limit = self.delivered.saturating_add(self.window);
         let (start, end) = (offset.max(self.delivered), offset.saturating_add(data.len() as u64).min(limit));
         if start < end {
-            // Keep only what is not held yet.
+            // Keep only what is not held yet, checking only the single preceding segment and those in [start, end).
             let mut fresh = Ranges::default();
             fresh.insert(start, end);
-            for (s, d) in self.held.range(..end) {
-                fresh.remove(*s, s + d.len() as u64);
+            if let Some((&s, d)) = self.held.range(..=start).next_back() {
+                let seg_end = s.saturating_add(d.len() as u64);
+                if seg_end > start {
+                    fresh.remove(s, seg_end);
+                }
+            }
+            for (&s, d) in self.held.range(start..end) {
+                fresh.remove(s, s.saturating_add(d.len() as u64));
             }
             for (s, e) in fresh.iter() {
-                self.held.insert(s, data[(s - offset) as usize..(e - offset) as usize].to_vec());
+                let slice = &data[(s - offset) as usize..(e - offset) as usize];
+                let merged_prev = if let Some((&ps, pd)) = self.held.range_mut(..s).next_back()
+                    && ps.saturating_add(pd.len() as u64) == s
+                {
+                    pd.extend_from_slice(slice);
+                    self.buffered += slice.len();
+                    Some(ps)
+                } else {
+                    None
+                };
+                if let Some(ps) = merged_prev {
+                    if let Some(next) = self.held.remove(&e) {
+                        self.held.get_mut(&ps).expect("previous segment exists").extend_from_slice(&next);
+                    }
+                    continue;
+                }
+                if let Some(next) = self.held.remove(&e) {
+                    let mut combined = Vec::with_capacity(slice.len() + next.len());
+                    combined.extend_from_slice(slice);
+                    combined.extend_from_slice(&next);
+                    self.held.insert(s, combined);
+                    self.buffered += slice.len();
+                    continue;
+                }
+                if self.held.len() >= MAX_SEGMENTS && s != self.delivered {
+                    if let Some(last_key) = self.held.keys().next_back().copied().filter(|&last| s < last) {
+                        if let Some(evicted) = self.held.remove(&last_key) {
+                            self.buffered -= evicted.len();
+                        }
+                    } else {
+                        continue;
+                    }
+                }
+                self.held.insert(s, slice.to_vec());
+                self.buffered += slice.len();
             }
         }
         let mut out = Vec::new();
-        for _ in 0..self.held.len() {
-            let Some(entry) = self.held.first_entry().filter(|e| *e.key() == self.delivered) else { break };
+        while let Some(entry) = self.held.first_entry().filter(|e| *e.key() == self.delivered) {
             let bytes = entry.remove();
+            self.buffered -= bytes.len();
             self.delivered += bytes.len() as u64;
             out.extend(bytes);
         }

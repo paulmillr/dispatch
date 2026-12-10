@@ -325,3 +325,17 @@ fn a_terminal_is_send() {
     fn send<T: Send>(_: &T) {}
     send(&Term::new(Config::default()));
 }
+
+#[test]
+fn decoded_counts_osc8_hyperlink_bytes() {
+    use crate::cell::{Attr, Color, Link, Style};
+    let mut plain = Line::new(10, Color::Default);
+    let base = decoded(&plain);
+    plain.attrs.push(Attr {
+        style: Style::default(),
+        link: Some(Box::new(Link { id: Some("abc".into()), uri: "https://example.com/".repeat(50) })),
+    });
+    let with_link = decoded(&plain);
+    let expected_extra = size_of::<Attr>() + size_of::<Link>() + 3 + "https://example.com/".len() * 50;
+    assert_eq!(with_link - base, expected_extra);
+}

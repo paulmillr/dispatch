@@ -30,6 +30,7 @@ pub enum Op {
     Blob { bytes: std::sync::Arc<[u8]>, offset: u64, length: Option<u64> },
     Open { spec: Spec, seed: Option<PathBuf> },
     Finish { writer: Writer, root: Hash },
+    Discard(Writer),
     Release(u64),
 }
 
@@ -75,6 +76,8 @@ impl Op {
                 match cache.begin(super::APP, spec)? {
                 Open::Ready(ticket) => Ok(Ready::Ticket(ticket)),
                 Open::Pending(writer) => {
+                    // Enforce `PARTIAL_LIMIT` on abandoned unlocked partials whenever a new download begins.
+                    let _ = cache.clean();
                     let mut file = writer.file()?;
                     if file.metadata()?.len() == 0 && let Some(seed) = seed {
                         match File::open(seed) {
@@ -88,6 +91,7 @@ impl Op {
                 }
             },
             Self::Finish { writer, root } => cache.finish(writer, root).map(Ready::Ticket),
+            Self::Discard(writer) => { cache.discard(writer)?; let _ = cache.clean(); Ok(Ready::Released) }
             Self::Release(id) => { cache.release(super::APP, id); cache.clean()?; Ok(Ready::Released) }
         }
     }

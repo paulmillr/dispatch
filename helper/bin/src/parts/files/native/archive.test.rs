@@ -342,3 +342,34 @@ fn a_rollback_never_moves_or_restamps_an_entry_the_user_put_in_place_of_the_copy
     assert_eq!(fs::read(target.join("d moved/inside.txt")).unwrap(), b"copied");
     assert!(staging.exists());
 }
+
+#[test]
+fn remove_at_handles_deep_directory_tree_with_bounded_fds() {
+    let scratch = Scratch::new("deep-remove");
+    let mut current = scratch.0.join("deep");
+    fs::create_dir(&current).unwrap();
+    for i in 0..300 {
+        current = current.join(format!("d{i}"));
+        fs::create_dir(&current).unwrap();
+    }
+    fs::write(current.join("leaf.txt"), b"ok").unwrap();
+    remove_tree(&scratch.0.join("deep")).unwrap();
+    assert!(!scratch.0.join("deep").exists());
+}
+
+#[test]
+fn unpack_refuses_excessive_nesting_depth() {
+    let mut deep_path = Vec::new();
+    for i in 0..260 {
+        if i > 0 { deep_path.push(b'/'); }
+        deep_path.extend_from_slice(b"a");
+    }
+    let err = components(&deep_path).unwrap_err();
+    assert!(err.to_string().contains("nested too deeply"), "{err}");
+    let mut ok_path = Vec::new();
+    for i in 0..MAX_DEPTH {
+        if i > 0 { ok_path.push(b'/'); }
+        ok_path.extend_from_slice(b"a");
+    }
+    assert_eq!(components(&ok_path).unwrap().len(), MAX_DEPTH);
+}

@@ -540,25 +540,65 @@ fn remove_at(parent: &File, name: &OsStr) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {}
         done => return done,
     }
-    // Each level: an open folder, the names in it still to remove, and its own name in the level above.
-    let mut levels = vec![opened(parent, name)?];
+    // Keep a sliding window of at most `MAX_FDS` open directory descriptors regardless of nesting depth,
+    // avoiding both EMFILE on deep trees and O(depth^2) re-walks while ascending.
+    const MAX_FDS: usize = 64;
+    let (folder, names, own) = opened(parent, name)?;
+    let mut stack: Vec<(std::ffi::OsString, Vec<std::ffi::OsString>, Option<File>)> = vec![(own, names, Some(folder))];
+    let mut open_fds = 1usize;
     loop {
-        let Some(depth) = levels.len().checked_sub(1) else { return Ok(()) };
-        match levels[depth].1.pop() {
-            Some(child) => match native::remove(&levels[depth].0, &child) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {
-                    let (folder, names, _) = opened(&levels[depth].0, &child)?;
-                    levels.push((folder, names, child));
+        let Some(depth) = stack.len().checked_sub(1) else { return Ok(()) };
+        if stack[depth].2.is_none() {
+            // Reopen from `parent` down to `depth`, caching the deepest `MAX_FDS` descriptors.
+            let keep_from = stack.len().saturating_sub(MAX_FDS);
+            let mut holder = parent.try_clone()?;
+            for (index, level) in stack.iter_mut().enumerate() {
+                holder = native::folder(&holder, &level.0)?;
+                if index >= keep_from && level.2.is_none() {
+                    level.2 = Some(holder.try_clone()?);
+                    open_fds += 1;
                 }
-                Err(e) => return Err(e),
-            },
+            }
+        }
+        match stack[depth].1.pop() {
+            Some(child) => {
+                let res = native::remove(stack[depth].2.as_ref().expect("active level is open"), &child);
+                match res {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                        if open_fds >= MAX_FDS {
+                            if let Some(oldest) = stack.iter_mut().find(|level| level.2.is_some()) {
+                                oldest.2 = None;
+                                open_fds -= 1;
+                            }
+                        }
+                        let (folder, names, own) = opened(stack[depth].2.as_ref().expect("active level is open"), &child)?;
+                        stack.push((own, names, Some(folder)));
+                        open_fds += 1;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
             None => {
-                let Some((folder, _, own)) = levels.pop() else { return Ok(()) };
+                let (own, _, folder) = stack.pop().expect("depth checked above");
+                if folder.is_some() { open_fds -= 1; }
                 drop(folder);
-                let holder = levels.last().map_or(parent, |level| &level.0);
-                native::remove(holder, &own)?;
+                let Some(parent_depth) = stack.len().checked_sub(1) else {
+                    return native::remove(parent, &own);
+                };
+                if stack[parent_depth].2.is_none() {
+                    let keep_from = stack.len().saturating_sub(MAX_FDS);
+                    let mut holder = parent.try_clone()?;
+                    for (index, level) in stack.iter_mut().enumerate() {
+                        holder = native::folder(&holder, &level.0)?;
+                        if index >= keep_from && level.2.is_none() {
+                            level.2 = Some(holder.try_clone()?);
+                            open_fds += 1;
+                        }
+                    }
+                }
+                native::remove(stack[parent_depth].2.as_ref().expect("parent level is open"), &own)?;
             }
         }
     }

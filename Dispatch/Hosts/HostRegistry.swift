@@ -191,17 +191,24 @@ final class HostRegistry {
             record.colorName = records.values.first { $0.tint?.machine == machine && $0.colorName != nil }?.colorName
                 ?? previewColor(previous.host)?.rawValue
         }
-        if let prior, prior.order < record.order {
-            record.name = prior.name; record.order = prior.order
+        let currentScope = loginScopes[generation]
+        let conflicting = identity != nil && records[id] != nil && terminals.values.contains { other in
+            other.host == id && other.generation != generation && other.authenticated
+                && (currentScope == nil || loginScopes[other.generation] != currentScope)
         }
-        for alias in prior?.destinations ?? [] where !record.destinations.contains(alias) { record.destinations.append(alias) }
-        if !destination.isEmpty, !record.destinations.contains(destination) { record.destinations.append(destination) }
-        if identity != nil, let account = greeting.flatMap({ Self.account(destination: destination, home: $0.home) }) { record.account = account }
-        if let hostname = greeting?.hostname.map(Self.label), !hostname.isEmpty { record.hostname = hostname }
-        if let os = greeting?.os.map(Self.label), !os.isEmpty {
-            record.system = HostSystem(os: os, distribution: greeting?.distribution.map(Self.label), name: greeting?.osName.map(Self.label))
+        if !conflicting {
+            if let prior, prior.order < record.order {
+                record.name = prior.name; record.order = prior.order
+            }
+            for alias in prior?.destinations ?? [] where !record.destinations.contains(alias) { record.destinations.append(alias) }
+            if !destination.isEmpty, !record.destinations.contains(destination) { record.destinations.append(destination) }
+            if identity != nil, let account = greeting.flatMap({ Self.account(destination: destination, home: $0.home) }) { record.account = account }
+            if let hostname = greeting?.hostname.map(Self.label), !hostname.isEmpty { record.hostname = hostname }
+            if let os = greeting?.os.map(Self.label), !os.isEmpty {
+                record.system = HostSystem(os: os, distribution: greeting?.distribution.map(Self.label), name: greeting?.osName.map(Self.label))
+            }
+            if records[id] != record { records[id] = record; recordsChanged() }
         }
-        if records[id] != record { records[id] = record; recordsChanged() }
         let context = TerminalHostContext(host: id, generation: generation, state: state,
                                           authenticated: identity != nil || previous.authenticated)
         if previous != context { terminals[terminal] = context }

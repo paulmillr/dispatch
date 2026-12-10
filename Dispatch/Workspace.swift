@@ -208,8 +208,18 @@ final class Workspace {
     /// A new space on a host: its terminal runs there (through ssh for another host), starting that
     /// backend's program when one is chosen.
     func newSpace(on host: HostID, backend: SpaceBackend? = nil) {
-        let sources = [newSpaceSource(on: host)].compactMap { $0 }
-            + (backend == nil ? [] : presentationSpaces.filter { $0.hostID == host })
+        let primarySource = newSpaceSource(on: host)
+        let primaryScope: String? = primarySource?.remote.flatMap { TerminalRuntime.shared.ssh.links[$0]?.scope.key }
+            ?? primarySource?.activeTab.flatMap { TerminalRuntime.shared.ssh.presentationScope(for: $0.focusedSurfaceID) }
+        let sources = [primarySource].compactMap { $0 }
+            + (backend == nil ? [] : presentationSpaces.filter { candidate in
+                guard candidate.hostID == host else { return false }
+                if let primaryScope, let remote = candidate.remote,
+                   let scope = TerminalRuntime.shared.ssh.links[remote]?.scope.key {
+                    return scope == primaryScope
+                }
+                return true
+            })
         if backend != .native, let source = sources.first(where: { space in
             // A Disconnect's stopped helper keeps its spaces offline; it creates nothing (HelperWorkspace.create).
             guard space.structured, let node = space.backend, let helper = self.helper(space), !helper.stopped else { return false }
@@ -219,8 +229,24 @@ final class Workspace {
             return
         }
         // This Mac's new space is a local shell (0.1.9), whatever its source tab reached by a typed ssh.
-        let helper = host == .local ? nil : routed(newSpaceSource(on: host)?.activeTab.flatMap { hosts.terminals[$0.focusedSurfaceID] })
-            ?? helpers.values.first { $0.host == host && $0.endpoint.connection != nil && !$0.stopped }
+        let helper: HelperWorkspace?
+        if host == .local {
+            helper = nil
+        } else if let direct = primarySource?.remote.flatMap({ helpers[.remote($0)] }).flatMap({ $0.stopped ? nil : $0 })
+            ?? routed(primarySource?.activeTab.flatMap { hosts.terminals[$0.focusedSurfaceID] }) {
+            helper = direct
+        } else {
+            // Never pick arbitrarily across live helpers from different SSH integration scopes that reported the same HostID.
+            let candidates = helpers.values.filter { $0.host == host && $0.endpoint.connection != nil && !$0.stopped }
+            if let primaryScope {
+                helper = candidates.first { candidate in
+                    candidate.endpoint.connection.flatMap { TerminalRuntime.shared.ssh.links[$0]?.scope.key } == primaryScope
+                }
+            } else {
+                let scopes = Set(candidates.compactMap { $0.endpoint.connection.flatMap { TerminalRuntime.shared.ssh.links[$0]?.scope.key } })
+                helper = (candidates.count == 1 || (scopes.count == 1 && !candidates.isEmpty)) ? candidates.first : nil
+            }
+        }
         let shell = helper?.endpoint.connection.flatMap { TerminalRuntime.shared.ssh.links[$0]?.launch.shell }
         guard let machine = shell.map(TerminalMachine.ssh) ?? newSpaceMachine(on: host) else { return }
         var tab = TerminalTab(directory: machine == .local ? defaultDirectory : "")

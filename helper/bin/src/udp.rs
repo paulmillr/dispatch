@@ -182,6 +182,7 @@ pub struct Lanes {
     /// The other side said bye (its own close, not only the acknowledgement of ours): a server says it after its cleanup.
     heard_bye: bool,
     restart: bool,
+    authorized_restart: bool,
     timing: crate::timing::Timing,
 }
 
@@ -215,6 +216,7 @@ impl Lanes {
             ended: false,
             heard_bye: false,
             restart: false,
+            authorized_restart: false,
             timing: Default::default(),
         }
     }
@@ -403,6 +405,7 @@ impl Lanes {
             self.ended = false;
             self.ending = Ending::Open;
             self.restart = true;
+            self.authorized_restart |= arrived.authorized_restart;
         }
         let mut envelopes = Vec::new();
         for frame in arrived.opened.frames {
@@ -413,9 +416,11 @@ impl Lanes {
                     buffer.extend(inc.receive(s.offset, &s.data));
                     let parsed = crate::surface::envelopes(buffer);
                     let after = inc.buffered().saturating_add(buffer.len());
+                    let idle_empty = after == 0 && inc.delivered() == 0;
                     if before == 0 && after > 0 { self.inc_active += 1; }
                     else if before > 0 && after == 0 { self.inc_active -= 1; }
                     self.inc_bytes = self.inc_bytes.saturating_sub(before).saturating_add(after);
+                    if idle_empty { self.inc.remove(&s.object); }
                     envelopes.extend(parsed?);
                     if self.inc_active > INCOMING_STREAMS {
                         return Err(io::Error::new(io::ErrorKind::InvalidData, "too many buffered incoming ordered streams"));
@@ -693,6 +698,11 @@ impl Stream {
         self.idle = seconds.filter(|&s| s > 0).map_or(IDLE, |s| u64::from(s) * 1000);
     }
 
+    /// Authorize an epoch issued by local SSH discovery (`host::Server` `udp.open`).
+    pub fn authorize(&mut self, epoch: u64) {
+        self.lanes.way.authorize(epoch);
+    }
+
     fn expires(&self) -> Option<u64> {
         self.server.then(|| self.heard().map_or(LONELY, |at| at.saturating_add(self.idle)))
     }
@@ -732,6 +742,7 @@ impl Drop for Stream {
 impl Link for Stream {
     fn taped(&mut self,tape:&crate::tape::Tape,inputs:&crate::io::Inputs)->io::Result<()>{self.link.taped(tape,"link",inputs)}
     fn restarted(&mut self) -> bool { std::mem::take(&mut self.lanes.restart) }
+    fn authorized_restart(&mut self) -> bool { std::mem::take(&mut self.lanes.authorized_restart) }
     fn rto(&self) -> Option<u64> { self.lanes.rto() }
     fn report(&self) -> Option<messages::api::LocalLink> {
         let mut report = self.lanes.way.conn()?.report();
