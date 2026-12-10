@@ -65,6 +65,9 @@ final class TerminalSession: @unchecked Sendable {
     /// Copies helper-fed render state while the surface lock is held.
     private var snapshotCoordinator = SurfaceSnapshotCoordinator()
     private var images = MobileDrawing.Images()
+    /// What the last state drawn left on the screen, for the next to draw only its changed rows; nil once anything else
+    /// wrote the screen (output parsed, a reset): the next draw is whole.
+    private var drawn: MobileDrawing.Drawn?
     private var imageBlobs: [Data: Data] = [:]
     private let host = TerminalSurfaceHost()
 
@@ -199,6 +202,10 @@ final class TerminalSession: @unchecked Sendable {
         while demand > 0, handoff == generation, turn.wait(until: deadline) {}
     }
 
+    /// The shortest time between two frames of output alone now (`TerminalFrames.outputInterval`): what a state waits
+    /// at most before it is drawn while states arrive faster than frames show them. Any thread.
+    var outputInterval: Double { frames?.outputInterval ?? 0 }
+
     /// State is presentation data. Drawing does not parse a terminal stream or emit program replies.
     func draw(_ value: Api.PtyState, blobs: [Data: Data]? = nil) {
         locked {
@@ -206,7 +213,7 @@ final class TerminalSession: @unchecked Sendable {
             let wanted = Set(value.images.map { Data($0.hash) })
             imageBlobs = imageBlobs.filter { wanted.contains($0.key) }
             surface.stream.handler.setMode(Mode("wraparound"), false)
-            MobileDrawing.draw(value, on: surface)
+            MobileDrawing.draw(value, on: surface, over: &drawn)
             images.draw(value.images, blobs: imageBlobs, on: surface)
         }
         frames?.request()
@@ -218,6 +225,7 @@ final class TerminalSession: @unchecked Sendable {
         let post = locked { () -> Bool in
             let now = DispatchTime.now().uptimeNanoseconds
             if surface.focused, now &- blink.reset > 500_000_000 { blink = (true, now) }
+            drawn = nil
             data.withUnsafeBytes { surface.feed($0.bindMemory(to: UInt8.self)) }
             surface.drain(reply: { replies += $0 }, event: { _ in })
             guard !posted, !surface.stream.handler.surface.isEmpty else { return false }
@@ -235,6 +243,7 @@ final class TerminalSession: @unchecked Sendable {
     /// Clears the screen and its history for a new attachment, whose output repaints everything.
     func reset() {
         locked {
+            drawn = nil
             surface.touchClearSelection()
             let bytes: [UInt8] = Array("\u{1B}c\u{1B}[3J".utf8)
             bytes.withUnsafeBufferPointer { surface.feed($0) }
@@ -489,6 +498,7 @@ final class TerminalSession: @unchecked Sendable {
     /// history, the selection. What the program shows next draws on a fresh terminal.
     @MainActor func fullReset() {
         locked {
+            drawn = nil
             surface.touchClearSelection()
             let bytes: [UInt8] = Array("\u{1B}c\u{1B}[3J".utf8)
             bytes.withUnsafeBufferPointer { surface.feed($0) }

@@ -898,12 +898,12 @@ final class TerminalChatPresence: ChatTerminalPresence {
         let node = TerminalPresences.Key(host: key.host, node: key.node)
         // The feed first, so the use attaches through this route and id, never the previous connection's.
         _ = presences.open(node, feed: MobilePaneFeed(route: route, terminal: terminal), terminal: terminal, route: route)
-        if holding.insert(key).inserted { presences.retain(node) }
+        if holding.insert(key).inserted { presences.retain(node, viewing: false) }
     }
 
     func release(_ key: ChatConversationKey) {
         guard holding.remove(key) != nil else { return }
-        presences.release(.init(host: key.host, node: key.node))
+        presences.release(.init(host: key.host, node: key.node), viewing: false)
     }
 
     func attached(_ key: ChatConversationKey) -> Bool {

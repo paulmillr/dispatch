@@ -898,3 +898,317 @@ fn a_viewer_never_follows_its_host_to_another_address() {
     assert_eq!(viewer.receive(100, &ready).unwrap(), Some(vec![answer]), "what the host says with the session's key is heard");
     assert_eq!(viewer.link.peer(), Some(reached.local_addr().unwrap()), "the viewer sends to the address the host's datagram came from");
 }
+
+/// A viewer's lanes and a server's sharing a key, nothing sent yet: the viewer's hello goes on the first step.
+fn fresh() -> (Lanes, Lanes) {
+    let key = Key([7; 16]);
+    (Lanes::new(Way::udp(key, Role::Client, crate::udp::conn::VIEWER, Some(1)).unwrap(), true),
+        Lanes::new(Way::udp(key, Role::Server, crate::udp::conn::CONFIG, None).unwrap(), false))
+}
+
+/// A pane's piece of a screen for `object` of `len` bytes that do not compress: its root (`index` None) or a chunk.
+fn sized_piece(object: u32, version: u64, index: Option<u32>, len: usize) -> Envelope {
+    let data: Vec<u8> = (0..len.div_ceil(32) as u32).flat_map(|n| messages::sha256::hash(format!("{object}/{version}/{index:?}/{n}").as_bytes())).take(len).collect();
+    let notify = Notify::Pty(match index {
+        None => notify::Pty::Root(messages::api::StateRoot { object, version, count: 1, root: data }),
+        Some(index) => notify::Pty::Chunk(messages::api::StateChunk { object, index: index.into(), data }),
+    });
+    let (part, id) = notify.id();
+    Envelope::Notify(EnvelopeNotify { route: 0, part, notify: id, data: notify.encoded() })
+}
+
+fn size(envelope: &Envelope) -> u64 {
+    let mut bytes = Vec::new();
+    messages::wire::sized(&mut bytes, |out| envelope.write(out));
+    bytes.len() as u64
+}
+
+/// What typing over a path cost (`typing`).
+#[derive(Debug)]
+struct Typed { keys: usize, echoed: usize, payload: u64, sent: u64, datagrams: u64, echoes: Vec<u64>, idle: u64, unacked: u64, stats: [crate::udp::conn::Stats; 2] }
+
+/// Typing over `shape`: words of six keys 150 ms apart and 1.5 s between words, for `seconds`, each key answered by the server with its result and a screen (a
+/// root of 40 bytes and a chunk of 300), then quiet for 20 s. Payload: the envelopes' bytes given to either side's
+/// lanes; sent: the datagrams' bytes, both ways; echoes: each key's result's time from its send (ms, sorted).
+fn typing(shape: [crate::udp::fixture::Shape; 2], seconds: u64, seed: u64) -> Typed {
+    use std::collections::HashMap;
+    let (mut viewer, mut server) = fresh();
+    let mut path = crate::udp::fixture::Path::new(shape, seed);
+    let (mut next, mut call, mut seen, mut payload) = (1000u64, 0u64, 0usize, 0u64);
+    let mut keys: HashMap<u64, u64> = HashMap::new();
+    let end = seconds * 1000 + 1000;
+    let got = path.run([&mut viewer, &mut server], end + 20_000, |now, [viewer, server], got| {
+        for (_, envelope) in &got[1][seen..] {
+            let Envelope::Call(c) = envelope else { continue };
+            if c.part != commands::PtySend::PART { continue }
+            let answer = [Envelope::Result(messages::api::EnvelopeResult { route: 0, call: c.call, outcome: messages::api::Outcome::Ok(vec![]) }),
+                sized_piece(7, c.call, None, 40), sized_piece(7, c.call, Some(0), 300)];
+            for envelope in answer { payload += size(&envelope); server.push(envelope); }
+        }
+        seen = got[1].len();
+        if now >= next && now < end {
+            call += 1;
+            let key = Envelope::Call(EnvelopeCall { route: 0, call, part: commands::PtySend::PART, command: commands::PtySend::ID, params: vec![b'a' + (call % 26) as u8] });
+            payload += size(&key);
+            viewer.push(key);
+            keys.insert(call, now);
+            next += if call % 6 == 0 { 1500 } else { 150 };
+        }
+        (next < end).then_some(next)
+    });
+    let mut echoes: Vec<u64> = got[0].iter().filter_map(|(at, e)| match e {
+        Envelope::Result(r) => keys.get(&r.call).map(|sent| at - sent),
+        _ => None,
+    }).collect();
+    echoes.sort();
+    let unacked = [&viewer, &server].iter().flat_map(|lanes| &lanes.out).map(|out| out.classes.back().map_or(0, |(_, end, _)| end - out.bytes.floor())).sum();
+    let stats = [viewer.way.conn().unwrap().stats(), server.way.conn().unwrap().stats()];
+    Typed { keys: keys.len(), echoed: echoes.len(), payload, sent: path.sent[0].0 + path.sent[1].0, datagrams: path.sent[0].1 + path.sent[1].1, echoes, idle: path.idle, unacked, stats }
+}
+
+/// The bed's `devtools-slow-3g` (helper/bed/cases.json: 1000 ms and 400 kbit/s each way), two minutes of typing: bytes
+/// sent against payload (docs/benchmarks.md, "The UDP link on a simulated path"). A measurement: run by name.
+#[test]
+#[ignore = "a measurement (docs/benchmarks.md)"]
+fn bench_typing_on_slow_3g() {
+    use crate::udp::fixture::Shape;
+    let slow = Shape::delay(1000).rate(400_000);
+    for seed in 1..=3 {
+        let t = typing([slow; 2], 120, seed);
+        let at = |q: usize| t.echoes.get(t.echoes.len().saturating_sub(1) * q / 100).copied().unwrap_or(0);
+        println!("UDPSIM slow-3g seed {seed} keys {} echoed {} payload {} sent {} datagrams {} ratio {:.2} echo_p50 {} echo_p95 {} idle_wakeups {} unacked_at_end {}",
+            t.keys, t.echoed, t.payload, t.sent, t.datagrams, t.sent as f64 / t.payload as f64, at(50), at(95), t.idle, t.unacked);
+        for (side, stats) in ["viewer", "server"].iter().zip(t.stats) {
+            println!("UDPSIM   {side}: sent {} acked {} lost {} probes {} copies {}", stats.sent, stats.acked, stats.lost, stats.probes, stats.copies);
+        }
+    }
+}
+
+/// What `exchange` saw: bytes given to the lanes, bytes sent, and whether every envelope came, in order, with every
+/// ordered byte acknowledged at the end.
+#[derive(Debug)]
+struct Exchanged { payload: u64, sent: u64, complete: bool, acknowledged: bool, idle: u64, stats: [crate::udp::conn::Stats; 2] }
+
+/// Commands from the viewer, 100 ms apart for 20 s and of 10 to 3,000 bytes that do not compress, each answered by the server
+/// when it comes with a result of 10 to 5,000 bytes; over `shape` until `until` ms.
+fn exchange(shape: [crate::udp::fixture::Shape; 2], seed: u64, until: u64) -> Exchanged {
+    let (mut viewer, mut server) = fresh();
+    let mut path = crate::udp::fixture::Path::new(shape, seed);
+    let mut random = crate::udp::fixture::Random::new(seed);
+    let (mut next, mut call, mut seen, mut payload) = (1000u64, 0u64, 0usize, 0u64);
+    let (mut asked, mut answered) = (Vec::new(), Vec::new());
+    let got = path.run([&mut viewer, &mut server], until, |now, [viewer, server], got| {
+        for (_, envelope) in &got[1][seen..] {
+            let Envelope::Call(c) = envelope else { continue };
+            let len = 10 + random.below(4990) as usize;
+            let result = Envelope::Result(messages::api::EnvelopeResult { route: 0, call: c.call, outcome: messages::api::Outcome::Ok((0..len).map(|_| random.next() as u8).collect()) });
+            payload += size(&result);
+            answered.push(result.clone());
+            server.push(result);
+        }
+        seen = got[1].len();
+        if now >= next && call < 200 {
+            call += 1;
+            let len = 10 + random.below(2990) as usize;
+            let params = (0..len).map(|_| random.next() as u8).collect();
+            let command = Envelope::Call(EnvelopeCall { route: 0, call, part: 8, command: 1, params });
+            payload += size(&command);
+            asked.push(command.clone());
+            viewer.push(command);
+            next += 100;
+        }
+        (call < 200).then_some(next)
+    });
+    let came = |side: usize| got[side].iter().map(|(_, e)| e.clone()).collect::<Vec<_>>();
+    let acknowledged = [&viewer, &server].iter().flat_map(|lanes| &lanes.out).all(|out| out.classes.is_empty() && out.bytes.idle());
+    let stats = [viewer.way.conn().unwrap().stats(), server.way.conn().unwrap().stats()];
+    Exchanged { payload, sent: path.sent[0].0 + path.sent[1].0, complete: came(1) == asked && came(0) == answered, acknowledged, idle: path.idle, stats }
+}
+
+/// Issue-3 sweep, printed: run by name.
+#[test]
+#[ignore = "a measurement"]
+fn bench_exchange() {
+    use crate::udp::fixture::Shape;
+    for (name, shape) in [("1000ms", Shape::delay(1000)), ("1000ms 5% loss", Shape::delay(1000).loss(50_000)), ("slow-3g", Shape::delay(1000).rate(400_000)), ("50ms", Shape::delay(50)), ("50ms 5% loss", Shape::delay(50).loss(50_000))] {
+        for seed in 1..=3 {
+            let e = exchange([shape; 2], seed, 300_000);
+            println!("UDPSIM exchange {name} seed {seed}: complete {} acknowledged {} payload {} sent {} ratio {:.2} idle {} viewer lost {} probes {} copies {} server lost {} probes {} copies {}",
+                e.complete, e.acknowledged, e.payload, e.sent, e.sent as f64 / e.payload as f64, e.idle, e.stats[0].lost, e.stats[0].probes, e.stats[0].copies, e.stats[1].lost, e.stats[1].probes, e.stats[1].copies);
+        }
+    }
+}
+
+
+/// Ordered bytes past the window (3 MiB of commands on one stream, the window 1 MiB): once the window's bytes are in
+/// flight the rest waits for acks, and the lanes have nothing to do until one comes or a timer runs out; an ack opens
+/// the window again at once.
+#[test]
+fn ordered_bytes_past_the_window_wait_without_spinning() {
+    let (mut viewer, mut server) = pair();
+    for call in 0..3072 {
+        viewer.push(Envelope::Call(EnvelopeCall { route: 0, call, part: 8, command: 1, params: vec![call as u8; 1000] }));
+    }
+    let mut sent = Vec::new();
+    let mut now = 100;
+    while viewer.sendable().is_some() {
+        assert_eq!(viewer.deadline(now), Some(now), "window bytes go now");
+        let datagrams = viewer.datagrams(now).unwrap();
+        assert!(!datagrams.is_empty(), "the window's bytes go");
+        sent.extend(datagrams);
+        now += 1;
+    }
+    assert!(viewer.pending() > 0, "bytes past the window wait");
+    assert!(viewer.deadline(now).is_some_and(|at| at > now), "nothing to do until an ack: {:?} at {now}", viewer.deadline(now));
+    assert_eq!(viewer.datagrams(now).unwrap(), Vec::<Vec<u8>>::new());
+    for datagram in &sent[..10] { server.open(now, datagram).unwrap(); }
+    for datagram in server.datagrams(now + 1).unwrap() { viewer.open(now + 2, &datagram).unwrap(); }
+    assert_eq!(viewer.deadline(now + 2), Some(now + 2), "an ack opens the window");
+}
+
+/// One envelope of 3 MiB (an upload) over a 50 ms, 20 Mbit/s path: its first datagram goes at once, the rest at the
+/// pace; it arrives whole, and the lanes never wake for nothing meanwhile.
+#[test]
+fn a_large_envelope_goes_at_the_pace_without_spinning() {
+    use crate::udp::fixture::{Path, Shape};
+    let (mut viewer, mut server) = fresh();
+    let mut path = Path::new([Shape::delay(25).rate(20_000_000); 2], 1);
+    let big = Envelope::Call(EnvelopeCall { route: 0, call: 1, part: 8, command: 1, params: (0..3u32 << 20).map(|n| (n.wrapping_mul(2_654_435_761) >> 13) as u8).collect() });
+    let mut pushed = false;
+    let got = path.run([&mut viewer, &mut server], 30_000, |now, [viewer, _], _| {
+        if now >= 1000 && !pushed { viewer.push(big.clone()); pushed = true; }
+        (!pushed).then_some(1000)
+    });
+    let at = got[1].iter().find(|(_, e)| *e == big).map(|(at, _)| *at);
+    assert!(at.is_some_and(|at| at < 1000 + 3000), "3 MiB at 20 Mbit/s takes about 1.3 s: came at {at:?}");
+    assert!(path.idle < 50, "woke for nothing {} times", path.idle);
+}
+
+/// A path of 1 s each way (the bed's devtools-slow-3g round trip), no loss: every envelope comes once and in order,
+/// every ordered byte is acknowledged, and what is sent stays within a small multiple of the payload. Before, every
+/// datagram was given up after a second, before its ack could come, and sent again for as long as the link lived.
+#[test]
+fn a_path_slower_than_a_second_acknowledges_what_it_carries() {
+    use crate::udp::fixture::Shape;
+    for shape in [Shape::delay(1000), Shape::delay(1000).rate(400_000)] {
+        let e = exchange([shape; 2], 1, 300_000);
+        assert!(e.complete && e.acknowledged && e.sent < 2 * e.payload && e.idle == 0, "{shape:?}: {e:?}");
+        assert_eq!((e.stats[0].lost, e.stats[1].lost), (0, 0), "{shape:?}: nothing lost on a path that loses nothing");
+    }
+}
+
+/// The same with loss, reordering and duplicates, on a slow path and a fast one, both ways: everything delivered once
+/// and in order, all acknowledged, the bytes sent bounded (copies of small datagrams under loss, spurious losses
+/// from reordering).
+#[test]
+fn a_damaged_path_delivers_everything_once_and_in_order() {
+    use crate::udp::fixture::Shape;
+    let damaged = |delay| Shape { duplicate: 50_000, reorder: 250_000, jitter: delay / 5, ..Shape::delay(delay).loss(50_000) };
+    for (shape, seed) in [(Shape::delay(1000).loss(50_000), 1), (damaged(1000), 2), (damaged(20), 3), (Shape::delay(20).loss(100_000), 4)] {
+        let e = exchange([shape; 2], seed, 300_000);
+        assert!(e.complete && e.acknowledged && e.sent < 5 * e.payload && e.idle == 0, "{shape:?}: {e:?}");
+    }
+}
+
+/// An outage of 45 s on a fast path while a command waits: it comes about a second after the path is back (the probe
+/// backoff stays within a second there), as before.
+#[test]
+fn a_command_waiting_through_an_outage_comes_soon_after() {
+    use crate::udp::fixture::{Path, Shape};
+    let (mut viewer, mut server) = fresh();
+    let mut path = Path::new([Shape::delay(25); 2], 1);
+    path.run([&mut viewer, &mut server], 1000, |_, _, _| None);
+    path.shape = [Shape::delay(25).loss(1_000_000); 2];
+    let mut pushed = false;
+    path.run([&mut viewer, &mut server], 46_000, |_, [viewer, _], _| { if !pushed { viewer.push(command(1)); pushed = true; } None });
+    path.shape = [Shape::delay(25); 2];
+    let got = path.run([&mut viewer, &mut server], 60_000, |_, _, _| None);
+    let at = got[1].iter().find(|(_, e)| *e == command(1)).map(|(at, _)| *at);
+    assert!(at.is_some_and(|at| at <= 46_000 + 1100), "the command came at {at:?}");
+}
+
+/// A chat's state piece of `len` bytes that do not compress (a transcript opening: chat.chunk).
+fn chat_piece(object: u32, index: u64, len: usize) -> Envelope {
+    let data: Vec<u8> = (0..len.div_ceil(32) as u64).flat_map(|n| messages::sha256::hash(format!("{object}/{index}/{n}").as_bytes())).take(len).collect();
+    let notify = Notify::Chat(notify::Chat::Chunk(messages::api::StateChunk { object, index, data }));
+    let (part, id) = notify.id();
+    Envelope::Notify(EnvelopeNotify { route: 0, part, notify: id, data: notify.encoded() })
+}
+
+/// A transcript opening over a 2 Mbit/s path (25 ms each way): 1 MB of chat state queued, then a keystroke. Its
+/// echo's screen goes before the chat's pieces, which wait for the pace, not at the path's bottleneck: it comes about a
+/// round trip after the key went (plus the pace's 10 ms of queue), not seconds behind the transcript. The transcript
+/// still comes whole.
+#[test]
+fn a_keystroke_is_echoed_while_a_transcript_opens_on_a_slow_link() {
+    use crate::udp::fixture::{Path, Shape};
+    let (mut viewer, mut server) = fresh();
+    let mut path = Path::new([Shape::delay(25).rate(2_000_000); 2], 1);
+    path.run([&mut viewer, &mut server], 1000, |_, _, _| None);
+    let pieces: Vec<Envelope> = (0..1000).map(|index| chat_piece(50, index, 1000)).collect();
+    for piece in &pieces { server.push(piece.clone()); }
+    let key = Envelope::Call(EnvelopeCall { route: 0, call: 1, part: commands::PtySend::PART, command: commands::PtySend::ID, params: vec![b'a'] });
+    let echo = sized_piece(7, 1, Some(0), 300);
+    let (mut typed, mut echoed) = (false, false);
+    let got = path.run([&mut viewer, &mut server], 30_000, |now, [viewer, server], got| {
+        if now >= 1500 && !typed { viewer.push(key.clone()); typed = true; }
+        if !echoed && got[1].iter().any(|(_, e)| *e == key) { server.push(sized_piece(7, 1, None, 40)); server.push(echo.clone()); echoed = true; }
+        (!typed).then_some(1500)
+    });
+    let at = got[0].iter().find(|(_, e)| *e == echo).map(|(at, _)| *at);
+    assert!(at.is_some_and(|at| at <= 1500 + 50 + 30), "the echo came at {at:?}");
+    let transcript: Vec<Envelope> = got[0].iter().filter(|(_, e)| pieces.contains(e)).map(|(_, e)| e.clone()).collect();
+    assert_eq!(transcript.len(), pieces.len(), "the transcript comes whole");
+}
+
+/// The queue's byte count (the link report's queue_bytes) is what its envelopes encode to, as they are pushed, take
+/// one another's place, expire and go.
+#[test]
+fn the_queues_bytes_follow_what_waits() {
+    let mut queue = Queue::default();
+    let encoded = |queue: &Queue| queue.iter(Class::Keys).map(|(_, e)| size(e) as usize).sum::<usize>();
+    let state = |version: u64| {
+        let notify = Notify::Pty(notify::Pty::State(PtyUpdate { object: 3, version, ..Default::default() }));
+        let (part, id) = notify.id();
+        Envelope::Notify(EnvelopeNotify { route: 0, part, notify: id, data: notify.encoded() })
+    };
+    queue.push(state(1));
+    assert_eq!(queue.bytes(), encoded(&queue));
+    queue.push(state(2));
+    assert_eq!((queue.len(), queue.bytes()), (1, encoded(&queue)), "the newer state takes the waiting one's place");
+    queue.push(piece_of(4, Some(1)));
+    queue.push(copied("a"));
+    assert_eq!((queue.len(), queue.bytes()), (3, encoded(&queue)));
+    queue.now = 60_000;
+    queue.expire();
+    assert_eq!((queue.len(), queue.bytes()), (2, encoded(&queue)));
+    queue.pop(Class::Keys, Class::Files);
+    assert_eq!((queue.len(), queue.bytes()), (1, encoded(&queue)));
+    queue.pop(Class::Keys, Class::Files);
+    assert_eq!(queue.bytes(), 0);
+}
+
+/// Typing during an upload: a 3 MiB call from the viewer over a 20 Mbit/s path (25 ms each way), a key 200 ms later
+/// answered by the server with a screen. Printed: the echo's time from the key, and when the upload came. Run by name.
+#[test]
+#[ignore = "a measurement"]
+fn bench_echo_during_upload() {
+    use crate::udp::fixture::{Path, Shape};
+    for (name, shape) in [("20mbit-50ms", Shape::delay(25).rate(20_000_000)), ("2mbit-50ms", Shape::delay(25).rate(2_000_000))] {
+        let (mut viewer, mut server) = fresh();
+        let mut path = Path::new([shape; 2], 1);
+        let big = Envelope::Call(EnvelopeCall { route: 0, call: 1, part: 8, command: 1, params: (0..3u32 << 20).map(|n| (n.wrapping_mul(2_654_435_761) >> 13) as u8).collect() });
+        let key = Envelope::Call(EnvelopeCall { route: 0, call: 2, part: commands::PtySend::PART, command: commands::PtySend::ID, params: vec![b'a'] });
+        let echo = sized_piece(7, 1, Some(0), 300);
+        let (mut step, mut echoed) = (0, false);
+        let got = path.run([&mut viewer, &mut server], 120_000, |now, [viewer, server], got| {
+            if step == 0 && now >= 1000 { viewer.push(big.clone()); step = 1; }
+            if step == 1 && now >= 1200 { viewer.push(key.clone()); step = 2; }
+            if !echoed && got[1].iter().any(|(_, e)| *e == key) { server.push(sized_piece(7, 1, None, 40)); server.push(echo.clone()); echoed = true; }
+            match step { 0 => Some(1000), 1 => Some(1200), _ => None }
+        });
+        let echo_at = got[0].iter().find(|(_, e)| *e == echo).map(|(at, _)| at - 1200);
+        let upload_at = got[1].iter().find(|(_, e)| *e == big).map(|(at, _)| at - 1000);
+        println!("UDPSIM upload {name}: echo {echo_at:?} ms after the key, upload {upload_at:?} ms, sent {:?}, idle {}", path.sent, path.idle);
+    }
+}

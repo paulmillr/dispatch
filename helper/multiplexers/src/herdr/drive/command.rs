@@ -296,11 +296,10 @@ impl<T> Driver<T> {
             Plan::Ratio{window,..}=>exists(*window),
             Plan::Seek{pane,..}=>exists(*pane),
             Plan::Rename{node,name}=>match model.node(*node).map(|n|&n.body){Some(Body::Session(s))=>s.name==*name,Some(Body::Window(w))=>w.name==*name,Some(Body::Pane(p))=>p.title==*name,_=>false},
-            Plan::Focus(node)=>{
-                let mut child=*node;let mut valid=exists(child);
-                for _ in 0..4{let Some(parent)=model.node(child).and_then(|n|n.parent)else{break};valid&=match model.node(parent).map(|n|&n.body){Some(Body::Backend(b))=>b.active==Some(child),Some(Body::Session(s))=>s.active==Some(child),Some(Body::Window(w))=>w.active==Some(child),_=>true};child=parent;}
-                valid
-            },
+            // herdr's reply named the object it focused (`answer`). The snapshot asked after it can already show another
+            // client's focus (herdr's focus events come faster than snapshots are asked): that is a later change, not a
+            // focus that failed, so the node only has to be there still.
+            Plan::Focus(node)=>exists(*node),
             Plan::Zoom{pane,enabled}=>window(model,*pane).and_then(|id|model.node(id)).is_some_and(|n|matches!(&n.body,Body::Window(w) if w.zoomed==*enabled)),
             Plan::Move{node,parent,before,..}=>{
                 if !exists(*node){false}else if receipt.check.kind=="pane"{match kind(model,*parent)?{"backend"=>session(model,*node).and_then(|id|model.node(id)?.parent)==Some(*parent),"workspace"=>session(model,*node)==Some(*parent),_=>window(model,*node)==window(model,*parent)}}else{

@@ -3304,6 +3304,7 @@
     "DispatchTests/ChatScrollingFrameBenchmarkTests/testSustainedScrollingFrameDelivery": "full",
     "DispatchTests/ChatEnergyBenchmarkTests/testShownChatEnergyPhases": "disabled",
     "DispatchTests/ChatEnergyBenchmarkTests/testChatTabSwitchingEnergy": "disabled",
+    "DispatchTests/ChatEnergyBenchmarkTests/testChatListCostUnderAgentLoad": "disabled",
     "DispatchTests/ChatScrollStabilityTests/testTheViewStillShowingGetsTheCallbacksBackWhenTheLaterOneLeaves": "full",
     "DispatchTests/ChatTests/testAnotherBranchSharingAncestorsReplacesOnlyWhatItLacks": "fast",
     "DispatchTests/SSHStatisticsStoreTests/testOnlyALatencySubscriberPutsTheProbeOnItsForegroundCadence": "fast",

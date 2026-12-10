@@ -98,7 +98,14 @@ final class NativeChatCommandTests: RecordedCase {
             }
         }
         if backend.hasPrefix("local") {
-            try await app.wait { app.workspace.activeTab?.terminal != nil }
+            // The local case opens a new tab, which starts in the active tab's folder: the default one (the home as named,
+            // without /private) until the pane's tree reports its own (resolved). Wait for that report, so the new tab's
+            // mux.create is the same in every run.
+            try await app.wait {
+                app.workspace.activeTab.map {
+                    $0.terminal != nil && (backend != "local" || $0.directory != app.workspace.defaultDirectory)
+                } == true
+            }
             if backend == "local" {
                 app.workspace.newTab()
                 try await app.wait { app.workspace.currentTabs.count == 2 && app.workspace.currentTabs.allSatisfy { $0.terminal != nil } }

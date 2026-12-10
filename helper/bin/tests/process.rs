@@ -61,6 +61,9 @@ impl App {
             .env("PATH", std::env::join_paths(std::iter::once(isolation::tool("tmux").parent().unwrap().to_owned())
                 .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap())
             .env_remove("DISPATCH_CAPTURE").env_remove("DISPATCH_REPLAY")
+            // A UDP server binds where ssh reached its host (SSH_CONNECTION): a test run in an ssh session would bind
+            // to that session's address while its viewers send to loopback.
+            .env_remove("SSH_CONNECTION").env("DISPATCH_PROTOCOL_UDP_BIND", "127.0.0.1")
             .env_remove(dispatch_helper::surface::HEARTBEAT)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(std::fs::File::create(root.join("helper.log")).unwrap()).process_group(0);
         if remote { command.env(dispatch_helper::surface::HEARTBEAT, "1"); }
@@ -823,3 +826,5 @@ fn opening_the_default_herdr_never_starts_an_absent_server() {
     assert!(!app.root.join("server-started").exists(),"connecting to the default Herdr must not start it");
     app.end();
 }
+#[path="process/energy.rs"]
+mod energy;

@@ -65,12 +65,12 @@ impl Codex {
     }
     pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.connections.values().chain(self.catalogs.values()).flat_map(Connection::descriptors).chain(self.discovery.descriptors()).collect()}
     pub(in crate::parts::chat) fn scanned(&self,pane:u16,owner:u32,generation:u64)->bool{self.discovery.scanned(pane,owner,generation)}
-    pub(in crate::parts::chat) fn discover(&mut self,allowed:bool,known:&[api::SshProcess])->io::Result<Option<(Vec<super::discovery::Found>,Vec<api::SshProcess>)>> {
+    pub(in crate::parts::chat) fn discover(&mut self,allowed:bool,known:&[api::SshProcess],now:u64)->io::Result<Option<(Vec<super::discovery::Found>,Vec<api::SshProcess>)>> {
         if !allowed||self.ending {self.discovery.close()}
         let native=&self.native;
-        let result=self.discovery.step(||super::discovery::panes(&native.borrow()),known)?;
+        let result=self.discovery.step(||super::discovery::panes(&native.borrow()),known,now)?;
         if allowed&&!self.ending&&self.discovery.closed()&&self.discovery.resume()? {
-            return self.discovery.step(||super::discovery::panes(&native.borrow()),known)
+            return self.discovery.step(||super::discovery::panes(&native.borrow()),known,now)
         }
         Ok(result)
     }
@@ -110,7 +110,7 @@ impl Codex {
     pub fn catalog(&self,chat:u32,model:Option<&str>)->Option<api::ChatCatalog> {
         self.context(chat)?.catalog(model)
     }
-    pub fn deadline(&self)->Option<u64>{self.connections.values().chain(self.catalogs.values()).filter_map(Connection::deadline).chain(self.controls.values().filter(|c|!c.waiting).map(|c|c.next)).min()}
+    pub fn deadline(&self)->Option<u64>{self.connections.values().chain(self.catalogs.values()).filter_map(Connection::deadline).chain(self.controls.values().filter(|c|!c.waiting).map(|c|c.next)).chain(self.discovery.deadline()).min()}
     /// Controls preserve the TUI's scope decisions; only owned sides use structured setters.
     pub fn call(&mut self,call:u64,command:&Chat,attachments:&[api::ChatAttachment],now:u64)->io::Result<bool>{
         if !permission::permits(&self.policy,permission::required("chat.send"))&&!matches!(command,Chat::Get(_)|Chat::Limits(_)){return Err(io::ErrorKind::PermissionDenied.into())}

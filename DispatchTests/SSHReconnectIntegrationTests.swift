@@ -315,7 +315,12 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         chat.draft = "Unsent remote draft"
         app.runtime.ssh.permissions.save(grant, for: login.scope)
         if grant.profile == .ordinary {
-            try await app.wait { app.runtime.ssh.links[login.launch.connectionID] == nil }
+            // The helper gone, the tab's pane goes back to this Mac's helper (the ssh's own pty, pty.open on route 0):
+            // wait for that too, so the keys below go to that pane in every run, not to the remote one by timing.
+            try await app.wait {
+                app.runtime.ssh.links[login.launch.connectionID] == nil
+                    && (app.runtime.views[source]?.surface as? PaneBackend)?.route == 0
+            }
         }
         XCTAssertFalse(chat.active); XCTAssertFalse(chat.busy)
         XCTAssertEqual(chat.draft, "Unsent remote draft")

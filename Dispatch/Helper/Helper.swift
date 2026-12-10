@@ -139,7 +139,12 @@ actor AppHelper {
   // Public client identities belong to this helper lifetime, independently of synced logical host IDs.
   private var clients = (epoch: UInt64(0), values: [String: String]())
   private var flushing = false
-  private var starting: Task<Helper, any Error>?
+  private var starting: Task<Helper, any Error>? {
+    didSet { let task = starting; startingLink.withLock { $0 = task } }
+  }
+  /// The start under way, read off this actor (`AppReplay.step`: a step goes to a runtime helper still starting too).
+  nonisolated var launching: Task<Helper, any Error>? { startingLink.withLock { $0 } }
+  private nonisolated let startingLink = OSAllocatedUnfairLock<Task<Helper, any Error>?>(initialState: nil)
   /// Hosts ssh.open opened, by route: their end (ssh.ended's why), as given out and as told.
   private var hosts: [UInt64: (ended: AsyncStream<Ending>, more: AsyncStream<Ending>.Continuation)] = [:]
   /// Routes admitted by this helper, including ones whose hosts later ended. Cleared only with its epoch.
@@ -977,8 +982,16 @@ actor AppHelper {
       handler?(Key(id: object, epoch: epoch, route: route), notify)
     }
 
+    /// The host routes that ended on this epoch's helper (`end(route:)`): route numbers are never reused by a helper.
+    private let gone = OSAllocatedUnfairLock(initialState: (epoch: UInt64(0), routes: Set<UInt64>()))
+
+    /// Whether host `route` of `epoch`'s helper ended: nothing opens on it any more.
+    func ended(_ route: UInt64, epoch: UInt64) -> Bool { route != 0 && gone.withLock { $0.epoch == epoch && $0.routes.contains(route) } }
+
     /// One host ended: its pending readers hear Lost, while the helper and every other host keep their identities.
     func end(route: UInt64) {
+      let epoch = table.withLock { $0.epoch }
+      gone.withLock { if $0.epoch != epoch { $0 = (epoch, []) }; $0.routes.insert(route) }
       let handlers = table.withLock { table in
         table.open.keys.sorted().filter { table.open[$0]?.route == route }.compactMap { id -> (Key, Handler)? in
           guard let value = table.open.removeValue(forKey: id) else { return nil }

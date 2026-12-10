@@ -55,6 +55,63 @@ enum MobileDrawing {
     t.setCursorPos(1, 1)
     t.eraseDisplay(.below, protected: false)
     write(state.lines.prefix(t.grid.rows), on: surface)
+    place(state, on: surface)
+    surface.stream.handler.setMode(Mode("reverse_colors"), state.flags.reverse)
+  }
+
+  /// What a surface last got from `draw(_:on:over:)`: its rows as drawn and what a row diff relies on besides. Whoever
+  /// changes the surface's rows outside it (history pushed, the screen scrolled or cleared) drops it, and the next draw
+  /// is whole.
+  struct Drawn {
+    fileprivate var lines: [Api.PtyLine]
+    fileprivate var cols: Int, rows: Int
+    fileprivate var reverse: Bool
+    fileprivate var images: [Api.PtyImage]
+  }
+
+  /// The state drawn over what the surface showed (`drawn`, the last draw's), row by row: the rows one line wraps across
+  /// (in what was drawn or in the state) are erased and written again only when one of them changed, rows past the
+  /// state's lines are erased, the cursor is placed. Whole (`draw(_:on:)`) when there is no `drawn` or it no longer matches (another grid, colours reversed,
+  /// other images). `drawn` becomes what was drawn. Returns whether the draw was whole (only its rows are marked for the
+  /// renderer otherwise).
+  @discardableResult
+  static func draw(_ state: Api.PtyState, on surface: Surface, over drawn: inout Drawn?) -> Bool {
+    let t = surface.terminal, lines = Array(state.lines.prefix(t.grid.rows))
+    let next = Drawn(lines: lines, cols: t.grid.cols, rows: t.grid.rows, reverse: state.flags.reverse, images: state.images)
+    defer { drawn = next }
+    guard let last = drawn, last.cols == next.cols, last.rows == next.rows, last.reverse == next.reverse, last.images == next.images else {
+      draw(state, on: surface)
+      return true
+    }
+    // Rows go together while either the drawn line or the new one wraps from one into the next: erasing a row ends the
+    // soft wrap into the next, and a wrap is only made by writing on into the next row.
+    let count = max(lines.count, last.lines.count)
+    let continues = { (row: Int) in row < lines.count && lines[row - 1].wrapped || row < last.lines.count && last.lines[row - 1].wrapped }
+    var start = 0
+    while start < count {
+      var end = start
+      while end + 1 < count, continues(end + 1) { end += 1 }
+      if (start...end).contains(where: { $0 >= lines.count || $0 >= last.lines.count || lines[$0] != last.lines[$0] }) {
+        t.setAttribute(.unset)
+        for row in start...end {
+          t.setCursorPos(row + 1, 1)
+          t.eraseLine(.complete, protected: false)
+        }
+        if start < lines.count {
+          t.setCursorPos(start + 1, 1)
+          write(lines[start...min(end, lines.count - 1)], on: surface)
+        }
+      }
+      start = end + 1
+    }
+    // The colours are as they were: setting them again would make the renderer redraw every row.
+    place(state, on: surface)
+    return false
+  }
+
+  /// The state's cursor and its visibility.
+  private static func place(_ state: Api.PtyState, on surface: Surface) {
+    let t = surface.terminal
     if let cursor = state.cursor {
       t.setCursorPos(Int(cursor.y) + 1, Int(cursor.x) + 1)
       let style: CursorStyle = switch cursor.shape.rawValue {
@@ -65,7 +122,6 @@ enum MobileDrawing {
       t.setCursorStyle(style)
     }
     surface.stream.handler.setMode(Mode("cursor_visible"), state.cursor != nil)
-    surface.stream.handler.setMode(Mode("reverse_colors"), state.flags.reverse)
   }
 
   /// The images a view's state shows (PtyState.images), each decoded once from its bytes (`FilesLink.image`) and
@@ -163,7 +219,13 @@ enum MobileDrawing {
         }
         if x >= cols { break }
       }
-      if first { surface.stream.handler.setMode(wrap, false) }
+      if first {
+        surface.stream.handler.setMode(wrap, false)
+        // A continuation with no cells (the rest of its line erased): nothing wrapped into its row, so the cursor is
+        // still on the row before. It goes to this line's row, which the next line's starts after.
+        t.carriageReturn()
+        t.index()
+      }
       t.setAttribute(.unset)
     }
   }
@@ -196,10 +258,14 @@ enum MobileDrawing {
   private static func attribute(_ a: Api.PtyAttr, on t: Terminal) {
     t.setAttribute(.unset)
     let style = a.style
-    for (on, attribute) in [(style.bold, Attribute.bold), (style.faint, .faint), (style.italic, .italic), (style.blink, .blink),
-                            (style.inverse, .inverse), (style.invisible, .invisible), (style.strike, .strikethrough), (style.overline, .overline)] where on {
-      t.setAttribute(attribute)
-    }
+    if style.bold { t.setAttribute(.bold) }
+    if style.faint { t.setAttribute(.faint) }
+    if style.italic { t.setAttribute(.italic) }
+    if style.blink { t.setAttribute(.blink) }
+    if style.inverse { t.setAttribute(.inverse) }
+    if style.invisible { t.setAttribute(.invisible) }
+    if style.strike { t.setAttribute(.strikethrough) }
+    if style.overline { t.setAttribute(.overline) }
     if a.underline.rawValue != 0, let underline = Underline(rawValue: a.underline.rawValue) { t.setAttribute(.underline(underline)) }
     switch a.fg {
     case .index(let i): t.setAttribute(.fg256(i))
@@ -247,12 +313,23 @@ enum MobileDrawing {
       return max(value, 0)
     }
 
-    /// A code point whose UTF-8 starts with `first`.
+    /// A code point whose UTF-8 starts with `first`; U+FFFD for a malformed one (as decoding it into a String gives).
     mutating func point(_ first: UInt8) -> UInt32 {
-      let count = first < 0x80 ? 0 : first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3
-      let rest = take(count)
-      let bytes = [first] + rest
-      return String(decoding: bytes, as: UTF8.self).unicodeScalars.first?.value ?? 0xfffd
+      guard first >= 0x80 else { return UInt32(first) }
+      var bytes = Bytes(first: first, rest: take(first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3).makeIterator())
+      var parser = Swift.Unicode.UTF8.ForwardParser()
+      guard case .valid(let encoded) = parser.parseScalar(from: &bytes) else { return 0xfffd }
+      return Swift.Unicode.UTF8.decode(encoded).value
+    }
+
+    /// `first`, then `rest`: a code point's bytes, read without copying them.
+    private struct Bytes: IteratorProtocol {
+      var first: UInt8?
+      var rest: ArraySlice<UInt8>.Iterator
+      mutating func next() -> UInt8? {
+        if let byte = first { first = nil; return byte }
+        return rest.next()
+      }
     }
   }
 }

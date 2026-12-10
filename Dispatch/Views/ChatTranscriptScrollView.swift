@@ -159,6 +159,9 @@ final class ChatTranscriptDocument: NSView {
     /// A followed clip below the follow offset stays where AppKit put it for this long after AppKit last moved it (a
     /// bounce's frames are this close).
     static let appKitClipInterval: CFTimeInterval = 0.5
+    /// A clip less than this above the document's top is the rounding of positioning that placed it at the top (a pass
+    /// or a glide, a backing-aligned origin), not an elastic overscroll: following treats it as the top.
+    static let overscrollSlop: CGFloat = 0.5
     /// Hidden hosts are released after this long without the clip moving.
     static let idleRetirement: TimeInterval = 1.5
     /// A document that just entered a window builds no lookahead until it has shown this long or its clip moves: a
@@ -427,7 +430,7 @@ final class ChatTranscriptDocument: NSView {
         // A clip beyond the document as it was is AppKit's elastic overscroll; AppKit returns it. Keep that much
         // past either edge instead of snapping it back on every bounds change. A changed viewport is not a bounce.
         let bouncing = didLayout && lastPass?.clip.size == clip.size
-        let overscrollTop = bouncing ? min(0, originalY) : 0
+        let overscrollTop = bouncing && originalY < -Self.overscrollSlop ? originalY : 0
         let overscrollBottom = bouncing ? max(0, originalY - max(0, frame.height - viewportHeight)) : 0
         let estimatedAnchor: Anchor? = ids.isEmpty ? nil
             : .init(id: ids[index(at: originalY)], offset: starts[index(at: originalY)] - originalY)

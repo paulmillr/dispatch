@@ -54,9 +54,6 @@ final class ChatCoordinator {
     /// All coordinators install into shared profiles; teardown joins the same queue.
     var integrationChanges: Task<Void, Never>? { Self.integrationTail }
     static var integrationTail: Task<Void, Never>?
-    /// Integration work queued or running (`integrationWork`): a test's wait does not end while any is, as the work goes on
-    /// to reopen chats (TestSupport.settled), so what a test does next never races it.
-    static var integrationPending = 0
     /// Settings › Chat mode's choice for Return while the agent works (`returnSteers`).
     var sendWhileWorking = ChatSendWhileWorking.queue
     /// Settings › Chat mode: a tab whose terminal starts an agent shows Chat, or stays on its terminal.

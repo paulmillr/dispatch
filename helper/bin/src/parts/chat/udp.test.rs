@@ -38,13 +38,18 @@ fn set(part: &mut Chat, items: &[chat::Item]) -> (ChatKey, api::ChatRecords) {
         if !backend.live.contains_key(&7) {
             let binding = crate::chat::Binding { chat: 7, terminal: 0, process: api::SshProcess { pid: 7, ..Default::default() }, session: None, transcript: None, directory: "/".into() };
             backend.receive(crate::chat::Event::Bound { binding, value: api::ChatValue::default() });
+            backend.flush();
         }
+        // As a build sets them: the sender's states, and the stamp that says they changed.
+        backend.stamps += 1;
+        let stamp = backend.stamps;
         let live = backend.live.get_mut(&7).unwrap();
         let value = live.value.clone();
         live.sender.set(&[], items, &value);
+        live.stamp = stamp;
         api::ChatRecords::decode(&live.sender.state(&Child::Open).unwrap().bytes()).unwrap()
     };
-    part.opened.entry(4).or_insert_with(|| Opened { key: key.clone(), version: 0, sent: None, window: Default::default(), due: None });
+    part.opened.entry(4).or_insert_with(|| Opened { key: key.clone(), version: 0, sent: None, window: Default::default(), due: None, made: None });
     (key, records)
 }
 
@@ -105,6 +110,7 @@ fn lost_chat_values_recover_by_sender_deadlines_and_arrival_replies() {
         let mut parent = part();
         let mut down = Out::default();
         down.peer = Peer::Udp;
+        down.test_open_room();
         let mut up = Out::default();
         let (key, records) = set(&mut sender, &item);
         parent.relay(open(key), 0, &mut up);
@@ -145,6 +151,7 @@ fn chat_transport_lifetime_and_whole_links_preserve_values() {
         let mut parent = part();
         let mut out = Out::default();
         out.peer = peer;
+        out.test_open_room();
         let (key, records) = set(&mut sender, &item);
         sender.changed(0, &mut out);
         if peer != Peer::Udp {
@@ -189,6 +196,7 @@ fn a_late_gone_does_not_end_a_reopened_object() {
     let mut parent = part();
     let mut out = Out::default();
     out.peer = Peer::Udp;
+    out.test_open_room();
     let params = api::ChatOpenParams { object: 4, key: ChatKey::List }.encoded();
     sender.call(1, commands::ChatOpen::ID, &params, 0, &mut out);
     out.envelopes.clear();
@@ -364,4 +372,20 @@ fn a_listed_transcript_publishes_its_row_only_when_what_it_shows_changes() {
     append(&fixture,&line(&session,r#""type":"assistant","uuid":"a3","timestamp":"2026-10-20T12:42:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"answer 3"}]}"#));
     fixture.part.changed(3_000,&mut out);
     assert!(fixture.part.opened.is_empty());
+}
+
+/// Over UDP a value's pieces are made only while the link has room for them: with none, nothing is made (the value is
+/// not lost); the next pass with room makes it, whole.
+#[test]
+fn a_udp_value_waits_for_the_links_room() {
+    let item = output();
+    let mut sender = part();
+    let mut out = Out::default();
+    out.peer = Peer::Udp;
+    let (_, _) = set(&mut sender, &item);
+    sender.changed(0, &mut out);
+    assert_eq!(out.envelopes, vec![], "no room: nothing made");
+    out.test_open_room();
+    sender.changed(1, &mut out);
+    assert!(out.envelopes.len() > 2, "with room the value's pieces are made");
 }

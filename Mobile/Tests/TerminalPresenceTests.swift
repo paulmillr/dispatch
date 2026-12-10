@@ -512,4 +512,52 @@ extension TerminalPresenceTests {
             return UInt64(params.pane) == feed.terminal
         }.count }
     }
+
+    /// A terminal only a chat holds attaches hidden and at no size of its own: its pty.open names no grid, mux.show
+    /// false follows it, and no mux.resize goes (a tmux window another client shares keeps its size). A view that comes
+    /// to show it sends the size.
+    func testAChatsHoldAttachesHiddenAndSizelessUntilAViewShowsIt() async throws {
+        let terminal = try await TestSupport.fixtureTerminal()
+        let start = AppHelper.asked.withLock { $0.count }
+        func asked() -> [Api.Command] {
+            AppHelper.asked.withLock { Array($0.dropFirst(start)) }.filter { $0.route == terminal.feed.route }.map(\.command)
+        }
+        let presences = TerminalPresences()
+        let key = TerminalPresences.Key(host: UUID(), node: "native:chat-only")
+        let presence = presences.open(key, feed: terminal.feed, terminal: terminal.feed.terminal, route: terminal.feed.route)
+        presences.retain(key, viewing: false)
+        try await TestSupport.eventually { asked().contains { if case .mux(.show(let show)) = $0 { return !show.shown }; return false } }
+        let opens = asked().compactMap { if case .pty(.open(let open)) = $0 { return open }; return nil }
+        XCTAssertEqual(opens.count, 1)
+        XCTAssertNil(opens.first?.grid)
+        XCTAssertFalse(asked().contains { if case .mux(.resize) = $0 { return true }; return false })
+        presences.retain(key)
+        try await TestSupport.eventually { asked().contains { if case .mux(.resize) = $0 { return true }; return false } }
+        presences.release(key)
+        presences.release(key, viewing: false)
+        XCTAssertFalse(presence.attached)
+        presences.close(key)
+    }
+
+    /// States that come faster than frames of output show (a flood) take the main actor once per frame: of 200
+    /// states put within one frame's interval, one hop draws the newest; an event that is not a state takes the state
+    /// before it along first, so events keep their order; a state's image bytes stay with the newer states.
+    func testStatesInOneFrameDrawOnceAndOtherEventsKeepTheirOrder() {
+        let states = TerminalStates()
+        func state(_ n: Int) -> TerminalFeedEvent { .state(Api.PtyState(lines: [Api.PtyLine(cols: 8, text: Array("\(n)".utf8))])) }
+        XCTAssertEqual(states.put(state(0)), 0, "the first state is drawn at once")
+        XCTAssertEqual(states.take(interval: 1.0 / 60), state(0))
+        var hops = 0
+        for n in 1...200 { if states.put(state(n)) != nil { hops += 1 } }
+        XCTAssertEqual(hops, 1, "one hop for the frame")
+        XCTAssertNil(states.put(state(201)), "still the one hop")
+        XCTAssertEqual(states.take(interval: 1.0 / 60), state(201), "the newest wins")
+        XCTAssertNil(states.take(interval: 1.0 / 60))
+        XCTAssertNil(states.put(.attached), "not a state")
+        _ = states.put(.imageState(Api.PtyState(), [Data([1]): Data([2])]))
+        _ = states.put(state(300))
+        guard case .imageState(let value, let blobs)? = states.take(interval: 0) else { return XCTFail("image bytes lost") }
+        XCTAssertEqual(value.lines.first?.text, Array("300".utf8))
+        XCTAssertEqual(blobs, [Data([1]): Data([2])])
+    }
 }

@@ -417,7 +417,9 @@ final class ThinkingAnimationTests: RecordedCase {
                 [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary)
             // The one-pixel rule has many violet pixels in the same row. The
             // orbit/diamond cannot satisfy this, so a rotating icon alone fails.
-            for y in sweepRow.map({ [$0] }) ?? Array(0..<bitmap.pixelsHigh) {
+            // The row found first is tried first, then every row: the first frame can be drawn before the window's
+            // layout settled (a row higher, after another case ran), and locking onto it lost the sweep for good.
+            for y in (sweepRow.map { [$0] } ?? []) + Array(0..<bitmap.pixelsHigh) {
                 var xs: [Double] = []
                 for x in stride(from: 0, to: bitmap.pixelsWide, by: 4) {
                     guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }

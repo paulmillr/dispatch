@@ -1124,7 +1124,7 @@ extension ChatCoordinator {
                 chat.installed(key, endpoint: endpoint, terminal: terminal, error: nil)
                 for session in chat.sessions.values where session.agentID == key {
                     if let helper = session.helper, helper.endpoint == endpoint, helper.route.terminal == terminal {
-                        try await helper.open(refresh: true)
+                        try await helper.reopen()
                     }
                 }
             } catch { chat.installed(key, endpoint: endpoint, terminal: terminal, error: error) }
@@ -1252,9 +1252,7 @@ extension ChatCoordinator {
     /// asked, so an older reply never lands over a newer choice; tests await `integrationChanges` to settle it.
     private func integrationWork(_ work: @escaping @MainActor (ChatCoordinator) async -> Void) {
         let previous = Self.integrationTail
-        Self.integrationPending += 1
         Self.integrationTail = Task { [weak self] in
-            defer { Self.integrationPending -= 1 }
             await previous?.value
             if let self { await work(self) }
         }

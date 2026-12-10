@@ -53,3 +53,20 @@ fn malformed() {
         }
     }
 }
+
+/// `runs` reads the same members as `decode`, as runs of consecutive ones, from every encoding.
+#[test]
+fn runs_are_the_members() {
+    let mut r = Random::new(7);
+    for _ in 0..20_000 {
+        let density = r.below(1_000_001);
+        let members: Vec<u64> = (1..=256).filter(|_| r.chance(density)).collect();
+        for tag in [RUNS, DELTAS, BITMAP] {
+            let mut bytes = vec![tag];
+            write(tag, &members, &mut bytes);
+            let expanded: Vec<u64> = runs(&bytes, 256).unwrap().iter().flat_map(|(first, last)| *first..=*last).collect();
+            assert_eq!(expanded, members);
+            assert!(runs(&bytes, 256).unwrap().windows(2).all(|w| w[0].1 + 1 < w[1].0), "runs are apart");
+        }
+    }
+}

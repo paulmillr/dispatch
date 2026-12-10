@@ -33,6 +33,24 @@ pub(crate) fn panes(native:&crate::native::Native,accept:impl Fn(&api::MuxProgra
     }).collect()).encoded()
 }
 
+/// A query (a map whose `panes` are `panes`' encoding) as it stands without its panes' output versions: what a paced
+/// worker compares to tell a pane that only printed from one whose programs changed (`worker::PAUSE`). A query of
+/// another shape is its own.
+pub(crate) fn quiet(query:&[u8])->Vec<u8> {
+    use messages::api::SystemKind as Kind;
+    let key=|node:&messages::api::SystemNode,name:&str|node.kind==Kind::STRING&&node.text.as_deref()==Some(name);
+    let Ok(mut outer)=value::read(query) else {return query.to_vec()};
+    for at in 1..outer.nodes.len() {
+        if !key(&outer.nodes[at-1],"panes")||outer.nodes[at].kind!=Kind::BYTES {continue}
+        let Some(Ok(mut panes))=outer.nodes[at].data.as_deref().map(value::read) else {continue};
+        for at in 1..panes.nodes.len() {
+            if key(&panes.nodes[at-1],"output")&&panes.nodes[at].kind==Kind::UNSIGNED {panes.nodes[at].number=Some(0);}
+        }
+        outer.nodes[at].data=Some(panes.encoded());
+    }
+    outer.encoded()
+}
+
 /// Terminals a completed discovery looked at, including its empty results. Their sample numbers can grow while the
 /// first topology waits; a reused pane or changed owner must be looked at again. Parsed once per completion.
 #[derive(Default)]
@@ -84,6 +102,47 @@ mod bound_tests {
         let printed=query(&native);
         assert_ne!(printed,started,"the agent's output asks again");
         assert_eq!(query(&native),printed);
+    }
+
+    /// A paced worker (worker::PAUSE, BURST): a pane's prints start one scan a second, the rest wait for the second to
+    /// end; a changed foreground program scans in the same pass. The time is the pass's, as a replay has it.
+    #[test]
+    fn a_paced_worker_scans_a_printing_pane_once_a_pause_and_a_new_program_at_once() {
+        use std::sync::{Arc,atomic::AtomicUsize};
+        let mut native=crate::native::Native::new(false,&crate::tape::Tape::default()).unwrap();
+        let mut pane=crate::native::Pane::showing(term::Term::new(term::Config{cols:20,rows:4,..Default::default()}));
+        pane.identity=Some(api::SshProcess{pid:4242,executable:"/bin/bash".into(),seconds:1,microseconds:0});
+        native.panes.insert(3,pane);
+        native.panes.get_mut(&3).unwrap().programs_observed(vec![api::MuxProgram{pid:4243,name:"claude".into(),..Default::default()}]);
+        let mut worker=worker::Worker::paced(crate::tape::Tape::default(),"test/paced".into());
+        let scans=Arc::new(AtomicUsize::new(0));
+        // One pass at `now`; until its scan came back when `finish`.
+        let pass=|worker:&mut worker::Worker,native:&crate::native::Native,now:u64,finish:bool| {
+            for _ in 0..2000 {
+                worker.at(now);
+                let counted=scans.clone();
+                let query=||value::map(vec![("panes",value::bytes(&panes(native,|_|true)))]).encoded();
+                let done=worker.step_with(query,move|_,_|{counted.fetch_add(1,Ordering::SeqCst);Ok(Vec::new())}).unwrap();
+                if done.is_some()||!finish {return}
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("the scan did not come back");
+        };
+        pass(&mut worker,&native,0,true);
+        let _=native.panes.get_mut(&3).unwrap().term.feed(b"working...");
+        pass(&mut worker,&native,10,true);
+        assert_eq!(scans.load(Ordering::SeqCst),2,"the first print is looked at at once");
+        for print in 0..50u64 {
+            let _=native.panes.get_mut(&3).unwrap().term.feed(b"working...");
+            pass(&mut worker,&native,20+print*10,false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!((scans.load(Ordering::SeqCst),worker.deadline()),(2,Some(10+worker::PAUSE)),"the next waits a second from the first");
+        pass(&mut worker,&native,10+worker::PAUSE,true);
+        assert_eq!((scans.load(Ordering::SeqCst),worker.deadline()),(3,None),"the last print is looked at");
+        native.panes.get_mut(&3).unwrap().programs_observed(vec![api::MuxProgram{pid:4244,name:"claude".into(),..Default::default()}]);
+        pass(&mut worker,&native,20+worker::PAUSE,true);
+        assert_eq!(scans.load(Ordering::SeqCst),4,"a new program is looked at in the same pass");
     }
 }
 

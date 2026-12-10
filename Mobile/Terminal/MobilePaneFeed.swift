@@ -41,7 +41,11 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
     }
     deinit { detach() }
 
-    func attach(_ size: TerminalFeedSize) -> AsyncStream<TerminalFeedEvent> {
+    func attach(_ size: TerminalFeedSize) -> AsyncStream<TerminalFeedEvent> { attach(size, hidden: false) }
+
+    /// `hidden`: only a chat holds it (no view shows it): opened with no grid, hidden at once (`mux.show(false)`: the
+    /// helper paces a pane nobody shows) and sent no size, which the first view sends (`resize`).
+    func attach(_ size: TerminalFeedSize, hidden: Bool) -> AsyncStream<TerminalFeedEvent> {
         detach()
         let (events, more) = AsyncStream<TerminalFeedEvent>.makeStream(bufferingPolicy: .bufferingNewest(2))
         let generation = UUID()
@@ -60,15 +64,16 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
         }
         let (route, pane) = (route, pane)
         // Opened at the cells the phone shows, as the Mac's pane is (a multiplexer that sizes a pane by its client attaches it there first).
-        let grid = Api.PtyGrid(columns: size.columns, rows: size.rows)
+        let grid = hidden ? nil : Api.PtyGrid(columns: size.columns, rows: size.rows)
         // A refused open leaves the table here, so detach sends no close for it (as Mux's open).
         send(key: object) { epoch, _ in
             do { _ = try await AppHelper.call(Api.Commands.PtyOpen.self, .init(object: object.id, pane: pane, grid: grid), route: route, epoch: epoch) }
             catch { AppHelper.objects.close(object); throw error }
             opened.value.store(true, ordering: .relaxed)
         }
+        if hidden { show(false) }
         settings(size)
-        resize(size)
+        if !hidden { resize(size) }
         return events
     }
 

@@ -166,11 +166,15 @@ final class SSHCoordinator {
     /// A pane's login ended without a helper because its host's platform has none (the helper's reason, ssh.ended):
     /// remembered, so the next login there goes plain without trying (consent), as the app's own logins are.
     /// A pane's login as its ssh.connecting names it, before any tree shows the pane's ssh: its end can come first.
-    func connecting(route: UInt64, scope: Api.SshDestination) { connectingLogins[route] = scope }
-    private var connectingLogins: [UInt64: Api.SshDestination] = [:]
+    func connecting(route: UInt64, scope: Api.SshDestination) { connectingLogins[route] = (AppHelper.objects.epoch, scope) }
+    /// By the helper's epoch, as `typing`: route numbers start over with each helper, so an earlier helper's login (a case
+    /// before this one) must not name this one's.
+    private var connectingLogins: [UInt64: (epoch: UInt64, scope: Api.SshDestination)] = [:]
     func ended(route: UInt64, why: String) {
-        let named = connectingLogins.removeValue(forKey: route)
-        guard why == SSHSetupFailure.unsupportedPlatform, let login = typing[route]?.pane?.2 ?? named,
+        let epoch = AppHelper.objects.epoch
+        let named = connectingLogins.removeValue(forKey: route).flatMap { $0.epoch == epoch ? $0.scope : nil }
+        let pane = typing[route].flatMap { $0.epoch == epoch ? $0.pane?.2 : nil }
+        guard why == SSHSetupFailure.unsupportedPlatform, let login = pane ?? named,
               let scope = consented[Self.login(login.executable, login.destination, login.account)] ?? Self.scope(login) else { return }
         permissions.markUnsupported(scope)
     }
@@ -1128,6 +1132,10 @@ final class SSHCoordinator {
             try await settle(adopted, restoring: selected)
         } catch {
             // Not restored: the host goes, and its surfaces and spaces stay the recipe's, disconnected, for another try.
+            // Once the integration work its connect queued (the agents' hooks there, `installHelperIntegrations`) has
+            // run: that work names the host by its route, which goes with it, so the route's end would otherwise cut it
+            // off at whichever install it had reached by then.
+            if connections[id] != nil { await runtime.chat.integrationChanges?.value }
             if connections[id] != nil { finish(id) } else { await Task { try? await AppHelper.shared.close(opened) }.value }
             runtime.hosts.reconnect.forget(saved.connection)
             if var previous {

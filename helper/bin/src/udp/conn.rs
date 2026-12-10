@@ -8,7 +8,7 @@ use crate::udp::frame::{Ack, Frame, Ping};
 use crate::udp::{set, wire};
 use ssp::datagram::{Aead, Link};
 use ssp::transport::{self, Role};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Raw report bytes offered before data in one packet.
 pub fn allowance(budget: usize) -> usize {
@@ -23,7 +23,8 @@ pub struct Config {
     pub window: u64,
     /// Latest ack after a datagram that asks for one, ms.
     pub ack_delay: u64,
-    /// Bounds of the probe timeout, ms.
+    /// The shortest probe timeout, and the longest its backoff grows to (the path's own timeout when that is longer:
+    /// flight.rs `pto`), ms.
     pub probe: (u64, u64),
     /// Urgent data keeps being probed at half the RTT (at least `probe.0`) while the peer acked something within
     /// this long, ms; past it, probes back off to `probe.1` like the rest.
@@ -62,6 +63,9 @@ pub const CONFIG: Config = Config {
 };
 /// A viewer's: a heartbeat every 3 s keeps NAT mappings and tells it the host is there.
 pub const VIEWER: Config = Config { heartbeat: 3000, ..CONFIG };
+
+/// Acks that list a number before it is left out (`Conn::send`): the peer has it unless every one of them was lost.
+const TOLD: u32 = 8;
 
 /// Datagrams at most this large are always copied when the link loses; larger ones (a menu, a screen) take a token
 /// from a bucket of `COPIES` refilled at `COPIES` per second, so a flood never doubles the traffic.
@@ -168,6 +172,15 @@ pub struct Conn<E> {
     /// When the largest arrived (an ack says how long it waited).
     arrived: u64,
     got: BTreeSet<u64>,
+    /// The numbers of `got` the peer may not know we have, each with its arrival's turn (`arrivals` then) and how many
+    /// acks listed it: what an ack lists. One that went in an ack the peer acknowledged is known, and no longer listed
+    /// (`ack`); one that went in `TOLD` acks is left out (a one-way flow's acks ask for nothing, so the peer never says
+    /// it has them).
+    unlisted: BTreeMap<u64, (u64, u32)>,
+    arrivals: u64,
+    /// Our datagrams that carried an ack, by number, each with `arrivals` when it went: once the peer has one, the
+    /// numbers that arrived before it are known to it.
+    told: BTreeMap<u64, u64>,
     /// An ack must go out by then (something that asked for one arrived).
     due: Option<u64>,
     /// Datagrams that asked for an ack since the last one sent.
@@ -211,6 +224,9 @@ impl<E: Aead> Conn<E> {
             largest: None,
             arrived: 0,
             got: BTreeSet::new(),
+            unlisted: BTreeMap::new(),
+            arrivals: 0,
+            told: BTreeMap::new(),
             due: None,
             owed: 0,
             flight: Flight::new(config),
@@ -258,9 +274,13 @@ impl<E: Aead> Conn<E> {
         if self.largest.is_none_or(|l| seq > l) {
             (self.largest, self.arrived) = (Some(seq), now);
         }
-        self.got.insert(seq);
+        if self.got.insert(seq) {
+            self.unlisted.insert(seq, (self.arrivals, 0));
+            self.arrivals += 1;
+        }
         let floor = self.largest.unwrap().saturating_sub(self.config.window);
-        self.got = self.got.split_off(&floor);
+        while self.got.first().is_some_and(|s| *s < floor) { self.got.pop_first(); }
+        while self.unlisted.first_key_value().is_some_and(|(s, _)| *s < floor) { self.unlisted.pop_first(); }
         if eliciting {
             self.owed += 1;
             let at = if gap || self.owed >= 2 { now } else { now + self.config.ack_delay };
@@ -270,10 +290,19 @@ impl<E: Aead> Conn<E> {
     }
 
     fn ack(&mut self, now: u64, ack: &Ack, out: &mut Opened) {
-        let Some(members) = set::decode(&ack.set, self.config.window) else { return };
-        let seqs: Vec<_> = std::iter::once(ack.largest).chain(members.iter().filter_map(|d| ack.largest.checked_sub(*d))).collect();
-        if let Some(mtu) = &mut self.mtu { for seq in &seqs { mtu.acked(now, *seq) } }
-        let (delivered, lost) = self.flight.ack(now, (ack.largest, ack.delay), seqs.into_iter(), self.rtt());
+        let Some(runs) = set::runs(&ack.set, self.config.window) else { return };
+        // Numbers, newest first: the largest, then each run of members (distances back from it).
+        let ranges: Vec<(u64, u64)> = std::iter::once((ack.largest, ack.largest))
+            .chain(runs.iter().filter(|(near, _)| *near <= ack.largest).map(|(near, far)| (ack.largest.saturating_sub(*far), ack.largest - near))).collect();
+        if let Some(mtu) = &mut self.mtu && let Some(probe) = mtu.pending() && ranges.iter().any(|(first, last)| (*first..=*last).contains(&probe)) { mtu.acked(now, probe) }
+        // The peer has our acks of these datagrams: what arrived before the latest of them is known to it.
+        let known = ranges.iter().flat_map(|(first, last)| self.told.range(first..=last).map(|(_, turn)| *turn)).max();
+        if let Some(known) = known {
+            self.unlisted.retain(|_, (turn, _)| *turn >= known);
+            let reach = ack.largest.saturating_sub(self.config.window);
+            while self.told.first_key_value().is_some_and(|(seq, turn)| *turn <= known || *seq < reach) { self.told.pop_first(); }
+        }
+        let (delivered, lost) = self.flight.ack(now, (ack.largest, ack.delay), ranges, self.rtt());
         self.feedback(now);
         out.delivered.extend(delivered);
         out.lost.extend(lost);
@@ -328,8 +357,8 @@ impl<E: Aead> Conn<E> {
         self.when(class).is_some_and(|at| at <= now)
     }
 
-    /// Seals a plaintext as the next datagram and keeps its record.
-    fn seal(&mut self, now: u64, plain: &mut [u8], eliciting: bool, class: u8, items: Vec<Item>, probe: bool) -> Option<Vec<u8>> {
+    /// Seals a plaintext as the next datagram and keeps its record: the datagram and its number.
+    fn seal(&mut self, now: u64, plain: &mut [u8], eliciting: bool, class: u8, items: Vec<Item>, probe: bool) -> Option<(Vec<u8>, u64)> {
         if let Some(padding) = &mut self.padding {
             let reader = &mut crate::udp::frame::Reader::new(plain);
             reader.u8().expect("a packet has codec flags");
@@ -354,7 +383,7 @@ impl<E: Aead> Conn<E> {
             self.mtu.as_mut().expect("MTU probe has discovery enabled").sent(now, seq, self.link.rto() + self.config.ack_delay);
             self.stats.mtu_probes += 1;
         } else { self.flight.record(now, seq, datagram.len(), eliciting, class, items); }
-        Some(datagram)
+        Some((datagram, seq))
     }
 
     /// The copies due now: small urgent datagrams sent again (new sequence numbers, same content).
@@ -366,7 +395,7 @@ impl<E: Aead> Conn<E> {
             .filter(|c| c.plain.len() <= budget)
             .filter_map(|mut c| {
                 self.stats.copies += 1;
-                self.seal(now, &mut c.plain, true, class::INPUT, c.items, false)
+                self.seal(now, &mut c.plain, true, class::INPUT, c.items, false).map(|(datagram, _)| datagram)
             })
             .collect()
     }
@@ -383,14 +412,14 @@ impl<E: Aead> Conn<E> {
             let ping = Candidate::new(Frame::Ping(Ping {}), None, class::CONTROL);
             let mut plain = wire::seal(&ping.frame, &mut self.codecs, self.overhead, size, false);
             plain.resize(size - self.overhead, 0);
-            return self.seal(now, &mut plain, true, class::CONTROL, Vec::new(), true).map(|d| (d, 0));
+            return self.seal(now, &mut plain, true, class::CONTROL, Vec::new(), true).map(|(d, _)| (d, 0));
         }
         let mut frames = Vec::new();
         let budget = self.budget();
         // An ack rides on anything sent while one is owed; alone, it waits for its delay.
         let (owed, due) = (self.owed > 0, self.due.is_some_and(|d| d <= now));
         if let Some(largest) = self.largest.filter(|_| owed) {
-            let members: Vec<u64> = self.got.iter().rev().skip(1).map(|s| largest - s).collect();
+            let members: Vec<u64> = self.unlisted.keys().rev().filter(|s| **s != largest).map(|s| largest - s).collect();
             let mut bytes = Vec::new();
             set::encode(&members, &mut bytes);
             let delay = now.saturating_sub(self.arrived);
@@ -450,9 +479,12 @@ impl<E: Aead> Conn<E> {
             let later = ((self.link.srtt() / 4.0) as u64).clamp(5, 50);
             self.copies.push(Copy { due: now + later, plain: plain.clone(), items: items.clone() });
         }
-        let datagram = self.seal(now, &mut plain, eliciting, class, items, false)?;
+        let (datagram, seq) = self.seal(now, &mut plain, eliciting, class, items, false)?;
         if acked {
             (self.owed, self.due) = (0, None);
+            self.told.insert(seq, self.arrivals);
+            for (_, times) in self.unlisted.values_mut() { *times += 1 }
+            self.unlisted.retain(|_, (_, times)| *times < TOLD);
         }
         Some((datagram, taken))
     }

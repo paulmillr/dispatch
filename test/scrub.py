@@ -192,7 +192,13 @@ def scrub(helper, source, output, captures=()):
             result = subprocess.run([str(helper), 'capture', 'replace', str(Path(source) / case), str(target), '--needles', str(path)],
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             if result.returncode:
-                skipped[case] = result.stdout.strip()
+                # Its whole output (which captures did not replay, as recorded or as rewritten) stays in a private log:
+                # the reason line alone does not say which capture or which side failed.
+                log = ROOT / 'build/scrub-failures' / (str(case).replace('/', '__') + '.log')
+                log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                log.write_text(result.stdout)
+                log.chmod(0o600)
+                skipped[case] = result.stdout.strip() + f'\n(capture replace output: {log})'
                 shutil.rmtree(target, ignore_errors=True)
         found = leaks([output], lines)
     if found:
@@ -238,7 +244,7 @@ def store(stage, replays, helper=HELPER, failed=False, replace=False, vm=False):
             shutil.move(aside / case, Path(replays) / case)
             stored.stdout += f'{case}: kept the corpus recording (the new one was not stored)\n'
     # Their cases are not in the scrubbed stage: capture store lists them as not stored, and fails.
-    stored.stdout = ''.join(f'{case}: not scrubbed ({reason.splitlines()[-1] if reason else "capture replace failed"})\n'
+    stored.stdout = ''.join(f'{case}: not scrubbed ({reason.splitlines()[-2] if len(reason.splitlines()) > 1 else "capture replace failed"}; {reason.splitlines()[-1]})\n'
                             for case, reason in skipped.items()) + stored.stdout
     return stored
 

@@ -186,6 +186,8 @@
     @ObservationIgnored private var prefixRead = 0
     /// The focus each route's last tree reported: a change is another client's selection.
     @ObservationIgnored private var lastFocus: [Route: UInt64] = [:]
+    /// The server focuses the trees applied while this app's focus requests ran (`focus` to `settled`).
+    @ObservationIgnored private var focusSeen: [Route: Set<UInt64>] = [:]
     /// Spaces shown while their creation is pending: created terminal -> the space it fills.
     @ObservationIgnored private var adoptedSpaces: [UInt64: UUID] = [:]
     /// Windows dismissed while their creation was in flight: what the server creates for them is detached.
@@ -1543,9 +1545,14 @@
       let previous = route.flatMap { trees[$0]?.tree }
       let leaf = owned.flatMap(\.tabs).contains { $0.terminal == node }
       if leaf { focusTargets[node, default: 0] += 1 }
-      if let route { focusing[route, default: 0] += 1; focused[route, default: 0] += 1 }
+      if let route {
+        if focusing[route, default: 0] == 0 { focusSeen[route] = [] }
+        focusing[route, default: 0] += 1; focused[route, default: 0] += 1
+      }
+      let answered = OSAllocatedUnfairLock(initialState: false)
       let task = perform { route in
         try await Mux.send(Api.Commands.MuxFocus.self, .init(pane: try Mux.node(node)), route: route, epoch: self.epoch)
+        answered.withLock { $0 = true }
         await self.published()
       }
       own(Task {
@@ -1554,18 +1561,30 @@
           focusTargets[node, default: 1] -= 1
           if focusTargets[node] == 0 { focusTargets.removeValue(forKey: node) }
         }
-        if let route { settled(route, unchanged: previous, leaf: leaf, node: node) }
+        if let route { settled(route, unchanged: previous, leaf: leaf, node: node, answered: answered.withLock { $0 }) }
       })
     }
 
     /// Focus updates held during our requests become authoritative when the requests settle.
-    private func settled(_ route: Route, unchanged: Api.MuxTree? = nil, leaf: Bool = false, node: UInt64? = nil) {
+    private func settled(_ route: Route, unchanged: Api.MuxTree? = nil, leaf: Bool = false, node: UInt64? = nil,
+                         answered: Bool = false) {
       focusing[route, default: 1] -= 1
       guard !stopped, focusing[route, default: 0] == 0, creating[route, default: 0] == 0, let tree = trees[route] else { return }
-      // A server focus that did not move since this app asked for a terminal (a refused or failed focus moves nothing) is
-      // the focus from before the app's selection, however late its tree was read: no other client's change, so it
-      // must not take the selection back. (A space or window focus leaves the terminal to the server: follow it.)
-      lastFocus[route] = leaf && unchanged?.focus == tree.tree.focus ? tree.focus : workspace?.activeTab?.terminal
+      // A server focus that did not move since this app asked for it (a refused or failed focus moves nothing, and the
+      // tree with a space's or window's new focus can be applied after the request's reply) is the focus from before the
+      // app's selection, however late its tree was read: no other client's change, so it must not take the selection
+      // back. A space or window focus leaves the terminal to the server: once its tree comes, the app follows it.
+      // Not when the request was applied (a focus under the node it asked for came) and the focus has since left that node:
+      // another client moved it back. A focus the server moved on its own meanwhile (a closed window's) is no such sign.
+      // herdr's focus is applied once answered: its helper answers after publishing the snapshot it asked after herdr's
+      // reply, which can already show another client's focus (herdr's own came and went between two snapshots).
+      let seen = focusSeen.removeValue(forKey: route) ?? []
+      let confirmed = answered && route.mux == UInt64(Api.MuxKind.herdr.rawValue)
+      let movedBack = node.map { node in
+        (confirmed || seen.contains { tree.under($0, node) }) && !(tree.focus.map { tree.under($0, node) } ?? false)
+      } ?? false
+      let stale = !movedBack && (unchanged.map { $0.focus == tree.tree.focus } ?? false)
+      lastFocus[route] = stale ? tree.focus : workspace?.activeTab?.terminal
       // A space or window focus the user has since left (another space chosen while it waited behind a creation):
       // the terminal the server focused for it is this app's own stale request, not another client's change. Keep
       // the selection, and give the server the terminal the user chose instead.
@@ -2838,6 +2857,7 @@
       for (id, pending) in renaming where pending.node == nil {
         if Self.target(id, in: owned) != nil { rename(id, name: pending.name) }
       }
+      if focusing[route, default: 0] > 0, let focus = tree.focus { focusSeen[route, default: []].insert(focus) }
       // Another client's focus change selects its space, unless this app's own focus commands are in flight or the app
       // shows another server's or a local view.
       if let focus = tree.focus, let earlier = lastFocus[route], focus != earlier, focusing[route, default: 0] == 0,

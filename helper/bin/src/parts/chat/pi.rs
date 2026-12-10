@@ -300,9 +300,12 @@ pub(super) struct Found {
 }
 
 fn prefix(process:&api::SshProcess)->Option<usize> {
-    match Path::new(&process.executable).file_name().and_then(|n|n.to_str()) {
-        Some("pi"|"pi.exe")=>Some(1),Some("node"|"node.exe"|"bun"|"bun.exe")=>Some(2),_=>None,
-    }
+    Path::new(&process.executable).file_name().and_then(|n|n.to_str()).and_then(named)
+}
+/// How many leading arguments a program of this file name takes before Pi's own: Pi itself, or the runtime that runs
+/// its script. Discovery reads only panes running one (a foreground program's name is its executable's file name).
+fn named(name:&str)->Option<usize> {
+    match name {"pi"|"pi.exe"=>Some(1),"node"|"node.exe"|"bun"|"bun.exe"=>Some(2),_=>None}
 }
 fn script(invoked:&str,resolved:&str)->bool {
     Path::new(invoked).file_name().is_some_and(|name|name=="pi")
@@ -418,16 +421,17 @@ impl Connection {
     }
 }
 impl Discovery {
-    fn new(helper:&crate::parts::helper::Helper)->Self{Self{worker:discovery::worker::Worker::new(helper.tape(),"chat/pi/discovery".into(),Vec::new()),native:helper.native(),home:helper.home(),revision:0,sealed:false,scanned:Default::default()}}
+    fn new(helper:&crate::parts::helper::Helper)->Self{Self{worker:discovery::worker::Worker::paced(helper.tape(),"chat/pi/discovery".into()),native:helper.native(),home:helper.home(),revision:0,sealed:false,scanned:Default::default()}}
     fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.worker.descriptors()}
     fn refresh(&mut self)->io::Result<()>{self.revision=self.revision.checked_add(1).ok_or_else(invalid)?;Ok(())}
     fn close(&mut self){self.worker.close();self.scanned=Default::default();}
     fn seal(&mut self){self.sealed=true;self.close()}
     fn finished(&mut self)->io::Result<bool>{self.worker.finished()}
-    fn step(&mut self,allowed:bool,known:&[Found])->io::Result<Option<(Vec<Found>,Vec<api::SshProcess>)>> {
+    fn step(&mut self,allowed:bool,known:&[Found],now:u64)->io::Result<Option<(Vec<Found>,Vec<api::SshProcess>)>> {
+        self.worker.at(now);
         let allowed=allowed&&!self.sealed;
         if !allowed{self.close()}else if !self.worker.resume()?{return Ok(None)}
-        let query=||value::map(vec![("panes",value::bytes(&discovery::panes(&self.native.borrow(),|_|true))),("home",value::bytes(self.home.as_os_str().as_encoded_bytes())),("revision",value::unsigned(self.revision)),("known",value::list(known.iter().map(|found|value::map(vec![("pane",value::unsigned(found.pane.into())),("owner",value::bytes(&found.owner.encoded())),("process",value::bytes(&found.process.encoded())),("arguments",value::list(found.arguments.iter().map(|s|value::text(s)).collect())),("directory",value::bytes(found.directory.as_os_str().as_encoded_bytes()))])).collect()))]).encoded();
+        let query=||value::map(vec![("panes",value::bytes(&discovery::panes(&self.native.borrow(),|program|named(&program.name).is_some()))),("home",value::bytes(self.home.as_os_str().as_encoded_bytes())),("revision",value::unsigned(self.revision)),("known",value::list(known.iter().map(|found|value::map(vec![("pane",value::unsigned(found.pane.into())),("owner",value::bytes(&found.owner.encoded())),("process",value::bytes(&found.process.encoded())),("arguments",value::list(found.arguments.iter().map(|s|value::text(s)).collect())),("directory",value::bytes(found.directory.as_os_str().as_encoded_bytes()))])).collect()))]).encoded();
         let complete=self.worker.step_with(query,|query,stop|{
             let query=value::read(query)?;let query=value::view(&query);
             let panes=query.get("panes").and_then(View::bytes).ok_or_else(invalid)?;
@@ -510,9 +514,9 @@ pub(super) struct Pi {
 impl Pi {
     pub fn new(helper:&crate::parts::helper::Helper)->Self{Self{discovery:Discovery::new(helper),tape:helper.tape(),policy:helper.policy(),attachments:super::attachments::root(&helper.storage()),sessions:BTreeMap::new(),connections:BTreeMap::new(),serial:0,closing:false}}
     pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.discovery.descriptors().into_iter().chain(self.connections.values().flat_map(|c|c.channel.descriptors())).collect()}
-    pub fn deadline(&self)->Option<u64>{self.connections.values().filter_map(|c|c.deadline).min()}
-    pub fn discover(&mut self,allowed:bool)->io::Result<Option<(Vec<Found>,Vec<api::SshProcess>)>>{
-        self.discovery.step(allowed&&!self.closing,&self.sessions.values().map(|s|s.found.clone()).collect::<Vec<_>>())
+    pub fn deadline(&self)->Option<u64>{self.connections.values().filter_map(|c|c.deadline).chain(self.discovery.worker.deadline()).min()}
+    pub fn discover(&mut self,allowed:bool,now:u64)->io::Result<Option<(Vec<Found>,Vec<api::SshProcess>)>>{
+        self.discovery.step(allowed&&!self.closing,&self.sessions.values().map(|s|s.found.clone()).collect::<Vec<_>>(),now)
     }
     pub fn scanned(&self,pane:u16,owner:u32,generation:u64)->bool{self.discovery.scanned.contains(pane,owner,generation)}
     pub fn registration(found:&Found)->io::Result<Option<(String,Option<PathBuf>)>>{match found.registration(){Ok(registration)=>Ok(Some((registration.session,registration.transcript))),Err(_)if found.candidate()?=>Ok(None),Err(error)=>Err(error)}}

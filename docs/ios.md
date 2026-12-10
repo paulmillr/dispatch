@@ -334,17 +334,12 @@ they let the helper do on the host is in [security](security.md#dispatch-for-iph
   older helper that drops the feature gets the screens published as before (`terminals.publish`, ≤30/s, after
   output). Reset terminal waits for a send in flight either way: its reattach ends the attach the send is verified
   through.
-- **Held output.** With `terminals.follow` accepted too (`holdsOutput`), a presence no terminal view shows (only a
-  conversation uses it: the Chat segment, Files, another tab or the tab list) asks for `terminals.follow
-  {terminal, following: false}` after a 2 s grace (`TerminalPresence.followGrace`; a glance at Chat and back holds
-  nothing), names no `subscription` (the phone has one attach per terminal and connection), and stays attached:
-  input, exits, chat records and the helper's own reads go on, the output stops, so the presence parses and reads
-  nothing. A Terminal segment showing it again sends `following: true` at once, and the repaint that comes as the next
-  output is parsed as ordinary output (tmux: `\ec` and the whole history, so the scrollback is complete again;
-  herdr: the alternate screen's full frame). `unsupported` keeps the terminal following for good; a failed `true`
-  leaves the output held, so the presence attaches again (its replay repaints); a failed `false` keeps following. A
-  new attach (a reconnect, Reset terminal, the last user leaving and coming back) follows: the helper forgot the old
-  hold with its subscription.
+- **Held output.** A terminal only a conversation holds (the Chat segment, the tab list: no Terminal segment shows it)
+  attaches hidden: its `pty.open` names no grid, `mux.show(false)` follows it, and it sends no `mux.resize`
+  (`TerminalPresences.retain(_:viewing: false)`, `TerminalPresence.hidden`, `MobilePaneFeed.attach(_:hidden:)`). The
+  helper paces a pane nobody shows (one state a second at first, then slower), and a tmux window another client shares
+  keeps its size. A Terminal segment that shows it then sends `show(true)` and its own size, and follows live from the
+  next state (the first may be up to a second old). Input, chat sends and exits go on throughout.
 - **Steady sizes.** A client's `mux.open` opts into `sizes.steady`: attaching a tmux terminal at the phone's size resizes its window
   alone. Without it tmux sized every other window of the session to the helper control client's default 80x24
   (whichever window was current, and all of them when nothing else was attached), on the Mac too, and each redrew.
@@ -848,6 +843,10 @@ The policies below are the ones a change must keep; the screens themselves are d
   output for a second after one (`TerminalFrames.inputWindow`: the echo, the program's answer, over the link to the
   host and back) draw at the next refresh, up to the screen's 120. An idle terminal's link is paused. A frame that
   added a line brings no second frame (the Mac's scrollbar pump; the phone shows no scroller).
+  A helper pane's states follow that pace too (`TerminalStates`): states that come faster than its frames wait, only the
+  newest is drawn, at most once per frame of output (no wait within a second of input), in one hop to the main actor;
+  any other event (an exit, the clipboard, the end of an attach) takes the state before it along first, so events
+  keep their order. Each draw writes only the rows that changed since the last (`MobileDrawing.draw(_:on:over:)`).
 - **The first terminal.** What every terminal shares is made at launch, off the main thread, not by the first terminal
   or chat inside the SwiftUI update that creates its presence (`TerminalSession.prewarm`, once per process, on a
   dispatch queue: the compile blocks its thread): the renderer's shader library and pipelines (`MetalRenderer.prewarm`:

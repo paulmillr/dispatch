@@ -36,6 +36,13 @@ pub(super) struct Live {
     /// The last screen read for its Codex menus, with the session it was read for and what it showed: its prompt, whether
     /// that prompt asks an approval, and a menu covering the composer. An unchanged screen is not parsed again.
     read:Option<(std::rc::Rc<crate::native::Screen>,Option<String>,Option<api::ChatInteraction>,bool,Option<&'static str>)>,
+    /// What its list row takes from its records (preview, time, reply time), as its last build left them.
+    row:(Option<String>,Option<i64>,Option<i64>),
+    /// Its sender's last change, numbered across all chats (`Backend::stamp`).
+    pub(super) stamp:u64,
+    /// A Codex rollout's records as a merge of their own, and the rollout generation and wanted forms it was made of:
+    /// what each build of its shown records starts from.
+    base:Option<((u64,usize),crate::chat::Chat)>,
 }
 
 
@@ -177,6 +184,13 @@ pub(crate) struct Backend {
     pub(super) claude_limits: BTreeMap<std::path::PathBuf, ClaudeReading>,
     storage: Option<std::path::PathBuf>,
     hook: Option<String>,
+    /// Chats whose records or value changed since their last build (`flush`).
+    dirty: BTreeSet<u32>,
+    /// The last sender change's number (`Live::stamp`).
+    pub(super) stamps: u64,
+    /// The chat list as last made, its number, the start times it was told with, and its encoding: one for every
+    /// client's list while nothing in it changes.
+    listing: std::cell::RefCell<Option<(u64,api::ChatList,BTreeMap<u32,Option<i64>>,std::rc::Rc<Vec<u8>>)>>,
 }
 
 /// A Claude chat.limits read: its status line is set in the folder until the session's run of it, or `WAIT`.
@@ -188,7 +202,7 @@ impl Live {
     fn clear_goal(&mut self){self.value.goal=None;self.cleared=Some(self.goal);}
 }
 impl Backend {
-    pub(crate) fn new() -> Self { Self { queues:None,queue_failure:None,now:0,preparation:None,preparing:BTreeMap::new(),pinned:BTreeMap::new(),installs:BTreeMap::new(), live: BTreeMap::new(), listed: false, launches:BTreeMap::new(), codex: None, claude:None,pi:None,sides:Default::default(),claude_revision:0,history:None,summaries:None,controls:BTreeMap::new(),queued:BTreeMap::new(),reads:BTreeMap::new(),hooked:Vec::new(),catalogs:BTreeMap::new(),closing:false,guards:BTreeMap::new(), serial: 0,source:0,sent:0,written:BTreeMap::new(),native:None,tape:Default::default(),policy:Default::default(),questions:BTreeMap::new(),expires:BTreeMap::new(),interactions:BTreeMap::new(),agents:BTreeMap::new(),answered:BTreeMap::new(),reductions:BTreeMap::new(),clients: BTreeMap::new(), requests: BTreeMap::new(), ending: BTreeSet::new(), claude_limits: BTreeMap::new(), storage: None, hook: None } }
+    pub(crate) fn new() -> Self { Self { queues:None,queue_failure:None,now:0,preparation:None,preparing:BTreeMap::new(),pinned:BTreeMap::new(),installs:BTreeMap::new(), live: BTreeMap::new(), listed: false, launches:BTreeMap::new(), codex: None, claude:None,pi:None,sides:Default::default(),claude_revision:0,history:None,summaries:None,controls:BTreeMap::new(),queued:BTreeMap::new(),reads:BTreeMap::new(),hooked:Vec::new(),catalogs:BTreeMap::new(),closing:false,guards:BTreeMap::new(), serial: 0,source:0,sent:0,written:BTreeMap::new(),native:None,tape:Default::default(),policy:Default::default(),questions:BTreeMap::new(),expires:BTreeMap::new(),interactions:BTreeMap::new(),agents:BTreeMap::new(),answered:BTreeMap::new(),reductions:BTreeMap::new(),clients: BTreeMap::new(), requests: BTreeMap::new(), ending: BTreeSet::new(), claude_limits: BTreeMap::new(), storage: None, hook: None, dirty: BTreeSet::new(), stamps: 0, listing: Default::default() } }
 
     pub(crate) fn enabled(&self,harness:&str)->bool {
         !matches!(self.installs.get(harness),Some(Installed::Off|Installed::Disabled))
@@ -381,6 +395,8 @@ impl Backend {
             value.agents = self.running_agents(chat);
         }
         let wanted:BTreeSet<_>=value.interactions.iter().filter_map(|form|form.record.clone()).collect();
+        // Bound again as it is (every discovery scan names each session it found): nothing to build.
+        let unchanged=self.live.get(&chat).is_some_and(|live|!live.retired&&live.binding==binding&&live.value==value&&wanted.is_subset(&live.wanted));
         self.live.entry(chat).and_modify(|live| {
             if live.binding!=binding&&live.approval {
                 live.approval=false;
@@ -394,13 +410,13 @@ impl Backend {
             live.wanted.extend(wanted.iter().cloned());live.value = value.clone();
             if let Some(prompt)=prompt{live.value.interactions.retain(|form|form.id!=prompt.id);}
         }).or_insert_with(|| Live { binding, value, retired:false,failed:false,standalone:Ok(false),cleared:None,goal:None,approval:false,surface:None,prompt:None, merge: Default::default(),
-            sender: Default::default(), frozen: Vec::new(),generation:None,started_ms:None,configured:None,chosen:None,wanted,rollout:Default::default(),walk:Default::default(),held:Vec::new(),read:None,launched:Vec::new() });
+            sender: Default::default(), frozen: Vec::new(),generation:None,started_ms:None,configured:None,chosen:None,wanted,rollout:Default::default(),walk:Default::default(),held:Vec::new(),read:None,launched:Vec::new(),row:Default::default(),stamp:0,base:None });
         if self.live[&chat].value.key!="codex" {
             let binding=self.live[&chat].binding.clone();let harness=self.live[&chat].value.key.clone();
             let target=self.native.as_ref().and_then(|native|{let native=native.borrow();let node=native.model.node(binding.terminal)?;let terminal=node.key.clone();let mut at=Some(binding.terminal);let mut mux="native".to_string();while let Some(id)=at{let node=native.model.node(id)?;if let mux::Body::Backend(backend)=&node.body{mux=backend.kind.clone();break}at=node.parent;}Some((mux,terminal))}).unwrap_or_default();
             if let Some(queues)=&mut self.queues{if let Err(error)=queues.bind(&harness,&binding,&target.0,&target.1){self.queue_failure.get_or_insert(error);}queues.observe(&binding,Some(self.live[&chat].value.busy));}
         }
-        self.rebuild_questions(chat);
+        if !unchanged {self.rebuild_questions(chat);}
     }
 
     fn target(command:&api::command::Chat)->Option<u32>{match command {api::command::Chat::QueueAdd(p)=>Some(p.chat),api::command::Chat::QueueEdit(p)=>Some(p.chat),api::command::Chat::QueueOrder(p)=>Some(p.chat),api::command::Chat::QueueSend(p)=>Some(p.chat),api::command::Chat::QueueHold(p)=>Some(p.chat),api::command::Chat::QueueEditing(p)=>Some(p.chat),api::command::Chat::QueueResume(p)=>Some(p.chat),api::command::Chat::Get(p)|api::command::Chat::Stop(p)|api::command::Chat::SideClose(p)=>Some(p.chat),api::command::Chat::Limits(p)=>Some(p.chat),api::command::Chat::LimitsRows(p)=>Some(p.chat),api::command::Chat::Command(p)=>Some(p.chat),api::command::Chat::Send(p)=>Some(p.chat),api::command::Chat::Side(p)=>Some(p.chat),api::command::Chat::Model(p)=>Some(p.chat),api::command::Chat::Fast(p)=>Some(p.chat),api::command::Chat::Answer(p)=>Some(p.chat),_=>None}}
@@ -859,7 +875,7 @@ impl Backend {
         }
         let allowed=!self.closing&&self.active("claude")&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
         if !allowed{self.hooked.clear();}
-        let discovered=self.claude.as_mut().map_or(Ok(None),|claude|claude.step(allowed))?;
+        let discovered=self.claude.as_mut().map_or(Ok(None),|claude|claude.step(allowed,now))?;
         let mut refreshed=None;
         if let Some((revision,sessions,ended))=discovered {
             self.claude_revision=revision;
@@ -895,7 +911,7 @@ impl Backend {
             self.rehook(&current);refreshed=Some((revision,current));self.listed();
         }
         let pi_allowed=!self.closing&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
-        if let Some((found,ended))=self.pi.as_mut().map_or(Ok(None),|pi|pi.discover(pi_allowed))? {
+        if let Some((found,ended))=self.pi.as_mut().map_or(Ok(None),|pi|pi.discover(pi_allowed,now))? {
             self.forget("pi",&ended);let failed=self.pi.as_mut().unwrap().forget(&ended);self.deliver(failed);
             for found in found {
                 if !self.hosts(found.pane,&found.owner,&found.process){continue}
@@ -972,7 +988,7 @@ impl Backend {
 
         let allowed=self.active("codex")&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
         let known=self.live.values().filter(|live|live.value.key=="codex"&&!live.retired).map(|live|live.binding.process.clone()).collect::<Vec<_>>();
-        let discovered=self.codex.as_mut().map_or(Ok(None),|codex|codex.discover(allowed,&known))?;
+        let discovered=self.codex.as_mut().map_or(Ok(None),|codex|codex.discover(allowed,&known,now))?;
         if let Some((discovered,ended))=discovered {
             self.forget("codex",&ended);
             for found in discovered {
@@ -1420,27 +1436,68 @@ impl Backend {
         }
     }
 
-    fn rebuild(&mut self, chat: u32) {
+    /// The chat's records or value changed: it is built again before its states are next read (`flush`), once however
+    /// many changes a pass brings (a stream's deltas).
+    fn rebuild(&mut self, chat: u32) { self.dirty.insert(chat); }
+
+    /// Builds every chat that changed since the last flush: what Chat reads before it tells a client anything.
+    pub(super) fn flush(&mut self) {
+        for chat in std::mem::take(&mut self.dirty) { self.build(chat); }
+    }
+
+    fn build(&mut self, chat: u32) {
         let Some(live) = self.live.get_mut(&chat) else { return };
         if live.value.key!="codex"&&let Some(queues)=&self.queues{live.value.queue=queues.snapshot(&live.binding);}
         live.value.transcript=live.binding.transcript.as_ref().map(|path|path.as_os_str().as_encoded_bytes().to_vec());
-        let items = shown_records(live);
-        let digest = |item: &chat::Item| {
-            let mut bytes = item.record.encoded();
-            for text in std::iter::once(&item.output).chain(&item.diffs) { messages::wire::text(&mut bytes, text); }
-            messages::sha256::hash(&bytes)
-        };
-        if live.frozen.len() > items.len() || live.frozen.iter().zip(&items).any(|(held, item)| *held != digest(item)) {
+        let (items, digests): (Vec<_>, Vec<_>) = shown_records(live).into_iter().unzip();
+        // An earlier record that changed after it froze: the sender starts over (its blocks never change).
+        let reset = live.frozen.len() > items.len() || live.frozen.iter().zip(&digests).any(|(held, digest)| held != digest);
+        if reset {
             live.sender = Default::default();
             live.frozen.clear();
         }
         let from = live.frozen.len();
         let to = from + (from..items.len()).take_while(|&i| items[i].record.completed ||
             items[i+1..].iter().any(|later| later.record.turn != items[i].record.turn)).count();
-        live.frozen.extend(items[from..to].iter().map(digest));
+        live.frozen.extend_from_slice(&digests[from..to]);
         let shown = live.attention().filter(|_| live.value.attention.is_none())
             .map(|attention| api::ChatValue { attention: Some(attention.into()), ..live.value.clone() });
-        live.sender.set(&items[from..to], &items[to..], shown.as_ref().unwrap_or(&live.value));
+        let changed = live.sender.set(&items[from..to], &items[to..], shown.as_ref().unwrap_or(&live.value));
+        let (preview, time) = last(&items);
+        live.row = (preview, time, reply_ms(&items));
+        if reset || !changed.is_empty() {
+            self.stamps += 1;
+            live.stamp = self.stamps;
+        }
+    }
+
+    /// A number that changes whenever the value `key` names may have: for a chat's states, its sender's last change
+    /// and whether it is retired; for the list, its contents. None: no number tells (read it again).
+    pub(super) fn stamp(&self, key: &api::ChatKey) -> Option<u64> {
+        let chat = match key {
+            api::ChatKey::List => return Some(self.listing().0),
+            api::ChatKey::Chat(k) => k.chat, api::ChatKey::Open(k) => k.chat, api::ChatKey::Block(k) => k.chat,
+            api::ChatKey::Output(k) => k.chat, api::ChatKey::Diff(k) => k.chat,
+            _ => return None,
+        };
+        Some(self.live.get(&chat).map_or(0, |live| 1 + 2 * live.stamp + u64::from(live.retired)))
+    }
+
+    /// Each chat's terminal that needs the user, and why (the list's rows that name both).
+    pub(super) fn needs(&self) -> BTreeMap<u16, String> {
+        self.live.values().filter(|live| !live.retired && live.binding.terminal != 0)
+            .filter_map(|live| Some((live.binding.terminal, live.attention()?.to_owned()))).collect()
+    }
+
+    /// The chat list encoded, with a number that changes when the list or its chats' start times do.
+    pub(super) fn listing(&self) -> (u64, std::rc::Rc<Vec<u8>>) {
+        let (list, starts) = (self.list(), self.starts());
+        let mut kept = self.listing.borrow_mut();
+        if let Some((version, held, told, bytes)) = kept.as_ref() && *held == list && *told == starts { return (*version, bytes.clone()) }
+        let version = kept.as_ref().map_or(1, |(version, ..)| version + 1);
+        let bytes = std::rc::Rc::new(list.encoded());
+        *kept = Some((version, list, starts, bytes.clone()));
+        (version, bytes)
     }
 
     /// Each 019 chat.list calls overview and waits for its result (dispatch/list.rs:126-157).
@@ -1470,8 +1527,7 @@ impl Backend {
         let mut chats=self.live.iter().filter(|(_,live)|!live.retired&&live.binding.terminal!=0).map(|(&chat,live)| {
             let key=transcript_key(live);
             let summary=key.as_ref().and_then(|key|self.summaries.as_ref()?.row(key));
-            let shown=shown_records(live);
-            let (preview,time_ms,reply)=match summary {Some(row)=>(row.preview.clone(),row.time_ms,row.reply_ms),None=>{let (preview,time)=last(&shown);(preview,time,reply_ms(&shown))}};
+            let (preview,time_ms,reply)=match summary {Some(row)=>(row.preview.clone(),row.time_ms,row.reply_ms),None=>live.row.clone()};
             let manager=if live.value.key=="pi"{self.history.as_ref()}else{self.summaries.as_ref()};
             let history_error=key.as_ref().and_then(|key|manager?.error(key)).or_else(||(live.value.key=="claude"&&live.binding.transcript.is_none()).then(||"transcript: Claude has no transcript path".into()));
             api::ChatRow {
@@ -1496,35 +1552,51 @@ fn transcript_key(live: &Live) -> Option<super::transcript::Key> {
         session:live.binding.session.clone()?,earlier:None,leaf:(live.value.key=="pi").then(||live.value.leaf.clone())})
 }
 
-/// The records a chat shows: a Codex native channel's rollout with the records only the transcript has (it omits
-/// reasoning and the tool card/answer named by its forms), else the transcript's.
-fn shown_records(live: &Live) -> Vec<chat::Item> {
+/// The records a chat shows, shared with its merge, each with its digest: a Codex native channel's rollout with the
+/// records only the transcript has (it omits reasoning and the tool card/answer named by its forms), else the
+/// transcript's. The rollout's part is merged again only when the rollout or the forms it keeps changed.
+fn shown_records(live: &mut Live) -> Vec<(std::rc::Rc<chat::Item>, messages::sha256::Hash)> {
+    #[cfg(test)]
+    SHOWN.with(|count| count.set(count.get() + 1));
     if live.value.key=="codex"&&!live.rollout.turns().is_empty() {
-        let records=live.rollout.records().into_iter().filter(|item|!matches!(item.record.kind.0,0|1|2|3|5)||live.wanted.contains(&item.record.id)).collect::<Vec<_>>();
-        let mut merged=crate::chat::Chat::default();merged.receive(&records,true,false);merged.receive(&live.merge.records(),false,false);merged.records()
-    }else{live.merge.records()}
+        let key=(live.rollout.generation(),live.wanted.len());
+        if live.base.as_ref().is_none_or(|(made,_)|*made!=key) {
+            let records=live.rollout.shared().into_iter().map(|(item,_)|item).filter(|item|!matches!(item.record.kind.0,0|1|2|3|5)||live.wanted.contains(&item.record.id)).collect::<Vec<_>>();
+            let mut base=crate::chat::Chat::default();base.receive_shared(&records,true,false);
+            live.base=Some((key,base));
+        }
+        let mut merged=live.base.as_ref().expect("made above").1.clone();
+        merged.receive_shared(&live.merge.shared().into_iter().map(|(item,_)|item).collect::<Vec<_>>(),false,false);
+        merged.shared()
+    }else{live.merge.shared()}
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a chat's shown records were made on this thread.
+    pub(super) static SHOWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A chat list row's preview: the newest agent message, shortened to PREVIEW characters; and the newest record's time
 /// (upstream helper/core dispatch/list.rs `last`).
-pub(super) fn last(items: &[chat::Item]) -> (Option<String>, Option<i64>) {
+pub(super) fn last<I: std::borrow::Borrow<chat::Item>>(items: &[I]) -> (Option<String>, Option<i64>) {
     const PREVIEW: usize = 280;
-    let preview = items.iter().rev()
+    let preview = items.iter().map(I::borrow).rev()
         .find(|item| item.record.kind == api::ChatKind::ASSISTANT && !item.record.text.trim().is_empty())
         .map(|item| {
             let text = item.record.text.trim();
             match text.char_indices().nth(PREVIEW) { Some((end, _)) => format!("{}…", &text[..end]), None => text.to_owned() }
         });
-    (preview, items.iter().rev().find_map(|item| item.record.time_ms))
+    (preview, items.iter().map(I::borrow).rev().find_map(|item| item.record.time_ms))
 }
 
 /// When the agent last answered (019 chat.list `reply_ms`): the newest non-empty assistant text's time, or the newest
 /// turn end's when that is later (an interrupt); None when neither is known. What a client compares with its seen marker.
-pub(super) fn reply_ms(items: &[chat::Item]) -> Option<i64> {
-    let said = items.iter().rev()
+pub(super) fn reply_ms<I: std::borrow::Borrow<chat::Item>>(items: &[I]) -> Option<i64> {
+    let said = items.iter().map(I::borrow).rev()
         .find(|item| item.record.kind == api::ChatKind::ASSISTANT && !item.record.text.trim().is_empty())
         .and_then(|item| item.record.time_ms);
-    let ended = items.iter().rev().find(|item| item.record.kind == api::ChatKind::TURN_ENDED).and_then(|item| item.record.time_ms);
+    let ended = items.iter().map(I::borrow).rev().find(|item| item.record.kind == api::ChatKind::TURN_ENDED).and_then(|item| item.record.time_ms);
     said.max(ended)
 }
 

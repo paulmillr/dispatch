@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import DispatchWire
 import ObjectiveC
 import QuartzCore
 import SwiftUI
@@ -135,6 +136,189 @@ final class ChatEnergyBenchmarkTests: RecordedCase {
 
     /// Samples this process (a debuggable test host) with `/usr/bin/sample` for 8 s while `body` runs and prints the
     /// report between `CHAT_ENERGY_SAMPLE_BEGIN` and `CHAT_ENERGY_SAMPLE_END` lines.
+    /// The app's cost of its host's chat list reaching its tabs (docs/tmp/energy-1209.md, issue 12): eighteen tabs on the
+    /// local host, five running Claude Code and one Codex against their loopback fixtures (synthetic data), twelve plain
+    /// shells. Three passes of idle (every agent idle), then busy (each Claude agent asked again two seconds after it
+    /// answered, Codex streaming a long reply over a seeded history). Per phase: the chat.list values the links took and
+    /// the main actor's time handling them (`ChatLink.listsTaken`, DEBUG), the list objects they came on and the most
+    /// any one took (the list's changes), their bytes (each value counted at the newest state's size, read every 100 ms),
+    /// one state's decode time (the link decodes it off the main actor, once per value), and the test host's and the
+    /// helper's CPU. Disabled in every suite: `--live`, lines `CHAT_LIST_COST {json}`.
+    func testChatListCostUnderAgentLoad() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        let claude = TestSupport.tool("claude")
+        guard FileManager.default.isExecutableFile(atPath: claude) else { throw XCTSkip("Run ./build.sh --test to prepare Claude Code") }
+        let codex = try CodexTestSupport.requireBinary()
+        // Short: Codex's control socket lives below it.
+        let root = System.temporary.appendingPathComponent("lc" + String(System.uuid().uuidString.prefix(6)))
+        let claudeState = root.appendingPathComponent("claude"), codexState = root.appendingPathComponent("cx")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("work"), withIntermediateDirectories: true)
+        let scripts = CodexTestSupport.root.appendingPathComponent("scripts")
+        func python(_ arguments: [String]) -> Process {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            process.arguments = arguments
+            process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
+            return process
+        }
+        let seeded = try await System.run(python([scripts.appendingPathComponent("seed-codex-history.py").path, "--turns", "40",
+                                                  "--paragraphs", "6", "--no-instructions", "--state", codexState.path, "--codex", codex]))
+        XCTAssertEqual(seeded.status, 0, "The Codex history was not seeded")
+        let historyData = try await System.read(codexState.appendingPathComponent("history.json"))
+        let history = try XCTUnwrap(JSONSerialization.jsonObject(with: historyData) as? [String: Any])
+        let conversation = try XCTUnwrap(history["session_id"] as? String)
+        try? FileManager.default.removeItem(at: codexState.appendingPathComponent("endpoint.json"))
+        let claudeServer = try await System.Child(python([scripts.appendingPathComponent("claude_fixture.py").path, "serve", "--state", claudeState.path]))
+        let codexServer = try await System.Child(python([scripts.appendingPathComponent("codex_fixture.py").path, "serve", "--no-hooks",
+                                                         "--delay", "0.02", "--state", codexState.path]))
+        try await TestSupport.eventually(timeout: .seconds(20)) {
+            let claudeUp = await System.exists(claudeState.appendingPathComponent("endpoint.json"))
+            let codexUp = await System.exists(codexState.appendingPathComponent("endpoint.json"))
+            return claudeUp && codexUp
+        }
+
+        let restoreRuntime = TestSupport.preserveRuntime()
+        let runtime = TerminalRuntime.shared, controller = AppDelegate()
+        let previousChat = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true); runtime.workspace = controller.workspace
+        runtime.start(preferences: Preferences())
+        let workspace = controller.workspace
+        workspace.defaultDirectory = root.appendingPathComponent("work").path
+        workspace.onCloseTabs = { runtime.close($0) }; workspace.newSpace()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; controller.window = window
+        window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
+        NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
+        func finish() async {
+            ChatLink.measuringLists = false
+            window.close(); window.contentView = nil
+            await AppReplay.retire { await runtime.stop().value }
+            runtime.chat = previousChat
+            restoreRuntime()
+            await claudeServer.stop(); await codexServer.stop()
+            CodexTestSupport.removeFixture(root)
+        }
+        do {
+            for _ in 1..<18 { workspace.newTab() }
+            let tabs = workspace.spaces.flatMap { $0.tabs }.map(\.id)
+            XCTAssertEqual(tabs.count, 18)
+            var agents: [(session: ChatSession, harness: String)] = []
+            for (index, id) in tabs.enumerated() {
+                workspace.selectTab(id)
+                let session = runtime.chat.session(for: id)
+                try await TestSupport.eventually(timeout: .seconds(15)) {
+                    runtime.views[id].map { $0.surface != nil && !TerminalTestSupport.screen(terminal: $0).isEmpty } == true
+                }
+                let terminal = try XCTUnwrap(runtime.views[id])
+                if index < 5 {
+                    let launch = ["python3", scripts.appendingPathComponent("claude_fixture.py").path, "launch", "--state", claudeState.path,
+                                  "--claude", claude, "--integration"]
+                    TerminalTestSupport.send(launch.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+                    agents.append((session, "claude"))
+                } else if index == 5 {
+                    TerminalTestSupport.send(CodexTestSupport.command(state: codexState, binary: codex, resume: conversation), to: terminal)
+                    agents.append((session, "codex"))
+                }
+            }
+            func chat(_ session: ChatSession) -> UInt32? { (try? session.helper?.linked())?.chat }
+            try await TestSupport.eventually(timeout: .seconds(120), diagnostic: "Agents: " + agents.map { "\($0.harness) active=\($0.session.active) agent=\($0.session.agentID) chat=\(String(describing: chat($0.session)))" }.joined(separator: ", ")) {
+                agents.allSatisfy { $0.session.active && $0.session.agentID == $0.harness && $0.session.sessionID != nil && chat($0.session) != nil }
+            }
+            func send(_ session: ChatSession, _ text: String) {
+                guard let chat = chat(session) else { return }
+                Task { _ = try? await AppHelper.call(Api.Commands.ChatSend.self, .init(chat: chat, text: text), route: 0) }
+            }
+            // One turn each, so every Claude chat has a transcript (Codex's is seeded).
+            for agent in agents where agent.harness == "claude" { send(agent.session, "long reply 0") }
+            try await TestSupport.eventually(timeout: .seconds(120)) {
+                agents.allSatisfy { !$0.session.busy && $0.session.turns.flatMap(\.items).contains { $0.kind == .assistant } }
+            }
+            try await Task.sleep(for: .seconds(5))
+
+            func helperCPU() -> Double {
+                var pids = [pid_t](repeating: 0, count: 64)
+                let count = Int(proc_listchildpids(getpid(), &pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
+                for pid in pids.prefix(max(0, count)) where pid > 0 {
+                    var name = [CChar](repeating: 0, count: 256)
+                    guard proc_name(pid, &name, UInt32(name.count)) > 0, String(cString: name) == "dispatch-helper" else { continue }
+                    var info = rusage_info_v2()
+                    let read = withUnsafeMutablePointer(to: &info) {
+                        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
+                    }
+                    guard read == 0 else { continue }
+                    var base = mach_timebase_info_data_t(); mach_timebase_info(&base)
+                    return Double(info.ri_user_time + info.ri_system_time) * Double(base.numer) / Double(base.denom) / 1e9
+                }
+                return .nan
+            }
+            func phase(_ pass: Int, _ name: String, seconds: Double, tick: () -> Void) async throws {
+                ChatLink.listsTaken = (0, .zero, [:], nil)
+                ChatLink.measuringLists = true
+                let sample = EnergySample(document: nil), helperStart = helperCPU()
+                var bytes = 0, counted = 0
+                func account() {
+                    let taken = ChatLink.listsTaken
+                    if taken.count > counted, let last = taken.last { bytes += (taken.count - counted) * last.encoded().count; counted = taken.count }
+                }
+                let end = CACurrentMediaTime() + seconds
+                while CACurrentMediaTime() < end {
+                    tick()
+                    try await Task.sleep(for: .milliseconds(100))
+                    account()
+                }
+                ChatLink.measuringLists = false
+                account()
+                let usage = sample.finish(document: nil), helper = helperCPU() - helperStart
+                let elapsed = usage["seconds"] as? Double ?? seconds
+                let taken = ChatLink.listsTaken
+                var size = 0, decode = 0.0
+                if let last = taken.last {
+                    let encoded = last.encoded()
+                    size = encoded.count
+                    let start = CACurrentMediaTime()
+                    for _ in 0..<500 { _ = encoded.withUnsafeBytes { Api.ChatListState.decode($0) } }
+                    decode = (CACurrentMediaTime() - start) / 500
+                }
+                let handled = Double(taken.time.components.seconds) + Double(taken.time.components.attoseconds) / 1e18
+                var line: [String: Any] = [
+                    "pass": pass, "phase": name,
+                    "listsPerSecond": Double(taken.count) / elapsed,
+                    "listObjects": taken.objects.count,
+                    "changesPerSecond": Double(taken.objects.values.max() ?? 0) / elapsed,
+                    "handlingMsPerSecond": handled * 1000 / elapsed,
+                    "handlingMicrosecondsEach": taken.count == 0 ? 0 : handled * 1e6 / Double(taken.count),
+                    "bytesPerSecond": Double(bytes) / elapsed,
+                    "stateBytes": size, "rows": taken.last?.list?.chats.count ?? 0,
+                    "decodeMicrosecondsEach": decode * 1e6,
+                    "decodeMsPerSecond": decode * 1000 * Double(taken.count) / elapsed,
+                    "hostCPUPercent": (usage["cpuSeconds"] as? Double ?? 0) / elapsed * 100,
+                    "mainCPUPercent": (usage["mainCPUSeconds"] as? Double ?? 0) / elapsed * 100,
+                    "helperCPUPercent": helper / elapsed * 100,
+                ]
+                line.merge(usage) { value, _ in value }
+                print("CHAT_LIST_COST " + String(decoding: try JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]), as: UTF8.self))
+            }
+            let long = (0..<80).map { "Synthetic streamed sentence number \($0) for the energy bench. " }.joined()
+            var asked: [Int: CFTimeInterval] = [:]
+            for pass in 1...3 {
+                try await TestSupport.eventually(timeout: .seconds(120)) { agents.allSatisfy { !$0.session.busy } }
+                try await Task.sleep(for: .seconds(3))
+                try await phase(pass, "idle", seconds: 20) {}
+                try await phase(pass, "busy", seconds: 30) {
+                    let now = CACurrentMediaTime()
+                    for (index, agent) in agents.enumerated() where !agent.session.busy && now - (asked[index] ?? 0) > 2 {
+                        asked[index] = now
+                        send(agent.session, agent.harness == "codex" ? long : "thinking long reply")
+                    }
+                }
+            }
+        } catch {
+            await finish()
+            throw error
+        }
+        await finish()
+    }
+
     private static func sampled(_ name: String, _ body: () async throws -> Void) async throws {
         let file = System.temporary.appendingPathComponent("chat-energy-" + name + ".sample.txt")
         let sampler = Process()

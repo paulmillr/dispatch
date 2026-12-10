@@ -1152,6 +1152,19 @@ enum AppReplay {
                         result: try encode(window)))
                 } catch { fail(error) }
             })
+            // Once the runtime's stop handed the case's lease to the journal helper (`handoff`), the runtime's next helper
+            // carries the app's work on a link of its own: the step goes there too, so its replay holds what that link
+            // recorded after the step until the test got here (the journal's link alone orders nothing on it). A helper
+            // still starting gets it once started: the new runtime starts it on its own time (its catalog), and a step
+            // that came while its process launched found no link, so the link's replay held what followed the step
+            // forever, where the recording's start had been quicker than the test.
+            if lock.withLock({ journal }) {
+                var business = AppHelper.shared.link
+                if business == nil, let start = AppHelper.shared.launching { business = try? await start.value }
+                if let business, business !== helper, business === AppHelper.shared.link {
+                    _ = try await business.call(Api.Commands.SystemStep.self, .init(name: name))
+                }
+            }
         }
         resumed()
         try await continued("step." + name)
@@ -1203,7 +1216,14 @@ enum AppReplay {
                     return
                 }
                 guard admitted else { throw HelperFailure(code: "closed", message: "The teardown barrier arrived after the helper finished its I/O.") }
-                try await using { try await step("teardown", helper: $0, numbered: { _ in signal.yield(()) }) }
+                try await using { helper in
+                    try await step("teardown", helper: helper, numbered: { _ in signal.yield(()) })
+                    // A relaunched runtime's helper (`step`): its teardown's frames (the trees its stop and the fixtures'
+                    // cleanup bring) come after the teardown there too, not during the test's last wait.
+                    if lock.withLock({ journal }), let business = AppHelper.shared.link, business !== helper {
+                        _ = try await business.call(Api.Commands.SystemStep.self, .init(name: "teardown"))
+                    }
+                }
             }
             current?.teardownQueued = ready
             current?.teardown = task

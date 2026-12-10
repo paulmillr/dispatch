@@ -123,6 +123,9 @@ impl Outgoing {
 
     pub fn pending(&self) -> usize { self.ledger.todo().map(|(s, e)| (e - s) as usize).sum() }
 
+    /// Bytes to send below `limit` (the window's end): what `ranges` would give now.
+    pub fn sendable(&self, limit: u64) -> usize { self.ledger.todo().map(|(s, e)| e.min(limit).saturating_sub(s) as usize).sum() }
+
     /// Every byte pushed was acknowledged (none to send, none in flight).
     pub fn idle(&self) -> bool { self.data.is_empty() }
 

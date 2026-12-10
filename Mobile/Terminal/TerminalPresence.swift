@@ -70,6 +70,10 @@ final class TerminalPresence {
     @ObservationIgnored private var resizing: Task<Void, Never>?
     /// The grid the feed last got (or attached at).
     @ObservationIgnored private var sent: TerminalFeedSize?
+    /// No view uses it, only a chat (`TerminalPresences` sets it before `start`): its attach is hidden.
+    @ObservationIgnored var hidden = false
+    /// Attached hidden, no size sent yet: the first view sends the one it lays out.
+    @ObservationIgnored private var unsized = false
     /// The view showing this presence lays out again (the shown grid changed).
     @ObservationIgnored var relayout: (() -> Void)?
     /// A server size different from the view's right after a resize is the old one: the server's comes within this.
@@ -201,6 +205,14 @@ final class TerminalPresence {
         request(size)
     }
 
+    /// A view uses it now: a hidden attach gets its size (the view sends `show(true)` itself as it comes on screen).
+    func viewed() {
+        hidden = false
+        guard attached, unsized else { return }
+        unsized = false
+        resize(available ?? session.currentSize)
+    }
+
     /// The view's own grid while it shows the server's: asked for when it changes.
     func offer(_ size: TerminalFeedSize) {
         guard size != available else { return }
@@ -268,8 +280,12 @@ final class TerminalPresence {
         // A later attachment repaints the whole screen; the last one stays shown until its first output arrives, so a
         // terminal shown again (or reattached after a reconnect) never flashes empty.
         let repaint = attachments > 1
-        sent = session.currentSize
-        let stream = feed.attach(session.currentSize)
+        // Only a chat holds it: attached hidden (the helper paces a pane nobody shows) and at no size of its own (a
+        // tmux window another client shares keeps its size) until a view shows it (`viewed`).
+        unsized = hidden
+        sent = hidden ? nil : session.currentSize
+        let stream = hidden ? (feed as? MobilePaneFeed)?.attach(session.currentSize, hidden: true) ?? feed.attach(session.currentSize)
+            : feed.attach(session.currentSize)
         inbox = TerminalInbox(limit: Self.inboxLimit)
         let session = session, inbox = inbox, attachment = attachments, feed = feed
         let (signals, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -287,6 +303,7 @@ final class TerminalPresence {
             }
             drained.finish()
         }
+        let states = TerminalStates()
         consumer = Task.detached(priority: .userInitiated) { [weak self] in
             var draining = drains.makeAsyncIterator()
             for await event in stream {
@@ -307,10 +324,24 @@ final class TerminalPresence {
                     while inbox.count > Self.inboxHighWater, !Task.isCancelled {
                         guard await draining.next() != nil else { break }
                     }
-                } else {
-                    await MainActor.run { self?.handle(event, attachment: attachment) }
+                } else if let delay = states.put(event) {
+                    // The newest state waits for the next frame of output (states arriving faster are never shown):
+                    // one hop to the main actor draws whatever is newest then.
+                    Task { @MainActor [weak self] in
+                        if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                        guard let event = states.take(interval: session.outputInterval) else { return }
+                        self?.handle(event, attachment: attachment)
+                    }
+                } else if !event.isState {
+                    // Any other event comes after the state before it, in order.
+                    let pending = states.take(interval: session.outputInterval)
+                    await MainActor.run {
+                        if let pending { self?.handle(pending, attachment: attachment) }
+                        self?.handle(event, attachment: attachment)
+                    }
                 }
             }
+            if let pending = states.take(interval: 0) { await MainActor.run { self?.handle(pending, attachment: attachment) } }
             signal.finish()
             // A producer that ends without an exit/failure event overflowed its bounded event queue or broke its
             // subscription. Cancel it and make the loss visible; continuing after dropped terminal bytes is unsafe.
@@ -560,8 +591,9 @@ final class TerminalPresences {
     }
 
     private var presences: [Key: TerminalPresence] = [:]
-    /// How many users each presence has (absent: none).
+    /// How many users each presence has (absent: none), and how many of them show it (the others are chats).
     private var users: [Key: Int] = [:]
+    private var viewers: [Key: Int] = [:]
 
     func presence(_ key: Key) -> TerminalPresence? { presences[key] }
 
@@ -593,6 +625,7 @@ final class TerminalPresences {
         if let existing = presences[key] {
             existing.learn(scrollback)
             let part = existing.feed as? MobilePaneFeed
+            existing.hidden = !viewed(key)
             if terminal.map({ $0 != part?.terminal }) == true || route.map({ $0 != part?.route }) == true {
                 existing.reattach(feed())
                 if inUse(key) { existing.start() }
@@ -602,19 +635,31 @@ final class TerminalPresences {
             return existing
         }
         let presence = TerminalPresence(feed: feed(), scrollback: scrollback, grid: grid)
+        presence.hidden = !viewed(key)
         presences[key] = presence
         if inUse(key) { presence.start() }
         return presence
     }
 
-    /// One more user of the node's presence: it attaches (when it exists and its attachment has not ended).
-    func retain(_ key: Key) {
+    /// Whether a view uses the node's presence (not only a chat).
+    private func viewed(_ key: Key) -> Bool { (viewers[key] ?? 0) > 0 }
+
+    /// One more user of the node's presence: it attaches (when it exists and its attachment has not ended). `viewing`:
+    /// a view that shows it; a chat's hold is not (its attach starts hidden: `TerminalPresence.hidden`).
+    func retain(_ key: Key, viewing: Bool = true) {
         users[key, default: 0] += 1
-        if let presence = presences[key], !presence.attached, presence.ended == nil { presence.start() }
+        if viewing { viewers[key, default: 0] += 1 }
+        guard let presence = presences[key] else { return }
+        if viewing { presence.viewed() }
+        if !presence.attached, presence.ended == nil {
+            presence.hidden = !viewed(key)
+            presence.start()
+        }
     }
 
     /// One user fewer: the last one detaches the presence, which keeps its screen for the next time it shows.
-    func release(_ key: Key) {
+    func release(_ key: Key, viewing: Bool = true) {
+        if viewing, let count = viewers[key] { viewers[key] = count > 1 ? count - 1 : nil }
         guard let count = users[key] else { return }
         if count > 1 {
             users[key] = count - 1
@@ -627,6 +672,7 @@ final class TerminalPresences {
     /// The node closed: stop observing it and forget it.
     func close(_ key: Key) {
         users[key] = nil
+        viewers[key] = nil
         presences.removeValue(forKey: key)?.stop()
     }
 
@@ -640,5 +686,60 @@ final class TerminalPresences {
     /// The host disconnected: every presence of it stops (those in use reattach after the reconnect).
     func stopAll(host: UUID) {
         for (key, presence) in presences where key.host == host { presence.stop() }
+    }
+}
+
+/// A presence's states on their way to the main actor: only the newest waits (a later one replaces it, image bytes
+/// carried over), at most one hop is scheduled for it, and it is drawn no sooner than a frame of output after the one
+/// before (`TerminalSession.outputInterval`), so a flood of states takes the main actor once a frame, not once a state.
+/// Every other event takes the waiting state with it first, so events keep their order.
+final class TerminalStates: Sendable {
+    private struct Slot {
+        var event: TerminalFeedEvent?
+        var scheduled = false
+        var last: ContinuousClock.Instant?
+        var interval = 0.0
+    }
+    private let slot = Mutex(Slot())
+
+    /// `event` waits as the newest state: nil when it is not a state or a hop is already scheduled, else when that hop
+    /// draws it (seconds from now).
+    func put(_ event: TerminalFeedEvent) -> Double? {
+        guard event.isState else { return nil }
+        return slot.withLock { slot in
+            if case .imageState(_, let old)? = slot.event {
+                switch event {
+                case .state(let value): slot.event = .imageState(value, old)
+                case .imageState(let value, let blobs): slot.event = .imageState(value, old.merging(blobs) { $1 })
+                default: slot.event = event
+                }
+            } else {
+                slot.event = event
+            }
+            guard !slot.scheduled else { return nil }
+            slot.scheduled = true
+            let since = slot.last.map { ContinuousClock.now - $0 } ?? .seconds(60)
+            let wait = max(0, slot.interval - Double(since.components.seconds) - Double(since.components.attoseconds) / 1e18)
+            return wait
+        }
+    }
+
+    /// The waiting state, now drawn: the next is drawn no sooner than `interval` seconds later.
+    func take(interval: Double) -> TerminalFeedEvent? {
+        slot.withLock { slot in
+            defer { (slot.event, slot.scheduled) = (nil, false) }
+            if slot.event != nil { (slot.last, slot.interval) = (.now, interval) }
+            return slot.event
+        }
+    }
+}
+
+extension TerminalFeedEvent {
+    /// A whole state of the screen (a later one makes it obsolete).
+    var isState: Bool {
+        switch self {
+        case .state, .imageState: true
+        default: false
+        }
     }
 }

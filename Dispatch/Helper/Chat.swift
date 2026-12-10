@@ -19,8 +19,32 @@ final class ChatLink {
   private var objects: [AppHelper.Objects.Key] = []
   private let operations = ChatOperations()
   private var closed = false
-  /// The host's chat list's object (a pane's chat is found there).
+  /// The host's chat list's object (a pane's chat is found there). On the Mac a route's holder (a link of no pane of
+  /// its own: `share`) keeps one for all the route's pane links; on the phone each link its own.
   private var list: AppHelper.Objects.Key?
+  #if canImport(AppKit)
+  /// Each pane's chat as the route's list names it now (its first row for the pane), with the epoch of the helper
+  /// whose list it was: what a pane's link follows.
+  private static var chats: [UInt64: (epoch: UInt64, panes: [UInt16: UInt32])] = [:]
+  /// The pane links that follow their pane's chat (`open` was asked), by route, in the order they asked (an order that
+  /// is the same in every run: what each list makes them do, and which one opens the next list, goes in that order),
+  /// and the one whose list they read.
+  private static var tracking: [UInt64: [Weak]] = [:]
+  private static var holders: [UInt64: ChatLink] = [:]
+  #if DEBUG
+  /// Tests: each route's holder and the list it keeps (nil: none open yet).
+  static var heldLists: [UInt64: AppHelper.Objects.Key?] { holders.mapValues(\.list) }
+  /// Tests: each case starts with no route's list held or followed. A link an earlier case left alive and unclosed
+  /// stays tracked and keeps its route's holder (and list) open, so when a case's list closes would depend on which
+  /// cases ran before it in the process.
+  static func resetShared() { holders.removeAll(); tracking.removeAll(); chats.removeAll() }
+  #endif
+  /// A holder's list open in flight: a link asking meanwhile waits for it.
+  private var holding: Task<Void, any Error>?
+  private final class Weak { weak var link: ChatLink?; init(_ link: ChatLink) { self.link = link } }
+  /// Its follow of the listed chat failed because the host's discovery had not completed: the next list tries again.
+  private var undiscovered = false
+  #endif
   private final class Watch {
     let epoch: UInt64
     let temporary: Bool
@@ -47,7 +71,16 @@ final class ChatLink {
   private var told: [AppHelper.Objects.Key: Bool] = [:]
   /// The last `chat.background` sent: the next waits for it, so the helper hears them in order.
   private var marking: Task<Void, Never>?
-  private var opening: Watch?
+  /// The open in flight (`open`, `follow`); `reopen` waits for it to end (nil).
+  private var opening: Watch? {
+    didSet {
+      guard opening == nil, !reopening.isEmpty else { return }
+      let waiting = reopening
+      reopening = []
+      for waiter in waiting { waiter.resume() }
+    }
+  }
+  private var reopening: [CheckedContinuation<Void, Never>] = []
   private var following: (source: Source, watch: Watch, rows: Watch)?
   private var value: Api.ChatValue?
   private var identified: (source: Source, epoch: UInt64)?
@@ -206,8 +239,19 @@ final class ChatLink {
                 return
               }
               #endif
+              #if DEBUG
+              let started = Self.measuringLists ? ContinuousClock.now : nil
+              #endif
               take(value)
               self.watches[object]?.receive(.success(value))
+              #if DEBUG
+              if let started, case .chat(.list(let state)) = value {
+                Self.listsTaken.count += 1
+                Self.listsTaken.time += ContinuousClock.now - started
+                Self.listsTaken.objects[object.id, default: 0] += 1
+                Self.listsTaken.last = state
+              }
+              #endif
             }
           }
         }
@@ -235,12 +279,26 @@ final class ChatLink {
     return object
   }
 
+  /// Opens the chat again after something changed what it reads (its agent's hooks were installed): after the open in
+  /// flight, if any, has ended. That open may have read before the change, and `open(refresh:)` does nothing while one
+  /// runs, so whether a reopen happened depended on which of the two the app handled first.
+  func reopen() async throws {
+    while !closed, opening != nil { await withCheckedContinuation { reopening.append($0) } }
+    try await open(refresh: true)
+  }
+
   func open(refresh: Bool = false) async throws {
     guard !closed, opening == nil, objects.isEmpty || refresh else { return }
     let watch = Watch(epoch: AppHelper.objects.epoch)
     opening = watch
     defer { if opening === watch { opening = nil } }
     if let source { return try await follow(source) }
+    #if canImport(AppKit)
+    if pane != nil, !tracked { Self.tracking[route, default: []].append(Weak(self)) }
+    // A list already there names its chat now; one this link opens names it when it comes (`listed`).
+    if try await !share(refresh: refresh) { named() }
+    #else
+    let replaced = list
     _ = try await open(.list) { [weak self] notify in
       guard let self, case .chat(.list(let state)) = notify else { return }
       // A list the helper could not send (larger than its link carries) cannot name the pane's chat: said, not waited on.
@@ -259,13 +317,92 @@ final class ChatLink {
         do { try await self.follow(.chat(row.chat)) } catch { if !Task.isCancelled, self.selected(row.chat) { self.failed?(error) } }
       }
     }
+    // The list it replaces (a refresh) ends: one list per link.
+    if let replaced, replaced != list { end(replaced) }
+    #endif
   }
 
+  #if canImport(AppKit)
+  /// The route's list, one for all its pane links, kept by the route's holder (made with the first, closed with the
+  /// last: no link's close moves it): opened unless it is open on the current helper; a refresh opens a new one and
+  /// ends the old. Every list that comes is each link's to follow (`listed`). Returns whether it was opened now.
+  @discardableResult
+  private func share(refresh: Bool) async throws -> Bool {
+    let holder = Self.holders[route] ?? ChatLink(route: route, pane: nil, chat: nil)
+    Self.holders[route] = holder
+    if let holding = holder.holding { try await holding.value; if !refresh { return false } }
+    if !refresh, let list = holder.list, list.epoch == AppHelper.objects.epoch { return false }
+    let task = Task { try await holder.hold() }
+    holder.holding = task
+    defer { if holder.holding == task { holder.holding = nil } }
+    try await task.value
+    return true
+  }
+
+  /// The holder's list, opened (again): the one it replaces ends.
+  private func hold() async throws {
+    let (route, replaced) = (route, list)
+    _ = try await open(.list) { notify in
+      guard case .chat(.list(let state)) = notify else { return }
+      Self.listed(route: route, epoch: AppHelper.objects.epoch, state.list)
+    }
+    if let replaced, replaced != list { end(replaced) }
+  }
+
+  /// A list of `route` came (nil: larger than the link carries): each pane's first row names its chat, and each pane
+  /// link follows its chat when it appears or changes (one that waited for the host's discovery tries again).
+  private static func listed(route: UInt64, epoch: UInt64, _ list: Api.ChatList?) {
+    let links = (tracking[route] ?? []).compactMap(\.link)
+    // A list the helper could not send cannot name a pane's chat: said, not waited on.
+    guard let list else { for link in links { link.failed?(HelperFailure.tooLarge) }; return }
+    var panes: [UInt16: UInt32] = [:]
+    for row in list.chats { if let terminal = row.terminal, panes[terminal] == nil { panes[terminal] = row.chat } }
+    chats[route] = (epoch, panes)
+    tracking[route] = tracking[route]?.filter { $0.link != nil }
+    for link in links { link.named() }
+  }
+
+  /// Whether it follows its pane's chat (`open` was asked).
+  private var tracked: Bool { Self.tracking[route]?.contains { $0.link === self } == true }
+
+  /// The chat the route's newest list names for the pane (nil: none, or a list of an earlier helper).
+  private var paneChat: UInt32? {
+    guard let pane, let named = Self.chats[route], named.epoch == AppHelper.objects.epoch else { return nil }
+    return named.panes[pane]
+  }
+
+  private func selected(_ chat: UInt32) -> Bool { paneChat == chat }
+
+  /// Follows the chat the list names for its pane, unless it does already or is opening it.
+  private func named() {
+    guard !closed, tracked, let chat = paneChat else { return }
+    if chat == self.chat, !undiscovered {
+      // Named again before another chat's open finished: that open is no longer wanted.
+      if let pending = following, opening === pending.watch, pending.source != .chat(chat) {
+        following = nil
+        opening = nil
+        for object in objects where watches[object] === pending.watch || watches[object] === pending.rows { end(object) }
+      }
+      return
+    }
+    if let pending = following, pending.source == .chat(chat), opening === pending.watch { return }
+    undiscovered = false
+    operations.run(owner: self) {
+      guard self.selected(chat) else { return }
+      do { try await self.follow(.chat(chat)) } catch {
+        // The host lists its chats once its discovery completed: a list after that names the chat again.
+        if (error as? HelperFailure)?.message == "native chat discovery has not completed" { self.undiscovered = true; return }
+        if !Task.isCancelled, self.selected(chat) { self.failed?(error) }
+      }
+    }
+  }
+  #else
   private func selected(_ chat: UInt32) -> Bool {
     guard let list, list.epoch == AppHelper.objects.epoch,
           case .success(.chat(.list(let state)))? = watches[list]?.value else { return false }
     return state.list?.chats.first(where: { $0.terminal == pane })?.chat == chat
   }
+  #endif
 
   /// Its listing and open records (another chat in the pane replaces the one before).
   private func follow(_ source: Source) async throws {
@@ -316,7 +453,11 @@ final class ChatLink {
     func commit(_ link: ChatLink) {
       guard !committed, !link.closed, link.following?.watch === watch, epoch == AppHelper.objects.epoch,
             let header, records != nil || header.listing == nil else { return }
+      #if canImport(AppKit)
+      if link.pane != nil, case .chat(let chat) = source, !link.selected(chat) { return }
+      #else
       if let list = link.list, list.epoch == epoch, case .chat(let chat) = source, !link.selected(chat) { return }
+      #endif
       committed = true
       for object in old { link.end(object) }
       link.showing?.cancel()
@@ -481,6 +622,11 @@ final class ChatLink {
   }
 
   #if DEBUG
+  /// Tests (ChatEnergyBenchmarkTests' list cost) count, while `measuringLists`, the chat.list values the links took on
+  /// the main actor: how many, their handling's time there, by object, and the newest (its size is the test's to read).
+  static var measuringLists = false
+  static var listsTaken = (count: 0, time: Duration.zero, objects: [UInt32: Int](), last: Api.ChatListState?.none)
+
   /// Tests hold each new subscription's first page, as a slow transcript read does, until `releasePages`.
   static var holdingPages = false
   private static var heldPages: [() -> Void] = []
@@ -602,9 +748,21 @@ final class ChatLink {
     for (name, key) in keys where reading[name] == nil { read(name, key, source: source) }
   }
 
+  /// Each text's latest read (`read`), numbered in the order asked.
+  private var reads: [String: (number: Int, task: Task<Void, Never>)] = [:]
+  private var readNumber = 0
+
+  /// Opens a text a record names. A record can leave and come back while its text still opens: the new read waits for the
+  /// one before it, which closes what it opened (it is no longer the latest), so the host sees a close, then an open, in
+  /// whichever order the app handles that open's answer and the records. Without the wait, the earlier read could keep
+  /// its object as the new one's (its answer handled after the new read began), and no close went out.
   private func read(_ name: String, _ key: Api.ChatKey, source: Source) {
     reading[name] = .some(nil)
-    operations.run(owner: self) { [self] in
+    readNumber += 1
+    let number = readNumber, previous = reads[name]?.task
+    let task = operations.run(owner: self) { [self] in
+      await previous?.value
+      defer { if reads[name]?.number == number { reads[name] = nil } }
       let object = try? await open(key) { [weak self] notify in
         guard let self, self.source == source, case .chat(.text(let state)) = notify, let text = state.text else { return }
         self.texts[name] = Self.shown(text)
@@ -617,9 +775,10 @@ final class ChatLink {
         }
       }
       guard let object else { return }
-      // Its record (or its chat) went while it opened: it closes now.
-      if self.source == source, reading[name] == .some(nil) { reading[name] = object } else { end(object) }
+      // Its record (or its chat) went while it opened, or a later read took its place: it closes now.
+      if self.source == source, reads[name]?.number == number, reading[name] == .some(nil) { reading[name] = object } else { end(object) }
     }
+    reads[name] = (number, task)
   }
 
   /// The history before the shown records, as a page's `earlier`: a chat's newest sealed block first ("block:N"); an
@@ -806,6 +965,14 @@ final class ChatLink {
   @discardableResult
   func close() -> [Task<Void, Never>] {
     closed = true
+    #if canImport(AppKit)
+    Self.tracking[route]?.removeAll { $0.link === self || $0.link == nil }
+    // The route's list goes with its last pane link.
+    var shared: [Task<Void, Never>] = []
+    if pane != nil, Self.tracking[route]?.contains(where: { $0.link != nil }) != true, let holder = Self.holders.removeValue(forKey: route) {
+      shared = holder.close()
+    }
+    #endif
     pendingIdle = nil
     identified = nil
     following = nil
@@ -813,6 +980,9 @@ final class ChatLink {
     var pending = operations.cancel(owner: self)
     for object in objects { if let task = end(object) { pending.append(task) } }
     (receive, failed) = (nil, nil)
+    #if canImport(AppKit)
+    pending += shared
+    #endif
     return pending
   }
 
@@ -824,15 +994,21 @@ final class ChatLink {
     guard !closed else { throw LinkError.lost }
     let epoch = AppHelper.objects.epoch
     var selected: UInt32?
-    if chat == nil, let pane {
+    if chat == nil, pane != nil {
       if objects.isEmpty { try await open() }
+      #if canImport(AppKit)
+      var listed = paneChat
+      if listed == nil { listed = try await first(.list, Self.list).chats.first(where: { $0.terminal == self.pane })?.chat }
+      guard let named = listed else { throw HelperFailure(code: "unavailable", message: "No chat is bound in this terminal yet.") }
+      #else
       let list = try await first(.list, Self.list)
-      guard let row = list.chats.first(where: { $0.terminal == pane }) else {
+      guard let named = list.chats.first(where: { $0.terminal == self.pane })?.chat else {
         throw HelperFailure(code: "unavailable", message: "No chat is bound in this terminal yet.")
       }
+      #endif
       guard !closed, AppHelper.objects.epoch == epoch else { throw LinkError.lost }
-      selected = row.chat
-      if chat != row.chat { try await follow(.chat(row.chat)) }
+      selected = named
+      if chat != named { try await follow(.chat(named)) }
     }
     if identified == nil, let following, following.source == source, following.watch.epoch == epoch {
       let state = try await wait(following.watch, Self.listing)

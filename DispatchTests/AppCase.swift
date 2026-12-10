@@ -248,6 +248,9 @@ class RecordedCase: XCTestCase {
         // Each case observes its own helper calls and transports, as a fresh upstream fixture does.
         AppHelper.asked.withLock { $0 = [] }
         AppHelper.carriers.withLock { $0 = [:] }
+        #if canImport(AppKit)
+        await MainActor.run { ChatLink.resetShared() }
+        #endif
         #if os(iOS)
         await TestSupport.isolate()
         #endif

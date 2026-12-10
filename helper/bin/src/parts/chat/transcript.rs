@@ -144,7 +144,7 @@ impl Manager {
             None=>(None,None),
         };
         let mut sender=chat::Chat::default();
-        sender.set(&[],&[],&Default::default());
+        sender.set::<chat::Item>(&[],&[],&Default::default());
         self.views.insert(key.clone(),View{sender,pending:true,error:None,earlier:None,
             generation:None,invalidated:false,cursor,watch,kept:None,overview:None});
         if let Some((_,requested))=self.queue.iter_mut().find(|(queued,_)|queued==&key) {*requested=true;}

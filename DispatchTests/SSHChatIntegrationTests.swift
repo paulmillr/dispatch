@@ -118,7 +118,10 @@ final class SSHChatIntegrationTests: RecordedCase {
             XCTAssertNil(session.process)
         }
         if grant.hooks {
-            try await SSHChatTestSupport.trustHooks(state: fixture.state, command: command, session: session, terminal: terminal)
+            // The agent's start installs its hooks and then reopens its chat: the waits and the send below raced that
+            // reopen, either order live, and a replay could only follow the order its recording had.
+            try await SSHChatTestSupport.trustHooks(state: fixture.state, command: command, session: session, terminal: terminal,
+                                                    integrations: runtime.chat)
         }
         try await TestSupport.eventually(timeout: .seconds(10)) { AgentModelMenu.containsModel(TerminalTestSupport.screen(terminal: terminal), slug: "dispatch-fixture", name: "Dispatch fixture") }
         let prompt = "remote \(backend) history\nsecond line · λ"

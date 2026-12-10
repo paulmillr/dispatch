@@ -90,11 +90,12 @@ impl Chat {
     /// `frozen`: the records that froze since the last call, in order (they follow the history and never change
     /// again); `open`: the records after them, still changing (the last one, or the few a harness still finishes);
     /// `value`: the chat's settings and status. Returns the states that changed (a new version: its root to push, also
-    /// with no chunk changed) with the chunk positions that did (to push before anyone asks).
-    pub fn set(&mut self, frozen: &[Item], open: &[Item], value: &ChatValue) -> Vec<(Child, Runs)> {
+    /// with no chunk changed) with the chunk positions that did (to push before anyone asks). The items may be shared
+    /// (`Rc<Item>`): nothing of them is copied but what changed.
+    pub fn set<I: std::borrow::Borrow<Item>>(&mut self, frozen: &[I], open: &[I], value: &ChatValue) -> Vec<(Child, Runs)> {
         let mut changed = Vec::new();
         for item in frozen {
-            let record = hold(&mut self.parts, item, &mut self.kept, &mut changed);
+            let record = hold(&mut self.parts, item.borrow(), &mut self.kept, &mut changed);
             let size = record.encoded().len();
             if !self.unsealed.is_empty() && self.size + size > PAGE {
                 let raw = ChatRecords { records: std::mem::take(&mut self.unsealed) }.encoded();
@@ -109,7 +110,7 @@ impl Chat {
             self.unsealed.push(record);
         }
         let (mut records, mut named) = (self.unsealed.clone(), BTreeSet::new());
-        records.extend(open.iter().map(|item| hold(&mut self.parts, item, &mut named, &mut changed)));
+        records.extend(open.iter().map(|item| hold(&mut self.parts, item.borrow(), &mut named, &mut changed)));
         changed.extend(set(&mut self.open, Child::Open, &ChatRecords { records }.encoded()));
         self.parts.retain(|child, _| self.kept.contains(child) || named.contains(child));
         let blocks = self.blocks.iter().map(|block| block.root().to_vec()).collect();

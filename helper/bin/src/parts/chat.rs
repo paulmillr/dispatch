@@ -60,7 +60,8 @@ enum Destination { App(u64), Hook(u64) }
 struct Installation { target:Destination, harness:String, enabled:Option<bool>, before:Vec<crate::chat::Binding>, then:Option<(api::ChatSetupParams,api::SshProcess)> }
 
 #[cfg(feature = "local")]
-struct Opened { key: ChatKey, version: u64, sent: Option<Option<Vec<u8>>>, window: window::Window, due: Option<u64> }
+/// `made`: the backend's stamp of the value last made for it (`Backend::stamp`): while it stands, nothing is made again.
+struct Opened { key: ChatKey, version: u64, sent: Option<Option<Vec<u8>>>, window: window::Window, due: Option<u64>, made: Option<u64> }
 
 #[cfg_attr(not(feature = "local"), derive(Default))]
 pub struct Chat {
@@ -356,7 +357,7 @@ impl Chat {
             }
         }
         let backend = self.backend.borrow();
-        if matches!(key, ChatKey::List) { return (backend.list_ready(), Some(backend.list().encoded())) }
+        if matches!(key, ChatKey::List) { return (backend.list_ready(), Some(backend.listing().1.to_vec())) }
         if let ChatKey::Catalog(key)=key {
             return match backend.pi.as_ref().and_then(|pi|pi.catalog(key.chat,key.model.as_deref())).or_else(||backend.catalog(key)) {
                 Some(catalog)=>(true,Some(catalog.encoded())),None=>(false,None),
@@ -385,11 +386,22 @@ impl Chat {
 
     /// Changed values go whole to the app/SSH, in recoverable pieces to a UDP parent.
     fn changed(&mut self, now: u64, out: &mut Out) {
-        let values: Vec<(u32, (bool, Option<Vec<u8>>))> = self.opened.iter().map(|(object, o)| (*object, self.value(&o.key))).collect();
-        for (object, (made, mut value)) in values {
+        self.backend.borrow_mut().flush();
+        let objects: Vec<u32> = self.opened.keys().copied().collect();
+        for object in objects {
+            // Over UDP a value's pieces are made only while the link has room for them (pieces wait for the pace, as
+            // files do): one that would wait is made on a later pass, from what is there then.
+            if out.peer == Peer::Udp && out.budget(crate::surface::Class::Files) == 0 { break }
+            let key = self.opened[&object].key.clone();
+            // Unchanged since its last value was made (and no row of a list held back is due): nothing to tell.
+            let stamp = self.backend.borrow().stamp(&key);
+            let opened = &self.opened[&object];
+            if stamp.is_some() && opened.made == stamp && opened.due.is_none_or(|due| now < due) { continue }
+            let (made, mut value) = self.value(&key);
             // An unfinished snapshot was never told: it must not prime the activity window.
             if !made { continue; }
             let opened = self.opened.get_mut(&object).expect("listed above");
+            opened.made = stamp;
             // The list as this client may be told it now: each chat's row at most once per window (0.1.9 agents.activity).
             if let (ChatKey::List, Some(bytes)) = (&opened.key, &value) {
                 let (told, due) = opened.window.tell_started(api::ChatList::decode(bytes).expect("encoded by value"), now, &self.backend.borrow().starts());
@@ -499,7 +511,7 @@ impl Part for Chat {
                 }
                 self.udp.open(p.object);
                 udp::discard(p.object,out);
-                self.opened.insert(p.object,Opened { key:p.key,version:self.version,sent:None,window:Default::default(),due:None });
+                self.opened.insert(p.object,Opened { key:p.key,version:self.version,sent:None,window:Default::default(),due:None,made:None });
             }
             commands::ChatPace::ID => {
                 let p=api::ChatPaceParams::decode(params).expect("decoded above");
@@ -597,7 +609,7 @@ impl Part for Chat {
 
     fn deadline(&self,now:u64)->Option<u64> {
         #[cfg(feature="local")]
-        { return self.udp.deadline().into_iter().chain(self.backend.borrow().queue_deadline(now)).chain(self.backend.borrow().sides.deadline()).chain(self.backend.borrow().codex.as_ref().and_then(codex::Codex::deadline)).chain(self.backend.borrow().pi.as_ref().and_then(pi::Pi::deadline)).chain(self.backend.borrow().controls.values().filter(|control|!control.waiting).map(|control|control.next).min()).chain(self.backend.borrow().guards.values().filter_map(|deadline|*deadline).min()).chain(self.backend.borrow().expires.values().copied().min()).chain(self.backend.borrow().written.values().filter_map(|write|write.wait).min()).chain(self.backend.borrow().stall()).chain((!self.backend.borrow().settled().is_empty()).then_some(now)).chain(self.backend.borrow().claude_limits.values().map(|reading|reading.deadline).min()).chain(self.transcripts.deadline(now)).chain(self.backend.borrow().history.as_ref().and_then(|history|history.deadline(now))).chain(self.backend.borrow().summaries.as_ref().and_then(|summaries|summaries.deadline(now))).chain(self.opened.values().filter_map(|opened|opened.due).min()).min() }
+        { return self.udp.deadline().into_iter().chain(self.backend.borrow().queue_deadline(now)).chain(self.backend.borrow().sides.deadline()).chain(self.backend.borrow().codex.as_ref().and_then(codex::Codex::deadline)).chain(self.backend.borrow().pi.as_ref().and_then(pi::Pi::deadline)).chain(self.backend.borrow().controls.values().filter(|control|!control.waiting).map(|control|control.next).min()).chain(self.backend.borrow().guards.values().filter_map(|deadline|*deadline).min()).chain(self.backend.borrow().expires.values().copied().min()).chain(self.backend.borrow().written.values().filter_map(|write|write.wait).min()).chain(self.backend.borrow().stall()).chain((!self.backend.borrow().settled().is_empty()).then_some(now)).chain(self.backend.borrow().claude_limits.values().map(|reading|reading.deadline).min()).chain(self.backend.borrow().claude.as_ref().and_then(|claude|claude.deadline())).chain(self.transcripts.deadline(now)).chain(self.backend.borrow().history.as_ref().and_then(|history|history.deadline(now))).chain(self.backend.borrow().summaries.as_ref().and_then(|summaries|summaries.deadline(now))).chain(self.opened.values().filter_map(|opened|opened.due).min()).min() }
         #[cfg(not(feature="local"))]
         self.udp.deadline()
     }
@@ -638,7 +650,7 @@ impl Part for Chat {
         self.transcripts.step(now)?;
         self.backend.borrow_mut().step(now)?;
         // A chat that came to need the user (a dialog, an approval): its terminal follows a while (view::Shown).
-        let needs:BTreeMap<u16,String>=self.backend.borrow().list().chats.into_iter().filter_map(|row|Some((row.terminal?,row.attention?))).collect();
+        let needs=self.backend.borrow().needs();
         {let native=self.helper.native();let mut native=native.borrow_mut();for (pane,why) in &needs {if self.needs.get(pane)!=Some(why){native.shown.follow(*pane,now);}}}
         self.needs=needs;
         self.changed(now,out);

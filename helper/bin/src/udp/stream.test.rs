@@ -69,3 +69,22 @@ fn lossy() {
         assert_eq!((out.floor(), out.pending(), inn.held), (data.len() as u64, 0, BTreeMap::new()), "seed {seed}");
     }
 }
+
+/// A range acknowledged after it was given up as lost (a late ack): out of what is to send again, and counted once
+/// when its resent copy is acknowledged as well; given up again after that, it is not sent again.
+#[test]
+fn a_late_ack_of_a_range_given_up_counts_once() {
+    let mut out = Outgoing::default();
+    out.push(&[1; 100]);
+    out.sent(0, 100);
+    out.lost(0, 50);
+    assert_eq!(out.pending(), 50);
+    out.acked(0, 50);
+    assert_eq!((out.pending(), out.floor()), (0, 50));
+    out.lost(50, 100);
+    out.sent(50, 100);
+    out.acked(50, 100);
+    out.acked(50, 100);
+    out.lost(50, 100);
+    assert_eq!((out.pending(), out.floor(), out.idle()), (0, 100, true));
+}

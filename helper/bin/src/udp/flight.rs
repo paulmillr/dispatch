@@ -25,6 +25,8 @@ struct Sent {
     items: Vec<Item>,
     /// What was delivered when it went out (pace.rs).
     stamp: (u64, u64),
+    /// Once given up as lost: which resolution counted it (`resolutions` then), to take it back if it arrived.
+    resolution: u64,
 }
 
 pub struct Flight {
@@ -47,6 +49,12 @@ pub struct Flight {
     loss: u64,
     /// Records given up when too many were kept, for `expire`.
     dropped: Vec<Item>,
+    /// Records given up as lost, kept while an ack may still name them (a path slower than the probe timeout, a
+    /// reordering): one that does delivers what it carried, and its loss is taken back. At most `config.records`, none
+    /// further below the newest acknowledged number than an ack reaches (`config.window`).
+    gone: BTreeMap<u64, Sent>,
+    /// Datagrams resolved so far (`loss` holds the last 64).
+    resolutions: u64,
     /// Datagrams acked, lost; probe timeouts.
     pub counts: (u64, u64, u64),
     feedback: Vec<(usize, bool)>,
@@ -69,6 +77,8 @@ impl Flight {
             eliciting: None,
             loss: 0,
             dropped: Vec::new(),
+            gone: BTreeMap::new(),
+            resolutions: 0,
             counts: (0, 0, 0),
             feedback: Vec::new(),
             unreliable: 0,
@@ -87,7 +97,7 @@ impl Flight {
             self.pace.sent(now, size, self.floor());
         }
         let stamp = self.pace.stamp();
-        self.sent.insert(seq, Sent { time: now, size, eliciting, probe: false, class, items, stamp });
+        self.sent.insert(seq, Sent { time: now, size, eliciting, probe: false, class, items, stamp, resolution: 0 });
         if self.sent.len() > self.config.records {
             let oldest = *self.sent.keys().next().unwrap();
             let mut lost = std::mem::take(&mut self.dropped);
@@ -115,17 +125,38 @@ impl Flight {
     pub fn last(&self) -> Option<u64> { self.eliciting }
     pub fn budget(&mut self, size: usize) { self.config.budget = size }
 
-    /// An ack: the datagrams `seqs` arrived, `largest` the newest of them, which waited `delay` ms for the ack.
-    /// Returns what they carried (delivered) and what the ack shows lost. The round trip is measured on the largest
-    /// alone, less its wait (the others' waits are not known).
-    pub fn ack(&mut self, now: u64, (largest, delay): (u64, u64), seqs: impl Iterator<Item = u64>, rtt: Rtt) -> (Vec<Item>, Vec<Item>) {
+    /// An ack: the datagrams in `ranges` arrived (first and last number of each, newest first), `largest` the newest of
+    /// them, which waited `delay` ms for the ack. Returns what they carried (delivered) and what the ack shows lost. The
+    /// round trip is measured on the largest alone, less its wait (the others' waits are not known). It costs what is in
+    /// flight in those ranges, not their length.
+    pub fn ack(&mut self, now: u64, (largest, delay): (u64, u64), ranges: impl IntoIterator<Item = (u64, u64)>, rtt: Rtt) -> (Vec<Item>, Vec<Item>) {
         let (mut delivered, mut lost) = (Vec::new(), Vec::new());
         // An ack for a number never sent is bogus (only a buggy peer holding the key sends one).
         if self.top.is_none_or(|top| largest > top) {
             return (delivered, lost);
         }
-        let mut fresh = false;
+        let mut seqs = Vec::new();
+        for (first, last) in ranges {
+            let start = seqs.len();
+            seqs.extend(self.sent.range(first..=last).map(|(seq, _)| *seq).chain(self.gone.range(first..=last).map(|(seq, _)| *seq)));
+            seqs[start..].sort_unstable_by(|a, b| b.cmp(a));
+        }
+        let (mut fresh, mut late) = (false, false);
         for seq in seqs {
+            // Given up, but it arrived: what it carried is delivered (each transmission has its own number, so its round
+            // trip is its own), and it was no loss. The probe timeout's backoff stays (Karn's rule): only an ack of a
+            // datagram still awaited shows the timeout is long enough, else a probe acked just after its timeout
+            // probes again at once, without end.
+            if let Some(sent) = self.gone.remove(&seq) {
+                self.unlose(&sent);
+                self.feedback.push((sent.size, true));
+                let sample = (seq == largest).then(|| now.saturating_sub(sent.time)).map(|raw| self.pace.unwait(raw, delay));
+                let (floor, ceiling) = (self.floor(), self.config.inflight / 2);
+                self.pace.acked(now, sent.size, sent.stamp, sample, (floor, ceiling), false);
+                late = true;
+                delivered.extend(sent.items);
+                continue;
+            }
             if let Some(sent) = self.sent.remove(&seq) {
                 if sent.probe { self.inflight -= sent.size; }
                 if sent.eliciting {
@@ -142,9 +173,18 @@ impl Flight {
             }
         }
         if fresh {
-            (self.probes, self.answered) = (0, Some(now));
+            self.probes = 0;
+        }
+        if fresh || late {
+            self.answered = Some(now);
         }
         self.acked = Some(self.acked.map_or(largest, |a| a.max(largest)));
+        // No ack names a number further back than its window.
+        let reach = largest.saturating_sub(self.config.window);
+        for _ in 0..self.gone.len() {
+            if self.gone.first_key_value().is_none_or(|(seq, _)| *seq >= reach) { break }
+            self.gone.pop_first();
+        }
         self.detect(now, rtt, &mut lost);
         (delivered, lost)
     }
@@ -156,6 +196,15 @@ impl Flight {
             self.counts.0 += 1;
         }
         self.loss = self.loss << 1 | u64::from(lost);
+        self.resolutions += 1;
+    }
+
+    /// A datagram counted lost arrived after all: counted acknowledged instead, in the recent loss too.
+    fn unlose(&mut self, sent: &Sent) {
+        (self.counts.0, self.counts.1) = (self.counts.0 + 1, self.counts.1.saturating_sub(1));
+        let back = self.resolutions - 1 - sent.resolution;
+        if back < 64 { self.loss &= !(1 << back); }
+        if !sent.items.is_empty() && sent.items.iter().all(|i| *i == Item::Once) { self.unreliable = self.unreliable.saturating_sub(1) }
     }
 
     /// Declares lost what is three datagrams older than the newest acked, or older than it by 9/8 RTT.
@@ -169,7 +218,7 @@ impl Flight {
     }
 
     fn lose(&mut self, seq: u64, lost: &mut Vec<Item>) {
-        if let Some(sent) = self.sent.remove(&seq) {
+        if let Some(mut sent) = self.sent.remove(&seq) {
             if sent.probe { self.inflight -= sent.size; }
             // Only what asks for an ack counts: an ack alone is acknowledged only when something else goes back.
             if sent.eliciting {
@@ -178,7 +227,12 @@ impl Flight {
                 self.resolved(true);
                 self.inflight -= sent.size;
             }
-            lost.extend(sent.items);
+            lost.extend(sent.items.iter().cloned());
+            if sent.eliciting && !sent.probe {
+                sent.resolution = self.resolutions - 1;
+                self.gone.insert(seq, sent);
+                if self.gone.len() > self.config.records { self.gone.pop_first(); }
+            }
         }
     }
 
@@ -190,11 +244,12 @@ impl Flight {
         let (low, high) = self.config.probe;
         let urgent = self.sent.values().any(|s| s.eliciting && s.class <= class::FOCUSED);
         let deviations = if urgent { 2.0 } else { 4.0 };
-        let base = ((rtt.srtt + deviations * (rtt.rto as f64 - rtt.srtt) / 4.0).ceil() as u64 + self.config.ack_delay).clamp(low, high);
+        // The path's own timeout, however long: one cut short of its round trip gives up every datagram before its ack.
+        let base = ((rtt.srtt + deviations * (rtt.rto as f64 - rtt.srtt) / 4.0).ceil() as u64 + self.config.ack_delay).clamp(low, CEILING);
         let recent = self.answered.is_some_and(|a| self.eliciting.unwrap_or(0) < a + self.config.urgent);
         let wait = if self.probes == 0 { base } else if urgent && recent {
             ((rtt.srtt / 2.0) as u64).clamp(low, base)
-        } else { base.saturating_mul(1 << self.probes.min(16)).min(high) };
+        } else { base.saturating_mul(1 << self.probes.min(16)).min(high.max(base)) };
         let interactive = self.sent.values().any(|s| s.eliciting && s.class <= class::FOCUSED && s.items.iter().any(|i| matches!(i, Item::Stream { .. })));
         wait.saturating_mul(if interactive { 1 } else { self.factor })
     }
@@ -279,6 +334,9 @@ impl Flight {
     }
 
 }
+
+/// The longest probe timeout, ms (as long as the link's longest RTO, ssp's).
+const CEILING: u64 = 60_000;
 
 /// Datagrams of screens that may be in flight whatever the window (RFC 6928's initial window).
 const SCREEN: usize = 10;

@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 use crate::udp::{key::Key, way::Way};
 
 struct Plain;
@@ -75,6 +76,7 @@ fn ack_is_sent_if_it_blocks_a_ready_frame() {
     let mut receiver = Conn::new(key.aead(1).unwrap(), Role::Client, 1, CONFIG);
     sender.largest = Some(10000);
     sender.got.extend([10000, 9999, 9995, 9990, 9980, 9970, 9950, 9900]);
+    sender.unlisted.extend(sender.got.iter().map(|seq| (*seq, (0, 0))));
     sender.owed = 1;
     sender.due = Some(100);
     sender.arrived = 0;
@@ -91,4 +93,82 @@ fn ack_is_sent_if_it_blocks_a_ready_frame() {
     assert_eq!(count, 1);
     assert!(data.len() <= CONFIG.budget);
     assert_eq!(receiver.open(1, &data[1..]).unwrap().frames, vec![frame]);
+}
+
+/// One way: `a` sends `count` datagrams (one a millisecond, each a stream frame and item numbered by its time) to `b`
+/// over 25 ms each way, losing, reordering and duplicating by chance (per million) both ways; `b` only acknowledges.
+/// Then a second of `a`'s pings without loss, so the last acks arrive. Returns the items `a` saw delivered, the frames
+/// `b` got, the most numbers one of `b`'s acks listed, and the nanoseconds `a` spent opening `b`'s datagrams.
+fn one_way(count: u64, (loss, reorder, duplicate): (u64, u64, u64), seed: u64) -> (BTreeSet<u64>, BTreeSet<u64>, usize, u128) {
+    use crate::udp::fixture::Random;
+    use std::collections::BTreeMap;
+    let mut random = Random::new(seed);
+    let (mut a, mut b) = (Conn::new(Plain, Role::Client, 1, CONFIG), Conn::new(Plain, Role::Server, 1, CONFIG));
+    let mut flying: BTreeMap<(u64, u64), (bool, Vec<u8>)> = BTreeMap::new();
+    let (mut serial, mut delivered, mut got, mut listed, mut spent) = (0u64, BTreeSet::new(), BTreeSet::new(), 0usize, 0u128);
+    let mut carry = |flying: &mut BTreeMap<(u64, u64), (bool, Vec<u8>)>, now: u64, to_b: bool, datagram: Vec<u8>, lossy: bool| {
+        if lossy && random.chance(loss) { return }
+        let delay = if lossy && random.chance(reorder) { 10 } else { 25 };
+        for copy in 0..if lossy && random.chance(duplicate) { 2 } else { 1 } {
+            serial += 1;
+            flying.insert((now + delay + copy, serial), (to_b, datagram.clone()));
+        }
+    };
+    for now in 0..count + 1000 {
+        let lossy = now < count;
+        if lossy || now % 100 == 0 {
+            let frame = Frame::Stream(crate::udp::frame::Stream { object: 0, kind: 4, offset: now, data: Vec::new() });
+            let candidate = Candidate::new(frame, Some(Item::Stream { object: 0, kind: 4, start: now, end: now }), class::INPUT);
+            if let Some((datagram, _)) = a.send(now, &[candidate]) { carry(&mut flying, now, true, datagram, lossy) }
+        }
+        listed = listed.max(b.unlisted.len());
+        if let Some((datagram, _)) = b.send(now, &[]) { carry(&mut flying, now, false, datagram, lossy) }
+        if let Some((datagram, _)) = a.send(now, &[]) { carry(&mut flying, now, true, datagram, lossy) }
+        while let Some(entry) = flying.first_entry().filter(|e| e.key().0 <= now) {
+            // Without its epoch (one byte here), as `Way` gives it.
+            let (to_b, datagram) = entry.remove();
+            if to_b {
+                let frames = b.open(now, &datagram[1..]).map(|opened| opened.frames).unwrap_or_default();
+                got.extend(frames.iter().filter_map(|f| match f { Frame::Stream(s) if s.offset < count => Some(s.offset), _ => None }));
+            } else {
+                let start = std::time::Instant::now();
+                let opened = a.open(now, &datagram[1..]);
+                spent += start.elapsed().as_nanos();
+                let items = opened.map(|opened| opened.delivered).unwrap_or_default();
+                delivered.extend(items.iter().filter_map(|i| match i { Item::Stream { start, .. } if *start < count => Some(*start), _ => None }));
+            }
+        }
+        a.expire(now);
+        b.expire(now);
+    }
+    (delivered, got, listed, spent)
+}
+
+/// 10,000 datagrams one way: the receiver's acks list what the sender may not know yet, a bounded number (each number
+/// in at most `TOLD` acks), not the whole 4,096-datagram history; every one is acknowledged.
+#[test]
+fn one_way_acks_list_a_bounded_number() {
+    let (delivered, got, listed, _) = one_way(10_000, (0, 0, 0), 1);
+    assert_eq!((got.len(), delivered == got), (10_000, true));
+    assert!(listed <= 4 * TOLD as usize, "an ack listed {listed}");
+}
+
+/// Under loss, reordering and duplicates both ways: the sender sees delivered exactly what the receiver got.
+#[test]
+fn acks_under_damage_tell_exactly_what_arrived() {
+    for (seed, damage) in [(1, (50_000, 0, 0)), (2, (0, 250_000, 0)), (3, (0, 0, 50_000)), (4, (50_000, 250_000, 50_000))] {
+        let (delivered, got, listed, _) = one_way(5_000, damage, seed);
+        assert!(got.len() > 4_000 && delivered == got, "{damage:?}: got {}, delivered {}, {:?}", got.len(), delivered.len(), got.symmetric_difference(&delivered).take(10).collect::<Vec<_>>());
+        assert!(listed <= 16 * TOLD as usize, "{damage:?}: an ack listed {listed}");
+    }
+}
+
+/// The sender's cost of acks: 100,000 datagrams one way, what opening the receiver's acks took per datagram sent.
+#[test]
+#[ignore = "a measurement"]
+fn bench_ack_handling() {
+    for seed in 1..=3 {
+        let (_, got, listed, spent) = one_way(100_000, (0, 0, 0), seed);
+        println!("ACKS seed {seed}: {} datagrams, ack handling {} ns a datagram, at most {listed} listed", got.len(), spent / got.len() as u128);
+    }
 }

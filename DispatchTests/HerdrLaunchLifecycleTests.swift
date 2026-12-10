@@ -126,6 +126,9 @@ final class HerdrLaunchLifecycleTests: RecordedCase {
                 let screen = TerminalTestSupport.screen(terminal: terminal)
                 return screen.contains("RESTART_INTEGRATION_yes_\(index)") && screen.contains("RESTART_STATUS_23_\(index)")
             }
+            // The connection's helper turns the case's disabled integrations off on its host, one key after another
+            // (installHelperIntegrations): closing meanwhile raced that loop's next call, either order live.
+            await runtime.chat.integrationChanges?.value
             await app.close()
             try await TestSupport.eventually { !(await System.exists(directory)) }
         }

@@ -4,12 +4,29 @@ use std::{io,os::fd::AsRawFd};
 
 pub(crate) struct Worker {
     tape:Tape,section:String,names:Vec<&'static str>,worker:Option<Executor<io::Result<Vec<u8>>>>,descriptor:Option<crate::io::Descriptor>,
-    requested:Option<Vec<u8>>,last:Option<Vec<u8>>,made:bool,closing:bool,joined:bool,
+    requested:Option<Vec<u8>>,last:Option<Vec<u8>>,made:bool,closing:bool,joined:bool,pause:Option<Pause>,
 }
+
+/// Scans started because a pane only printed (its query changed only in its panes' output versions): at most `BURST`
+/// in any `PAUSE` milliseconds start at once, the next when the oldest of them is that old (a pane that prints is
+/// looked at again, not on every print).
+pub(crate) const PAUSE:u64=1000;
+pub(crate) const BURST:usize=1;
+
+/// A paced worker's time (the pass's), when its scans for prints started (within the last `PAUSE`), the query of its
+/// last scan as `quiet` leaves it, and when a held query is due.
+struct Pause {now:u64,printed:std::collections::VecDeque<u64>,quiet:Option<Vec<u8>>,due:Option<u64>}
 impl Worker {
     pub fn new(tape:Tape,section:String,names:Vec<&'static str>)->Self {
-        Self{tape,section,names,worker:None,descriptor:None,requested:None,last:None,made:false,closing:false,joined:false}
+        Self{tape,section,names,worker:None,descriptor:None,requested:None,last:None,made:false,closing:false,joined:false,pause:None}
     }
+    /// A worker whose queries that changed only in their panes' output versions (`super::quiet`) wait for `PAUSE` after
+    /// the last scan ended; any other change scans at once. The time is the pass's (`at`).
+    pub fn paced(tape:Tape,section:String)->Self{Self{pause:Some(Pause{now:0,printed:Default::default(),quiet:None,due:None}),..Self::new(tape,section,Vec::new())}}
+    /// The pass's time, for a paced worker.
+    pub fn at(&mut self,now:u64){if let Some(pause)=&mut self.pause{pause.now=now}}
+    /// When a held query scans.
+    pub fn deadline(&self)->Option<u64>{self.pause.as_ref().and_then(|pause|pause.due)}
     pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{if !self.joined{self.descriptor.clone().map(|fd|vec![(fd,false)]).unwrap_or_default()}else{Vec::new()}}
     pub fn step(&mut self,input:impl FnOnce()->Vec<u8>)->io::Result<Option<(Vec<u8>,Vec<u8>)>> {
         let names=self.names.clone();self.step_with(input,move|input,stop|super::scan(input,&names,stop))
@@ -27,6 +44,22 @@ impl Worker {
         }
         if !self.closing&&self.requested.is_none() {
             let input=self.tape.call(&self.section,"panes",value::null().encoded(),||Ok(input()))?;
+            if let Some(pause)=&mut self.pause {
+                pause.due=None;
+                if self.last.as_ref()!=Some(&input) {
+                    let quiet=super::quiet(&input);
+                    let now=pause.now;
+                    pause.printed.retain(|at|now<at.saturating_add(PAUSE));
+                    if pause.quiet.as_ref()==Some(&quiet) {
+                        if pause.printed.len()>=BURST {
+                            pause.due=pause.printed.front().map(|at|at.saturating_add(PAUSE));
+                            return Ok(done)
+                        }
+                        pause.printed.push_back(now);
+                    }
+                    pause.quiet=Some(quiet);
+                }
+            }
             if self.last.as_ref()!=Some(&input) {
                 if self.descriptor.is_none(){
                     // A worker that cannot start now (descriptors or threads exhausted) scans on a later pass, never
@@ -51,7 +84,8 @@ impl Worker {
     pub fn resume(&mut self)->io::Result<bool> {
         if !self.closing{return Ok(true)}
         if !self.finished()?{return Ok(false)}
-        *self=Self::new(self.tape.clone(),self.section.clone(),self.names.clone());Ok(true)
+        let pause=self.pause.as_ref().map(|pause|Pause{now:pause.now,printed:Default::default(),quiet:None,due:None});
+        *self=Self{pause,..Self::new(self.tape.clone(),self.section.clone(),self.names.clone())};Ok(true)
     }
     pub fn finished(&mut self)->io::Result<bool> {
         if !self.made{return Ok(true)}

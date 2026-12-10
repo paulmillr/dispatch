@@ -230,11 +230,8 @@ enum TestSupport {
 
     /// What a wait's end needs besides its condition. A sidebar slide runs on wall time: what a test reads or does next
     /// while one runs (pane widths, the terminal grids they give) would depend on how far it came. A move shows before
-    /// its server answers and goes back when refused: a wait that ended on it would pass whatever the server answers. Chat's
-    /// integration work (hooks installed after an agent starts) reopens its chats when done: a send made while it runs raced
-    /// that reopen, either way live, and a replay could hold only the order its recording had.
+    /// its server answers and goes back when refused: a wait that ended on it would pass whatever the server answers.
     static var settled: Bool {
-        ChatCoordinator.integrationPending == 0 &&
         !TerminalRuntime.shared.helpers.values.contains(where: \.moving) && !NSApp.windows.contains { window in
             window.isVisible && window.contentView.map { PresentationTestSupport.views(of: TerminalSplitView.self, in: $0).contains(where: \.sidebarAnimating) } == true
         }

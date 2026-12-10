@@ -263,6 +263,8 @@ pub fn once(envelope: &Envelope) -> Option<(Stream, Option<u64>)> {
 struct Waiting {
     sequence: u64,
     envelope: Envelope,
+    /// Its encoded size, framing included (`Queue::bytes`).
+    size: usize,
     state: Option<Stream>,
     once: Option<Stream>,
     deadline: Option<u64>,
@@ -279,6 +281,8 @@ pub struct Queue {
     pub(crate) flying: std::collections::BTreeSet<Stream>,
     pub(crate) now: u64,
     pub(crate) expired: u64,
+    /// The encoded size of what waits, framing included.
+    bytes: usize,
 }
 
 impl Queue {
@@ -294,19 +298,31 @@ impl Queue {
         let (state, once) = (stream(&envelope), once(&envelope));
         let deadline = once.as_ref().and_then(|(_, life)| *life).map(|life| self.now.saturating_add(life));
         let once = once.map(|(key, _)| key);
+        let mut encoded = Vec::new();
+        messages::wire::sized(&mut encoded, |out| envelope.write(out));
+        let size = encoded.len();
+        self.bytes += size;
         let queue = &mut self.classes[Class::of(&envelope) as usize];
         let own = state.as_ref().filter(|s| whole((s.1, s.2))).or(once.as_ref());
         let place = own.and_then(|own| queue.iter_mut().rev()
             .take_while(|w| w.state.is_some() || w.once.is_some() || !matches!(&w.envelope, Envelope::Notify(n) if (n.route, n.part) == (own.0, own.1)))
             .find(|w| w.state.as_ref().or(w.once.as_ref()) == Some(own)));
         match place {
-            Some(waiting) => (waiting.envelope, waiting.deadline) = (envelope, deadline),
-            None => queue.push_back(Waiting { sequence: self.sequence, envelope, state, once, deadline }),
+            Some(waiting) => {
+                self.bytes -= waiting.size;
+                (waiting.envelope, waiting.deadline, waiting.size) = (envelope, deadline, size);
+            }
+            None => queue.push_back(Waiting { sequence: self.sequence, envelope, size, state, once, deadline }),
         }
     }
 
     pub fn len(&self) -> usize {
         self.classes.iter().map(VecDeque::len).sum()
+    }
+
+    /// The encoded size of what waits, framing included.
+    pub fn bytes(&self) -> usize {
+        self.bytes
     }
 
     /// The streams whose next state waits: one in flight or waiting here.
@@ -340,7 +356,11 @@ impl Queue {
         let now = self.now;
         for queue in &mut self.classes {
             let before = queue.len();
-            queue.retain(|w| w.deadline.is_none_or(|deadline| deadline >= now));
+            queue.retain(|w| {
+                let keep = w.deadline.is_none_or(|deadline| deadline >= now);
+                if !keep { self.bytes -= w.size }
+                keep
+            });
             self.expired += (before - queue.len()) as u64;
         }
     }
@@ -370,7 +390,9 @@ impl Queue {
             });
             (!fenced).then_some((class, at))
         })?;
-        self.classes[class].remove(at).map(|w| (w.envelope, w.state, w.deadline))
+        let waiting = self.classes[class].remove(at)?;
+        self.bytes -= waiting.size;
+        Some((waiting.envelope, waiting.state, waiting.deadline))
     }
 
     pub fn pop(&mut self, from: Class, to: Class) -> Option<Envelope> {
@@ -987,6 +1009,9 @@ impl Out {
     pub(crate) fn test_budget(&mut self, lanes: &crate::udp::Lanes, now: u64) {
         for class in Class::ALL { self.room[class as usize] = lanes.budget(now, class); }
     }
+    /// Room for everything in every class, for a part's tests on a link that never waits.
+    #[cfg(test)]
+    pub(crate) fn test_open_room(&mut self) { self.room = [usize::MAX; Class::ALL.len()]; }
     /// What a pass sends, for a part's tests: its routes' ends finished, then everything said.
     #[cfg(test)]
     pub(crate) fn test_take(&mut self) -> io::Result<Vec<Envelope>> { self.take() }

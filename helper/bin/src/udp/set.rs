@@ -9,17 +9,23 @@ const RUNS: u8 = 0;
 const DELTAS: u8 = 1;
 const BITMAP: u8 = 2;
 
-/// Appends `members` (ascending, each at least 1), as the smallest encoding.
+/// Appends `members` (ascending, each at least 1), as the smallest encoding (the earlier tag on a tie). Runs are
+/// written first; the others only when they could be shorter: deltas take a byte a member at least, the bitmap a byte
+/// for each eight up to the largest.
 pub fn encode(members: &[u64], out: &mut Vec<u8>) {
-    let mut best: Option<Vec<u8>> = None;
-    for tag in [RUNS, DELTAS, BITMAP] {
-        let mut candidate = vec![tag];
-        write(tag, members, &mut candidate);
-        if best.as_ref().is_none_or(|b| candidate.len() < b.len()) {
-            best = Some(candidate);
-        }
+    let mut best = vec![RUNS];
+    write(RUNS, members, &mut best);
+    let bitmap = 1 + members.last().copied().unwrap_or(0).div_ceil(8) as usize;
+    if 1 + members.len() < best.len() {
+        let mut deltas = vec![DELTAS];
+        write(DELTAS, members, &mut deltas);
+        if deltas.len() < best.len() { best = deltas }
     }
-    out.extend(best.unwrap());
+    if bitmap < best.len() {
+        best = vec![BITMAP];
+        write(BITMAP, members, &mut best);
+    }
+    out.extend(best);
 }
 
 fn write(tag: u8, members: &[u64], out: &mut Vec<u8>) {
@@ -55,6 +61,39 @@ fn write(tag: u8, members: &[u64], out: &mut Vec<u8>) {
             }
             out.extend(bits);
         }
+    }
+}
+
+/// The members of an encoded set as runs of consecutive members (first, last), ascending; None when malformed or out
+/// of range, as `decode`.
+pub fn runs(data: &[u8], limit: u64) -> Option<Vec<(u64, u64)>> {
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    let mut add = |first: u64, last: u64| match out.last_mut() {
+        Some((_, end)) if *end + 1 == first => *end = last,
+        _ => out.push((first, last)),
+    };
+    let r = &mut Reader::new(data);
+    match r.u8()? {
+        RUNS => {
+            let (mut next, mut present) = (1u64, true);
+            for _ in 0..=2 * limit {
+                if !r.more() {
+                    return Some(out);
+                }
+                let length = r.varint()?;
+                let end = next.checked_add(length).filter(|end| *end <= limit + 1)?;
+                if present && end > next {
+                    add(next, end - 1);
+                }
+                (next, present) = (end, !present);
+            }
+            None
+        }
+        DELTAS | BITMAP => {
+            for member in decode(data, limit)? { add(member, member) }
+            Some(out)
+        }
+        _ => None,
     }
 }
 

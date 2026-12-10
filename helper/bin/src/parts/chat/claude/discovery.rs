@@ -11,7 +11,7 @@ pub(in crate::parts::chat) struct Discovery {
 }
 impl Discovery {
     pub fn new(helper:&crate::parts::helper::Helper)->Self {
-        Self{worker:discovery::worker::Worker::new(helper.tape(),"chat/claude/discovery".into(),Vec::new()),native:helper.native(),home:helper.home(),remote:helper.remote(),tape:helper.tape(),watch:None,watched:BTreeMap::new(),known:BTreeMap::new(),revision:0,sealed:false,failure:None,scanned:Default::default()}
+        Self{worker:discovery::worker::Worker::paced(helper.tape(),"chat/claude/discovery".into()),native:helper.native(),home:helper.home(),remote:helper.remote(),tape:helper.tape(),watch:None,watched:BTreeMap::new(),known:BTreeMap::new(),revision:0,sealed:false,failure:None,scanned:Default::default()}
     }
     pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.worker.descriptors().into_iter().chain(self.watch.iter().flat_map(|watch|watch.borrow().descriptor())).collect()}
     pub fn scanned(&self,pane:u16,owner:u32,generation:u64)->bool{self.scanned.contains(pane,owner,generation)}
@@ -19,7 +19,10 @@ impl Discovery {
     pub fn seal(&mut self){self.sealed=true;self.close()}
     pub fn refresh(&mut self)->io::Result<u64>{self.revision=self.revision.checked_add(1).ok_or_else(invalid)?;Ok(self.revision)}
     pub fn finished(&mut self)->io::Result<bool>{let joined=self.worker.finished()?;if joined&&let Some(error)=self.failure.take(){return Err(error)}Ok(joined)}
-    pub fn step(&mut self,allowed:bool)->io::Result<Option<(u64,Vec<Session>,Vec<messages::api::SshProcess>)>> {
+    /// When a scan held back after its panes printed is due (worker::PAUSE).
+    pub fn deadline(&self)->Option<u64>{self.worker.deadline()}
+    pub fn step(&mut self,allowed:bool,now:u64)->io::Result<Option<(u64,Vec<Session>,Vec<messages::api::SshProcess>)>> {
+        self.worker.at(now);
         let allowed=allowed&&!self.sealed;
         if !allowed{self.close()}
         if allowed&&!self.worker.resume()?{return Ok(None)}
@@ -110,9 +113,9 @@ fn a_registry_watch_that_cannot_be_made_is_made_later() {
     if isolation::isolated(){return}
     let helper=crate::parts::helper::Helper::fixture(false);let mut discovery=Discovery::new(&helper);
     crate::watch::REFUSED.set(true);
-    let refused=(0..3).map(|_|discovery.step(true).map(drop)).collect::<io::Result<Vec<_>>>();
+    let refused=(0..3).map(|_|discovery.step(true,0).map(drop)).collect::<io::Result<Vec<_>>>();
     crate::watch::REFUSED.set(false);
     refused.expect("a refused watch is not the helper's end");assert!(discovery.watch.is_none());
-    discovery.step(true).unwrap();assert!(discovery.watch.is_some(),"a later pass makes it");
+    discovery.step(true,0).unwrap();assert!(discovery.watch.is_some(),"a later pass makes it");
     discovery.close();
 }

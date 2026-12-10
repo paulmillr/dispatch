@@ -76,12 +76,14 @@ pub(super) fn rollout(bytes:&[u8],expected:&api::SshProcess,session:Option<&str>
 }
 
 impl Discovery {
-    pub fn new(tape:Tape)->Self{Self{worker:discovery::worker::Worker::new(tape,"chat/codex/discovery".into(),Vec::new()),versions:Default::default(),scanned:Default::default(),selected:BTreeMap::new()}}
+    pub fn new(tape:Tape)->Self{Self{worker:discovery::worker::Worker::paced(tape,"chat/codex/discovery".into()),versions:Default::default(),scanned:Default::default(),selected:BTreeMap::new()}}
     pub fn select(&mut self,process:&api::SshProcess,selected:Option<Selected>){match selected {Some(selected)=>{self.selected.insert(process.encoded(),selected);},None=>{self.selected.remove(&process.encoded());}}}
     pub fn selected(&self,process:&api::SshProcess)->Option<&Selected>{self.selected.get(&process.encoded())}
     pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.worker.descriptors()}
     pub fn scanned(&self,pane:u16,owner:u32,generation:u64)->bool{self.scanned.contains(pane,owner,generation)}
-    pub fn step(&mut self,input:impl FnOnce()->Vec<u8>,known:&[api::SshProcess])->io::Result<Option<(Vec<Found>,Vec<api::SshProcess>)>>{
+    pub fn deadline(&self)->Option<u64>{self.worker.deadline()}
+    pub fn step(&mut self,input:impl FnOnce()->Vec<u8>,known:&[api::SshProcess],now:u64)->io::Result<Option<(Vec<Found>,Vec<api::SshProcess>)>>{
+        self.worker.at(now);
         let query=||value::map(vec![("panes",value::bytes(&input())),("known",value::bytes(&value::list(known.iter().map(|process|value::bytes(&process.encoded())).collect()).encoded()))]).encoded();
         let versions=self.versions.clone();
         let complete=self.worker.step_with(query,move|query,stop|{

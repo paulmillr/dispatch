@@ -37,6 +37,9 @@ final class PaneBackend: TerminalBackend {
   /// its old one's): they go into its scrollback above this pane's rows, as one terminal keeps a session's output when the
   /// next one starts (upstream 2dc162c9: a typed login's tab is one local terminal).
   private var kept: Int?
+  /// The rows a view showed when it went back to this Mac's pane (`open`, returning), while that pane's states are blank:
+  /// the typed login's viewer renders its final screen back there, but a state that came before it has nothing of it yet.
+  private var returned: Int?
   /// The rows of the local pane this view showed, down to its cursor, when it went on to a host's pane (ssh typed in a
   /// local tab): given to that pane's terminal with its open (pty.open's above), which goes on below them as 0.1.9's
   /// one local terminal did; `continued` until that pane's first state says how many of them its screen still shows.
@@ -105,6 +108,9 @@ final class PaneBackend: TerminalBackend {
   private var imageRead: Task<Void, Never>?
   private var imageData: [Data: Data] = [:]
   private var images = MobileDrawing.Images()
+  /// What the last state drawn left on the terminal's screen, for the next to draw only the rows that changed; nil
+  /// once something else changed the screen (`show`'s history and scrolling, `regrid`): the next draw is whole.
+  private var onScreen: MobileDrawing.Drawn?
   private static var openings: [AppHelper.Objects.Key: Task<Void, Never>] = [:]
 
   /// The view's tab is a workspace's on the new helper (it has a route); nil otherwise.
@@ -236,6 +242,10 @@ final class PaneBackend: TerminalBackend {
   /// A confirmed pane belongs to its helper's epoch and route; another owner retires its object before opening again.
   func open(_ terminal: UInt64, route: UInt64, epoch: UInt64) {
     guard !closed, epoch == AppHelper.objects.epoch, UInt16(exactly: terminal) != nil else { return }
+    // A host route that ended takes no open (its objects ended with it, `receive(nil)`): the tab's next target, this
+    // Mac's pane once its login's connection lets it go, opens it. Opened anyway, that open was never answered (live:
+    // refused) and held the next one behind it, by which of the two the app handled first.
+    guard !AppHelper.objects.ended(route, epoch: epoch) else { return }
     if self.route != route || owner?.epoch != epoch {
       // What the old object had in flight goes first; its own close does not: nothing follows a close on that object,
       // and on a route that is ending its reply comes whenever the route's end does.
@@ -248,10 +258,11 @@ final class PaneBackend: TerminalBackend {
       let returning = self.route != 0 && route == 0
       release()
       self.route = route
-      leave()
+      leave(moving: true)
       // The typed login's viewer rendered its final screen back into this local pane. Its screen/history
-      // are authoritative again; keeping the remote screen as extra history repeats the same transcript.
-      if returning { kept = nil }
+      // are authoritative again; keeping the remote screen as extra history repeats the same transcript. While its
+      // states are blank the view goes on showing what it showed (`returned`, `show`).
+      if returning { (returned, kept) = (kept, nil) }
       (pane, version, asked, queue) = (nil, 0, nil, [])
       register()
       let key = owner!
@@ -386,7 +397,8 @@ final class PaneBackend: TerminalBackend {
     let at = max(drawn.advanced(by: Self.frame), .now)
     drawing = at
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.seconds(ContinuousClock.now.duration(to: at))) { [weak self] in
-      guard let self else { return }
+      // A read drew this state already (`drawPending`), and a frame scheduled since is the next one's: nothing to draw.
+      guard let self, drawing == at else { return }
       (drawing, drawn) = (nil, .now)
       show()
     }
@@ -405,6 +417,16 @@ final class PaneBackend: TerminalBackend {
   /// another pane keeps what it showed (`kept`) and follows this one from its newest row.
   private func show() {
     guard var state else { return }
+    // A view back on this Mac's pane goes on showing what it showed while that pane's states are blank (no history,
+    // nothing down to the cursor): the typed login's viewer renders its final screen there after them. Should the view
+    // move on first (a replacement session's pane), it keeps those rows (`leave`), instead of a blank screen's.
+    // So does a view whose tab waits for a reconnect (its route went, the strip offers Reconnect): this Mac's pane
+    // shows the login's ssh, not what the tab showed, and the reconnect moves the view on to its replacement session.
+    if filled == nil, returned != nil {
+      if state.historyEnd == state.historyStart, Self.shown(state) == nil { return }
+      if let id = view?.id, TerminalRuntime.shared.hosts.reconnect.state(for: id) != nil { return }
+      returned = nil
+    }
     var at = filled ?? 0, rows: [Api.PtyLine] = []
     if let lines = kept {
       // What the view showed stays: its rows scroll into the scrollback; this pane follows from its newest row. Rows
@@ -413,6 +435,7 @@ final class PaneBackend: TerminalBackend {
       // the pane is followed from the first row after those that scrolled off.
       let off = continued.flatMap { Self.scrolled($0, in: state) }
       session.locked { session.surface.terminal.scrollUp(off ?? lines) }
+      onScreen = nil
       if let off, let own, own.count > off {
         overlay = (state.historyStart, Dictionary(own.indices.dropFirst(off).map { (state.historyStart + UInt64($0), own[$0]) },
                                                   uniquingKeysWith: { first, _ in first }))
@@ -420,7 +443,7 @@ final class PaneBackend: TerminalBackend {
       (kept, continued, own, at, followed) = (nil, nil, nil, off.map { state.historyStart + UInt64($0) } ?? state.historyEnd, true)
     } else if filled == nil || at < state.historyStart || (at == state.historyStart && historyStarted != state.historyStart) {
       session.locked { session.surface.terminal.eraseDisplay(.scrollback, protected: false) }
-      (at, followed) = (state.historyStart, false)
+      (at, followed, onScreen) = (state.historyStart, false, nil)
     }
     let first = at
     for block in history.values.sorted(by: { $0.range.start < $1.range.start }) {
@@ -442,13 +465,14 @@ final class PaneBackend: TerminalBackend {
     // History goes onto the scrollback a screenful at a time, for at most half a frame: the rest the next frame (a
     // 23 MB burst's history pushed at once held the main queue for over a second).
     let started = ContinuousClock.now, screen = max(Int(state.rows), 1)
-    var pushed = 0
+    var pushed = 0, whole = false
     session.locked {
       for start in stride(from: 0, to: rows.count, by: screen) where started.duration(to: .now) < Self.frame / 2 {
         MobileDrawing.push(Array(rows[start..<min(start + screen, rows.count)]), on: session.surface)
         pushed = min(start + screen, rows.count)
+        onScreen = nil
       }
-      MobileDrawing.draw(state, on: session.surface)
+      whole = MobileDrawing.draw(state, on: session.surface, over: &onScreen)
       images.draw(state.images, blobs: imageData, on: session.surface)
     }
     at = pushed < rows.count ? first + UInt64(pushed) : at
@@ -456,7 +480,8 @@ final class PaneBackend: TerminalBackend {
     if let kept = overlay?.rows.filter({ $0.key >= at }) { overlay?.rows = kept }
     (filled, historyStarted, history) = (at, state.historyStart, history.filter { $0.value.range.end > at })
     scrolled()
-    session.refresh()
+    // A whole draw marks every row; rows drawn alone marked themselves.
+    if whole { session.refresh() } else { session.pump() }
     if pushed < rows.count { draw() }
   }
 
@@ -495,8 +520,17 @@ final class PaneBackend: TerminalBackend {
   }
 
   /// The pane this view showed is left for another: its rows on the view are kept (`kept`), nothing else of it.
-  private func leave() {
-    if let state { kept = Int(state.cursor.map { $0.y + 1 } ?? state.rows) }
+  /// `moving`: to another route's pane (`open`), not the next pane bound on this route (`attach`).
+  private func leave(moving: Bool = false) {
+    // Left for another route while this Mac's pane was still blank: what the view showed before it is what it shows.
+    if moving, let rows = returned { (kept, returned) = (rows, nil) }
+    else if let state { kept = Int(state.cursor.map { $0.y + 1 } ?? state.rows) }
+    // No state of the pane it leaves (that pane ended, or none came yet): the rows the view itself shows, down to its
+    // cursor, as a state's would be.
+    else if kept == nil, returned == nil, let cursor = session.locked({ session.surface.terminal.cursorViewport }) {
+      let rows = Int(cursor.y) + (cursor.x > 0 ? 1 : 0)
+      if rows > 0 { kept = rows }
+    }
     (state, history, filled, historyStarted, followed) = (nil, [:], nil, nil, false)
     scrolled()
   }
@@ -509,6 +543,7 @@ final class PaneBackend: TerminalBackend {
       session.surface.terminal.eraseDisplay(.complete, protected: false)
       session.surface.terminal.setCursorPos(1, 1)
     }
+    onScreen = nil
     change()
     show()
   }

@@ -232,6 +232,27 @@ final class NativeChatTranscriptTests: RecordedCase {
         XCTAssertEqual(fixture.scroll.contentView.bounds.minY, offset, accuracy: 0.5)
     }
 
+    /// A followed clip a fraction of a point above the top (what positioning it at the top can leave, here after the
+    /// document measured no taller than the viewport for a moment) is the top, not an elastic overscroll for AppKit to
+    /// return: rows that come next are followed. Treated as a bounce, it stayed there while the clip had moved lately,
+    /// and nothing laid out again after: an approval card arriving then stayed below the fold.
+    func testAFollowedClipAFractionAboveTheTopFollowsTheRowsThatCome() throws {
+        let fixture = try Fixture(count: 2, following: true, elastic: true)
+        defer { AppReplay.retire { fixture.close() } }
+        let clip = try XCTUnwrap(fixture.scroll.contentView as? ElasticClipView)
+        fixture.ids += ["row-2", "row-3", "row-4"]
+        fixture.update()
+        XCTAssertEqual(fixture.position.isAtBottom(tolerance: 1), true)
+        // The clip moves (more than half a point) to just above the top, as rounding leaves it.
+        clip.bouncing = true
+        fixture.scroll.contentView.scroll(to: NSPoint(x: 0, y: -0.05))
+        fixture.scroll.reflectScrolledClipView(fixture.scroll.contentView)
+        fixture.ids += ["row-5", "row-6"]
+        fixture.update()
+        XCTAssertEqual(fixture.position.isAtBottom(tolerance: 1), true,
+                       "Clip \(fixture.scroll.contentView.bounds.minY), document \(fixture.document.frame.height)")
+    }
+
     func testVisibleRowsAreMeasuredBeforePresentationWhileTheLookaheadIsDeferred() async throws {
         let fixture = try Fixture(heights: Self.varied)
         defer { AppReplay.retire { fixture.close() } }

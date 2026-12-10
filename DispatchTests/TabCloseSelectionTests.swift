@@ -190,11 +190,16 @@ final class TabCloseSelectionTests: RecordedCase {
             }
         }
         // A new tab starts its terminal once its view is shown: wait for that, so selecting or closing it next never
-        // races a view the next frame may or may not mount.
+        // races a view the next frame may or may not mount. And for the helper's terminal it made (the tab's `terminal`):
+        // a Close before that reply reached the tab is a local close whose created pane is killed (mux.kill), after it
+        // the helper's own close (mux.dismiss), so which one a run sent depended on that reply's timing.
         func add(_ count: Int) async throws {
             app.workspace.newTab()
             let id = try XCTUnwrap(app.workspace.activeTab?.id)
-            try await app.wait { tabs().count == count && app.runtime.views[id]?.surface != nil }
+            try await app.wait {
+                tabs().count == count && app.runtime.views[id]?.surface != nil
+                    && app.workspace.currentTabs.first { $0.id == id }?.terminal != nil
+            }
         }
         for count in 2...4 { try await add(count) }
         let original = tabs()

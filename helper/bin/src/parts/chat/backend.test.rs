@@ -672,7 +672,8 @@ fn a_codex_turn_is_not_hidden_by_a_retained_terminal_menu() {
     let value = |busy: bool| api::ChatValue {
         key: "codex".into(), busy, activity: busy.then(|| "current-turn".into()), ..Default::default()
     };
-    let state = |backend: &Backend| {
+    let state = |backend: &mut Backend| {
+        backend.flush();
         let top = backend.live[&1].sender.state(&chat::Child::Top).unwrap();
         let value = api::ChatListing::decode(&top.bytes()).unwrap().value;
         (value.busy, value.attention)
@@ -681,17 +682,113 @@ fn a_codex_turn_is_not_hidden_by_a_retained_terminal_menu() {
     // The active notification gets to Chat before the terminal's next snapshot is read.
     backend.receive(Event::Value { chat: 1, value: value(true) });
     backend.step(0).unwrap();
-    let active = state(&backend);
+    let active = state(&mut backend);
     assert!(backend.surface(1).is_some(), "never type into the screen while it still shows a menu");
     backend.receive(Event::Value {
         chat: 1,
         value: api::ChatValue { attention: Some(codex::APPROVAL.into()), dialog: Some("approval".into()), ..value(true) },
     });
     backend.step(1).unwrap();
-    assert_eq!(state(&backend), (true, Some(codex::APPROVAL.into())));
+    assert_eq!(state(&mut backend), (true, Some(codex::APPROVAL.into())));
     backend.receive(Event::Value { chat: 1, value: value(false) });
     backend.step(2).unwrap();
-    let idle = state(&backend);
+    let idle = state(&mut backend);
     assert_eq!(active, (true, None), "a retained terminal menu is not an authoritative active-turn decision");
     assert!(!idle.0 && idle.1.as_deref().is_some_and(|s| s.contains("menu open in Terminal")));
+}
+
+fn said(id:&str,turn:&str,text:&str,completed:bool)->::chat::Item {
+    ::chat::Item{record:api::ChatRecord{id:id.into(),turn:Some(turn.into()),kind:api::ChatKind::ASSISTANT,text:text.into(),completed,time_ms:Some(1),..Default::default()},..Default::default()}
+}
+
+/// Three Pi chats with a history each, their list and states open in one client.
+fn listed()->(super::super::Chat,crate::surface::Out) {
+    use crate::parts::Part;
+    use messages::api::{Call,commands};
+    let mut part=super::super::Chat::new(crate::parts::helper::Helper::fixture(false));
+    {
+        let mut backend=part.backend.borrow_mut();backend.listed=true;
+        for chat in 1..=3u32 {
+            let mut b=binding(chat);b.terminal=chat as u16;
+            backend.bound(b,api::ChatValue{key:"pi".into(),..Default::default()});
+            let items=(0..20).map(|i|said(&format!("{chat}-{i}"),&format!("t{i}"),&format!("answer {i} of chat {chat}"),true)).collect();
+            backend.receive(Event::Records{chat,items,historical:true,earlier:false,reset:false});
+        }
+    }
+    let mut out=crate::surface::Out::default();
+    part.call(1,commands::ChatOpen::ID,&api::ChatOpenParams{object:1,key:api::ChatKey::List}.encoded(),0,&mut out);
+    for chat in 1..=3u32 {
+        part.call(u64::from(chat)*10,commands::ChatOpen::ID,&api::ChatOpenParams{object:chat*10,key:api::ChatKey::Chat(api::ChatKeyChat{chat})}.encoded(),0,&mut out);
+        part.call(u64::from(chat)*10+1,commands::ChatOpen::ID,&api::ChatOpenParams{object:chat*10+1,key:api::ChatKey::Open(api::ChatKeyOpen{chat})}.encoded(),0,&mut out);
+    }
+    (part,out)
+}
+
+/// A pass in which nothing of the chats changed (a terminal printing is such a pass for them) reads no chat's records,
+/// makes no list and tells nothing; a delta to one chat builds that chat once and tells its states and the list.
+/// Each list row's record-made part is what the records say.
+#[test]
+fn an_unchanged_pass_reads_no_records_and_tells_nothing() {
+    let (mut part,mut out)=listed();
+    let lists=|out:&crate::surface::Out|out.envelopes.iter().filter(|e|matches!(e,api::Envelope::Notify(n) if matches!(api::Notify::read(n.part,n.notify,&n.data),Some(api::Notify::Chat(api::notify::Chat::List(_)))))).count();
+    assert_eq!(lists(&out),1,"the list was told once");
+    let (shown,told)=(SHOWN.with(std::cell::Cell::get),out.envelopes.len());
+    let encoded=part.backend.borrow().listing().0;
+    for pass in 1..=20 { part.changed(pass*100,&mut out); }
+    assert_eq!((SHOWN.with(std::cell::Cell::get),out.envelopes.len(),part.backend.borrow().listing().0),(shown,told,encoded));
+    part.backend.borrow_mut().receive(Event::Records{chat:2,items:vec![said("2-new","t20","streaming",false)],historical:false,earlier:false,reset:false});
+    part.changed(3000,&mut out);
+    assert_eq!(SHOWN.with(std::cell::Cell::get),shown+1,"one chat built once");
+    let objects=out.envelopes[told..].iter().filter_map(|e|match e {api::Envelope::Notify(n)=>match api::Notify::read(n.part,n.notify,&n.data) {
+        Some(api::Notify::Chat(api::notify::Chat::List(v)))=>Some(v.object),Some(api::Notify::Chat(api::notify::Chat::Listing(v)))=>Some(v.object),
+        Some(api::Notify::Chat(api::notify::Chat::Records(v)))=>Some(v.object),_=>None},_=>None}).collect::<BTreeSet<_>>();
+    assert_eq!(objects,BTreeSet::from([1,20,21]));
+    let backend=part.backend.borrow();
+    for live in backend.live.values() {
+        let items=live.merge.records();
+        assert_eq!(live.row,(last(&items).0,last(&items).1,reply_ms(&items)));
+    }
+}
+
+/// Deltas to a chat's open message in one pass make one state; the delta hashes its own item only, none of the frozen
+/// history; and a frozen record that changes after all starts the sender over.
+#[test]
+fn a_passes_deltas_build_once_and_a_changed_frozen_record_starts_over() {
+    let mut backend=Backend::new();
+    backend.bound(binding(1),api::ChatValue{key:"pi".into(),..Default::default()});
+    let history=(0..50).map(|i|said(&format!("old-{i}"),&format!("t{i}"),&"history ".repeat(50),true)).collect();
+    backend.receive(Event::Records{chat:1,items:history,historical:true,earlier:false,reset:false});
+    backend.flush();
+    let version=|backend:&Backend|backend.live[&1].sender.state(&::chat::Child::Top).map(|state|state.version());
+    let (top,stamp)=(version(&backend),backend.live[&1].stamp);
+    let (shown,digests)=(SHOWN.with(std::cell::Cell::get),crate::chat::DIGESTS.with(std::cell::Cell::get));
+    let mut text=String::new();
+    for delta in 0..100 {
+        text.push_str(&format!("{delta} "));
+        backend.receive(Event::Records{chat:1,items:vec![said("reply","t50",&text,false)],historical:false,earlier:false,reset:false});
+    }
+    assert_eq!(crate::chat::DIGESTS.with(std::cell::Cell::get)-digests,100,"each delta hashes the one item it changed");
+    backend.flush();
+    assert_eq!(SHOWN.with(std::cell::Cell::get)-shown,1,"one build for the pass");
+    assert_eq!(version(&backend).map(|v|v-top.unwrap()),Some(1),"one new state");
+    assert!(backend.live[&1].stamp>stamp);
+    let frozen=backend.live[&1].frozen.clone();
+    backend.receive(Event::Records{chat:1,items:vec![said("old-3","t3","corrected",true)],historical:true,earlier:false,reset:false});
+    backend.flush();
+    assert_ne!(backend.live[&1].frozen[3],frozen[3]);
+    assert!(version(&backend).unwrap()<=2,"a changed frozen record starts a new sender");
+}
+
+/// Discovery binding a chat again with nothing new (each scan names every session it found) leaves it alone.
+#[test]
+fn an_unchanged_binding_builds_nothing() {
+    let mut backend=Backend::new();
+    let value=api::ChatValue{key:"claude".into(),busy:true,..Default::default()};
+    backend.bound(binding(1),value.clone());backend.flush();
+    let stamp=backend.live[&1].stamp;
+    backend.bound(binding(1),value.clone());
+    assert!(backend.dirty.is_empty());backend.flush();
+    assert_eq!(backend.live[&1].stamp,stamp);
+    backend.bound(binding(1),api::ChatValue{busy:false,..value});
+    assert!(backend.dirty.contains(&1),"a changed value builds");
 }

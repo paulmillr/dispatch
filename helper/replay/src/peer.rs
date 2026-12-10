@@ -98,6 +98,8 @@ pub struct Peer {
     completed: BTreeSet<(u64, u64)>,
     /// The recorded state reports, by route and number.
     states: BTreeSet<(u64, u64)>,
+    /// The routes the helper ended in this link's recording (ssh.ended).
+    ended_routes: BTreeSet<u64>,
     /// Journal rows given (system.row), awaiting or past their echo.
     given: BTreeSet<usize>,
     /// Journal tickets: recorded -> now, and now -> recorded.
@@ -189,6 +191,9 @@ pub struct Peer {
     /// The helper's fixture I/O, in recorded order: a request goes once the link is where the helper wrote it, an answer
     /// holds the helper's link frames recorded after it until the app gave it (`fence`).
     fixture: Vec<Fixture>,
+    /// The app's calls a keyed run took (route, number): their run answers the last one only, so one can still be in
+    /// flight when the app cancels it (at teardown, the calls not answered yet).
+    keyed: BTreeSet<(u64, u64)>,
 }
 
 /// A recorded system.call frame's params.
@@ -630,6 +635,11 @@ fn subscription(call: &EnvelopeCall) -> Option<u32> {
 fn read_only(call: &EnvelopeCall) -> bool { matches!(Command::read(call.part, call.command, &call.params), Some(Command::Git(command::Git::Open(_)))) }
 
 /// Ends an object's lifetime (a view's chat list, pty, tree, files or git state going away).
+/// The route an ssh.close names.
+fn ssh_close(call: &EnvelopeCall) -> Option<u64> {
+    (call.part == commands::SshClose::PART && call.command == commands::SshClose::ID).then(|| messages::api::SshRoute::decode(&call.params)).flatten().map(|p| p.route)
+}
+
 fn closes(call: &EnvelopeCall) -> bool {
     matches!(Command::read(call.part, call.command, &call.params), Some(Command::Mux(command::Mux::Close(_)) | Command::Chat(command::Chat::Close(_))
         | Command::Pty(command::Pty::Close(_)) | Command::Git(command::Git::Close(_)) | Command::Files(command::Files::Close(_))))
@@ -958,7 +968,18 @@ impl Peer {
 
     /// A link's `frames` whose journal rows begin at row `offset` of the case's journal (`rows`: all of the case's).
     fn at(frames: Vec<Frame>, rows: Vec<(SystemRow, u64)>, offset: usize) -> Self {
-        let states = frames.iter().filter_map(|f| match &f.envelope { Some(Envelope::Call(c)) if f.read && key(c).is_some() && Command::report(c.part, c.command) => Some((c.route, c.call)), _ => None }).collect();
+        let mut states: BTreeSet<(u64, u64)> = frames.iter().filter_map(|f| match &f.envelope { Some(Envelope::Call(c)) if f.read && key(c).is_some() && Command::report(c.part, c.command) => Some((c.route, c.call)), _ => None }).collect();
+        // The routes the helper ended (ssh.ended), and the app's ssh.close of one recorded after its end: the helper only
+        // releases an ended route then (parts/ssh.rs), so whether the app sent it, before or after that end reached it,
+        // was timing. Such a close is passed by when the app does not send it, as a state report is.
+        let mut ended_routes = BTreeSet::new();
+        for f in &frames {
+            match &f.envelope {
+                Some(Envelope::Notify(n)) if !f.read => if let Some(Notify::Ssh(messages::api::notify::Ssh::Ended(e))) = Notify::read(n.part, n.notify, &n.data) { ended_routes.insert(e.route); },
+                Some(Envelope::Call(c)) if f.read && ssh_close(c).is_some_and(|route| ended_routes.contains(&route)) => { states.insert((c.route, c.call)); }
+                _ => {}
+            }
+        }
         let journal = |f: &Frame| match &f.envelope { Some(Envelope::Call(c)) if f.read && system(c) && ![commands::SystemClose::ID, commands::SystemStep::ID].contains(&c.command) => Some(c.clone()), _ => None };
         let opens: BTreeMap<u64, (usize, SystemOpenParams)> = frames.iter().enumerate().filter_map(|(i, f)| journal(f).and_then(|c| open(&c)).map(|p| (p.ticket, (i, p)))).collect();
         // Each frame's place in the case's journal: the rows before it.
@@ -1090,10 +1111,10 @@ impl Peer {
         let call = |i: usize| match &frames[i].envelope { Some(Envelope::Call(c)) => Some((c.route, c.call)), _ => None };
         let stepped: BTreeMap<usize, usize> = steps.iter().flat_map(|&(open, row)| [Some(open), row].into_iter().flatten().map(move |i| (i, open)))
             .flat_map(|(i, open)| [Some(i), call(i).and_then(|k| results.get(&k).copied())].into_iter().flatten().map(move |i| (i, open))).collect();
-        Self { frames, rows, calls: BTreeMap::new(), members: Vec::new(), objects: BTreeMap::new(), aliases: BTreeMap::new(), runs: BTreeMap::new(), taken: Vec::new(), sent: Vec::new(), ended: false, observed:false, completed: BTreeSet::new(), states,
+        Self { frames, rows, calls: BTreeMap::new(), members: Vec::new(), objects: BTreeMap::new(), aliases: BTreeMap::new(), runs: BTreeMap::new(), taken: Vec::new(), sent: Vec::new(), ended: false, observed:false, completed: BTreeSet::new(), states, ended_routes,
             given: BTreeSet::new(), tickets: BTreeMap::new(), ticket_aliases: BTreeMap::new(), observations, renderers, typed: BTreeMap::new(), steps, stepped, asked: BTreeSet::new(), last: BTreeMap::new(), unseen: BTreeSet::new(),
             origins:BTreeMap::new(),owners:BTreeMap::new(),ends, noting: BTreeSet::new(), received: 0, wired: 0, landed: BTreeMap::new(), noted: BTreeMap::new(), windows, freed: BTreeSet::new(), armed: None, results, cancelled, inert, turns, beyond: 0, let_go: BTreeSet::new(), deferred: BTreeSet::new(), twins, commands, requests, shapes, keys, kinds, front: std::cell::Cell::new(0),
-            before, asks, replies, lives: lives.into_iter().map(|(_, p)| p).collect(), streamed, unfinished: BTreeMap::new(), acted: 0, mains, stream_of, values, streams, drift: BTreeMap::new(), held: Vec::new(), openings: BTreeSet::new(), extra: BTreeSet::new(), fixture: Vec::new() }
+            before, asks, replies, lives: lives.into_iter().map(|(_, p)| p).collect(), streamed, unfinished: BTreeMap::new(), acted: 0, mains, stream_of, values, streams, drift: BTreeMap::new(), held: Vec::new(), openings: BTreeSet::new(), extra: BTreeSet::new(), fixture: Vec::new(), keyed: BTreeSet::new() }
     }
 
     /// What the helper sent before the app's first frame.
@@ -1159,6 +1180,7 @@ impl Peer {
             && let Some(open) = self.runs.get_mut(&run) {
             let outcome = open.outcome.clone().map(|outcome| Envelope::Result(EnvelopeResult { route: call.route, call: call.call, outcome }));
             open.sent = EnvelopeCall { call: call.call, ..sent };
+            self.keyed.insert((call.route, call.call));
             if let Some((_, _, lives)) = self.members.last_mut().filter(|(r, recorded, _)| *r == call.route && recorded.contains(&open.number)) { lives.insert(call.call); }
             return Ok(outcome.into_iter().collect());
         }
@@ -1247,7 +1269,21 @@ impl Peer {
     /// The app's held step, answered once every app frame the recording had before its step was done.
     fn step(&mut self) -> io::Result<Vec<Envelope>> {
         let Some(mut envelope) = self.held.first().cloned() else { return Ok(Vec::new()) };
-        let at = self.frames.iter().position(|f| f.read && !f.done && matches!(&f.envelope, Some(Envelope::Call(c)) if system(c) && c.command == commands::SystemStep::ID));
+        let step = |f: &Frame| f.read && matches!(&f.envelope, Some(Envelope::Call(c)) if system(c) && c.command == commands::SystemStep::ID);
+        let at = self.frames.iter().position(|f| !f.done && step(f));
+        // The app's steps on a link that recorded none: a runtime's helper after its case's lease went to the journal
+        // helper, recorded before the app marked its steps there too (AppReplay.step). That recording orders nothing
+        // on this link by the test's steps: each is answered as it comes. So is the teardown's step on such a link
+        // recorded before the teardown went there too (AppReplay.teardown): none of its steps is the teardown.
+        let named = |f: &Frame, name: &str| step(f) && matches!(&f.envelope, Some(Envelope::Call(c))
+            if messages::api::SystemStepParams::decode(&c.params).is_some_and(|p| p.name == name));
+        let teardown = matches!(&envelope, Envelope::Call(c) if messages::api::SystemStepParams::decode(&c.params).is_some_and(|p| p.name == "teardown"));
+        if at.is_none() && (!self.frames.iter().any(step) || teardown && !self.frames.iter().any(|f| named(f, "teardown")))
+            && let Envelope::Call(call) = &envelope {
+            let reply = Envelope::Result(EnvelopeResult { route: call.route, call: call.call, outcome: Outcome::Ok(Vec::new()) });
+            self.held.remove(0);
+            return Ok(std::iter::once(reply).chain(self.emit()?).collect());
+        }
         let Some(at) = at else { return Err(self.differs(&described(&envelope))) };
         // A source location is diagnostic (the upstream test's step is identified by order). Keep its filename and
         // named barriers exact, and validate this next step before `take` can find a later step with the same name.
@@ -1286,6 +1322,7 @@ impl Peer {
         // application's end is, and its receipt acknowledges it.
         f.read && !f.done && !f.adopted && !own.as_ref().is_some_and(|p| !io_too || p.kind.starts_with("value.") || observes_io(p) || p.kind.starts_with("replay.") && p.kind != "replay.application.end")
             && !(key(c).is_some() && Command::report(c.part, c.command)) && !self.refused(c.route, c.call)
+            && !(ssh_close(c).is_some() && self.states.contains(&(c.route, c.call)))
     }
 
     /// The app's link ended: where the recording's did, or the replay diverged (it names the frame it expected).
@@ -1393,9 +1430,12 @@ impl Peer {
         if let Envelope::Call(call) = envelope && let Some(reply) = self.untaken(call) { return Ok(reply) }
         if let Envelope::Call(call) = envelope && let Some(reply) = self.unrecorded(call) { return Ok(reply) }
         // A cancel the recording lacks of a call the replay knows raced that call's answer (mosh.md: app replay as the old
-        // app's): a recorded answer still comes, the app drops it, as when a real cancel arrives too late.
+        // app's): a recorded answer still comes, the app drops it, as when a real cancel arrives too late. A keyed run's
+        // call is one too: the run answers its last call when the recording's answer comes, so whether a state report
+        // (a resize, a show) was still in flight when the app cancelled what it had in flight (its teardown) was timing.
         if let Envelope::Cancel(c) = envelope
-            && (self.extra.contains(&(c.route, c.call)) || self.calls.iter().any(|(&(route, _), &live)| route == c.route && live == c.call)
+            && (self.extra.contains(&(c.route, c.call)) || self.keyed.contains(&(c.route, c.call))
+                || self.calls.iter().any(|(&(route, _), &live)| route == c.route && live == c.call)
                 || self.members.iter().any(|(route, _, lives)| *route == c.route && lives.contains(&c.call))) {
             eprintln!("replay-peer relaxed: late {}", described(envelope));
             return Ok(Vec::new());
@@ -1439,7 +1479,8 @@ impl Peer {
         let empty = Outcome::Ok(Vec::new());
         // A close is always acknowledged: every part ends an object it has, or has none to end, without an error.
         let known = same.first().filter(|first| same.iter().all(|o| o == *first)).cloned()
-            .or_else(|| ((!any.is_empty() && any.iter().all(|o| *o == empty)) || closes(call)).then_some(empty));
+            .or_else(|| ((!any.is_empty() && any.iter().all(|o| *o == empty)) || closes(call)
+                || ssh_close(call).is_some_and(|route| self.ended_routes.contains(&route))).then_some(empty));
         eprintln!("replay-peer relaxed: {} {label}", if known.is_some() { "answered" } else { "unrecorded" });
         self.extra.insert((call.route, call.call));
         let outcome = known.unwrap_or_else(|| Outcome::Error("unavailable: Not in the recording: the helper did not answer this request.".into()));

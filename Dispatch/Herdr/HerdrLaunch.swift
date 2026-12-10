@@ -65,9 +65,11 @@ final class HerdrLaunch {
     }
 
     /// A Reconnect's own login asks through askpass (`SSHReconnectLogin.authenticate`): its program, and the mailbox its
-    /// prompts come to, made the first time one runs (the helper's terminals need neither).
+    /// prompts come to, made the first time one runs (the helper's terminals need neither). A replay made no folder
+    /// (`renew`'s is a recorded value) and starts no ssh to run the program: only the mailbox's recorded files come.
     func listen() throws {
-        guard watcher == nil, let directory = activeDirectory else { return }
+        guard watcher == nil, mailbox == nil, let directory = activeDirectory else { return }
+        guard !AppReplay.replayed else { return try watch(directory) }
         let bin = directory.appendingPathComponent("bin")
         if !FileManager.default.fileExists(atPath: bin.path) { try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: false) }
         let askpass = bin.appendingPathComponent(SSHAskpass.program)
@@ -78,6 +80,18 @@ final class HerdrLaunch {
 
     /// Wakes on the mailbox's changes, as the journal records them (or hands them back in a replay).
     private func watch(_ directory: URL) throws {
+        if !AppReplay.replayed { try observe(directory) }
+        mailbox = try AppReplay.open(kind: "launch.mailbox", input: AppReplay.value(directory.path))
+        if let mailbox, mailbox.replaying {
+            try mailbox.listen({ [weak self] event in
+                guard event.kind == "in.file", let file = try? AppReplay.decode(File.self, event.value) else { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(URL(fileURLWithPath: file.path), file.data) } }
+            }, failed: { _ in })
+        }
+    }
+
+    /// The folder's own changes, live.
+    private func observe(_ directory: URL) throws {
         let descriptor = open(directory.path, O_EVTONLY)
         guard descriptor >= 0 else { throw HerdrFailure("The launch mailbox could not be watched.") }
         let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
@@ -90,13 +104,6 @@ final class HerdrLaunch {
         watcher.setCancelHandler { Darwin.close(descriptor) }
         watcher.resume()
         self.watcher = watcher
-        mailbox = try AppReplay.open(kind: "launch.mailbox", input: AppReplay.value(directory.path))
-        if let mailbox, mailbox.replaying {
-            try mailbox.listen({ [weak self] event in
-                guard event.kind == "in.file", let file = try? AppReplay.decode(File.self, event.value) else { return }
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(URL(fileURLWithPath: file.path), file.data) } }
-            }, failed: { _ in })
-        }
     }
 
     func environment(for id: UUID) -> [String: String] {

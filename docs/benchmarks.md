@@ -33,7 +33,7 @@ python3 scripts/benchmark.py run --suite full --environment vm --desktop --label
 - `compare` prints median changes. The JSON adds p95 only at ≥20 observations and p99 at ≥1,000, and omits percent change for zero or negative baselines.
 - `compare` rejects mismatched environment, configuration, SSH backend, suite version, duration, repetitions, metrics/units, or fixed sample counts. Never pool hardware and VM runs. Keep display, power, and tools fixed, and alternate before/after runs to probe noise.
 
-**Adding a workload:** exercise production code and assert correct output. Keep fixture setup and compilation outside timed sections. Register UI workloads in `QUICK`/`FULL` and their reports in `EXPECTED`, and bump `VERSION` whenever fixtures, measurement boundaries, or semantics change. The helper's terminal engine is measured headless on recorded streams by `cargo bench --offline --bench bench` and `--bench wire` in `helper/term` ([its README](../helper/term/README.md)); `helper/bin` has no benchmarks of its own. Harness self-tests: `python3 test/benchmark.py`.
+**Adding a workload:** exercise production code and assert correct output. Keep fixture setup and compilation outside timed sections. Register UI workloads in `QUICK`/`FULL` and their reports in `EXPECTED`, and bump `VERSION` whenever fixtures, measurement boundaries, or semantics change. The helper's terminal engine is measured headless on recorded streams by `cargo bench --offline --bench bench` and `--bench wire` in `helper/term` ([its README](../helper/term/README.md)); `helper/bin` has none of its own but the measurement under agent load ([below](#the-helper-under-agent-load)) and the UDP link's ([below](#a-host-over-udp-under-bulk-data)). Harness self-tests: `python3 test/benchmark.py`.
 
 ## Specialized scripts
 
@@ -458,6 +458,146 @@ The cost is not additive: it is reveal frames × markdown × message length, and
 Draws and layouts barely differ between the first and third rows, so the cost is not pixels but what each frame runs
 over the whole message. The benchmark exaggerates length (real Codex replies were a median 259 characters) and
 understates rate (20 deltas a second against an estimated 50–150).
+
+## The helper under agent load
+
+`helper/bin/tests/process/energy.rs` measures what a local helper costs while agents run in its panes: real Claude Code
+and Codex (the pinned `build/test-tools` ones) against their loopback fixtures, in a helper with a private root, no app.
+It reads the helper's CPU time and interrupt wakeups with `proc_pid_rusage` (all its threads, the discovery workers
+included) and prints `ENERGY <phase> <metric> <value>` lines. Ignored by default; run it by name, best against a
+Release helper (`DISPATCH_TEST_HELPER`), on an otherwise idle Mac:
+
+```sh
+cd helper && cargo build --release --offline -p dispatch-helper --bin dispatch-helper
+DISPATCH_TEST_HELPER=$PWD/target/release/dispatch-helper DISPATCH_TEST_CLAUDE=$PWD/../build/test-tools/bin/claude \
+  DISPATCH_TEST_CODEX=$PWD/../build/test-tools/bin/codex DISPATCH_ENERGY_SECONDS=30 \
+  cargo test --offline --test process energy:: -- --ignored --nocapture --test-threads 1
+```
+
+- `energy_claude_agents`: 20 panes (the Claude fixture server, five Claude Code agents, fourteen shells), the chat list
+  and each agent's chat (listing and open records) open, three turns each. Phase `idle`: nothing happens for the window.
+  Phase `busy`: every agent is asked again whenever it is idle (`thinking long reply`), four agent terminals shown.
+- `energy_codex_stream`: a Codex conversation seeded with 40 turns (`scripts/seed-codex-history.py --paragraphs 6`),
+  resumed in a pane with its chat open, streams a 4,800-character reply (one 12-character delta every 20 ms); a shell
+  in another shown pane is typed into every 200 ms and each echo timed (`echo_ms_*`).
+
+Repeat each run at least three times and compare the spread. Measured 2026-12-09, Release helper, before and after the chat changes of that day (each value: three runs):
+
+| Phase | Helper CPU, before | after | Interrupt wakeups/s, before | after |
+| --- | ---: | ---: | ---: | ---: |
+| idle | 0.91–0.94% | 0.73–0.74% | 68 | 68 |
+| busy | 35–38% | 17.9–18.4% | 600–672 | 472–500 |
+| stream | 28.7–28.9% | 10.9–11.2% | 852–876 | 1,315–1,536 |
+
+With discovery paced to one print-started scan a second as well (three runs): idle 0.68–0.73%, busy 4.87–5.08%,
+stream 4.40–4.68%; wakeups 68, 335–348 and 919–931 a second. The stream's echo in another pane went from a median of
+4.0 ms to 2.0 ms.
+
+The final helper of that day (the UDP link's changes too), with the first two helpers run interleaved with it in one
+sitting (three rounds; one run each of the first and last was disturbed by the host, tens of thousands of wakeups a
+second, and is left out): idle 1.13–1.16% / 0.86–0.87% / 0.85–0.89%, busy 38.7–38.8% / 20.9–21.7% / 6.84–6.96%,
+stream 42.2–43.2% / 17.4–17.6% / 7.80–8.05%, for before / after the chat changes / final. Absolute values move with
+the host's state (the same helper measured 4.9% busy earlier that day): compare helpers run in one sitting.
+
+### The chat list in the app
+
+`ChatEnergyBenchmarkTests/testChatListCostUnderAgentLoad` measures what the host's chat list costs the Mac app: 18 tabs
+on the local host, five running Claude Code and one Codex (a seeded history) against their loopback fixtures, twelve
+plain shells; three passes of `idle` (20 s, every agent idle) and `busy` (30 s, each Claude agent asked again two
+seconds after it answers, Codex streaming a long reply). It counts the `chat.list` values the links take and their
+handling time on the main actor (`ChatLink.listsTaken`, DEBUG only), their bytes, one state's decode time (the link
+decodes off the main actor, once per value), and the test host's and the helper's CPU. Disabled in every suite:
+
+```sh
+python3 test/vm.py --vm disp1 test --live DispatchTests/ChatEnergyBenchmarkTests/testChatListCostUnderAgentLoad
+```
+
+Measured 2026-12-09 in a VM, Debug, two processes of three passes each per mode. The busy phase, one list per tab
+(before) against one list per host (`ChatLink.share`):
+
+| Busy phase | One list per tab | One list per host |
+| --- | ---: | ---: |
+| List values taken | 22.7–33.5/s on 18 objects | 1.2–1.8/s on 1 object |
+| List changes | 1.3–1.9/s | 1.2–1.8/s |
+| Main-actor handling | 0.16–0.21 ms/s (6 µs each) | 0.10–0.17 ms/s (61–99 µs each: it names 18 links' chats) |
+| Decoding, on the link's actor | 0.63–1.39 ms/s | 0.03–0.08 ms/s |
+| List bytes | 53–78 KB/s | 2.7–4.2 KB/s |
+| One state (6 rows) | 2,332 bytes | 2,332 bytes |
+| Test host CPU | 12.6–14.2% | 9.5–14.0% |
+| Helper CPU | 16.6–19.0% | 11.6–17.8% |
+
+Idle: no list values in either mode, test host 0.9–1.3%. The CPU spread follows the agents' load from run to run (the
+helper's CPU moves with it); the list's own cost is in the handling and decoding rows, under 2 ms a second either way.
+Over SSH each tab's copy would also cross the link (one copy: about 390 bytes a row).
+
+## A host over UDP under bulk data
+
+`energy_udp_bulk` (`helper/bin/tests/process/energy/udp.rs`, beside the agent-load bench above) opens a host on UDP
+through the ssh fixture the process tests use (the host is this Mac, its helper the one under test), reads a 20 MB file
+from it (`files.read`) and stores a 4 MB attachment on it (`chat.attachment.put`), both of bytes that do not
+compress. For each phase it prints the time, the throughput and, for each helper process (`local`; `ssh`, the
+viewer's end of the UDP link; `udp`, the host's server), its CPU in milliseconds and per wall second and its interrupt
+wakeups (`proc_pid_rusage`). With `DISPATCH_UDP_DELAY` (ms each way) or `DISPATCH_UDP_RATE` (bits a second each way) the
+datagrams cross a shaped path in the test's own process (`Shaper`: the viewer reaches the host at `[::1]`, the server
+listens on `127.0.0.1` at the same port; a bottleneck queue of 1000 datagrams, then the delay, as netem's), no root
+needed; without them, loopback directly. `DISPATCH_UDP_PHASES=up` runs the upload alone. Ignored by default; a Release helper, on an otherwise idle Mac, three runs
+each:
+
+```sh
+cd helper && cargo build --release --offline -p dispatch-helper --bin dispatch-helper
+DISPATCH_TEST_HELPER=$PWD/target/release/dispatch-helper DISPATCH_UDP_DELAY=25 DISPATCH_UDP_RATE=20000000 \
+  cargo test --offline --test process energy::udp:: -- --ignored --nocapture --test-threads 1
+```
+
+On loopback a phase takes well under a second and its numbers scatter; compare `cpu_ms` there, and the shaped path
+(25 ms each way, 20 Mbit/s: a home line) for CPU per second.
+
+Measured 2026-12-09 on the shaped path, Release helpers, three runs each, before the UDP changes of that day and after
+each (CPU time per phase of the viewer's `ssh` process; the host's `udp` and `local` moved alike unless said):
+
+| Helper | 20 MB down | `ssh` CPU | 4 MB up | `ssh` CPU |
+| --- | --- | --- | --- | --- |
+| before | 8.71–8.74 s | 293–630 ms | 1.75 s | 961–1,006 ms (55–57% of a core: a spin past the 1 MiB window) |
+| no spin past the window | 8.71–8.77 s | 291–579 ms | 1.75–1.76 s | 57–120 ms |
+| + late acks, slow-path timeout | 8.70–8.71 s | 290–297 ms | 1.75 s | 59–61 ms |
+| + large envelopes and chat/git pieces paced | 8.71–8.76 s | 293–306 ms | 1.75–2.20 s | 64–68 ms |
+| + acks list only what is new | 8.71–8.78 s | about 10% less | 1.74–2.22 s | about 10% less |
+
+The highest CPU figures of the first two rows are one run each in which every process took about twice its usual
+time. Pacing the rest of a large envelope costs a short upload on a fast path its ramp-up (the pace's window grows
+by a quarter a round); in return a keystroke during it is echoed about a round trip later instead of behind the
+queued upload (`bench_echo_during_upload`, 20 Mbit/s: 307 → 52 ms). The upload's time is bimodal from the fourth row
+on (1.75 s or 2.1–2.4 s): it depends on what the uploading side's pace learned before it, from the few pings it sent
+during the download (a ping's round trip includes that download's queue, so its pace may start counting a queue and
+grow slowly). A first version of the last row made those pings more frequent (an ack asked for an ack once it listed
+256 numbers) and took 2.46–2.61 s in 5 of 6 runs; the last row is its replacement, measured alternating with the row
+before it (6 runs each, same spread).
+
+## The UDP link on a simulated path
+
+The lanes of both ends over a path simulated on a clock of its own (`udp/fixture.rs` `Path`: per direction a delay,
+jitter, a rate with netem's queue, loss, duplicates, reordering), deterministic for a seed and run in well under a
+second, so before and after compare exactly. Four measurements, run by name:
+
+```sh
+cd helper && cargo test --offline -p dispatch-helper --lib bench_ -- --ignored --nocapture
+```
+
+- `bench_typing_on_slow_3g`: the bed's `devtools-slow-3g` profile (1000 ms and 400 kbit/s each way), two minutes of
+  typing (words of six keys 150 ms apart, 1.5 s between words; each key answered with its result and a screen of a
+  root and a 300-byte chunk): payload given to the lanes, bytes sent both ways and their ratio, echo times, each
+  side's losses, probes and copies, and the steps where the lanes woke for nothing (`idle_wakeups`).
+- `bench_echo_during_upload`: a 3 MiB call from the viewer and a key 200 ms later answered with a screen, over 20 and
+  2 Mbit/s paths of 25 ms each way: the echo's time from the key, when the upload came, the bytes each side sent.
+- `bench_exchange`: 200 commands of up to 3,000 bytes answered with results of up to 5,000 bytes, over 1000 ms (with
+  and without 5% loss, and slow-3g's rate) and 50 ms paths: whether everything came in order and was acknowledged,
+  and the bytes sent against the payload.
+- `bench_ack_handling` (`udp/conn.test.rs`, best with `--release`): 100,000 datagrams one way between two
+  connections; the time the sender spent opening the receiver's acks, per datagram, and the most numbers an ack
+  listed.
+
+The simulation does not discover the path's MTU (every datagram is 1,200 bytes at most) and its screens are made up;
+the bed (`helper/bed`, Linux) measures the real thing.
 
 ## SSH traffic of a remote host
 

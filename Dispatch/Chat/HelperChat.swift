@@ -520,6 +520,15 @@ final class HelperChat {
     try await link.open(refresh: refresh)
   }
 
+  /// `open(refresh: true)` after the open in flight (ChatLink.reopen).
+  func reopen() async throws {
+    try Task.checkCancellation()
+    let link = try linked()
+    link.receive = { [weak self] event in self?.receive?(event) }
+    link.failed = { [weak self] error in self?.failed?(error) }
+    try await link.reopen()
+  }
+
 
   @discardableResult
   func close() -> [Task<Void, Never>] {

@@ -1,6 +1,7 @@
 //! Native harness records merged directly in the generated Chat shapes.
 use messages::api::{ChatKind, ChatPatch};
-use std::collections::{BTreeMap, BTreeSet};
+use messages::sha256::Hash;
+use std::{collections::{BTreeMap, BTreeSet}, rc::Rc};
 
 /// A native conversation after the shared owner verified its process and terminal scope.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +40,6 @@ pub(crate) struct Parsed {
     /// Claude: the subagents its transcript says run (upstream 82d7d1c), read with the latest page.
     pub agents:Vec<crate::parts::chat::claude::Launched>,
 }
-
 fn identity(item: &chat::Item, bytes: &mut Vec<u8>) {
     let record = item.record.encoded();
     for part in std::iter::once(record.as_slice()).chain(std::iter::once(item.output.as_bytes()))
@@ -51,16 +51,45 @@ fn identity(item: &chat::Item, bytes: &mut Vec<u8>) {
     for child in &item.children { identity(child, bytes); }
 }
 
+/// What a record says in whole (its detached large parts and subagent records included): two records with one
+/// identity are the same delivery.
+fn whole(item: &chat::Item) -> Hash {
+    let mut bytes = Vec::new();
+    identity(item, &mut bytes);
+    messages::sha256::hash(&bytes)
+}
+
+/// An item's content as the chat's sender compares a frozen item (its record, output and diffs), computed once when the
+/// item is made or changed.
+pub fn digest(item: &chat::Item) -> Hash {
+    #[cfg(test)]
+    DIGESTS.with(|count| count.set(count.get() + 1));
+    let mut bytes = item.record.encoded();
+    for text in std::iter::once(&item.output).chain(&item.diffs) { messages::wire::text(&mut bytes, text); }
+    messages::sha256::hash(&bytes)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many items `digest` hashed on this thread.
+    pub static DIGESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
-    pub value: chat::Item,
+    /// Shared with what the chat hands out (`shared`); changed by copying when it is shared.
+    pub value: Rc<chat::Item>,
     /// A merged presentation keeps its first id; later source ids still address that item.
     sources: BTreeSet<String>,
+    /// Its first position in the chat's order.
+    offset: u64,
+    digest: Hash,
 }
 
 impl Item {
-    fn new(value: chat::Item) -> Self {
-        Self { sources: [value.record.id.clone()].into(), value }
+    /// Its digest is made where it is merged or added (`insert`).
+    fn new(value: Rc<chat::Item>) -> Self {
+        Self { sources: [value.record.id.clone()].into(), offset: u64::MAX, digest: Hash::default(), value }
     }
 
     fn textual(&self) -> bool { matches!(self.value.record.kind.0, 2..=4) }
@@ -73,11 +102,17 @@ impl Item {
     }
 
     fn merge(&self, previous: &Self, historical: bool) -> Self {
+        let mut value = self.merged(previous, historical);
+        value.digest = digest(&value.value);
+        value
+    }
+
+    fn merged(&self, previous: &Self, historical: bool) -> Self {
         let (a, b) = (&self.value.record, &previous.value.record);
         if b.completed && !a.completed && a.kind == b.kind {
             if historical {
-                let mut value = previous.merge(self, false);
-                value.value.record.id = b.id.clone();
+                let mut value = previous.merged(self, false);
+                Rc::make_mut(&mut value.value).record.id = b.id.clone();
                 return value;
             }
             let mut value = previous.clone();
@@ -86,11 +121,12 @@ impl Item {
             return value;
         }
         let mut value = self.clone();
-        value.value.record.id = b.id.clone();
         value.sources.extend(previous.sources.iter().cloned());
         value.fill(previous);
-        value.value.record.completed |= b.completed;
-        let patch = &mut value.value.record.patch;
+        let record = &mut Rc::make_mut(&mut value.value).record;
+        record.id = b.id.clone();
+        record.completed |= b.completed;
+        let patch = &mut record.patch;
         let preview = patch.is_some_and(|p| matches!(p.0, 0 | 1));
         if let Some(old) = b.patch {
             if b.completed && preview || old.0 == 1 && *patch == Some(ChatPatch(0)) {
@@ -99,12 +135,13 @@ impl Item {
         } else if b.completed && preview {
             *patch = Some(ChatPatch(if b.exit_code.unwrap_or(0) == 0 { 2 } else { 3 }));
         }
-        if b.patch.is_some() { value.value.record.title = "apply_patch".into(); }
+        if b.patch.is_some() { record.title = "apply_patch".into(); }
         value
     }
 
     fn fill(&mut self, other: &Self) {
-        let (a, b) = (&mut self.value, &other.value);
+        let b = &other.value;
+        let a = Rc::make_mut(&mut self.value);
         if a.record.text.is_empty() { a.record.text.clone_from(&b.record.text); }
         if a.record.title.is_empty() { a.record.title.clone_from(&b.record.title); }
         if a.output.is_empty() { a.output.clone_from(&b.output); }
@@ -129,68 +166,87 @@ pub struct Turn {
     pub items: Vec<Item>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Chat {
     turns: Vec<Turn>,
-    events: Vec<(u64, chat::Item)>,
+    events: Vec<(u64, Rc<chat::Item>, Hash)>,
     ending_events: BTreeMap<String, usize>,
-    seen: BTreeSet<Vec<u8>>,
-    offsets: BTreeMap<(String, String), u64>,
+    /// The identities of the historical records taken (pages repeat them); a live record's newest identity by its id
+    /// (a stream repeats its last delta, never an earlier one), so a stream keeps one per record, not one per delta.
+    seen: BTreeSet<Hash>,
+    latest: BTreeMap<String, Hash>,
     positions: Option<(u64, u64)>,
+    /// Changes with every delivery and reset: what a copy made from it was made of.
+    generation: u64,
 }
 
 impl Chat {
     pub fn turns(&self) -> &[Turn] { &self.turns }
 
+    pub fn generation(&self) -> u64 { self.generation }
+
     pub fn ordered(&self) -> Vec<(&str, &Item)> {
-        let mut rows: Vec<_> = self.turns.iter().flat_map(|turn| turn.items.iter()
-            .map(move |item| (self.offset(&turn.id, item), turn.id.as_str(), item))).collect();
-        rows.sort_by_key(|row| row.0);
-        rows.into_iter().map(|(_, turn, item)| (turn, item)).collect()
+        let mut rows: Vec<_> = self.turns.iter().flat_map(|turn| turn.items.iter().map(move |item| (turn.id.as_str(), item))).collect();
+        rows.sort_by_key(|(_, item)| item.offset);
+        rows
     }
 
-    pub fn records(&self) -> Vec<chat::Item> {
-        let mut records=self.ordered().into_iter().map(|(turn,item)|(self.offset(turn,item),item.value.clone())).collect::<Vec<_>>();
-        records.extend(self.events.iter().cloned());
-        records.sort_by_key(|(offset,_)|*offset);
-        records.into_iter().map(|(_,item)|item).collect()
+    /// Its records in order with each one's content digest (`digest`), shared: nothing is copied.
+    pub fn shared(&self) -> Vec<(Rc<chat::Item>, Hash)> {
+        let mut records = self.ordered().into_iter().map(|(_, item)| (item.offset, &item.value, item.digest)).collect::<Vec<_>>();
+        records.extend(self.events.iter().map(|(offset, item, digest)| (*offset, item, *digest)));
+        records.sort_by_key(|(offset, _, _)| *offset);
+        records.into_iter().map(|(_, item, digest)| (item.clone(), digest)).collect()
     }
 
-    pub fn reset(&mut self) { *self = Self::default(); }
+    pub fn records(&self) -> Vec<chat::Item> { self.shared().into_iter().map(|(item, _)| Rc::unwrap_or_clone(item)).collect() }
+
+    pub fn reset(&mut self) { *self = Self { generation: self.generation + 1, ..Self::default() }; }
 
     /// Pages precede existing records; live and historical rows keep their first position.
     pub fn receive(&mut self, records: &[chat::Item], historical: bool, earlier: bool) {
-        let count = records.len() as u64;
+        self.take(records.iter().map(|record| Rc::new(record.clone())), records.len(), historical, earlier)
+    }
+
+    /// As `receive`, records another chat holds: shared, not copied.
+    pub fn receive_shared(&mut self, records: &[Rc<chat::Item>], historical: bool, earlier: bool) {
+        self.take(records.iter().cloned(), records.len(), historical, earlier)
+    }
+
+    fn take(&mut self, records: impl Iterator<Item = Rc<chat::Item>>, count: usize, historical: bool, earlier: bool) {
+        self.generation += 1;
+        let count = count as u64;
         let (low, high) = self.positions.unwrap_or((1 << 62, 1 << 62));
         let start = if earlier { low - count } else { high + 1 };
         self.positions = Some((start.min(low), (start + count).max(high)));
         let mut batches: BTreeMap<usize, Vec<(Item, u64)>> = BTreeMap::new();
-        for (index, value) in records.iter().enumerate() {
+        for (index, value) in records.enumerate() {
             // Deduplication uses the generated whole record, including the detached large parts.
-            let mut bytes = Vec::new();
-            identity(value, &mut bytes);
-            if !self.seen.insert(bytes) { continue }
+            let identity = whole(&value);
+            if self.seen.contains(&identity) || self.latest.get(&value.record.id) == Some(&identity) { continue }
+            if historical { self.seen.insert(identity); } else { self.latest.insert(value.record.id.clone(), identity); }
             let turn = value.record.turn.as_deref().unwrap_or("history");
             let at = self.turn(turn);
+            let offset = start + index as u64;
             match value.record.kind {
-                ChatKind(0|7) => self.events.push((start+index as u64,value.clone())),
+                ChatKind(0|7) => { let digest = digest(&value); self.events.push((offset, value, digest)) }
                 ChatKind(1) => {
                     self.turns[at].ended = true;
                     // A Claude end can gain its durable time when the transcript grows. Replace that event in place,
                     // even if an earlier page later repeats the provisional copy.
                     if value.record.activity_ms.is_some() {
                         if let Some(&known) = self.ending_events.get(&value.record.id) {
-                            let event = &mut self.events[known].1;
-                            if value.record.time_ms > event.record.time_ms { *event = value.clone(); }
+                            let event = &mut self.events[known];
+                            if value.record.time_ms > event.1.record.time_ms { event.2 = digest(&value); event.1 = value; }
                             continue;
                         }
                         self.ending_events.insert(value.record.id.clone(), self.events.len());
                     }
-                    self.events.push((start+index as u64,value.clone()));
+                    let digest = digest(&value);
+                    self.events.push((offset, value, digest));
                 },
                 ChatKind(2..=6) => {
-                    let item = Item::new(value.clone());
-                    let offset = start + index as u64;
+                    let item = Item::new(value);
                     if historical { batches.entry(at).or_default().push((item, offset)); }
                     else { self.insert(at, item, offset, false); }
                 }
@@ -208,32 +264,24 @@ impl Chat {
         self.turns.len() - 1
     }
 
-    fn offset(&self, turn: &str, item: &Item) -> u64 {
-        self.offsets.get(&(turn.to_string(), item.value.record.id.clone())).copied().unwrap_or(u64::MAX)
-    }
-
     fn insert(&mut self, at: usize, item: Item, offset: u64, historical: bool) {
-        let turn = self.turns[at].id.clone();
-        let candidates = self.turns[at].items.iter().enumerate().filter(|(_, shown)| item.matches(shown));
+        let items = &mut self.turns[at].items;
+        let candidates = items.iter().enumerate().filter(|(_, shown)| item.matches(shown));
         let existing = if historical {
-            candidates.min_by_key(|(index, shown)| (self.offset(&turn, shown), *index)).map(|(index, _)| index)
+            candidates.min_by_key(|(index, shown)| (shown.offset, *index)).map(|(index, _)| index)
         } else { candidates.map(|(index, _)| index).next() };
-        let id = match existing {
+        match existing {
             Some(index) => {
-                let updated = item.merge(&self.turns[at].items[index], historical);
-                let id = updated.value.record.id.clone();
-                self.turns[at].items[index] = updated;
-                id
+                let mut updated = item.merge(&items[index], historical);
+                updated.offset = items[index].offset.min(offset);
+                items[index] = updated;
             }
-            None => {
-                let id = item.value.record.id.clone();
-                self.turns[at].items.push(item);
-                id
-            }
-        };
-        self.offsets.entry((turn.clone(), id)).and_modify(|old| *old = (*old).min(offset)).or_insert(offset);
-        let mut items = std::mem::take(&mut self.turns[at].items);
-        items.sort_by_key(|item| self.offset(&turn, item));
-        self.turns[at].items = items;
+            None => items.push(Item { offset, digest: digest(&item.value), ..item }),
+        }
+        items.sort_by_key(|item| item.offset);
     }
 }
+
+#[cfg(test)]
+#[path = "chat.merge.test.rs"]
+mod tests;

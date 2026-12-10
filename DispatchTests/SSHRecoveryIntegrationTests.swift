@@ -432,15 +432,18 @@ enum SSHChatTestSupport {
     }
 
     static func waitForEditor(session: ChatSession, terminal: TerminalView) async throws {
-        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "\(session.status ?? "No remote editor")\n\(TerminalTestSupport.viewport(terminal: terminal))") {
+        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "\(session.status ?? "No remote editor") active=\(session.active) agent=\(session.remoteAgent != nil) blocked=\(session.discoveryBlocked) loading=\(session.loadingHistory) activity=\(session.activityCheck != nil) busy=\(session.busy)\n\(TerminalTestSupport.viewport(terminal: terminal))") {
             session.active && session.remoteAgent != nil &&
                 AgentModelMenu.containsModel(TerminalTestSupport.viewport(terminal: terminal), slug: "dispatch-fixture default", name: "Dispatch fixture default") &&
                 !session.discoveryBlocked && !session.loadingHistory && session.activityCheck == nil && !session.busy
         }
     }
 
+    /// `integrations`: the relaunched agent's hook install and the chat reopen after it (installHelperIntegration) end
+    /// before the editor wait. Without it that wait's step can fall inside the reopen, and its check then reads a state the
+    /// reopen's listing is about to change (history pending), which a replay applies before the check.
     static func trustHooks(state: URL, command: String, session: ChatSession, terminal: TerminalView,
-                           read: ((String) async throws -> String)? = nil) async throws {
+                           read: ((String) async throws -> String)? = nil, integrations: ChatCoordinator? = nil) async throws {
         func contents(_ relative: String) async throws -> String {
             let path = state.appendingPathComponent(relative).path
             if let read { return try await read(path) }
@@ -472,6 +475,7 @@ enum SSHChatTestSupport {
         TerminalTestSupport.key(32, "u", terminal, modifiers: .control)
         try await Task.sleep(for: .milliseconds(150))
         try await quitAndRelaunch(command, session: session, terminal: terminal)
+        await integrations?.integrationChanges?.value
         try await waitForEditor(session: session, terminal: terminal)
     }
 

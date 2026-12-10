@@ -17,7 +17,10 @@
 //!
 //! What waits goes by class (surface.rs `Queue`), preserving enqueue order within each object. A missing packet for
 //! one object never stops another; each datagram is filled the ordered streams first, then
-//! the once lane's envelopes the highest class first. Small envelopes share a datagram (the conn packs them).
+//! the once lane's envelopes the highest class first, chat's and git's state pieces after the screens and before
+//! files. Small envelopes share a datagram (the conn packs them). An ordered envelope's first datagram goes at once,
+//! the rest of a larger one at the pace (`PACED`), as chat's and git's pieces: what a person waits for does not queue
+//! behind them at the path's bottleneck.
 //!
 //! Screens (spec mosh.md: send only the latest state, never stale ones) go within the window of what the path
 //! delivers (flight.rs `when`, pace.rs), and a pane's next screen is made only once its last one went, and, once it
@@ -55,6 +58,22 @@ pub(crate) const CLEANUP: u64 = 800;
 fn priority(class: Class) -> u8 {
     match class { Class::Files => class::FILES, Class::State => class::PANES, _ => class::INPUT }
 }
+
+/// A chat's or git's state piece (their states over UDP: parts/chat/udp.rs, git.rs): it waits for the pace after the
+/// screens, before files (`Lanes::pieces`).
+fn synced(envelope: &Envelope) -> bool {
+    use messages::api::notify::{Chat, Git};
+    let Envelope::Notify(n) = envelope else { return false };
+    if n.part != commands::ChatOpen::PART && n.part != commands::GitOpen::PART { return false }
+    [Notify::Chat(Chat::Root(Default::default())), Notify::Chat(Chat::Chunk(Default::default())), Notify::Chat(Chat::Hashes(Default::default())),
+        Notify::Chat(Chat::Gone(Default::default())), Notify::Git(Git::Root(Default::default())), Notify::Git(Git::Chunk(Default::default())),
+        Notify::Git(Git::Hashes(Default::default())), Notify::Git(Git::Gone(Default::default()))]
+        .iter().any(|kind| kind.id() == (n.part, n.notify))
+}
+
+/// The conn class of ordered bytes that may wait for the pace: an envelope's past its first datagram (a large result,
+/// an upload), as chat's and git's state pieces.
+const PACED: u8 = class::SCROLLBACK;
 
 /// A pane's state piece (pty.root, pty.chunk, pty.hashes): its route, its object, whether it starts a screen (a root).
 fn piece(envelope: &Envelope) -> Option<(u64, u32, bool)> {
@@ -97,11 +116,25 @@ type Scope = (u64, u16, Option<u32>);
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Ending { #[default] Open, Ready, Pending, Done }
 
+/// Where a once-lane envelope waits: the queue's classes above files, chat's and git's pieces, files.
+#[derive(Clone, Copy)]
+enum Source { Queue, Pieces, Files }
+
 #[derive(Default)]
 struct Sending {
     bytes: Outgoing,
-    /// End offset and priority of each envelope still unacknowledged.
-    classes: VecDeque<(u64, Class)>,
+    /// Start and end offsets and priority of each envelope still unacknowledged.
+    classes: VecDeque<(u64, u64, Class)>,
+}
+
+impl Sending {
+    /// The class of the bytes to send at `offset` and when they may go (a conn class): an envelope's first `head` bytes
+    /// at once, the rest paced (`PACED`), so a large one does not go ahead of what is paced behind it at the path's
+    /// bottleneck.
+    fn urgency(&self, offset: u64, head: usize) -> (Class, u8) {
+        let (start, _, class) = *self.classes.iter().find(|(_, end, _)| *end > offset).expect("pending bytes have an envelope");
+        (class, if offset < start + head as u64 { class::INPUT } else { PACED })
+    }
 }
 
 /// The most ordered streams a side numbers (a frame's `object` is a u16).
@@ -122,6 +155,8 @@ pub struct Lanes {
     turn: usize,
     /// Notifications until a datagram takes them.
     queue: Queue,
+    /// Chat's and git's state pieces until a datagram takes them: after the screens, before files, at the pace.
+    pieces: Queue,
     /// When each pane's last screens started (their roots given to go), by route and object, the oldest first (`busy`).
     screens: BTreeMap<(u64, u32), VecDeque<u64>>,
     /// When a keystroke last came, and how many screens past `BURST` may still go for it (`PASSES`).
@@ -159,6 +194,7 @@ impl Lanes {
             calls: Default::default(),
             turn: 0,
             queue: Queue::default(),
+            pieces: Queue::default(),
             screens: BTreeMap::new(),
             input: None,
             passes: 0,
@@ -193,6 +229,15 @@ impl Lanes {
 
     fn pending(&self) -> usize { self.out.iter().map(|out| out.bytes.pending()).sum() }
 
+    /// When ordered bytes may go (the most urgent conn class of those to send within their stream's window: past it
+    /// they wait for acks); none when none may.
+    fn sendable(&self) -> Option<u8> {
+        let budget = self.way.budget();
+        self.out.iter().filter(|out| out.bytes.sendable(out.bytes.floor() + crate::udp::WINDOW) > 0)
+            .flat_map(|out| out.bytes.ranges(budget / 2, budget, out.bytes.floor() + crate::udp::WINDOW).into_iter().map(move |(offset, _)| out.urgency(offset, budget).1))
+            .min()
+    }
+
     fn scope(&mut self, envelope: &Envelope, sending: bool) -> Scope {
         let direction = usize::from(!sending);
         match envelope {
@@ -215,6 +260,8 @@ impl Lanes {
         Frame::Stream(frame::Stream { object: 0, kind: ONCE, offset: 0, data: vec![0; budget] }).encode(&mut frame);
         let room = budget.saturating_sub(frame.len() - budget);
         let ordered = self.pending();
+        // Pieces go after the screens: they take only the files' room.
+        let room = if class == Class::Files { self.pieces.budget(class, room) } else { room };
         self.queue.budget(class, room.saturating_sub(ordered))
     }
 
@@ -262,7 +309,7 @@ impl Lanes {
                 if self.full(&(route, object), now, wait) && self.passes(now, wait) > 0 { self.passes -= 1; }
                 self.screens.entry((route, object)).or_default().push_back(now);
             }
-            self.queue.push(envelope);
+            if synced(&envelope) { self.pieces.push(envelope) } else { self.queue.push(envelope) }
             return;
         }
         self.order(envelope);
@@ -281,8 +328,8 @@ impl Lanes {
         let out = &mut self.out[usize::from(object)];
         let mut bytes = Vec::new();
         messages::wire::sized(&mut bytes, |out| envelope.write(out));
-        let start = out.classes.back().map_or(out.bytes.floor(), |(end, _)| *end);
-        out.classes.push_back((start + bytes.len() as u64, Class::of(&envelope)));
+        let start = out.classes.back().map_or(out.bytes.floor(), |(_, end, _)| *end);
+        out.classes.push_back((start, start + bytes.len() as u64, Class::of(&envelope)));
         out.bytes.push(&bytes);
     }
 
@@ -325,7 +372,7 @@ impl Lanes {
                 if delivered {
                     out.bytes.acked(start, end);
                     for _ in 0..out.classes.len() {
-                        if out.classes.front().is_none_or(|(end, _)| *end > out.bytes.floor()) { break; }
+                        if out.classes.front().is_none_or(|(_, end, _)| *end > out.bytes.floor()) { break; }
                         out.classes.pop_front();
                     }
                 } else { out.bytes.lost(start, end) }
@@ -342,7 +389,7 @@ impl Lanes {
             self.free.clear();
             self.inc.clear();
             self.calls.iter_mut().for_each(BTreeMap::clear);
-            self.queue = Queue::default();
+            (self.queue, self.pieces) = Default::default();
             self.screens.clear();
             (self.input, self.passes) = (None, 0);
             (self.again, self.taken) = (BTreeMap::new(), (0, Default::default()));
@@ -387,8 +434,9 @@ impl Lanes {
         if self.ending == Ending::Done { return None; }
         let class = match self.ending {
             Ending::Ready => Some(class::CONTROL),
-            Ending::Open if self.hello || self.pending() > 0 || self.again.values().any(|again| again.2) => Some(class::INPUT),
-            Ending::Open => self.queue.iter(Class::Notifications).next().map(|(class, _)| priority(class)),
+            Ending::Open if self.hello || self.again.values().any(|again| again.2) => Some(class::INPUT),
+            Ending::Open => [self.sendable(), self.queue.iter(Class::Notifications).next().map(|(class, _)| priority(class)),
+                (self.pieces.len() > 0).then_some(PACED)].into_iter().flatten().min(),
             _ => None,
         };
         let send = class.and_then(|class| self.way.when(class)).map(|at| at.max(now));
@@ -416,6 +464,7 @@ impl Lanes {
         // Past their lifetime: dropped, waiting or sent and lost (spec mosh.md:34: better skip than late).
         self.queue.now = now;
         self.queue.expire();
+        self.pieces.now = now;
         let wait = self.interval();
         self.screens.retain(|_, made| {
             made.retain(|at| *at + wait > now);
@@ -437,50 +486,56 @@ impl Lanes {
             let open = self.ending == Ending::Open && self.way.when(class::INPUT).is_some_and(|at| at <= now);
             if open {
                 let mut streams = Vec::new();
+                let paced = self.way.when(PACED).is_some_and(|at| at <= now);
                 for (object, out) in self.out.iter().enumerate() {
                     for (offset, data) in out.bytes.ranges(budget / 2, budget, out.bytes.floor() + crate::udp::WINDOW) {
-                        let class = out.classes.iter().find(|(end, _)| *end > offset).expect("pending bytes have an envelope").1;
-                        streams.push((class, (object + self.out.len() - self.turn) % self.out.len(), object as u16, offset, data));
+                        let (class, urgency) = out.urgency(offset, budget);
+                        if urgency == PACED && !paced { continue }
+                        streams.push((urgency, class, (object + self.out.len() - self.turn) % self.out.len(), object as u16, offset, data));
                     }
                 }
-                streams.sort_by_key(|(class, turn, _, offset, _)| (*class, *turn, *offset));
-                for (_, _, object, offset, data) in streams {
+                streams.sort_by_key(|(urgency, class, turn, _, offset, _)| (*urgency, *class, *turn, *offset));
+                for (urgency, _, _, object, offset, data) in streams {
                     let item = Item::Stream { object, kind: ORDERED, start: offset, end: offset + data.len() as u64 };
-                    candidates.push(Candidate::new(Frame::Stream(frame::Stream { object, kind: ORDERED, offset, data }), Some(item), class::INPUT));
+                    candidates.push(Candidate::new(Frame::Stream(frame::Stream { object, kind: ORDERED, offset, data }), Some(item), urgency));
                 }
             }
             let ordered = candidates.len();
             let covered = cover;
             // A resent one: its number, the lowest unacknowledged (the receiver forgets below it), the envelope.
             let floor = self.again.keys().next().copied().unwrap_or(self.number);
-            let resend = |number: u64, envelope: &Envelope, class: Class| {
+            let resend = |number: u64, envelope: &Envelope, urgency: u8| {
                 let (mut data, mut frame) = (Vec::new(), Vec::new());
                 messages::wire::varint(&mut data, floor.min(number));
                 envelope.write(&mut data);
                 Frame::Stream(frame::Stream { object: 0, kind: RESEND, offset: number, data }).encode(&mut frame);
-                Candidate { frame, item: Some(Item::Again(number)), eliciting: true, class: priority(class) }
+                Candidate { frame, item: Some(Item::Again(number)), eliciting: true, class: urgency }
             };
             let lost: Vec<u64> = self.again.iter().filter(|(_, (_, _, lost))| open && *lost).map(|(number, _)| *number).collect();
-            candidates.extend(lost.iter().map(|number| resend(*number, &self.again[number].0, Class::Notifications)));
+            candidates.extend(lost.iter().map(|number| resend(*number, &self.again[number].0, priority(Class::Notifications))));
             let resent = candidates.len();
-            let once = self.ending == Ending::Open && self.queue.iter(Class::Notifications).next().is_some_and(|(c, _)| self.way.when(priority(c)).is_some_and(|at| at <= now));
-            // The once lane's, the highest class first, as many as could fill the datagram; one with a lifetime resends.
-            let (mut room, mut number) = (budget, self.number);
-            for (class, envelope, deadline) in self.queue.waiting(Class::Notifications) {
-                if !open || room == 0 || self.way.when(priority(class)).is_none_or(|at| at > now) {
+            // The once lane's, the highest class first (chat's and git's pieces after the screens, before files), as many
+            // as could fill the datagram; one with a lifetime resends. Each one's queue (`Source`), to take it from.
+            let waiting = self.queue.waiting(Class::Notifications).take_while(|(class, ..)| *class < Class::Files).map(|(class, e, d)| (Source::Queue, priority(class), e, d))
+                .chain(self.pieces.waiting(Class::Notifications).map(|(_, e, d)| (Source::Pieces, PACED, e, d)))
+                .chain(self.queue.waiting(Class::Files).map(|(class, e, d)| (Source::Files, priority(class), e, d)));
+            let (mut room, mut number, mut sources) = (budget, self.number, Vec::new());
+            for (source, urgency, envelope, deadline) in waiting {
+                if !open || room == 0 || self.way.when(urgency).is_none_or(|at| at > now) {
                     break;
                 }
                 let candidate = if deadline.is_some() {
                     number += 1;
-                    resend(number - 1, envelope, class)
+                    resend(number - 1, envelope, urgency)
                 } else {
                     let (mut data, mut frame) = (Vec::new(), Vec::new());
                     envelope.write(&mut data);
                     Frame::Stream(frame::Stream { object: 0, kind: ONCE, offset: 0, data }).encode(&mut frame);
-                    Candidate { frame, item: Some(Item::Once), eliciting: true, class: priority(class) }
+                    Candidate { frame, item: Some(Item::Once), eliciting: true, class: urgency }
                 };
                 room = room.saturating_sub(candidate.frame.len());
                 candidates.push(candidate);
+                sources.push(source);
             }
             let sent = self.way.send(now, &candidates);
             let n = sent.as_ref().map_or(0, |(_, n)| *n);
@@ -494,8 +549,8 @@ impl Lanes {
                 }
             }
             for number in &lost[..n.clamp(ordered, resent) - ordered] { if let Some(again) = self.again.get_mut(number) { again.2 = false; } }
-            for _ in resent.max(ordered)..n.max(resent) {
-                let Some((envelope, _, deadline)) = self.queue.next(Class::Notifications, Class::Files) else { break };
+            for source in &sources[..n.saturating_sub(resent)] {
+                let Some((envelope, _, deadline)) = self.take(*source) else { break };
                 if let Some(deadline) = deadline { self.again.insert(self.number, (envelope, deadline, false)); self.number += 1; }
             }
             let went = sent.is_some();
@@ -505,7 +560,7 @@ impl Lanes {
                 (0, true) => {} // only acks went: the next datagram has the room they took
                 // Nothing could go, a once-lane envelope first: too large for one datagram. It goes on the ordered lane,
                 // in pieces (the module's doc), and the next datagram carries them.
-                (0, false) if once && ordered == 0 && let Some(envelope @ Envelope::Notify(_)) = self.queue.pop(Class::Notifications, Class::Files) => {
+                (0, false) if ordered == 0 && let Some(source) = sources.first() && let Some((envelope @ Envelope::Notify(_), ..)) = self.take(*source) => {
                     self.order(envelope);
                     if let Some(error) = self.failed.take() { return Err(error) }
                 }
@@ -514,6 +569,15 @@ impl Lanes {
             }
         }
         Ok(datagrams)
+    }
+
+    /// The next once-lane envelope of `source`, as `datagrams` offered it.
+    fn take(&mut self, source: Source) -> Option<(Envelope, Option<crate::surface::Stream>, Option<u64>)> {
+        match source {
+            Source::Queue => self.queue.next(Class::Notifications, Class::State),
+            Source::Pieces => self.pieces.next(Class::Notifications, Class::Files),
+            Source::Files => self.queue.next(Class::Files, Class::Files),
+        }
     }
 
     /// Start closing. Further datagrams/deadlines retry a lost close until its ACK or the owner's drain ends.
@@ -648,10 +712,8 @@ impl Link for Stream {
     fn report(&self) -> Option<messages::api::LocalLink> {
         let mut report = self.lanes.way.conn()?.report();
         let bytes = self.lanes.pending();
-        report.queue = (self.lanes.queue.len() + bytes.div_ceil(self.lanes.way.budget())) as u32;
-        let mut queued = Vec::new();
-        for (_, e) in self.lanes.queue.iter(Class::Keys) { messages::wire::sized(&mut queued, |out| e.write(out)); }
-        report.queue_bytes = (bytes + queued.len()) as u64;
+        report.queue = (self.lanes.queue.len() + self.lanes.pieces.len() + bytes.div_ceil(self.lanes.way.budget())) as u32;
+        report.queue_bytes = (bytes + self.lanes.queue.bytes() + self.lanes.pieces.bytes()) as u64;
         report.expired = self.lanes.queue.expired;
         let traffic = self.link.traffic().expect("a UDP stream has a UDP socket");
         report.sent = traffic.sent;

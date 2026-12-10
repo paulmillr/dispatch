@@ -1,4 +1,5 @@
 import AppKit
+import DispatchWire
 import Term
 import SwiftUI
 import XCTest
@@ -444,5 +445,198 @@ final class ChatDiscoveryTests: RecordedCase {
     private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         try await TestSupport.eventually(timeout: .seconds(15), file: file, line: line,
                                          diagnostic: "Discovery condition timed out", condition)
+    }
+
+    /// The tabs of one host read one chat list between them (each used to hold its own subscription to it): eighteen
+    /// shown terminals with no agent open the list once and no chat.
+    func testShownTerminalsShareOneChatList() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { AppReplay.retire { restoreRuntime() } }
+        let runtime = TerminalRuntime.shared, controller = AppDelegate()
+        let previousChat = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true); runtime.workspace = controller.workspace
+        runtime.start(preferences: Preferences())
+        let workspace = controller.workspace
+        workspace.onCloseTabs = { runtime.close($0) }; workspace.newSpace()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; controller.window = window
+        window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
+        window.makeKeyAndOrderFront(nil)
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat } }
+        for _ in 1..<18 { workspace.newTab() }
+        let tabs = workspace.spaces.flatMap { $0.tabs }.map(\.id)
+        XCTAssertEqual(tabs.count, 18)
+        for id in tabs {
+            workspace.selectTab(id)
+            _ = runtime.chat.session(for: id)
+            try await eventually { runtime.views[id].map { $0.surface != nil && !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
+        }
+        let opened = AppHelper.asked.withLock { $0 }.compactMap { asked -> Api.ChatKey? in
+            guard case .chat(.open(let open)) = asked.command else { return nil }
+            return open.key
+        }
+        XCTAssertEqual(opened.filter { if case .list = $0 { return true }; return false }.count, 1, "\(opened)")
+        XCTAssertEqual(opened.count, 1, "\(opened)")
+    }
+
+    /// A host's chat list lives as long as one of its tabs does, whichever tab made it open: closing the first tab
+    /// leaves it open for the second (that tab goes on finding its chat there), closing the last ends it.
+    func testTheChatListLivesWithTheHostsLastTab() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { AppReplay.retire { restoreRuntime() } }
+        let runtime = TerminalRuntime.shared, controller = AppDelegate()
+        let previousChat = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true); runtime.workspace = controller.workspace
+        runtime.start(preferences: Preferences())
+        let workspace = controller.workspace
+        workspace.onCloseTabs = { runtime.close($0) }; workspace.newSpace()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; controller.window = window
+        window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
+        window.makeKeyAndOrderFront(nil)
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat } }
+        workspace.newTab()
+        let tabs = workspace.spaces.flatMap { $0.tabs }.map(\.id)
+        XCTAssertEqual(tabs.count, 2)
+        for id in tabs {
+            workspace.selectTab(id)
+            _ = runtime.chat.session(for: id)
+            try await eventually { runtime.views[id].map { $0.surface != nil && !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
+        }
+        func lists() -> [UInt32] {
+            AppHelper.asked.withLock { $0 }.compactMap { asked -> UInt32? in
+                guard case .chat(.open(let open)) = asked.command, case .list = open.key else { return nil }
+                return open.object
+            }
+        }
+        func closed() -> [UInt32] {
+            AppHelper.asked.withLock { $0 }.compactMap { asked -> UInt32? in
+                guard case .chat(.close(let close)) = asked.command else { return nil }
+                return close.object
+            }
+        }
+        try await eventually { lists().count == 1 }
+        let list = try XCTUnwrap(lists().first)
+        controller.closeTab(tabs[0])
+        try await eventually { workspace.spaces.flatMap { $0.tabs }.count == 1 }
+        XCTAssertEqual(lists(), [list])
+        XCTAssertFalse(closed().contains(list), "the second tab still reads it")
+        controller.closeTab(tabs[1])
+        try await eventually { closed().contains(list) }
+        XCTAssertEqual(lists(), [list])
+    }
+
+    /// A host's chat list is opened again on the next local helper: the route's holder outlives the helper that ended
+    /// (its tabs are still there), and the next tab that asks finds that list of an ended helper and opens one on the new
+    /// helper, where its agent's chat is followed.
+    func testTheChatListOpensAgainOnTheNextLocalHelper() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { AppReplay.retire { restoreRuntime() } }
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-list-restart-", delay: 0.05, hooks: false)
+        var passed = false
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
+        try await fixture.start(timeout: .seconds(15))
+        let runtime = TerminalRuntime.shared, controller = AppDelegate()
+        let previousChat = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true); runtime.workspace = controller.workspace
+        runtime.start(preferences: Preferences())
+        let workspace = controller.workspace
+        workspace.defaultDirectory = fixture.state.appendingPathComponent("work").path
+        workspace.onCloseTabs = { runtime.close($0) }; workspace.newSpace()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; controller.window = window
+        window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
+        window.makeKeyAndOrderFront(nil)
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat } }
+        func start() async throws -> ChatSession {
+            let id = try XCTUnwrap(workspace.activeTab?.id)
+            try await eventually { runtime.views[id].map { $0.surface != nil && !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
+            let terminal = try XCTUnwrap(runtime.views[id])
+            TerminalTestSupport.send(CodexTestSupport.command(state: fixture.state, binary: fixture.binary), to: terminal)
+            let session = runtime.chat.session(for: id)
+            try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "Codex discovery: \(session.status ?? "no status")\n\(TerminalTestSupport.screen(terminal: terminal))") {
+                session.active && (try? session.helper?.linked())?.chat != nil
+            }
+            return session
+        }
+        func lists() -> [UInt32] {
+            AppHelper.asked.withLock { $0 }.compactMap { asked -> UInt32? in
+                guard asked.route == 0, case .chat(.open(let open)) = asked.command, case .list = open.key else { return nil }
+                return open.object
+            }
+        }
+        _ = try await start()
+        let first = try XCTUnwrap(ChatLink.heldLists[0] ?? nil, "the local host's list")
+        let opened = lists().count
+        // The helper is this test host's child ("dispatch-helper local"): end exactly it, then wait for the next one.
+        let before = try XCTUnwrap(runtime.helpers[.local])
+        let pgrep = Process()
+        pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        let host = System.process("identifier", "test host") { ProcessInfo.processInfo.processIdentifier }
+        pgrep.arguments = ["-P", String(host), "-f", "dispatch-helper local"]
+        let pids = String(decoding: try await System.run(pgrep).output, as: UTF8.self).split(separator: "\n").compactMap { Int32($0) }
+        XCTAssertEqual(pids.count, 1, "One local helper runs: \(pids)")
+        let got = await System.signal(try XCTUnwrap(pids.first), SIGKILL)
+        XCTAssertEqual(got, 0)
+        try await TestSupport.eventually(timeout: .seconds(10)) {
+            runtime.helpers[.local].map { $0 !== before && !$0.backends.isEmpty } == true
+        }
+        workspace.newLocalSpace()
+        let session = try await start()
+        let second = try XCTUnwrap(ChatLink.heldLists[0] ?? nil, "the local host's list on the next helper")
+        XCTAssertNotEqual(second.epoch, first.epoch)
+        XCTAssertEqual(second.epoch, AppHelper.objects.epoch)
+        XCTAssertEqual(lists().count, opened + 1, "one list on the next helper")
+        XCTAssertEqual(Array(ChatLink.heldLists.keys), [0])
+        XCTAssertTrue(session.active)
+        passed = testRun?.failureCount == 0
+    }
+
+    /// An SSH host reconnected on a new route: its tmux tab comes back on that route, which gets a list of its own (the
+    /// tab follows its agent's chat there again), and the ended route's holder goes with the route's last link.
+    func testTheChatListOpensAgainOnAReconnectedHostsNewRoute() async throws {
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-list-reconnect-", delay: 0.01, hooks: false)
+        var passed = false
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
+        try await fixture.start(timeout: .seconds(15))
+        let runtime = TerminalRuntime.shared, previous = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true)
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true, server: false, liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
+        _ = try await app.login(server, surface: origin)
+        TerminalTestSupport.send(app.attachCommand(login: true), to: try XCTUnwrap(runtime.views[origin]))
+        try await app.wait { app.workspace.current?.structured == true }
+        let tab = try XCTUnwrap(app.workspace.activeTab?.id), id = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[id]?.surface != nil }
+        let terminal = try XCTUnwrap(runtime.views[id])
+        TerminalTestSupport.send(CodexTestSupport.command(state: fixture.state, binary: fixture.binary), to: terminal)
+        let session = runtime.chat.session(for: id)
+        func route() -> UInt64? { (try? session.helper?.linked()).flatMap { $0.chat == nil ? nil : $0.route } }
+        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "\(session.status ?? "No agent")\n\(TerminalTestSupport.screen(terminal: terminal))") {
+            session.active && session.remoteAgent != nil && route() != nil
+        }
+        let old = try XCTUnwrap(route())
+        XCTAssertNotNil(ChatLink.heldLists[old] ?? nil, "the host's list")
+        let host = try XCTUnwrap(app.workspace.hosts.terminals[tab]?.host)
+        runtime.hosts.disconnect(host)
+        try await app.wait { runtime.hosts.reconnect.state(for: tab) != nil }
+        runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: tab)
+        try await TestSupport.eventually(timeout: .seconds(30), diagnostic: runtime.hosts.reconnect.state(for: tab)?.error ?? "Reconnect pending") {
+            runtime.hosts.reconnect.state(for: tab) == nil
+        }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "route \(String(describing: route())), held \(ChatLink.heldLists.keys.sorted()), \(session.status ?? "No agent")") {
+            session.active && session.remoteAgent != nil && route().map { $0 != old } == true
+        }
+        let new = try XCTUnwrap(route())
+        let list = try XCTUnwrap(ChatLink.heldLists[new] ?? nil, "the new route's list")
+        XCTAssertEqual(list.route, new)
+        XCTAssertTrue(AppHelper.asked.withLock { $0 }.contains { asked in
+            guard asked.route == new, case .chat(.open(let open)) = asked.command, case .list = open.key else { return false }
+            return open.object == list.id
+        })
+        try await TestSupport.eventually(diagnostic: "held \(ChatLink.heldLists.keys.sorted())") { ChatLink.heldLists[old] == nil }
+        passed = testRun?.failureCount == 0
     }
 }
