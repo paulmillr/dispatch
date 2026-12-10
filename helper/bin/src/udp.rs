@@ -149,6 +149,9 @@ pub struct Lanes {
     free: BTreeSet<u16>,
     failed: Option<io::Error>,
     inc: BTreeMap<u16, (Incoming, Vec<u8>)>,
+    /// Running counters of incoming ordered streams with buffered bytes and their total buffered bytes.
+    inc_active: usize,
+    inc_bytes: usize,
     /// Calls made by us and by the peer, kept until their result, so cancels/results inherit the object's order.
     calls: [BTreeMap<(u64, u64), Scope>; 2],
     /// Equal-priority streams take turns.
@@ -191,6 +194,8 @@ impl Lanes {
             free: BTreeSet::new(),
             failed: None,
             inc: BTreeMap::new(),
+            inc_active: 0,
+            inc_bytes: 0,
             calls: Default::default(),
             turn: 0,
             queue: Queue::default(),
@@ -388,6 +393,7 @@ impl Lanes {
             self.scopes.clear();
             self.free.clear();
             self.inc.clear();
+            (self.inc_active, self.inc_bytes) = (0, 0);
             self.calls.iter_mut().for_each(BTreeMap::clear);
             (self.queue, self.pieces) = Default::default();
             self.screens.clear();
@@ -403,19 +409,18 @@ impl Lanes {
             match frame {
                 Frame::Stream(s) if s.kind == ORDERED => {
                     let (inc, buffer) = self.inc.entry(s.object).or_insert_with(|| (Incoming::new(crate::udp::WINDOW), Vec::new()));
+                    let before = inc.buffered().saturating_add(buffer.len());
                     buffer.extend(inc.receive(s.offset, &s.data));
-                    envelopes.extend(crate::surface::envelopes(buffer)?);
-                    let mut active = 0usize;
-                    let mut buffered = 0usize;
-                    for (inc, buf) in self.inc.values() {
-                        let bytes = inc.buffered().saturating_add(buf.len());
-                        if bytes > 0 { active += 1; }
-                        buffered = buffered.saturating_add(bytes);
-                    }
-                    if active > INCOMING_STREAMS {
+                    let parsed = crate::surface::envelopes(buffer);
+                    let after = inc.buffered().saturating_add(buffer.len());
+                    if before == 0 && after > 0 { self.inc_active += 1; }
+                    else if before > 0 && after == 0 { self.inc_active -= 1; }
+                    self.inc_bytes = self.inc_bytes.saturating_sub(before).saturating_add(after);
+                    envelopes.extend(parsed?);
+                    if self.inc_active > INCOMING_STREAMS {
                         return Err(io::Error::new(io::ErrorKind::InvalidData, "too many buffered incoming ordered streams"));
                     }
-                    if buffered > INCOMING_BYTES {
+                    if self.inc_bytes > INCOMING_BYTES {
                         return Err(io::Error::new(io::ErrorKind::InvalidData, "incoming ordered stream buffer limit exceeded"));
                     }
                 }

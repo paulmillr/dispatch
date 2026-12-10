@@ -12,12 +12,12 @@ use super::{Staging, Stop, UnpackJob};
 use messages::api::{FilesIdentity as FileIdentity, FilesPacked as Packed, FilesPolicy as Policy, FilesUnpacked as Unpacked};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::{self, File},
     io::{self, Read, Write},
     os::unix::{
         ffi::OsStrExt,
-        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        fs::{MetadataExt, PermissionsExt},
     },
     path::{Component, Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -373,10 +373,21 @@ pub(super) fn append(staging: &Staging, bytes: &[u8]) -> io::Result<u64> {
     Ok(file.metadata()?.len())
 }
 
+/// Opens a relative path of components beneath a pinned directory fd without following symlinks at any step.
+fn open_rel(root: &File, parts: &[OsString]) -> io::Result<File> {
+    let mut iter = parts.iter();
+    let Some(first) = iter.next() else { return root.try_clone() };
+    let mut current = native::folder(root, first)?;
+    for part in iter {
+        current = native::folder(&current, part)?;
+    }
+    Ok(current)
+}
+
 /// Job::Rename across volumes, as a move there is (Foundation's moveItem): `from` copied to `to`, which must not exist
 /// (AlreadyExists), iteratively through pinned directory descriptors (`O_NOFOLLOW | O_NONBLOCK`, bounded by `CONTENT`,
-/// `UNPACK_LIMIT`, `RESERVE`, and `stop`, stripping set-id bits), then `from` removed. A copy that fails is removed
-/// again, `from` left as it was.
+/// `UNPACK_LIMIT`, `RESERVE`, and `stop`, stripping set-id bits), then `from` removed. Holds O(1) open descriptors so
+/// deep or wide trees never hit `RLIMIT_NOFILE`. A copy that fails is removed again, `from` left as it was.
 pub(super) fn moved(from: &Path, to: &Path, stop: &Stop) -> io::Result<()> {
     let (Some(src_parent), Some(src_name), Some(dst_parent), Some(dst_name)) =
         (from.parent(), from.file_name(), to.parent(), to.file_name())
@@ -390,7 +401,12 @@ pub(super) fn moved(from: &Path, to: &Path, stop: &Stop) -> io::Result<()> {
     let mut entries = 0u64;
     let mut copied = 0u64;
     let mut buffer = vec![0u8; 65_536];
-    let mut finish_dirs: Vec<(File, u32, std::time::SystemTime)> = Vec::new();
+    let mut finish_dirs: Vec<(Vec<OsString>, u32, SystemTime)> = Vec::new();
+
+    enum Copied {
+        Done,
+        Dir(u32, SystemTime),
+    }
 
     let copy_one = |src_dir: &File,
                     src_entry: &OsStr,
@@ -400,10 +416,8 @@ pub(super) fn moved(from: &Path, to: &Path, stop: &Stop) -> io::Result<()> {
                     made: &mut bool,
                     entries: &mut u64,
                     copied: &mut u64,
-                    buffer: &mut [u8],
-                    dirs: &mut Vec<(File, File)>,
-                    finish_dirs: &mut Vec<(File, u32, std::time::SystemTime)>|
-     -> io::Result<()> {
+                    buffer: &mut [u8]|
+     -> io::Result<Copied> {
         if stop.is_set() {
             return Err(stopped());
         }
@@ -415,7 +429,7 @@ pub(super) fn moved(from: &Path, to: &Path, stop: &Stop) -> io::Result<()> {
             Ok(target) => {
                 native::symlink(dst_dir, &target, dst_entry)?;
                 if top { *made = true; }
-                return Ok(());
+                return Ok(Copied::Done);
             }
             Err(e) if e.raw_os_error() == Some(22) => {} // EINVAL: not a symlink.
             Err(e) => return Err(e),
@@ -428,11 +442,7 @@ pub(super) fn moved(from: &Path, to: &Path, stop: &Stop) -> io::Result<()> {
         if kind.is_dir() {
             native::mkdir(dst_dir, dst_entry, 0o700)?;
             if top { *made = true; }
-            let src_child = native::folder(src_dir, src_entry)?;
-            let dst_child = native::folder(dst_dir, dst_entry)?;
-            finish_dirs.push((dst_child.try_clone()?, mode, modified));
-            dirs.push((src_child, dst_child));
-            Ok(())
+            Ok(Copied::Dir(mode, modified))
         } else if kind.is_file() {
             let mut dst_file = native::open(dst_dir, dst_entry, Some(0o600))?;
             if top { *made = true; }
@@ -453,7 +463,8 @@ pub(super) fn moved(from: &Path, to: &Path, stop: &Stop) -> io::Result<()> {
                 *copied = total;
             }
             dst_file.set_permissions(fs::Permissions::from_mode(mode))?;
-            dst_file.set_times(fs::FileTimes::new().set_modified(modified))
+            dst_file.set_times(fs::FileTimes::new().set_modified(modified))?;
+            Ok(Copied::Done)
         } else {
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -463,20 +474,44 @@ pub(super) fn moved(from: &Path, to: &Path, stop: &Stop) -> io::Result<()> {
     };
 
     let result = (|| -> io::Result<()> {
-        let mut pending: Vec<(File, File)> = Vec::new();
-        copy_one(&src_root, src_name, &dst_root, dst_name, true, &mut made, &mut entries, &mut copied, &mut buffer, &mut pending, &mut finish_dirs)?;
-        while let Some((src_dir, dst_dir)) = pending.pop() {
-            if stop.is_set() {
-                return Err(stopped());
+        if let Copied::Dir(top_mode, top_modified) =
+            copy_one(&src_root, src_name, &dst_root, dst_name, true, &mut made, &mut entries, &mut copied, &mut buffer)?
+        {
+            let src_top = native::folder(&src_root, src_name)?;
+            let dst_top = native::folder(&dst_root, dst_name)?;
+            let mut pending: Vec<Vec<OsString>> = vec![Vec::new()];
+            while let Some(rel) = pending.pop() {
+                if stop.is_set() {
+                    return Err(stopped());
+                }
+                let src_holder;
+                let dst_holder;
+                let (src_dir, dst_dir) = if rel.is_empty() {
+                    (&src_top, &dst_top)
+                } else {
+                    src_holder = open_rel(&src_top, &rel)?;
+                    dst_holder = open_rel(&dst_top, &rel)?;
+                    (&src_holder, &dst_holder)
+                };
+                for (name, _) in native::entries_bounded(src_dir, UNPACK_LIMIT as usize)? {
+                    if let Copied::Dir(mode, modified) =
+                        copy_one(src_dir, &name, dst_dir, &name, false, &mut made, &mut entries, &mut copied, &mut buffer)?
+                    {
+                        let mut child = rel.clone();
+                        child.push(name);
+                        finish_dirs.push((child.clone(), mode, modified));
+                        pending.push(child);
+                    }
+                }
             }
-            for (name, _) in native::entries_bounded(&src_dir, UNPACK_LIMIT as usize)? {
-                copy_one(&src_dir, &name, &dst_dir, &name, false, &mut made, &mut entries, &mut copied, &mut buffer, &mut pending, &mut finish_dirs)?;
+            // Apply directory permissions and timestamps deepest-first after populating contents.
+            for (rel, mode, modified) in finish_dirs.into_iter().rev() {
+                let dir = open_rel(&dst_top, &rel)?;
+                dir.set_times(fs::FileTimes::new().set_modified(modified))?;
+                dir.set_permissions(fs::Permissions::from_mode(mode))?;
             }
-        }
-        // Apply directory permissions and timestamps deepest-first after populating contents.
-        for (dir, mode, modified) in finish_dirs.into_iter().rev() {
-            dir.set_times(fs::FileTimes::new().set_modified(modified))?;
-            dir.set_permissions(fs::Permissions::from_mode(mode))?;
+            dst_top.set_times(fs::FileTimes::new().set_modified(top_modified))?;
+            dst_top.set_permissions(fs::Permissions::from_mode(top_mode))?;
         }
         Ok(())
     })();
@@ -647,3 +682,26 @@ pub(super) fn sweep(prefix: &str, age: Duration) -> io::Result<(PathBuf, u64)> {
 /// An archive entry's name as its relative components: never absolute, empty, `..`, NUL or a staging name.
 #[path="extract.rs"] mod extract;
 pub(super) use extract::unpack;
+
+#[cfg(test)]
+mod move_tests {
+    use super::*;
+
+    #[test]
+    fn moved_handles_many_subdirectories_without_exhausting_fds() {
+        let base = std::env::temp_dir().join(format!("dispatch-move-fds-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let src = base.join("src");
+        let dst = base.join("dst");
+        fs::create_dir_all(&src).unwrap();
+        for i in 0..300 {
+            let sub = src.join(format!("d{i:03}"));
+            fs::create_dir(&sub).unwrap();
+            fs::write(sub.join("f"), format!("v{i}")).unwrap();
+        }
+        moved(&src, &dst, &Stop::default()).unwrap();
+        assert!(!src.exists());
+        assert_eq!(fs::read_to_string(dst.join("d299/f")).unwrap(), "v299");
+        let _ = fs::remove_dir_all(&base);
+    }
+}

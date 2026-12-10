@@ -5,8 +5,8 @@ use filestates::state::{Answer, Cached, Command, Disk, Notify, Object, Replica, 
 use messages::api::{self, Call, Envelope, Outcome, commands, notify};
 use std::{collections::{BTreeMap, VecDeque}, io, os::fd::{AsRawFd, RawFd}, path::{Path, PathBuf}};
 
-/// The largest file a host's read may declare (4 GiB): keeps the cache and in-memory Merkle tree bounded.
-pub(crate) const SIZE: u64 = 4 << 30;
+/// The largest file a host's read may declare (64 GiB, matching archive content limit and `state::disk::MAX_FILE`).
+pub(crate) const SIZE: u64 = 64 << 30;
 
 struct Send { lease: u64, path: Vec<u8>, disk: Option<Disk>, resend: Resend, runs: Runs, at: u64, header: Option<Notify>, active: bool }
 impl Send {

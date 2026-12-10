@@ -60,8 +60,8 @@ fn fill(file: &dyn Source, at: u64, buffer: &mut [u8]) -> io::Result<usize> {
     Ok(done)
 }
 
-/// Maximum file size supported by on-disk Merkle state sync (4 GiB; keeps the in-memory hash tree bounded).
-pub const MAX_FILE: u64 = 4 << 30;
+/// Maximum file size supported by on-disk Merkle state sync (64 GiB, matching archive content limit).
+pub const MAX_FILE: u64 = 64 << 30;
 
 /// Hashes a file window in one pass, `FANOUT` chunks a read: its chunks' leaves, and the length read.
 fn leaves(file: &dyn Source, offset: u64, length: u64) -> io::Result<(Vec<Hash>, u64)> {
@@ -191,7 +191,7 @@ impl Cached {
 impl Store for Cached {
     /// One tree group of chunks: what a walk keeps waiting, in memory (the ones past the end are parked on disk).
     const SPARES: usize = FANOUT;
-    const MAX_CHUNKS: usize = (MAX_FILE as usize).div_ceil(CHUNK);
+    const MAX_CHUNKS: usize = (MAX_FILE / CHUNK as u64) as usize;
 
     fn park(&mut self, index: usize, data: &[u8]) -> io::Result<bool> {
         assert!(index >= self.count, "a parked chunk is past the ones held");
