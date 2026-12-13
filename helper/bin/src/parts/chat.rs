@@ -122,10 +122,24 @@ const COUNT: u64 = 1 << 31;
 /// (queue/store.rs `ITEMS`), a Codex queue it reads at most 1,000 rows (codex/native.rs `Pages`).
 pub(crate) const QUEUED: usize = 1000;
 
-/// What a host says of its chats, checked once where it enters (parts/ssh.rs `hosted_notify`; the receiver for values
-/// its pieces complete): versions below pty's `POSITION`, chat ids unique in a list, times within `TIME`, and in each
-/// open interaction its questions' ids and their texts unique (either repeated crashes the Mac app, the
-/// first the iPhone too). Err: why the host's route ends.
+/// Question IDs are scoped to one interaction. Display text may repeat.
+pub(crate) fn valid_questions(questions: &[api::ChatQuestion]) -> bool {
+    let mut ids = std::collections::BTreeSet::new();
+    questions.iter().all(|q| !q.id.is_empty() && ids.insert(&q.id))
+}
+
+/// Validate whole and reconstructed values at the same boundary. A malformed
+/// interaction is omitted independently of its siblings and the host's terminals.
+/// Returns whether the original encoded notification needs replacing.
+pub(crate) fn filter_forms(notify: &mut api::notify::Chat) -> bool {
+    let api::notify::Chat::Listing(state) = notify else { return false };
+    let Some(listing) = &mut state.listing else { return false };
+    let forms = &mut listing.value.interactions;
+    let before = forms.len();
+    forms.retain(|form| valid_questions(&form.questions));
+    before != forms.len()
+}
+
 pub(crate) fn hosted(notify: &api::notify::Chat) -> Result<(), String> {
     use api::notify::Chat as N;
     let version = |version: u64| if version < super::pty::POSITION { Ok(()) } else { Err(format!("version {version} is out of range")) };
@@ -158,12 +172,6 @@ pub(crate) fn hosted(notify: &api::notify::Chat) -> Result<(), String> {
         N::Listing(v) => {
             version(v.version)?;
             if v.listing.as_ref().is_some_and(|listing| listing.value.queue.len() > QUEUED) { return Err(format!("more than {QUEUED} queued messages")) }
-            for interaction in v.listing.iter().flat_map(|listing| &listing.value.interactions) {
-                let (mut ids, mut texts) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
-                if interaction.questions.iter().any(|question| !ids.insert(&question.id) || !texts.insert(&question.text)) {
-                    return Err("an interaction repeats a question".into())
-                }
-            }
             Ok(())
         }
         N::Catalog(v) => version(v.version),
@@ -672,8 +680,8 @@ impl Part for Chat {
             }
         }
         let update = match update.and_then(udp::notification) {
-            Some(value) => match hosted(&value) {
-                Ok(()) => Some(value),
+            Some(mut value) => match hosted(&value) {
+                Ok(()) => { filter_forms(&mut value); Some(value) },
                 Err(why) => { out.fault(route, format!("the host's chat value: {why}")); None }
             },
             None => None,

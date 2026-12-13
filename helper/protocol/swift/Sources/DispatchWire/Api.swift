@@ -21552,3 +21552,15 @@ extension Api.Commands {
     }
 
 }
+
+extension Api {
+    private static let tmuxCommands: Set<String> = ["select-pane", "selectp", "last-pane", "lastp", "select-window", "selectw", "last-window", "last", "select-layout", "selectl", "next-layout", "nextl", "previous-layout", "prevl", "resize-pane", "resizep", "swap-pane", "swapp", "rotate-window", "rotatew", "swap-window", "swapw", "send-prefix"]
+    public static func tmuxForwardable(_ text: String) -> Bool {
+        var words = text.unicodeScalars.split(separator: " ", omittingEmptySubsequences: false).makeIterator()
+        guard let name = words.next(), tmuxCommands.contains(String(name)) else { return false }
+        while let word = words.next() {
+            if ["{", "}"].contains(String(word)) { return false }
+        }
+        return !text.unicodeScalars.contains { $0.properties.generalCategory == .control || "`;|&<>()!$".unicodeScalars.contains($0) }
+    }
+}

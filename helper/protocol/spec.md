@@ -412,7 +412,7 @@ Same protocol for ssh, state + streams, but we don't handle re-transmit and prio
 
 ### Small things
 
-- permissions.reduce -> permission.set, we send whole set, it applies with 'last one wins', not trying to guess/predict current permission state
+- permissions.reduce -> permission.set, the opener supplies the login grant. Later calls replace the active set within that ceiling and return the effective capabilities. Withdrawals take effect immediately. A takeover on the connection's own udp.open clamps the ceiling to the intersection of the admission and takeover grants.
 - rename - last one wins
 - scroll notification is part of pty state machine. scroll command is state change command (last one wins)
   - if mouse reporting enabled, then 'wheel' is not scroll, it is key
@@ -572,6 +572,14 @@ Same protocol for ssh, state + streams, but we don't handle re-transmit and prio
 - worth: some interface in helper local that would allow to draw debug overlay with those stats? (including rtt/estimated packet loss/link bw)
   - should be hidden under flag
   - +how much fps we re-draw terminal screen via ghostty metal thing?
+
+### Delivery and shared rules
+
+- The ordered receiver retains every acknowledged byte inside its window until delivery. Sparse pages bound storage even when every other byte is missing. Exceeding the aggregate memory limit ends the link explicitly.
+- Large notifications use Stream kind 7 on object zero. The offset is a notification number shared with kind 6. Four varints precede each fragment (lowest outstanding number, byte offset, total size, remaining milliseconds plus one or zero for no expiry). A retry cannot extend the receiver's first deadline. Once a fragment has been sent, kind 5 also carries the lowest outstanding number in its offset so a small replacement can retire unfinished state. Only a complete notification is published. Expiration and replacement retire retransmissions independently of ordered commands. Both peers need kind 7 support to receive large notifications.
+- The messages build script generates the tmux prefix binding checks for Swift and Rust from one command list and one set of token restrictions.
+- Question IDs identify answers within a form. Repeated display text is valid. The relay omits malformed forms while preserving the rest of the host's updates.
+- The helper bounds the parents and refs per commit. Clients keep the complete supported metadata and independently bound graph drawing work.
 
 ### Port hold
 

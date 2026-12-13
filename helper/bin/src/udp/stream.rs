@@ -170,96 +170,86 @@ impl Outgoing {
 
 }
 
-/// Maximum number of disjoint out-of-order segments kept in `Incoming::held`.
-/// A 1 MiB window holds ~900 full MTU datagrams; capping disjoint segments bounds
-/// map overhead and prevents 1-byte gap fragmentation attacks.
-const MAX_SEGMENTS: usize = 2048;
+/// Sparse pages bound memory by the window, independently of the number of gaps.
+/// A datagram is acknowledged as a whole, so no byte accepted here may ever be evicted.
+const PAGE: usize = 1024;
 
-/// The receiving side.
+#[derive(Clone, Debug)]
+struct Page {
+    data: [u8; PAGE],
+    present: [u64; PAGE / 64],
+    count: usize,
+}
+
+impl Page {
+    fn insert(&mut self, start: usize, bytes: &[u8]) {
+        for (i, &byte) in (start..).zip(bytes) {
+            let bit = 1 << (i % 64);
+            if self.present[i / 64] & bit == 0 {
+                self.present[i / 64] |= bit;
+                self.data[i] = byte;
+                self.count += 1;
+            }
+        }
+    }
+
+    fn drain(&mut self, start: usize, out: &mut Vec<u8>) {
+        let mut end = start;
+        while end < PAGE && self.present[end / 64] & (1 << (end % 64)) != 0 {
+            self.present[end / 64] &= !(1 << (end % 64));
+            end += 1;
+        }
+        self.count -= end - start;
+        out.extend_from_slice(&self.data[start..end]);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Incoming {
-    /// Offset handed on so far.
     delivered: u64,
-    /// Bytes beyond a gap, by offset, not overlapping and coalesced when adjacent.
-    held: BTreeMap<u64, Vec<u8>>,
-    /// Total bytes across `held`, maintained in O(1).
-    buffered: usize,
+    held: BTreeMap<u64, Box<Page>>,
     window: u64,
 }
 
 impl Incoming {
     pub fn new(window: u64) -> Self {
-        Self { delivered: 0, held: BTreeMap::new(), buffered: 0, window }
+        Self { delivered: 0, held: BTreeMap::new(), window }
     }
 
     pub fn delivered(&self) -> u64 { self.delivered }
 
+    /// Charge the whole allocation, even for one byte in a sparse page.
     pub fn buffered(&self) -> usize {
-        self.buffered
+        self.held.len() * std::mem::size_of::<Page>()
     }
 
-    /// The bytes that are now in order (each offset handed on once, ever). Bytes past the window are dropped (the
-    /// sender keeps them).
     pub fn receive(&mut self, offset: u64, data: &[u8]) -> Vec<u8> {
-        let limit = self.delivered.saturating_add(self.window);
-        let (start, end) = (offset.max(self.delivered), offset.saturating_add(data.len() as u64).min(limit));
-        if start < end {
-            // Keep only what is not held yet, checking only the single preceding segment and those in [start, end).
-            let mut fresh = Ranges::default();
-            fresh.insert(start, end);
-            if let Some((&s, d)) = self.held.range(..=start).next_back() {
-                let seg_end = s.saturating_add(d.len() as u64);
-                if seg_end > start {
-                    fresh.remove(s, seg_end);
-                }
-            }
-            for (&s, d) in self.held.range(start..end) {
-                fresh.remove(s, s.saturating_add(d.len() as u64));
-            }
-            for (s, e) in fresh.iter() {
-                let slice = &data[(s - offset) as usize..(e - offset) as usize];
-                let merged_prev = if let Some((&ps, pd)) = self.held.range_mut(..s).next_back()
-                    && ps.saturating_add(pd.len() as u64) == s
-                {
-                    pd.extend_from_slice(slice);
-                    self.buffered += slice.len();
-                    Some(ps)
-                } else {
-                    None
-                };
-                if let Some(ps) = merged_prev {
-                    if let Some(next) = self.held.remove(&e) {
-                        self.held.get_mut(&ps).expect("previous segment exists").extend_from_slice(&next);
-                    }
-                    continue;
-                }
-                if let Some(next) = self.held.remove(&e) {
-                    let mut combined = Vec::with_capacity(slice.len() + next.len());
-                    combined.extend_from_slice(slice);
-                    combined.extend_from_slice(&next);
-                    self.held.insert(s, combined);
-                    self.buffered += slice.len();
-                    continue;
-                }
-                if self.held.len() >= MAX_SEGMENTS && s != self.delivered {
-                    if let Some(last_key) = self.held.keys().next_back().copied().filter(|&last| s < last) {
-                        if let Some(evicted) = self.held.remove(&last_key) {
-                            self.buffered -= evicted.len();
-                        }
-                    } else {
-                        continue;
-                    }
-                }
-                self.held.insert(s, slice.to_vec());
-                self.buffered += slice.len();
-            }
+        let mut at = offset.max(self.delivered);
+        let end = offset.saturating_add(data.len() as u64).min(self.delivered.saturating_add(self.window));
+        if at >= end { return Vec::new() }
+        if at == self.delivered && self.held.is_empty() {
+            self.delivered = end;
+            return data[(at - offset) as usize..(end - offset) as usize].to_vec()
+        }
+        while at < end {
+            let start = (at % PAGE as u64) as usize;
+            let len = (PAGE - start).min((end - at) as usize);
+            let page = self.held.entry(at / PAGE as u64).or_insert_with(|| Box::new(Page {
+                data: [0; PAGE], present: [0; PAGE / 64], count: 0,
+            }));
+            let from = (at - offset) as usize;
+            page.insert(start, &data[from..from + len]);
+            at += len as u64;
         }
         let mut out = Vec::new();
-        while let Some(entry) = self.held.first_entry().filter(|e| *e.key() == self.delivered) {
-            let bytes = entry.remove();
-            self.buffered -= bytes.len();
-            self.delivered += bytes.len() as u64;
-            out.extend(bytes);
+        loop {
+            let index = self.delivered / PAGE as u64;
+            let Some(page) = self.held.get_mut(&index) else { break };
+            let before = out.len();
+            page.drain((self.delivered % PAGE as u64) as usize, &mut out);
+            self.delivered += (out.len() - before) as u64;
+            if page.count > 0 { break }
+            self.held.remove(&index);
         }
         out
     }

@@ -374,12 +374,11 @@ final class HelperChat {
       return question.text.hasPrefix(prefix) ? String(question.text.dropFirst(prefix.count)) : question.text
     }
 
-    /// A completed question form's answers (question text -> the chosen labels joined by ", ", or the
-    /// typed text; ClaudeQuestionDraft.answer) as the helper's answer per question id.
+    /// Convert chosen labels or typed text to wire answers, keyed by question ID throughout.
     func answers(_ chosen: [String: String]) -> [String: Answer] {
       // Question ids are unique in an interaction the app asked (Chat.interactions); the first answer wins otherwise.
       Dictionary(questions.map { question in
-        let text = chosen[question.id] ?? chosen[question.text] ?? "", labels = question.options.map(\.label)
+        let text = chosen[question.id] ?? "", labels = question.options.map(\.label)
         let parts = labels.contains(text) ? [text] : text.components(separatedBy: ", ")
         let indices = parts.compactMap { labels.firstIndex(of: $0) }
         return (question.id, !text.isEmpty && indices.count == parts.count ? .options(indices) : .text(text))

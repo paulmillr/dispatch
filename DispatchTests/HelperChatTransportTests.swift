@@ -10,7 +10,7 @@ final class HelperChatTransportTests: XCTestCase {
     private func questionnaire(multiple: Bool = true) -> ClaudeQuestions {
         .init([.init(text: "Which choices?", header: "Choices",
                      options: [.init(label: "One, two", description: "", preview: nil),
-                               .init(label: "Three", description: "", preview: nil)], multiple: multiple)])
+                               .init(label: "Three", description: "", preview: nil)], multiple: multiple, key: "stable-question-id")])
     }
 
     private func formInteraction(multiple: Bool = true) -> HelperChat.Interaction {
@@ -31,7 +31,7 @@ final class HelperChatTransportTests: XCTestCase {
         draft.select("One, two")
         draft.select("Three")
         approval.answerDraft()
-        XCTAssertEqual(approval.answers, ["Which choices?": "One, two, Three"])
+        XCTAssertEqual(approval.answers, ["stable-question-id": "One, two, Three"])
         XCTAssertEqual(approval.structuredAnswers, [.options([0, 1])])
         XCTAssertEqual(delivered, ["stable-question-id": .options([0, 1])])
     }
@@ -44,7 +44,7 @@ final class HelperChatTransportTests: XCTestCase {
         draft.select("One, two")
         draft.type("Later edit")
         approval.answerDraft()
-        XCTAssertEqual(approval.answers, ["Which choices?": "Three"])
+        XCTAssertEqual(approval.answers, ["stable-question-id": "Three"])
         XCTAssertEqual(approval.structuredAnswers, [.text("Three")])
         let input = formInteraction(multiple: false).answerInput(response: .ordered(approval.structuredAnswers ?? []))
         XCTAssertEqual(input, ["stable-question-id": .text("Three")])
@@ -54,9 +54,9 @@ final class HelperChatTransportTests: XCTestCase {
         let approval = PendingApproval(key: "form-request", operation: "Question", questions: questionnaire(multiple: false)) { _ in }
         let draft = try XCTUnwrap(approval.questionDraft)
         draft.type("One, two")
-        approval.answer(["Which choices?": "Three"])
+        approval.answer(["stable-question-id": "Three"])
         XCTAssertNil(approval.structuredAnswers)
-        XCTAssertEqual(approval.answers, ["Which choices?": "Three"])
+        XCTAssertEqual(approval.answers, ["stable-question-id": "Three"])
         let input = formInteraction(multiple: false).answerInput(response: .labels(approval.answers ?? [:]))
         XCTAssertEqual(input, ["stable-question-id": .options([1])])
     }
@@ -187,7 +187,7 @@ extension HelperChatTransportTests {
             multiple: false, custom: true, blocks: nil)
         let interaction = HelperChat.Interaction(id: "request-id", key: nil, approval: false, blocking: true,
             questions: [question], turn: nil, record: nil)
-        let chosen = try XCTUnwrap(interaction.answerInput(route: route, response: .labels([question.text: "Two"])))
+        let chosen = try XCTUnwrap(interaction.answerInput(route: route, response: .labels([question.id: "Two"])))
         XCTAssertEqual(chosen.interaction, "request-id")
         XCTAssertEqual(chosen.answers, ["question-id": .options([1])])
         XCTAssertEqual(chosen.terminal, route.terminal)

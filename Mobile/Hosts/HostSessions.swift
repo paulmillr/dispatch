@@ -452,9 +452,8 @@ final class HostSessions {
 
     /// Saves an edit: the session keeps its connection unless the address, port, user or authentication changed. A new
     /// multiplexer preference is followed on the live connection. Chat or Files & git turned off withdraws their
-    /// capabilities (hooks and the agents', `git.read`) from the running helper (`permissions.reduce`; a reconnect when
-    /// that fails); turned on, the session reconnects, as a helper's grant only ever shrinks. The Helper switch reconnects (plain SSH or the helper), unless it
-    /// goes off while the connection is already plain.
+    /// capabilities from the running helper with `permission.set`. Turning them back on reuses the route if the login
+    /// authorized them. The Helper switch reconnects unless it goes off while the connection is already plain.
     func update(_ record: HostRecord) {
         guard let previous = store.record(record.id) else { return }
         // Disconnect is the session's, not the edit's: a sheet opened before it carries the old value.
@@ -472,7 +471,7 @@ final class HostSessions {
             } else if previous.udp != saved.udp, session.route != nil || session.link.isPending {
                 reconnect(session)
             } else if previous.chat != saved.chat || previous.files != saved.files {
-                grantChanged(session, widened: (saved.chat && !previous.chat) || (saved.files && !previous.files))
+                grantChanged(session, restoringChat: saved.chat && !previous.chat)
             }
         } else {
             session.disconnect()
@@ -506,20 +505,29 @@ final class HostSessions {
         changed?()
     }
 
-    /// Upstream's live grant reduction; a wider grant still needs a new connection.
-    private func grantChanged(_ session: HostSession, widened: Bool) {
-        guard !widened, let route = session.route else {
-            if session.route != nil || session.link.isPending { reconnect(session) }
+    /// Serialize edits on one route. The host returns the effective set, so a
+    /// capability outside the login grant triggers a fresh authenticated connection.
+    private func grantChanged(_ session: HostSession, restoringChat: Bool) {
+        guard let route = session.route else {
+            if session.link.isPending { reconnect(session) }
             return
         }
         let epoch = AppHelper.objects.epoch
-        let reduced = HelperGrant.capabilities(chat: session.host.chat, files: session.host.files, udp: session.host.udp).sorted()
-        Task { [weak self, weak session] in
-            do {
-                _ = try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: reduced), route: route, epoch: epoch)
-            } catch {
-                guard let self, let session, session.route == route, AppHelper.objects.epoch == epoch else { return }
+        let requested = HelperGrant.capabilities(chat: session.host.chat, files: session.host.files, udp: session.host.udp).sorted()
+        guard session.loginCapabilities.isSuperset(of: requested) else {
+            reconnect(session)
+            return
+        }
+        let previous = session.grantChange
+        session.grantChange = Task { [weak self, weak session] in
+            await previous?.value
+            guard let self, let session, !Task.isCancelled, session.route == route, AppHelper.objects.epoch == epoch else { return }
+            let applied = try? await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: requested), route: route, epoch: epoch)
+            guard !Task.isCancelled, session.route == route, AppHelper.objects.epoch == epoch else { return }
+            if applied?.capabilities.sorted() != requested {
                 self.reconnect(session)
+            } else if restoringChat && session.host.chat {
+                session.configureHelper(route)
             }
         }
     }

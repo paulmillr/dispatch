@@ -7,9 +7,8 @@
 //!   again until acked; small ones twice under loss (the conn's copies).
 //! - **Once**: notifications (pty and mux state, files, the rest: "notifications can be stale, we don't
 //!   resent/retransmit those"; a part whose state must arrive sends it again itself): each alone in one `Stream` frame
-//!   (kind `ONCE`), never sent again. One that does not fit a datagram (a clipboard copy, a notification's text: the
-//!   spec's datagram is never fragments) goes on the ordered lane instead, as a call does: whole, once, late rather
-//!   than never (a receiver takes any envelope from an ordered stream, so this is no change on the wire).
+//!   (kind `ONCE`), never sent again. Larger notifications travel in independent
+//!   fragments (`FRAGMENT`), with the original replacement key and deadline.
 //! - **Resend**: once-notifications with a lifetime (spec mosh.md:33-34: a clipboard copy, a desktop notification
 //!   "we resend those, but ... time limit"): each alone in one `Stream` frame (kind `RESEND`, its offset the lanes' own
 //!   number, its data the lowest number still unacknowledged then the envelope), sent again when lost until its
@@ -42,6 +41,8 @@ use crate::udp::way::Way;
 const ORDERED: u8 = 4;
 const ONCE: u8 = 5;
 const RESEND: u8 = 6;
+const FRAGMENT: u8 = 7;
+mod fragment;
 
 /// A server no viewer reached ends after one minute, as mosh does.
 const LONELY: u64 = 60_000;
@@ -171,6 +172,8 @@ pub struct Lanes {
     /// Once-notifications sent and not acknowledged, by number: each one, its deadline and whether it was lost (to go
     /// again); the next number; the numbers the other side's took (above its lowest unacknowledged one).
     again: BTreeMap<u64, (Envelope, u64, bool)>,
+    fragments: fragment::Fragments,
+    latest: BTreeMap<crate::surface::Stream, u64>,
     number: u64,
     taken: (u64, std::collections::BTreeSet<u64>),
     /// A viewer's first datagram is still to go: the server learns where the viewer is from it.
@@ -208,6 +211,8 @@ impl Lanes {
             cover_until: None,
             cover_tick: 0,
             again: BTreeMap::new(),
+            fragments: Default::default(),
+            latest: Default::default(),
             number: 1,
             taken: (0, Default::default()),
             hello: viewer,
@@ -234,7 +239,7 @@ impl Lanes {
     pub fn rto(&self) -> Option<u64> { self.way.conn()?.report().rto.map(u64::from) }
     pub fn timing(&mut self, timing: &crate::timing::Timing) { self.timing = timing.clone(); self.way.background(timing.factor()); }
 
-    fn pending(&self) -> usize { self.out.iter().map(|out| out.bytes.pending()).sum() }
+    fn pending(&self) -> usize { self.fragments.pending() + self.out.iter().map(|out| out.bytes.pending()).sum::<usize>() }
 
     /// When ordered bytes may go (the most urgent conn class of those to send within their stream's window: past it
     /// they wait for acks); none when none may.
@@ -264,7 +269,8 @@ impl Lanes {
         let budget = self.way.budget();
         // Reserve the actual lane-frame encoding overhead at the maximum payload length.
         let mut frame = Vec::new();
-        Frame::Stream(frame::Stream { object: 0, kind: ONCE, offset: 0, data: vec![0; budget] }).encode(&mut frame);
+        let offset = if self.fragments.sent_any { self.number } else { 0 };
+        Frame::Stream(frame::Stream { object: 0, kind: ONCE, offset, data: vec![0; budget] }).encode(&mut frame);
         let room = budget.saturating_sub(frame.len() - budget);
         let ordered = self.pending();
         // Pieces go after the screens: they take only the files' room.
@@ -315,6 +321,10 @@ impl Lanes {
                 // Past the burst only on a keystroke's pass: it takes one.
                 if self.full(&(route, object), now, wait) && self.passes(now, wait) > 0 { self.passes -= 1; }
                 self.screens.entry((route, object)).or_default().push_back(now);
+            }
+            if (!self.again.is_empty() || self.fragments.first().is_some()) && let Some(key) = fragment::key(&envelope) {
+                self.fragments.replace(&key);
+                self.again.retain(|_, (old, _, _)| fragment::key(old).as_ref() != Some(&key));
             }
             if synced(&envelope) { self.pieces.push(envelope) } else { self.queue.push(envelope) }
             return;
@@ -372,6 +382,8 @@ impl Lanes {
                     self.ending = Ending::Done;
                     self.ended = true;
                 } else if self.ending == Ending::Pending { self.ending = Ending::Ready; }
+            } else if let Item::Fragment { number, start, end } = item {
+                self.fragments.settle(number, start, end, delivered);
             } else if let Item::Again(number) = item {
                 if delivered { self.again.remove(&number); } else if let Some(again) = self.again.get_mut(&number) { again.2 = true; }
             } else if let Item::Stream { object, start, end, .. } = item {
@@ -385,6 +397,24 @@ impl Lanes {
                 } else { out.bytes.lost(start, end) }
             }
         }
+    }
+
+    // Every notification can advance the floor, including a small state
+    // replacing a partially received large one. Older ONCE frames carry zero.
+    fn retire_notifications(&mut self, floor: u64) {
+        if floor <= self.taken.0 { return }
+        self.taken.0 = floor;
+        self.taken.1.retain(|n| *n >= floor);
+        self.fragments.retire(floor);
+        self.latest.retain(|_, n| *n >= floor);
+    }
+
+    fn expire_fragments(&mut self, now: u64) -> io::Result<()> {
+        self.fragments.expire_incoming(now, &mut self.taken.1);
+        if self.taken.1.len() > TAKEN_LIMIT {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "resend tracking limit exceeded"));
+        }
+        Ok(())
     }
 
     /// A datagram that came: the envelopes it completes (none from what does not authenticate).
@@ -401,6 +431,8 @@ impl Lanes {
             self.screens.clear();
             (self.input, self.passes) = (None, 0);
             (self.again, self.taken) = (BTreeMap::new(), (0, Default::default()));
+            self.fragments = Default::default();
+            self.latest.clear();
             self.turn = 0;
             self.ended = false;
             self.ending = Ending::Open;
@@ -408,6 +440,7 @@ impl Lanes {
             self.authorized_restart |= arrived.authorized_restart;
         }
         let mut envelopes = Vec::new();
+        self.expire_fragments(now)?;
         for frame in arrived.opened.frames {
             match frame {
                 Frame::Stream(s) if s.kind == ORDERED => {
@@ -430,20 +463,34 @@ impl Lanes {
                     }
                 }
                 // A broken one is a datagram's loss, not the link's.
-                Frame::Stream(s) if s.object == 0 && s.kind == ONCE => envelopes.extend(Envelope::decode(&s.data)),
+                Frame::Stream(s) if s.object == 0 && s.kind == ONCE => {
+                    self.retire_notifications(s.offset);
+                    envelopes.extend(Envelope::decode(&s.data));
+                }
                 // Each number once: one at or above the sender's lowest unacknowledged number not taken yet.
-                Frame::Stream(s) if s.object == 0 && s.kind == RESEND => {
+                Frame::Stream(s) if s.object == 0 && matches!(s.kind, RESEND | FRAGMENT) => {
                     let mut c = messages::wire::Cursor::new(&s.data);
                     let Some(floor) = c.varint() else { continue };
+                    self.retire_notifications(floor);
                     let (lowest, taken) = &mut self.taken;
-                    *lowest = (*lowest).max(floor);
-                    taken.retain(|n| *n >= *lowest);
                     if s.offset >= *lowest && !taken.contains(&s.offset) {
                         if taken.len() >= TAKEN_LIMIT {
                             return Err(io::Error::new(io::ErrorKind::InvalidData, "resend tracking limit exceeded"));
                         }
-                        taken.insert(s.offset);
-                        envelopes.extend(Envelope::decode(c.rest()));
+                        let value = if s.kind == FRAGMENT {
+                            self.fragments.receive(now, s.offset, c)?
+                        } else {
+                            Envelope::decode(c.rest())
+                        };
+                        if let Some(value @ Envelope::Notify(_)) = value {
+                            taken.insert(s.offset);
+                            if let Some(key) = fragment::key(&value) {
+                                let last = self.latest.entry(key).or_default();
+                                if *last >= s.offset { continue }
+                                *last = s.offset;
+                            }
+                            envelopes.push(value);
+                        }
                     }
                 }
                 Frame::Bye(_) => { self.ended = true; self.heard_bye = true; }
@@ -465,7 +512,7 @@ impl Lanes {
             Ending::Ready => Some(class::CONTROL),
             Ending::Open if self.hello || self.again.values().any(|again| again.2) => Some(class::INPUT),
             Ending::Open => [self.sendable(), self.queue.iter(Class::Notifications).next().map(|(class, _)| priority(class)),
-                (self.pieces.len() > 0).then_some(PACED)].into_iter().flatten().min(),
+                (self.pieces.len() > 0 || self.fragments.ready()).then_some(PACED)].into_iter().flatten().min(),
             _ => None,
         };
         let send = class.and_then(|class| self.way.when(class)).map(|at| at.max(now));
@@ -474,7 +521,7 @@ impl Lanes {
         // A pane may make its next screen then.
         let wait = self.interval();
         let screen = self.opens(now, wait);
-        let due = [self.way.deadline(), send, bulk, screen].into_iter().flatten().min();
+        let due = [self.way.deadline(), send, bulk, screen, self.fragments.deadline()].into_iter().flatten().min();
         if self.protected(now) { Some(self.cover_tick.max(now)) } else { due }
     }
 
@@ -502,6 +549,8 @@ impl Lanes {
         let before = self.again.len();
         self.again.retain(|_, (_, deadline, _)| *deadline >= now);
         self.queue.expired += (before - self.again.len()) as u64;
+        self.queue.expired += self.fragments.expire(now);
+        self.expire_fragments(now)?;
         let mut datagrams = self.way.copies(now);
         let budget = self.way.budget();
         for _ in 0..256 {
@@ -532,7 +581,7 @@ impl Lanes {
             let ordered = candidates.len();
             let covered = cover;
             // A resent one: its number, the lowest unacknowledged (the receiver forgets below it), the envelope.
-            let floor = self.again.keys().next().copied().unwrap_or(self.number);
+            let floor = self.again.keys().next().copied().into_iter().chain(self.fragments.first()).min().unwrap_or(self.number);
             let resend = |number: u64, envelope: &Envelope, urgency: u8| {
                 let (mut data, mut frame) = (Vec::new(), Vec::new());
                 messages::wire::varint(&mut data, floor.min(number));
@@ -542,6 +591,10 @@ impl Lanes {
             };
             let lost: Vec<u64> = self.again.iter().filter(|(_, (_, _, lost))| open && *lost).map(|(number, _)| *number).collect();
             candidates.extend(lost.iter().map(|number| resend(*number, &self.again[number].0, priority(Class::Notifications))));
+            let retried = candidates.len();
+            if open && self.way.when(PACED).is_some_and(|at| at <= now) {
+                self.fragments.offer(now, floor, budget, &mut candidates);
+            }
             let resent = candidates.len();
             // The once lane's, the highest class first (chat's and git's pieces after the screens, before files), as many
             // as could fill the datagram; one with a lifetime resends. Each one's queue (`Source`), to take it from.
@@ -559,7 +612,8 @@ impl Lanes {
                 } else {
                     let (mut data, mut frame) = (Vec::new(), Vec::new());
                     envelope.write(&mut data);
-                    Frame::Stream(frame::Stream { object: 0, kind: ONCE, offset: 0, data }).encode(&mut frame);
+                    let offset = if self.fragments.sent_any { floor } else { 0 };
+                    Frame::Stream(frame::Stream { object: 0, kind: ONCE, offset, data }).encode(&mut frame);
                     Candidate { frame, item: Some(Item::Once), eliciting: true, class: urgency }
                 };
                 room = room.saturating_sub(candidate.frame.len());
@@ -577,7 +631,10 @@ impl Lanes {
                     self.turn = (usize::from(object) + 1) % self.out.len();
                 }
             }
-            for number in &lost[..n.clamp(ordered, resent) - ordered] { if let Some(again) = self.again.get_mut(number) { again.2 = false; } }
+            for number in &lost[..n.clamp(ordered, retried) - ordered] { if let Some(again) = self.again.get_mut(number) { again.2 = false; } }
+            if n > retried && let Some(Item::Fragment { number, start, end }) = candidates[retried].item {
+                self.fragments.sent(number, start, end);
+            }
             for source in &sources[..n.saturating_sub(resent)] {
                 let Some((envelope, _, deadline)) = self.take(*source) else { break };
                 if let Some(deadline) = deadline { self.again.insert(self.number, (envelope, deadline, false)); self.number += 1; }
@@ -587,11 +644,11 @@ impl Lanes {
             if self.ending != Ending::Open { break; }
             match (n, went) {
                 (0, true) => {} // only acks went: the next datagram has the room they took
-                // Nothing could go, a once-lane envelope first: too large for one datagram. It goes on the ordered lane,
-                // in pieces (the module's doc), and the next datagram carries them.
-                (0, false) if ordered == 0 && let Some(source) = sources.first() && let Some((envelope @ Envelope::Notify(_), ..)) = self.take(*source) => {
-                    self.order(envelope);
-                    if let Some(error) = self.failed.take() { return Err(error) }
+                // Only classify it as oversized after trying the notification by itself.
+                (0, false) if resent == 0 && let Some(source) = sources.first()
+                    && let Some((envelope @ Envelope::Notify(_), _, deadline)) = self.take(*source) => {
+                    self.fragments.push(self.number, envelope, deadline);
+                    self.number += 1;
                 }
                 (0, false) => break,
                 _ => {}

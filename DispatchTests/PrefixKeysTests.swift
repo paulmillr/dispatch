@@ -237,7 +237,7 @@ extension PrefixKeysTests {
     /// A binding the server lists is its text; one the helper would refuse as mux.command (shell command,
     /// substitution, pipe or redirection characters, a list, a control) is refused here, so its key says so and nothing goes.
     func testABindingWithShellTextIsRefusedBeforeItIsSent() throws {
-        for text in ["select-pane -t %1 && touch x", "select-pane $(touch x)", "select-pane `touch x`", "select-pane -t x | sh",
+        for text in ["select-window -t build!", "select-window -t (build)", "select-window -t $build", "select-pane -t %1 && touch x", "select-pane $(touch x)", "select-pane `touch x`", "select-pane -t x | sh",
                      "select-pane > x", "select-pane < x", "select-pane;touch x", "select-pane -t x;", "resize-pane -Z\ntouch x",
                      "select-pane\u{7}", "send-prefix;", "{ select-pane }"] {
             XCTAssertFalse(PrefixTable.sendable(text), text)

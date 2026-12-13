@@ -205,9 +205,10 @@ final class HostValueTests: RecordedCase {
             .init(text: "Proceed?", header: "One", options: options, multiple: false, key: "q1"),
             .init(text: "Proceed?", header: "Two", options: options, multiple: false, key: "q2")]))
         draft.select("Yes")
+        XCTAssertNil(draft.replySnapshot, "Both answers are required")
         draft.next()
         draft.select("No")
-        XCTAssertEqual(draft.answers, ["Proceed?": "Yes"])
+        XCTAssertEqual(draft.answers, ["q1": "Yes", "q2": "No"])
         XCTAssertEqual(draft.replySnapshot?.responses, [.options([0]), .options([1])])
     }
 
@@ -217,7 +218,7 @@ final class HostValueTests: RecordedCase {
                                            options: [.init(id: "a", label: "A", detail: nil)], multiple: false, custom: true, blocks: nil)
         let interaction = HelperChat.Interaction(id: "form", key: nil, approval: false, blocking: true, questions: [question, question],
                                                  turn: nil, record: nil)
-        XCTAssertEqual(interaction.answers(["Which?": "A"]), ["same": .options([0])])
+        XCTAssertEqual(interaction.answers(["same": "A"]), ["same": .options([0])])
     }
 
     /// A record whose id copies an orchestrated request's never shares its transcript row.

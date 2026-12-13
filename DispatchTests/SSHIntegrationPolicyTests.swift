@@ -3,6 +3,15 @@ import DispatchWire
 @testable import DispatchApp
 
 final class SSHIntegrationPolicyTests: RecordedCase {
+    func testRestoringALiveFeatureStaysWithinLoginConsent() {
+        let login = SSHIntegrationGrant(helperEnabled: true, features: [.statistics, .files])
+        let reduced = SSHIntegrationGrant(helperEnabled: true, features: [.statistics])
+        XCTAssertTrue(login.permitsLiveChange(to: login, current: reduced))
+        XCTAssertFalse(reduced.permitsLiveChange(to: login, current: reduced))
+        let udp = SSHIntegrationGrant(helperEnabled: true, features: [.statistics, .udp])
+        XCTAssertFalse(udp.permitsLiveChange(to: udp, current: reduced))
+    }
+
     /// UDP is a per-host choice. A full profile is every capability but UDP; choosing UDP adds it.
     func testFullGrantUsesTheRegistryAndUDPIsTheUsersChoice() {
         let full = SSHIntegrationGrant(profile: .full, hooks: true)

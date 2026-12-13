@@ -315,8 +315,9 @@ folder proved unable to run programs, for grants without agent hooks ([security]
 
 **The grant** is the Mac's full profile with hooks less file writes (`HelperGrant`: never `file.write`). Two per-host
 switches narrow it: Chat off drops `hooks.configure` and `agent.*`, Files & git off drops `git.read`. Turning either
-off sends `permission.set` to the running helper, which only ever narrows a grant (a reconnect when that fails);
-turning either on reconnects. A third, **UDP transport** (`HostRecord.udp`, off for new hosts and for hosts saved
+off or back on sends the complete grant with `permission.set`. The app reconnects if the call fails or the
+returned capabilities differ from the request. Enabling a feature absent at login starts a new connection.
+Automatic logins read the current switches again. A third, **UDP transport** (`HostRecord.udp`, off for new hosts and for hosts saved
 before it), adds `udp`, the carrier only ([security](security.md#udp-transport)); changing it reconnects. The protocol the phone speaks is specified in `helper/protocol/messages/README.md`; what
 they let the helper do on the host is in [security](security.md#dispatch-for-iphone). The client must:
 

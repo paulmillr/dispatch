@@ -5,6 +5,41 @@
 //! copy); and the made-up example
 //! part the tests round-trip (`fixtures/example`: `example.rs`, and the Swift tests' `Example.swift`).
 
+// A forwarded prefix binding must have a single control reply. The Mac's
+// prefix table and mux.command use the same commands, tokens and exclusions.
+// Split on ASCII space in both languages, including before combining marks.
+fn tmux_policy() -> (String, String) {
+    let commands = [
+        "select-pane", "selectp", "last-pane", "lastp", "select-window", "selectw", "last-window", "last",
+        "select-layout", "selectl", "next-layout", "nextl", "previous-layout", "prevl", "resize-pane", "resizep",
+        "swap-pane", "swapp", "rotate-window", "rotatew", "swap-window", "swapw", "send-prefix",
+    ];
+    let blocks = ["{", "}"];
+    let forbidden = "`;|&<>()!$";
+    let rust = format!(r#"
+pub fn tmux_forwardable(text: &str) -> bool {{
+    let mut words = text.split(' ');
+    words.next().is_some_and(|name| {commands:?}.contains(&name))
+        && !words.any(|word| {blocks:?}.contains(&word))
+        && !text.chars().any(|c| c.is_control() || {forbidden:?}.contains(c))
+}}
+"#);
+    let swift = format!(r#"
+extension Api {{
+    private static let tmuxCommands: Set<String> = {commands:?}
+    public static func tmuxForwardable(_ text: String) -> Bool {{
+        var words = text.unicodeScalars.split(separator: " ", omittingEmptySubsequences: false).makeIterator()
+        guard let name = words.next(), tmuxCommands.contains(String(name)) else {{ return false }}
+        while let word = words.next() {{
+            if {blocks:?}.contains(String(word)) {{ return false }}
+        }}
+        return !text.unicodeScalars.contains {{ $0.properties.generalCategory == .control || {forbidden:?}.unicodeScalars.contains($0) }}
+    }}
+}}
+"#);
+    (rust, swift)
+}
+
 fn main() {
     let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
@@ -20,7 +55,8 @@ fn main() {
     println!("cargo::rerun-if-changed=fixtures/example");
     let api = |dir: &str| codegen::api::versions(&manifest.join(dir)).unwrap_or_else(|e| panic!("{dir}: {e}")).pop().unwrap();
     let (parts, example) = (api("api"), api("fixtures/example"));
-    std::fs::write(out.join("api.rs"), codegen::api::rust(&parts) + &codegen::schema::api(&parts, "SCHEMA")).unwrap();
+    let (tmux, swift_tmux) = tmux_policy();
+    std::fs::write(out.join("api.rs"), codegen::api::rust(&parts) + &codegen::schema::api(&parts, "SCHEMA") + &tmux).unwrap();
     std::fs::write(out.join("example.rs"), codegen::api::rust(&example)).unwrap();
     println!("cargo::rerun-if-changed=fixtures/objects");
     std::fs::write(out.join("objects.rs"), codegen::api::rust(&api("fixtures/objects"))).unwrap();
@@ -31,7 +67,7 @@ fn main() {
     // input: they are this script's output, and a touch of them would rebuild every crate that depends on this one.
     let swift = manifest.join("../swift");
     for (name, text) in [
-        ("Sources/DispatchWire/Api.swift", codegen::api::swift(&parts, "Api")),
+        ("Sources/DispatchWire/Api.swift", codegen::api::swift(&parts, "Api") + &swift_tmux),
         ("Tests/DispatchWireTests/Example.swift", "import DispatchWire\n\n".to_string() + &codegen::api::swift(&example, "ExampleParts")),
     ] {
         std::fs::write(out.join(std::path::Path::new(name).file_name().unwrap()), &text).unwrap();

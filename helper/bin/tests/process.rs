@@ -722,8 +722,8 @@ fn a_native_windows_name_starts_at_its_command_and_resets_to_it() {
 }
 
 /// A remote helper reads its login profile (to find programs) only once a grant names an integration that needs them,
-/// once: an empty or statistics-only grant never runs it, a relevant one runs it once, a repeated one not again. A grant
-/// only narrows within a connection (permission.rs `ceiling`), so each grant tried first is its own connection's.
+/// once: an empty or statistics-only grant never runs it, a relevant one runs it once, a repeated one not again. The first
+/// grant sets the ceiling (permission.rs), so each initial grant gets its own connection.
 #[test]
 fn a_remote_profile_is_read_once_and_only_after_a_relevant_grant() {
     use std::os::unix::fs::PermissionsExt;

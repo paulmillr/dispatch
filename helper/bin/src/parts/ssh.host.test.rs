@@ -476,6 +476,14 @@ fn a_hosts_values_out_of_range_end_its_route() {
     let question = |id: &str, text: &str| api::ChatQuestion { id: id.into(), text: text.into(), ..Default::default() };
     let form = |questions| Notify::Chat(notify::Chat::Listing(api::ChatListingState { object: 1, version: 1, listing: Some(api::ChatListing { value: api::ChatValue { interactions: vec![api::ChatInteraction { id: "i".into(), questions, ..Default::default() }], ..Default::default() }, ..Default::default() }) }));
     let listing = |name: &[u8]| Notify::Files(notify::Files::Listing(api::FilesListingUpdate { listing: api::FilesListing { entries: vec![api::FilesEntry { name: name.to_vec(), ..Default::default() }], ..Default::default() }, ..Default::default() }));
+    let repeated = form(vec![question("a", "Same?"), question("b", "Same?")]);
+    let mut mixed = repeated.clone();
+    if let Notify::Chat(notify::Chat::Listing(v)) = &mut mixed {
+        v.listing.as_mut().unwrap().value.interactions.push(api::ChatInteraction {
+            id: "broken".into(), questions: vec![question("a", "One?"), question("a", "Two?")], ..Default::default()
+        });
+    }
+    assert_eq!(two.sends(7, &[notice(mixed)]), vec![surface::routed(notice(repeated), 7)]);
     let cases: Vec<(&str, Notify)> = vec![
         ("a terminal of 65535 columns", state(1, api::PtyState { cols: 65535, ..terminal() })),
         ("a version at u64::MAX", state(u64::MAX, terminal())),
@@ -487,8 +495,6 @@ fn a_hosts_values_out_of_range_end_its_route() {
         ("a window under its session's id", tree(vec![api::MuxSession { id: 1, windows: vec![window(1, &[3])], ..Default::default() }])),
         ("a layout naming another window's pane", tree(vec![api::MuxSession { id: 1, windows: vec![api::MuxWindow { layout: Some(api::MuxLayout { cell: api::MuxCell::Pane(api::MuxCellPane { id: 9 }), ..Default::default() }), ..window(2, &[3]) }], ..Default::default() }])),
         ("a chat time near i64::MAX", Notify::Chat(notify::Chat::List(api::ChatListState { object: 1, version: 1, list: Some(api::ChatList { chats: vec![api::ChatRow { chat: 1, time_ms: Some(i64::MAX - 100), ..Default::default() }] }) }))),
-        ("a question id twice", form(vec![question("a", "One?"), question("a", "Two?")])),
-        ("a question text twice", form(vec![question("a", "Same?"), question("b", "Same?")])),
         ("progress past its count", Notify::Files(notify::Files::Progress(api::FilesProgress { object: 1, held: 2, count: 1 }))),
         ("a patch's added lines past 2^31", Notify::Chat(notify::Chat::Records(api::ChatRecordsState { object: 1, version: 1, records: Some(api::ChatRecords { records: vec![api::ChatRecord { tool: Some(api::ChatTool { additions: 1 << 63, deletions: 1, ..Default::default() }), ..Default::default() }], ..Default::default() }) }))),
         ("a subagent's record time near i64::MAX", Notify::Chat(notify::Chat::Records(api::ChatRecordsState { object: 1, version: 1, records: Some(api::ChatRecords { records: vec![api::ChatRecord { tool: Some(api::ChatTool { children: vec![api::ChatRecord { time_ms: Some(i64::MAX), ..Default::default() }], ..Default::default() }), ..Default::default() }], ..Default::default() }) }))),

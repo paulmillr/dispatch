@@ -240,7 +240,7 @@ pub fn stream(envelope: &Envelope) -> Option<Stream> {
 }
 
 /// Whether a stream of this part and kind is whole states (a newer one replaces the waiting one), not a view's history.
-fn whole(kind: (u16, u16)) -> bool {
+pub(crate) fn whole(kind: (u16, u16)) -> bool {
     kind != Notify::Pty(messages::api::notify::Pty::History(Default::default())).id()
 }
 

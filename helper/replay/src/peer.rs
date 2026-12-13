@@ -634,7 +634,12 @@ fn subscription(call: &EnvelopeCall) -> Option<u32> {
 /// the app does, and nothing else the helper does depends on it. Concurrent reads open in the order their tasks run.
 fn read_only(call: &EnvelopeCall) -> bool { matches!(Command::read(call.part, call.command, &call.params), Some(Command::Git(command::Git::Open(_)))) }
 
-/// Ends an object's lifetime (a view's chat list, pty, tree, files or git state going away).
+/// Keep this list explicit. New commands are required until classified here.
+fn background(call: &EnvelopeCall) -> bool {
+    subscription(call).is_some() || closes(call) || matches!(Command::read(call.part, call.command, &call.params),
+        Some(Command::Chat(command::Chat::Launches(_)) | Command::Stats(command::Stats::Get(_)) | Command::Local(command::Local::Links(_))))
+}
+
 /// The route an ssh.close names.
 fn ssh_close(call: &EnvelopeCall) -> Option<u64> {
     (call.part == commands::SshClose::PART && call.command == commands::SshClose::ID).then(|| messages::api::SshRoute::decode(&call.params)).flatten().map(|p| p.route)
@@ -1194,31 +1199,18 @@ impl Peer {
         if let Envelope::Call(call) = &envelope && system(call) && call.command == commands::SystemClose::ID {
             let at = self.frames.iter().position(|f| f.read && matches!(&f.envelope, Some(Envelope::Call(c)) if system(c) && c.command == commands::SystemClose::ID));
             let Some(at) = at else { return Err(self.differs(&described(&envelope))) };
-            self.unsent(at);
+            self.unsent(at, None)?;
             if let Some(left) = (0..at).find(|&i| self.required(i, false)) {
                 let f = &self.frames[left];
                 return Err(invalid(format!("record {} ({} ns): closed before the recording did: expected {}", f.expected.record, f.expected.entry.clock,
                     f.envelope.as_ref().map_or("close".into(), described))));
             }
         }
-        // The app sends nothing on a route after its ssh.close: its calls there that the recording had and it has not
-        // sent never come. Its own work on that route (an integration's next query, started when a call before it was
-        // answered) reached the helper before the route ended in the recording, not here: whether it did was its own
-        // timing, so it holds no step and no helper frame after it.
-        if let Envelope::Call(call) = &envelope && let Some(route) = ssh_close(call) { self.closing(route) }
+        if let Envelope::Call(call) = &envelope && let Some(route) = ssh_close(call) {
+            self.unsent(self.frames.len(), Some(route))?;
+        }
         let reply = self.take(&envelope)?;
         Ok(reply.into_iter().chain(self.emit()?).collect())
-    }
-
-    /// The app closed host `route`: its recorded calls on it not sent pass by with their results, listed on standard
-    /// error (as the app's close passes its unsent ones: `unsent`).
-    fn closing(&mut self, route: u64) {
-        for index in (0..self.frames.len()).filter(|&i| self.required(i, false)).collect::<Vec<_>>() {
-            let Some(Envelope::Call(c)) = &self.frames[index].envelope else { continue };
-            if c.route != route || system(c) { continue }
-            eprintln!("replay-peer relaxed: unsent before its route's close {}", described(&Envelope::Call(c.clone())));
-            self.pass(index);
-        }
     }
 
     /// Where the helper's fixture I/O holds the link: the place of its first frame not done (a request not asked yet, an
@@ -1359,20 +1351,25 @@ impl Peer {
         }
         for run in self.runs.keys().cloned().collect::<Vec<_>>() { self.settle(&run)? }
         self.emit()?;
-        if !self.ended { self.unsent(self.frames.len()); self.emit()?; }
+        if !self.ended { self.unsent(self.frames.len(), None)?; self.emit()?; }
         if !self.ended { return Err(self.differs("close")) }
         Ok(())
     }
 
-    /// Recorded requests before `before` the app has not sent when it closes end with it (UI timing; mosh.md: app replay
-    /// as the old app's): passed, with their results, and listed on standard error. Steps and journal rows still hold.
-    fn unsent(&mut self, before: usize) {
+    /// Only background observations and view lifetimes may race teardown. A missing
+    /// action is a divergence even when the case closes its route or ends the link.
+    fn unsent(&mut self, before: usize, route: Option<u64>) -> io::Result<()> {
         for index in (0..before).filter(|&i| self.required(i, false)).collect::<Vec<_>>() {
-            let Some(Envelope::Call(c)) = &self.frames[index].envelope else { continue };
-            if system(c) { continue }
+            let frame = &self.frames[index];
+            let Some(Envelope::Call(c)) = &frame.envelope else { continue };
+            if system(c) || route.is_some_and(|r| r != c.route) { continue }
+            if !background(c) {
+                return Err(invalid(format!("record {}: closed route {} before {}", frame.expected.record, c.route, described(&Envelope::Call(c.clone())))));
+            }
             eprintln!("replay-peer relaxed: unsent {}", described(&Envelope::Call(c.clone())));
             self.pass(index);
         }
+        Ok(())
     }
 
     /// The recorded app frames before the next helper frame, not taken yet (keyed ones apart: `optional`).
@@ -2346,7 +2343,9 @@ impl Peer {
                 _ => {}
             }
             if !named { continue }
-            if self.frames[at].read { self.pass(at) } else { self.frames[at].done = true }
+            if self.frames[at].read {
+                if matches!(&self.frames[at].envelope, Some(Envelope::Call(call)) if background(call)) { self.pass(at) }
+            } else { self.frames[at].done = true }
         }
     }
 

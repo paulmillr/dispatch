@@ -24,7 +24,7 @@ struct ClaudeQuestions: Equatable {
     init(_ questions: [Question]) { self.questions = questions }
 
     func accepts(_ answers: [String: String]) -> Bool {
-        Set(answers.keys) == Set(questions.map(\.text))
+        answers.count == questions.count && Set(answers.keys) == Set(questions.map(\.id))
             && answers.values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                 $0.utf8.count <= 8192 && !$0.unicodeScalars.contains(where: { $0.value == 0 }) }
     }
@@ -65,9 +65,8 @@ final class ClaudeQuestionDraft {
         let labels = question.options.filter { selected[question.id, default: []].contains($0.label) }.map(\.label)
         return labels.isEmpty ? nil : labels.joined(separator: ", ")
     }
-    /// The answers by question text (what the card shows); a text asked twice shows its first answer. The helper gets
-    /// each question's own (`replySnapshot`).
+    /// One display answer per question ID, including prompts with identical text.
     var answers: [String: String] {
-        Dictionary(questionnaire.questions.compactMap { question in answer(question).map { (question.text, $0) } }, uniquingKeysWith: { first, _ in first })
+        Dictionary(questionnaire.questions.compactMap { question in answer(question).map { (question.id, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 }

@@ -49,7 +49,7 @@ fn an_attachment_reads_object_is_heard_under_its_reads_grant_only() {
 }
 
 #[test]
-fn permission_set_is_registered_and_enforces_monotonic_shrink_within_an_epoch() {
+fn permission_set_restores_authorized_features_within_an_epoch() {
     if isolation::isolated() { return; }
     let mut parts = crate::parts::all(crate::ssh::Provider::default(), crate::surface::Peer::Ssh).unwrap();
     let at = parts.iter().position(|p| p.id() == commands::PermissionSet::PART).expect("permission registered");
@@ -58,7 +58,8 @@ fn permission_set_is_registered_and_enforces_monotonic_shrink_within_an_epoch() 
     let steps = [
         (vec!["stats.sample", "tmux.pane"], vec!["stats.sample", "tmux.pane"]),
         (vec!["stats.sample"], vec!["stats.sample"]),
-        // Attempting to widen within the same connection/epoch is clamped to the narrowed ceiling.
+        // A feature granted at login can be enabled again. New capabilities still require authentication.
+        (vec!["stats.sample", "tmux.pane"], vec!["stats.sample", "tmux.pane"]),
         (vec!["stats.sample", "file.text", "file.write"], vec!["stats.sample"]),
         (vec![], vec![]),
     ];
@@ -112,7 +113,7 @@ fn chat_side_and_queue_require_their_own_capabilities() {
 }
 
 #[test]
-fn permission_monotonic_ceiling_and_epoch_reset() {
+fn permission_login_ceiling_and_epoch_reset() {
     use crate::parts::Part;
     let mut part = Permission::new(crate::parts::helper::Helper::fixture(false), crate::surface::Peer::Ssh).unwrap();
     let grants = part.grants.clone();
@@ -125,12 +126,19 @@ fn permission_monotonic_ceiling_and_epoch_reset() {
     };
     set(&mut part, 1, &["file.text", "file.write"], &mut out);
     assert_eq!(*grants.borrow(), Some(BTreeSet::from(["file.text".into(), "file.write".into()])));
-    // Shrink narrows ceiling.
+    // Disable writing without changing the login ceiling.
     set(&mut part, 2, &["file.text"], &mut out);
     assert_eq!(*grants.borrow(), Some(BTreeSet::from(["file.text".into()])));
-    // Attempt to re-widen in the same epoch is clamped to the narrowed ceiling.
-    set(&mut part, 3, &["file.text", "file.write", "shell.lifecycle"], &mut out);
+    // A restoration cancelled while the previous grant is draining cannot silently enable writes.
+    let params = PermissionGrant { capabilities: vec!["file.text".into(), "file.write".into()] }.encoded();
+    part.call(5, commands::PermissionSet::ID, &params, 0, &mut out);
+    assert!(part.reduction().is_some());
+    assert!(part.cancel(5, 0, &mut out));
+    part.reduced(5, Ok(()), 0, &mut out);
     assert_eq!(*grants.borrow(), Some(BTreeSet::from(["file.text".into()])));
+    // Restore writing. The login never authorized shell.lifecycle.
+    set(&mut part, 3, &["file.text", "file.write", "shell.lifecycle"], &mut out);
+    assert_eq!(*grants.borrow(), Some(BTreeSet::from(["file.text".into(), "file.write".into()])));
     // After an authenticated epoch restart, a fresh ceiling can be set.
     part.restarted(None);
     set(&mut part, 4, &["file.text", "file.write"], &mut out);

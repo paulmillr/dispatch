@@ -18,7 +18,9 @@ final class SSHConnectionState {
     var shell: Api.SshProcess?
     /// Stays set after the helper disconnects: the shell it authorized keeps running.
     private(set) var helperInstalled = false
-    /// What the user granted the helper connection and whom it greeted.
+    /// The grant authenticated for this route, before live edits.
+    var authorized: SSHIntegrationGrant?
+    /// The features currently enabled on the route.
     var granted: SSHIntegrationGrant?
     var greeting: SSHGreeting?
     var launchTask: Task<Void, Never>?

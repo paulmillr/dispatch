@@ -256,11 +256,15 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         try await checkRemovingTmuxPermission(grant: .init(profile: .statistics))
     }
 
+    func testRestoringTmuxOnTheSameTransportReusesTheLogin() async throws {
+        try await checkRemovingTmuxPermission(grant: .init(helperEnabled: true, features: [.statistics, .udp]), sameRoute: true)
+    }
+
     func testDisablingHelperRetainsNativeTmuxRecovery() async throws {
         try await checkRemovingTmuxPermission(grant: .init(profile: .ordinary))
     }
 
-    private func checkRemovingTmuxPermission(grant: SSHIntegrationGrant) async throws {
+    private func checkRemovingTmuxPermission(grant: SSHIntegrationGrant, sameRoute: Bool = false) async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let login = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
@@ -281,6 +285,9 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         try await app.ready()
         let got8 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         XCTAssertEqual(try got8, processes)
+        if sameRoute {
+            XCTAssertEqual(app.runtime.ssh.links[login.launch.connectionID]?.control.route, login.control.route)
+        }
         XCTAssertEqual(app.workspace.spaces.filter { $0.structured }.count, 1)
     }
 

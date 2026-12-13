@@ -24,14 +24,14 @@ final class GitGraphTests: RecordedCase {
     }
 
     /// A host's log naming many parents per commit, and many refs per hash, lays out in time linear in the log:
-    /// parents and refs are capped where they are decoded, lanes are indexed, and past `laneLimit` a line is only counted.
+    /// the helper bounds decoded data, lanes are indexed, and past `laneLimit` a line is only counted.
     func testAHostsParentsAndRefsLayOutInBoundedTime() {
-        let huge = Api.GitLogCommit(hash: "f", parents: (0..<10_000).map { "p\($0)" }, refs: (0..<10_000).map { Api.GitRef(name: "r\($0)") })
-        XCTAssertEqual(GitLink.commit(huge).parents.count, GitLink.parentLimit)
-        XCTAssertEqual(GitLink.commit(huge).refs.count, GitLink.refLimit)
+        let huge = Api.GitLogCommit(hash: "f", parents: (0..<256).map { "p\($0)" }, refs: (0..<4096).map { Api.GitRef(name: "r\($0)", kind: .init(rawValue: 1)) })
+        XCTAssertEqual(GitLink.commit(huge).parents, huge.parents)
+        XCTAssertEqual(GitLink.commit(huge).refs.count, huge.refs.count)
         // Each commit merges 64 branches no other commit names: every one opens a lane.
         let commits = (0..<2_000).map { index in
-            GitCommit(hash: "c\(index)", parents: ["c\(index + 1)"] + (0..<GitLink.parentLimit - 1).map { "m\(index)-\($0)" }, subject: "", body: "",
+            GitCommit(hash: "c\(index)", parents: ["c\(index + 1)"] + (0..<63).map { "m\(index)-\($0)" }, subject: "", body: "",
                       author: "Sam Example", email: "sam@example.com", date: now, refs: [])
         }
         let started = ContinuousClock.now

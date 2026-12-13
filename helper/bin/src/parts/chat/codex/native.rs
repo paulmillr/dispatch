@@ -71,11 +71,9 @@ impl Questions {
         let bytes=params.write();if bytes.len()+bytes.bytes().filter(|b|*b==b'/').count()>131_072{return None}
         let thread=params.get("threadId")?.text()?;let turn=params.get("turnId")?.text()?;let item=params.get("itemId")?.text()?;
         if thread.is_empty()||turn.is_empty()||item.is_empty(){return None}
-        let (mut seen,mut texts)=(BTreeSet::new(),BTreeSet::new());
         let questions=params.get("questions")?.list()?.iter().take(limit+1).map(|row|{
             let id=row.get("id")?.text()?;let text=row.get("question")?.text()?;
-            // Repeated text is refused as Claude's hook does: the apps tell questions apart by id, older ones by text.
-            if id.is_empty()||!seen.insert(id)||text.is_empty()||text.len()>16_384||!texts.insert(text){return None}
+            if text.is_empty()||text.len()>16_384{return None}
             let mut labels=BTreeSet::new();
             let options=match row.get("options").filter(|v|!matches!(v,Json::Null)) {
                 None=>Vec::new(),Some(options)=>options.list()?.iter().take(21).map(|option|{
@@ -87,7 +85,7 @@ impl Questions {
             let boolean=|key|match row.get(key)?{Json::Bool(value)=>Some(*value),_=>None};
             Some(ChatQuestion{id:id.into(),header:row.get("header")?.text()?.into(),text:text.into(),secret:boolean("isSecret")?,multiple:false,custom:boolean("isOther")?||options.is_empty(),options,content:Vec::new()})
         }).collect::<Option<Vec<_>>>()?;
-        if questions.is_empty()||questions.len()>limit{return None}
+        if questions.is_empty()||questions.len()>limit||!crate::parts::chat::valid_questions(&questions){return None}
         let blocking=match params.get("isBlocking"){Some(Json::Bool(value))=>*value,None|Some(Json::Null)=>true,_=>return None};
         Some(ChatInteraction{id:id.into(),key:None,approval:false,blocking,questions,turn:Some(turn.into()),record:Some(format!("tool-{item}"))})
     }

@@ -158,6 +158,14 @@ final class FilesFoundationTests: RecordedCase {
         XCTAssertEqual(grants().first, HelperGrant.capabilities(chat: true, files: false).sorted())
         XCTAssertEqual(opens().count, 2, "no reconnect")
         XCTAssertEqual(hosts.store.record(studio.id)?.files, false, "saved")
+        let session = try XCTUnwrap(hosts.session(studio.id))
+        let route = try XCTUnwrap(session.route)
+        record.files = true
+        hosts.update(record)
+        await session.grantChange?.value
+        XCTAssertEqual(grants().last, HelperGrant.capabilities(chat: true, files: true).sorted())
+        XCTAssertEqual(session.route, route)
+        XCTAssertEqual(opens().count, 2, "The second login authorized Files")
     }
 
     func testTheCapsuleOffersFilesOnEveryTab() throws {

@@ -898,8 +898,8 @@ impl Opened {
             // A notification is its part's first, once it reads and its values are ones a correct helper sends.
             // A statistic out of range is dropped, never its route's end (what a wrong number costs is a figure on a
             // screen; a route's end costs the host's native shells on the ssh channel): said once a route.
-            Envelope::Notify(n) => {
-                if let Some(why) = hosted_notify(n.part, n.notify, &n.data)? {
+            Envelope::Notify(mut n) => {
+                if let Some(why) = hosted_notify(n.part, n.notify, &mut n.data)? {
                     if !self.dropped { self.dropped = true; note!("dispatch-helper: route {route}: {why}; dropped (said once a route)"); }
                     return Ok(())
                 }
@@ -1005,9 +1005,12 @@ impl Opened {
 /// helper says (each part's `hosted`; the apps rely on it). A kind this helper does not
 /// know passes as it is (the app skips it). Err: why its route ends; Ok(Some): why it is dropped, its route going on
 /// (a statistic out of range: `stats::hosted`).
-pub(crate) fn hosted_notify(part: u16, id: u16, data: &[u8]) -> Result<Option<String>, String> {
+pub(crate) fn hosted_notify(part: u16, id: u16, data: &mut Vec<u8>) -> Result<Option<String>, String> {
     if api::SCHEMA.notify((part, id)).is_none() { return Ok(None) }
-    let notify = Notify::read(part, id, data).ok_or_else(|| format!("the host's notification {part}.{id} does not read"))?;
+    let mut notify = Notify::read(part, id, data).ok_or_else(|| format!("the host's notification {part}.{id} does not read"))?;
+    if let Notify::Chat(value) = &mut notify && super::chat::filter_forms(value) {
+        *data = notify.encoded();
+    }
     if let Notify::Stats(n) = &notify { return Ok(super::stats::hosted(n).err().map(|why| format!("the host's statistics: {why}"))) }
     match &notify {
         Notify::Pty(n) => super::pty::hosted(n),

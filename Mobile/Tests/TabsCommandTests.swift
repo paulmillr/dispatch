@@ -151,8 +151,8 @@ final class TabsCommandTests: RecordedCase {
         XCTAssertEqual(space.name, named, "the connection gone: the server's last name")
     }
 
-    /// A refused rename puts the server's name back (upstream 678d023). The refusal is real: the shell grant withdrawn,
-    /// which a connection cannot get back (its grant only narrows, and routed calls need it), so this is its own fixture.
+    /// A refused rename puts the server's name back (upstream 678d023). This fixture withdraws the shell grant
+    /// that routed calls need.
     func testARefusedRenameShowsTheServersNameAgain() async throws {
         let fixture = try await native(), workspace = fixture.workspace
         let route = fixture.terminal.feed.route

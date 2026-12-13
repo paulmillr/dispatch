@@ -14,16 +14,15 @@ fn a_form_with_distinct_questions_is_read() {
 }
 
 #[test]
-fn a_form_that_repeats_a_question_text_is_refused() {
-    // The Mac keyed questions by text; two questions with one text crashed it.
-    assert!(Questions::form(&form(&[("q1", "Which colour?"), ("q2", "Which colour?")]), "n:1", 3).is_none());
+fn a_form_may_repeat_text_but_must_have_distinct_ids() {
+    assert!(Questions::form(&form(&[("q1", "Which colour?"), ("q2", "Which colour?")]), "n:1", 3).is_some());
     assert!(Questions::form(&form(&[("q1", "Which colour?"), ("q1", "Which shape?")]), "n:1", 3).is_none());
 }
 
 #[test]
-fn an_optional_form_that_repeats_a_title_is_refused() {
+fn an_optional_form_with_repeated_titles_uses_positional_ids() {
     let params = Json::parse(r#"{"threadId":"thread-a","turnId":"turn-a","item":{"type":"agentMessage","id":"item-7","questions":[{"title":"Same?"},{"title":"Same?"}]}}"#).unwrap();
-    assert!(Questions::optional(&params).is_none());
+    assert_eq!(Questions::optional(&params).unwrap().questions.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["0", "1"]);
     let params = Json::parse(r#"{"threadId":"thread-a","turnId":"turn-a","item":{"type":"agentMessage","id":"item-7","questions":[{"title":"One?"},{"title":"Two?"}]}}"#).unwrap();
     assert_eq!(Questions::optional(&params).unwrap().questions.len(), 2);
 }

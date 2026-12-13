@@ -58,6 +58,8 @@ struct HostLoginChallenge: Equatable, Sendable {
 struct HostSessionContext: Sendable {
     /// The grant the host's helper gets (permission.ask's answer, HelperGrant).
     var capabilities = HelperGrant.capabilities
+    /// Re-read switches before each automatic login. An edit can outlive the connection it was sent to.
+    var currentCapabilities: (@MainActor @Sendable () -> [String])? = nil
     /// Asks the known-hosts store, and the user on first use. False: abort the connection (the session shows why).
     let verifyHostKey: @Sendable (HostKeyOffer) async -> Bool
     /// The host's key (Face ID prompts on a device), or nil for password hosts.

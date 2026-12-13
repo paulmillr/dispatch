@@ -94,6 +94,7 @@ pub enum Item {
     Once,
     /// A once-notification (spec mosh.md:33-34) by its lanes' number: sent again when lost, until its lifetime ends.
     Again(u64),
+    Fragment { number: u64, start: u64, end: u64 },
     /// The owner's close, retried until acknowledged.
     Bye,
 }
@@ -472,7 +473,7 @@ impl<E: Aead> Conn<E> {
         let (tokens, at) = self.tokens;
         self.tokens = ((tokens + now.saturating_sub(at) * COPIES).min(COPIES * 1000), now);
         let affordable = plain.len() <= SMALL || self.tokens.0 >= 1000;
-        if !items.contains(&Item::Once) && class <= class::FOCUSED && affordable && self.flight.loss() >= self.config.copy {
+        if !items.iter().any(|i| matches!(i, Item::Once | Item::Again(_) | Item::Fragment { .. })) && class <= class::FOCUSED && affordable && self.flight.loss() >= self.config.copy {
             if plain.len() > SMALL {
                 self.tokens.0 -= 1000;
             }

@@ -201,7 +201,7 @@ extension ChatModelPickerTests {
             guard let menu = menu(), let question = menu.questions?.questions.first, question.options.indices.contains(number - 1) else {
                 return XCTFail("No native menu with option \(number) (\(phase))")
             }
-            menu.answer([question.text: question.options[number - 1].label])
+            menu.answer([question.id: question.options[number - 1].label])
         }
         var idle: Bool { menu() == nil && session.questions.isEmpty }
         func edit(_ text: String) async throws {

@@ -749,8 +749,8 @@ fn barriers_keep_their_order_count_and_required_work() {
     peer.finish().unwrap();
     let (mut peer, app, _) = recording(&[Command::Mux(command::Mux::Claim(messages::api::MuxClaimParams { enabled: true, ..Default::default() })), barrier("source.swift:16"), close.clone()]);
     peer.start().unwrap();
-    // A request the app never sent ends with its close (mosh.md: app replay as the old app's); a step it never reached does not.
-    assert!(peer.send(app[2].clone()).unwrap_err().to_string().contains("closed before the recording did: expected call system.step"));
+    // The missing claim is itself a divergence before the missing step.
+    assert!(peer.send(app[2].clone()).unwrap_err().to_string().contains("before call mux.claim"));
     for missing in [0, 1] {
         let (mut peer, app, _) = recording(&[barrier("source.swift:16"), barrier("teardown"), close.clone()]);
         peer.start().unwrap();
@@ -1251,4 +1251,25 @@ fn a_root_opened_in_another_batch_gets_its_own_state_at_once() {
         got.extend(branch(&peer.send(again(&step)).unwrap_or_else(|e| panic!("step {n}: {e}"))));
     }
     assert_eq!(got, vec![(live(3), "tb".into()), (live(4), "td".into())]);
+}
+
+#[test]
+fn closing_a_route_or_link_cannot_skip_recorded_input() {
+    let command = Command::Pty(command::Pty::Send(messages::api::PtySendParams { object: 7, bytes: b"x".to_vec() }));
+    let (part, id) = command.id();
+    let input = Envelope::Call(EnvelopeCall { route: 2, call: 1, part, command: id, params: command.encoded() });
+    let close = Command::Ssh(command::Ssh::Close(messages::api::SshRoute { route: 2, ..Default::default() }));
+    let (part, id) = close.id();
+    let close = Envelope::Call(EnvelopeCall { route: 0, call: 2, part, command: id, params: close.encoded() });
+    for route in [true, false] {
+        let mut frames = vec![(true, Some(input.clone())), (false, Some(Envelope::Result(EnvelopeResult {
+            route: 2, call: 1, outcome: Outcome::Ok(Vec::new()),
+        })))];
+        if route { frames.push((true, Some(close.clone()))) }
+        frames.push((false, None));
+        let mut peer = captured(frames);
+        peer.start().unwrap();
+        let err = if route { peer.send(again(&close)).unwrap_err() } else { peer.finish().unwrap_err() };
+        assert!(err.to_string().contains("pty.send"), "{err}");
+    }
 }

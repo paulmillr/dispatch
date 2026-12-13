@@ -185,7 +185,11 @@ enum Left { Ended, On }
 fn check(two: &mut Two, heard: &[Envelope], asked: &BTreeMap<u64, (u16, u16)>, what: &str) -> Left {
     for envelope in heard.iter().filter(|e| surface::route(e) == Some(H)) {
         match envelope {
-            Envelope::Notify(n) => assert_eq!(hosted_notify(n.part, n.notify, &n.data), Ok(None), "{what}: the app heard {}.{} that no correct helper sends", n.part, n.notify),
+            Envelope::Notify(n) => {
+                let mut data = n.data.clone();
+                assert_eq!(hosted_notify(n.part, n.notify, &mut data), Ok(None), "{what}: the app heard {}.{} that no correct helper sends", n.part, n.notify);
+                assert_eq!(data, n.data);
+            }
             Envelope::Result(r) => if let (Outcome::Ok(bytes), Some((part, command))) = (&r.outcome, asked.get(&r.call)) {
                 assert_eq!(hosted_result(*part, *command, bytes), Ok(()), "{what}: the app's call {} was answered with what no correct helper answers", r.call);
             },

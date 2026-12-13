@@ -353,11 +353,9 @@ fn discovery_is_closed_before_the_server_backend_ends() {
     assert_eq!(observed,(None,Some(io::ErrorKind::ConnectionRefused)));
 }
 
-/// A notification too large for one datagram (a clipboard copy from a remote editor; it used to end the link and
-/// every native terminal on its host) goes on the ordered lane, whole, and what came after it goes on. What fits is
-/// what fits compressed: these bytes do not compress.
+/// A notification too large for a datagram arrives whole even if the following notification overtakes it.
 #[test]
-fn an_oversized_notify_goes_whole_on_the_ordered_lane() {
+fn an_oversized_notify_is_reassembled_independently() {
     let (mut viewer, mut server) = pair();
     let data = (0..2000u32).flat_map(|i| messages::sha256::hash(&i.to_le_bytes())[..2].to_vec()).collect();
     let large = Envelope::Notify(EnvelopeNotify { route: 0, part: 7, notify: 1, data });
@@ -1286,4 +1284,103 @@ fn incoming_ordered_stream_enforces_aggregate_byte_cap() {
         if tripped { break; }
     }
     assert!(tripped, "aggregate incoming ordered stream byte cap must reject unbounded out-of-order buffering");
+}
+
+#[test]
+fn oversized_copy_recovers_lost_fragments_and_can_be_superseded() {
+    let text: String = (0..10000u32).map(|i| (32 + messages::sha256::hash(&i.to_le_bytes())[0] % 90) as char).collect();
+    for replace in [false, true] {
+        let (mut viewer, mut server) = pair();
+        let big = copied(&text);
+        server.push(big.clone());
+        assert!(carry(&mut server, &mut viewer, 100, &|i| i != 0).is_empty());
+        assert!(server.fragments.first().is_some());
+        if replace {
+            server.push(copied("new"));
+        }
+        let (received, _) = run(&mut viewer, &mut server, 150, 9_000);
+        assert_eq!(received, vec![if replace { copied("new") } else { big }]);
+    }
+}
+
+#[test]
+fn an_oversized_clipboard_copy_expires_during_loss() {
+    let (mut viewer, mut server) = pair();
+    let text: String = (0..10000u32).map(|i| (32 + messages::sha256::hash(&i.to_le_bytes())[0] % 90) as char).collect();
+    let big = copied(&text);
+    server.push(big.clone());
+    for now in (100..11_000).step_by(50) {
+        carry(&mut server, &mut viewer, now, &|_| false);
+        carry(&mut viewer, &mut server, now + 10, &|_| true);
+    }
+    let (received, _) = run(&mut viewer, &mut server, 11_000, 30_000);
+    assert!(received.is_empty(), "expired copy arrived");
+}
+
+#[test]
+fn a_delayed_tail_cannot_finish_an_expired_copy() {
+    for late in [false, true] {
+        let (mut viewer, mut server) = pair();
+        let text: String = (0..2200u32).map(|i| (32 + messages::sha256::hash(&i.to_le_bytes())[0] % 90) as char).collect();
+        let copy = copied(&text);
+        server.push(copy.clone());
+        let packets = server.datagrams(100).unwrap();
+        assert!(packets.len() > 1);
+        assert!(viewer.open(100, &packets[0]).unwrap().0.is_empty());
+        let now = if late { 11_000 } else { 200 };
+        let mut received = Vec::new();
+        for packet in &packets[1..] {
+            received.extend(viewer.open(now, packet).unwrap().0);
+        }
+        assert_eq!(received, if late { vec![] } else { vec![copy] });
+    }
+}
+
+#[test]
+fn reordered_input_beyond_2048_gaps_delivers_every_call_and_the_next_key() {
+    use messages::api::PtySendParams;
+    let (mut viewer, mut server) = pair();
+    let mut packets = vec![];
+    for i in 0..4098 {
+        viewer.push(Envelope::Call(EnvelopeCall {
+            route: 0,
+            call: i + 1,
+            part: commands::PtySend::PART,
+            command: commands::PtySend::ID,
+            params: PtySendParams { object: 1, bytes: vec![b'x'] }.encoded(),
+        }));
+        let sent = viewer.datagrams(100).unwrap();
+        assert_eq!(sent.len(), 1);
+        packets.push(sent[0].clone());
+        if i == 1 {
+            server.open(100, &packets[1]).unwrap();
+            carry(&mut server, &mut viewer, 100, &|_| true);
+        }
+    }
+    let mut got = vec![];
+    for i in (3..4098).step_by(2) {
+        got.extend(server.open(101, &packets[i]).unwrap().0);
+        if i % 64 == 63 || i == 4097 {
+            carry(&mut server, &mut viewer, 101, &|_| true);
+        }
+    }
+    assert!(got.is_empty());
+    for i in (0..4098).step_by(2) {
+        got.extend(server.open(102, &packets[i]).unwrap().0);
+    }
+    got.extend(run(&mut viewer, &mut server, 103, 10_000).1);
+    assert_eq!(got.len(), 4098);
+    for (i, envelope) in got.iter().enumerate() {
+        assert!(matches!(envelope, Envelope::Call(call) if call.call == i as u64 + 1));
+    }
+    let next = Envelope::Call(EnvelopeCall {
+        route: 0,
+        call: 4099,
+        part: commands::PtySend::PART,
+        command: commands::PtySend::ID,
+        params: PtySendParams { object: 1, bytes: vec![b'y'] }.encoded(),
+    });
+    viewer.push(next.clone());
+    assert_eq!(run(&mut viewer, &mut server, 10_000, 20_000).1, vec![next]);
+    assert!(viewer.out[0].bytes.idle());
 }

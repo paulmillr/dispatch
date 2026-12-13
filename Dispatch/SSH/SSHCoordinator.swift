@@ -297,10 +297,10 @@ final class SSHCoordinator {
                     await previous?.value
                     guard let state, !Task.isCancelled, connections[id] === state, state.host?.route == host.route else { return }
                     do {
-                        _ = try await SSHTimeout.run(SSHLinkTimeout.reply(for: id, floor: 5), "permissions") {
+                        let applied = try await SSHTimeout.run(SSHLinkTimeout.reply(for: id, floor: 5), "permissions") {
                             try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: reduced.capabilities.sorted()), route: host.route)
                         }
-                        if reduced.profile == .ordinary, state.host?.route == host.route { helperDisconnected(id, shellAvailable: true) }
+                        if reduced.profile == .ordinary || Set(applied.capabilities) != reduced.capabilities, state.host?.route == host.route { helperDisconnected(id, shellAvailable: true) }
                     } catch {
                         if state.host?.route == host.route { helperDisconnected(id, shellAvailable: true) }
                     }
@@ -559,6 +559,7 @@ final class SSHCoordinator {
         // The host's workspace, chat, files and stats call its route.
         AppHelper.routes.withLock { $0[request.connectionID] = opened.route }
         state.host = opened
+        state.authorized = grant
         state.granted = grant
         state.greeting = greeting
         if let scope = request.integrationScope, grant.selectedFeatures.contains(.statistics) {
@@ -779,6 +780,7 @@ final class SSHCoordinator {
             guard pending.map({ $0.isLogin(machine: greeting.host, uid: greeting.uid) && $0.sameBoot(greeting.boot) }) ?? true else { return }
             let recovered = pending.flatMap { try? adopt($0, request: request, greeting: greeting) }
             let state = SSHConnectionState(request: request, source: request.origin.map { (epoch, link, terminal, $0) })
+            state.authorized = grant
             (state.host, state.granted, state.greeting, state.pid, state.shell) = (opened, grant, greeting, UInt64(notice.pid), notice.shell)
             connections[id] = state
             AppHelper.routes.withLock { $0[id] = route }
@@ -967,6 +969,7 @@ final class SSHCoordinator {
     private func connect(_ state: SSHConnectionState, opened: AppHelper.Host, grant: SSHIntegrationGrant,
                          greeting: SSHGreeting, previous: HelperWorkspace? = nil, retained: [HelperWorkspace.Detached] = []) {
         let runtime = TerminalRuntime.shared, request = state.request, id = request.connectionID
+        state.authorized = grant
         (state.host, state.granted, state.greeting) = (opened, grant, greeting)
         connections[id] = state
         AppHelper.routes.withLock { $0[id] = opened.route }
@@ -1260,14 +1263,50 @@ final class SSHCoordinator {
         // Remote helper off (Settings › Features): nothing below starts a helper. A restored tab's own ssh (above) asks
         // consent, which answers plain SSH then.
         guard runtime.preferences.enableHostDetection else { throw Self.helperOff }
-        // Widening a live typed login's grant must re-authenticate through OpenSSH (re-checking `ssh -G` and starting a
-        // fresh capability ceiling on the host); detach the live route so `replacement:` (or `restore`) handles it.
-        if let old, !own(old), !recipe.restored, let state = connections[recipe.connection], state.host != nil {
+        // A retained workspace can be rebound on the existing authenticated route
+        // after an explicit restoration within its original grant.
+        if let old, !own(old), !recipe.restored, let state = connections[recipe.connection], let host = state.host {
             await state.reduction?.value
             try Task.checkCancellation()
-            if connections[recipe.connection] === state, state.host != nil {
-                helperDisconnected(recipe.connection, recoverable: true)
+            guard connections[recipe.connection] === state, state.host?.route == host.route else { throw CancellationError() }
+            if !automatic, let scope = recipe.scope, scope == old.integrationScope,
+               let grant = permissions.remembered(scope), let current = state.granted,
+               state.authorized?.permitsLiveChange(to: grant, current: current) == true, let greeting = state.greeting {
+                let applied: Api.PermissionGrant
+                do {
+                    applied = try await SSHTimeout.run(SSHLinkTimeout.reply(for: recipe.connection, floor: 5), "permissions") {
+                        try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: grant.capabilities.sorted()), route: host.route)
+                    }
+                } catch {
+                    // The host may have applied the grant even when its reply was lost.
+                    if connections[recipe.connection] === state, state.host?.route == host.route {
+                        helperDisconnected(recipe.connection, recoverable: true)
+                    }
+                    throw error
+                }
+                guard connections[recipe.connection] === state, state.host?.route == host.route else { throw CancellationError() }
+                guard permissions.remembered(scope) == grant, !Task.isCancelled else {
+                    helperDisconnected(recipe.connection, recoverable: true)
+                    throw CancellationError()
+                }
+                // A takeover can have lowered the ceiling since login. Fall back to
+                // the normal authentication path when the host applied less.
+                if Set(applied.capabilities) == grant.capabilities {
+                    state.granted = grant
+                    if grant.selectedFeatures.contains(.statistics) {
+                        _ = SSHStatisticsStore.shared.register(RouteStatisticsProvider(id: recipe.connection, scope: scope, greeting: greeting, route: host.route),
+                                                               grant: grant, hostID: .authenticated(greeting.host, uid: greeting.uid))
+                    }
+                    runtime.connect(recipe.connection, tab: old.tabID, granted: Set(grant.selectedFeatures.map(\.rawValue)),
+                                    host: .authenticated(greeting.host, uid: greeting.uid), previous: runtime.disconnect(recipe.connection)?.workspace)
+                    login(host.route)
+                    if grant.selectedFeatures.contains(.hooks) { runtime.chat.installHelperIntegrations(on: recipe.connection) }
+                    try await rebound(spaces, on: recipe.connection, host: recipe.host)
+                    runtime.hosts.reconnect.forget(recipe.connection)
+                    return
+                }
             }
+            helperDisconnected(recipe.connection, recoverable: true)
         }
         // The helper owns the original broker and authenticates its replacement in a real Native pane.
         replacement: if launched(), let old, !own(old), !recipe.restored, let pane = runtime.views[recipe.origin]?.surface {

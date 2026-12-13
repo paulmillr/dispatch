@@ -288,7 +288,7 @@ final class HostileValueTests: XCTestCase {
             _ = value.queue.map(ChatLink.queued)
             for interaction in value.interactions.map(ChatLink.interaction) {
                 let first = interaction.questions.first
-                _ = interaction.answers(first.map { [$0.text: $0.options.first?.label ?? "free text"] } ?? [:])
+                _ = interaction.answers(first.map { [$0.id: $0.options.first?.label ?? "free text"] } ?? [:])
             }
         }
     }
@@ -390,7 +390,7 @@ final class HostileValueTests: XCTestCase {
             }
         } feed: { commits in
             let models = commits.map(GitLink.commit)
-            XCTAssertTrue(models.allSatisfy { $0.parents.count <= GitLink.parentLimit && $0.refs.count <= GitLink.refLimit })
+            XCTAssertEqual(models.map(\.parents), commits.map(\.parents))
             _ = GitGraph.layout(models, head: models.first?.hash, uncommitted: true)
             _ = GitRefs.merge(models, refs: models.prefix(20).map { GitRefRecord(refname: "refs/tags/" + $0.hash, hash: $0.hash, head: false) })
         }

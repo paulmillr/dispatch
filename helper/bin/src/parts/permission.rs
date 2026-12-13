@@ -50,7 +50,7 @@ struct Change { call: u64, grant: PermissionGrant, removed: Vec<String>, cancell
 
 pub struct Permission {
     grants: Grants, queue: VecDeque<Change>,
-    /// Monotonic capability ceiling for the current connection/epoch: None before the first permission.set.
+    /// Maximum authorized at login or takeover. The active set may change within it.
     ceiling: Option<BTreeSet<String>>,
     #[cfg(feature = "local")]
     helper: Helper,
@@ -116,14 +116,10 @@ impl Part for Permission {
         let Some(grant) = PermissionGrant::decode(params) else { return out.error(0, call, "permission.set params do not read") };
         if self.grants.borrow().is_none() { return out.error(0, call, "Only an SSH grant can be set") }
         let mut requested: BTreeSet<_> = grant.capabilities.into_iter().collect();
-        // Enforce monotonic shrink within a connection/epoch: only the first permission.set establishes the ceiling.
-        match &mut self.ceiling {
-            None => self.ceiling = Some(requested.clone()),
-            Some(ceiling) => {
-                requested.retain(|capability| ceiling.contains(capability));
-                *ceiling = requested.clone();
-            }
-        }
+        // The authenticated opener sets the ceiling before exposing the route.
+        // A subsequent change may restore a disabled capability within that grant.
+        let ceiling = self.ceiling.get_or_insert_with(|| requested.clone());
+        requested.retain(|capability| ceiling.contains(capability));
         let grant = PermissionGrant { capabilities: requested.iter().cloned().collect() };
         let removed = {
             let mut current=self.grants.borrow_mut();
@@ -140,18 +136,18 @@ impl Part for Permission {
     fn reduced(&mut self, call: u64, result:Result<(),String>, _now: u64, out: &mut Out) {
         if !self.queue.front().is_some_and(|change| change.call==call) { return }
         let change=self.queue.pop_front().expect("head checked");
-        if result.is_ok() {
+        if result.is_ok() && !change.cancelled {
             let mut current: BTreeSet<_>=change.grant.capabilities.iter().cloned().collect();
             for pending in &self.queue { current.retain(|capability| pending.grant.capabilities.contains(capability)); }
             *self.grants.borrow_mut()=Some(current);
         }
         let objects = out.objects.clone(); out.envelopes.retain(|envelope| notified(&self.grants,&objects,envelope));
         let effective=PermissionGrant { capabilities:self.grants.borrow().as_ref().expect("SSH grant").iter().cloned().collect() };
-        out.notify(0, &api::Notify::Permission(notify::Permission::Changed(effective)));
+        out.notify(0, &api::Notify::Permission(notify::Permission::Changed(effective.clone())));
         match result {
             Err(error)=>out.error(0,call,error),
             Ok(()) if change.cancelled=>out.error(0,call,"cancelled"),
-            Ok(())=>out.result(0,call,Outcome::Ok(change.grant.encoded())),
+            Ok(())=>out.result(0,call,Outcome::Ok(effective.encoded())),
         }
     }
     fn close(&mut self,_reason:super::Close,_now:u64,_out:&mut Out)->std::io::Result<bool> {

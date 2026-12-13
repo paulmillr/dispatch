@@ -209,8 +209,16 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
         self.capabilities = capabilities
     }
 
-    /// The live policy only loses permissions. Newly selected capabilities wait
-    /// for a new explicit SSH connection, even when a change mixes both kinds.
+    /// A live login can restore permissions it originally had. Changing the
+    /// carrier or exceeding this ceiling still needs a fresh authenticated route.
+    func permitsLiveChange(to requested: Self, current: Self) -> Bool {
+        current.profile != .ordinary && requested.profile != .ordinary && requested.capabilities.isSubset(of: capabilities)
+            && requested.selectedFeatures.isSubset(of: selectedFeatures)
+            && requested.selectedFeatures.contains(.udp) == current.selectedFeatures.contains(.udp)
+            && requested.selectedFeatures.contains(.udp) == selectedFeatures.contains(.udp)
+    }
+
+    /// Withdrawals apply immediately, before the helper confirms a change.
     func reduced(to requested: Self) -> Self {
         if features != nil || requested.features != nil {
             let selection = Self(helperEnabled: profile != .ordinary && requested.profile != .ordinary,
@@ -318,8 +326,7 @@ struct SSHIntegrationDraft: Equatable {
     }
     var isDefault: Bool { helper && checked == Set(Choice.all).subtracting([.udp]) && implied == Self.implied }
 
-    /// Whether these choices add anything a live connection's helper lacks;
-    /// additions start only after reconnecting.
+    /// Whether applying this selection needs an explicit restore or a new connection.
     func needsReconnect(_ active: [SSHIntegrationGrant]) -> Bool {
         let draft = grant
         return helper && active.contains {

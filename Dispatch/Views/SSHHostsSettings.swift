@@ -238,7 +238,7 @@ struct SSHHostsSettings: View {
                 }
                 options(entry, draft)
                 reconnectNotice(entry, draft)
-                Text("Removals apply now; additions on the next connection. Agent hooks turned off stop reaching Dispatch at once, but their entries stay in that account’s agent configuration until you remove Dispatch from the host.")
+                Text("Removals apply now. Reconnect to restore features or authorize new ones. Agent hooks turned off stop reaching Dispatch at once, but their entries stay in that account’s agent configuration until you remove Dispatch from the host.")
                     .font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -354,7 +354,7 @@ struct SSHHostsSettings: View {
             .help("Install \(title) Chat hooks in this account’s configuration when it starts")
     }
 
-    /// Additions reach a live helper only after reconnecting; say which, and offer it.
+    /// Offer to apply the selected additions to the current sessions.
     @ViewBuilder private func reconnectNotice(_ entry: Entry, _ draft: SSHIntegrationDraft) -> some View {
         let state = TerminalRuntime.shared.ssh.integrationConnectionState(entry.scope)
         if draft.needsReconnect(state.grants) {

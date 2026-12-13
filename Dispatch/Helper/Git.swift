@@ -98,14 +98,11 @@ enum GitLink {
     GitDiff(path: d.path, oldPath: d.oldPath, text: d.text, binary: d.binary, oldSize: d.oldSize, newSize: d.newSize, truncated: d.truncated)
   }
 
-  /// The most parents and refs one commit keeps: git's largest real merges have a few dozen parents; a host's
-  /// list past these would make the graph and the ref merge slow, not more right.
-  static let parentLimit = 64, refLimit = 256
-
+  /// Keep the helper's complete model. Graph layout bounds its own visible lanes.
   static func commit(_ c: Api.GitLogCommit) -> GitCommit {
     let kinds: [GitRefKind] = [.head, .branch, .remote, .tag]
-    let refs = c.refs.prefix(refLimit).compactMap { r in nth(kinds, r.kind.rawValue).map { GitRef(name: r.name, kind: $0, current: r.current) } }
-    return GitCommit(hash: c.hash, parents: Array(c.parents.prefix(parentLimit)), subject: c.subject, body: c.body, author: c.author, email: c.email,
+    let refs = c.refs.compactMap { r in nth(kinds, r.kind.rawValue).map { GitRef(name: r.name, kind: $0, current: r.current) } }
+    return GitCommit(hash: c.hash, parents: c.parents, subject: c.subject, body: c.body, author: c.author, email: c.email,
                      date: Date(timeIntervalSince1970: TimeInterval(c.date)), refs: refs, signature: c.signature.flatMap(signature),
                      zone: c.zone, committer: c.committer.map { GitPerson(name: $0.name, email: $0.email,
                                                                          date: Date(timeIntervalSince1970: TimeInterval($0.date)), zone: $0.zone) })

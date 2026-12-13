@@ -328,12 +328,12 @@ final class WatchRequestServer {
         var answers: [String: String] = [:]
         for question in approval.interaction.questions {
             if let text = answer.texts[question.id], !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                answers[question.text] = text
+                answers[question.id] = text
             } else {
                 let chosen = Set(answer.options[question.id] ?? [])
                 let labels = question.options.indices.filter(chosen.contains).map { question.options[$0].label }
                 guard !labels.isEmpty, question.multiple || labels.count == 1 else { return Self.unanswerable }
-                answers[question.text] = labels.joined(separator: ", ")
+                answers[question.id] = labels.joined(separator: ", ")
             }
         }
         guard approval.pending.questions?.accepts(answers) == true else { return Self.unanswerable }

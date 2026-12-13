@@ -295,7 +295,7 @@ struct ChatQuestionFormView: View {
                     }
                 } else if let answers = approval.pending.answers {
                     ChatBubble(side: .user) {
-                        Text(answers.values.sorted().joined(separator: "\n"))
+                        Text(approval.interaction.questions.compactMap { answers[$0.id] }.joined(separator: "\n"))
                             .chatAnswerMorph(id: AnyHashable(Self.reply), in: reduceMotion ? nil : replies)
                     }
                 } else {

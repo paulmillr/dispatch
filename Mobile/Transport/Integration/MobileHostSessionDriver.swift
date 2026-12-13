@@ -91,7 +91,8 @@ struct MobileHostSessionDriver: HostSessionDriver {
             // Reconnects answer no keyboard-interactive round.
             let none: @Sendable (HostLoginChallenge) async -> [String]? = { @Sendable _ in nil }
             let asked = await once.value ? none : context.keyboardInteractive
-            let attempt = HostSessionContext(capabilities: context.capabilities, verifyHostKey: context.verifyHostKey, key: { try await keys.key(context) },
+            let capabilities = await context.currentCapabilities?() ?? context.capabilities
+            let attempt = HostSessionContext(capabilities: capabilities, verifyHostKey: context.verifyHostKey, key: { try await keys.key(context) },
                                              password: context.password, retries: AsyncStream { $0.finish() },
                                              keyboardInteractive: asked, keyAvailable: context.keyAvailable, client: client)
             return OpenedHost(host: try await open(host, attempt))

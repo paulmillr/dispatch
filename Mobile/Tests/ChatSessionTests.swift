@@ -1037,7 +1037,7 @@ final class ChatSessionTests: RecordedCase {
         }
         XCTAssertEqual(selected.indices, [0, 1])
         XCTAssertEqual(text.text, "Three")
-        XCTAssertEqual(form.pending.answers?["Your text"], "Three")
+        XCTAssertEqual(form.pending.answers?[custom.id], "Three")
     }
 
     /// A small PNG, as a pasted screenshot carries.

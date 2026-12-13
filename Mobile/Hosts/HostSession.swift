@@ -62,6 +62,9 @@ final class HostSession: Identifiable {
     private(set) var parked: Bool
     /// The host's route on the app's helper (ssh.open's); non-nil only while connected.
     private(set) var route: UInt64?
+    /// The grant used when opening this route, before live edits.
+    @ObservationIgnored private(set) var loginCapabilities: Set<String> = []
+    @ObservationIgnored var grantChange: Task<Void, Never>?
     /// The host's identity and account (ssh.open's); kept while offline for the host's labels.
     private(set) var machine: Api.SshHost?
     /// The multiplexers installed on the host, with their versions.
@@ -167,6 +170,7 @@ final class HostSession: Identifiable {
     deinit {
         task?.cancel()
         producer?.cancel()
+        grantChange?.cancel()
         postConnectTask?.cancel()
     }
 
@@ -186,9 +190,16 @@ final class HostSession: Identifiable {
         let (preferences, preferring) = AsyncStream<HostRecord.MultiplexerPreference>.makeStream(bufferingPolicy: .bufferingNewest(1))
         preference = preferring
         let base = context(self)
-        let context = HostSessionContext(capabilities: base.capabilities, verifyHostKey: base.verifyHostKey, key: base.key,
+        loginCapabilities = Set(base.capabilities)
+        var context = HostSessionContext(capabilities: base.capabilities, verifyHostKey: base.verifyHostKey, key: base.key,
                                          password: base.password, retries: retries, keyboardInteractive: base.keyboardInteractive,
                                          keyAvailable: base.keyAvailable, preferences: preferences)
+        context.currentCapabilities = { [weak self] in
+            guard let self else { return [] }
+            let selected = self.context(self).capabilities
+            self.loginCapabilities = Set(selected)
+            return selected
+        }
         let run: HostSessionRun
         do { run = try driver.run(host, context: context) } catch {
             disconnect()
@@ -338,17 +349,7 @@ final class HostSession: Identifiable {
             if notificationPace != nil { applyPace() }
             link = .connected
             opened?(self, machine)
-            detach()
-            if !postConnect.isEmpty, let admitted = try? AppReplay.request() {
-                let steps = postConnect
-                postConnectTask = Task { [weak self] in
-                    defer { AppReplay.complete(admitted) }
-                    for step in steps {
-                        guard let self, !Task.isCancelled, self.route == route else { return }
-                        await step(self, route)
-                    }
-                }
-            }
+            configureHelper(route)
         case .plain(let reason, let shells):
             if route != nil {
                 route = nil
@@ -418,6 +419,21 @@ final class HostSession: Identifiable {
         if case .failed = link {} else { link = .disconnected }
         drop()
         changed?(self)
+    }
+
+    func configureHelper(_ route: UInt64) {
+        guard self.route == route else { return }
+        detach()
+        if !postConnect.isEmpty, let admitted = try? AppReplay.request() {
+            let steps = postConnect
+            postConnectTask = Task { [weak self] in
+                defer { AppReplay.complete(admitted) }
+                for step in steps {
+                    guard let self, !Task.isCancelled, self.route == route else { return }
+                    await step(self, route)
+                }
+            }
+        }
     }
 
     private func detach() {
@@ -512,6 +528,8 @@ final class HostSession: Identifiable {
 
     /// What exists only while connected.
     private func drop() {
+        grantChange?.cancel()
+        grantChange = nil
         paceTask = nil
         detach()
         bindingGraceTask?.cancel()

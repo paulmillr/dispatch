@@ -484,10 +484,15 @@ extension SettingsTests {
         XCTAssertEqual(hosts.store.record(studio.id)?.chat, false, "Saved")
         record.chat = true
         hosts.update(record)
-        try await TestSupport.eventually { host.link == .connected && realLaunches(since: first).count >= 2 }
-        XCTAssertEqual(realLaunches(since: first).count, 2, "Restoring a grant reconnects once")
-        XCTAssertEqual(realLaunches(since: first).last?.permission?.capabilities, HelperGrant.capabilities(chat: true), "UDP stays off: the user turns it on per host")
+        await host.grantChange?.value
         try await TestSupport.eventually { !app.conversations.conversations.isEmpty }
+        let restored = AppHelper.asked.withLock { asks in asks.dropFirst(before).compactMap { ask -> [String]? in
+            if case .permission(.set(let grant)) = ask.command, ask.route == route { return grant.capabilities }
+            return nil
+        }.last }
+        XCTAssertEqual(restored, HelperGrant.capabilities(chat: true).sorted())
+        XCTAssertEqual(host.route, route)
+        XCTAssertEqual(realLaunches(since: first).count, 1, "The original login authorized Chat")
     }
 
     func testTheMultiplexerPreferenceIsFollowedWithoutReconnecting() async throws {
