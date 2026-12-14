@@ -33,7 +33,14 @@ final class ChatCoordinator {
     var disabledIntegrations: Set<String> {
         // Reading the stored copy first lets settings views observe a change.
         get { let memory = disabledInMemory; return Set(defaults?.stringArray(forKey: "disabledIntegrations") ?? memory) }
-        set { disabledInMemory = Array(newValue); defaults?.set(Array(newValue).sorted(), forKey: "disabledIntegrations") }
+        set {
+            let previous = disabledIntegrations
+            disabledInMemory = Array(newValue)
+            defaults?.set(Array(newValue).sorted(), forKey: "disabledIntegrations")
+            for key in previous.symmetricDifference(newValue).sorted() {
+                SafetyHistory.shared.record(.integration, newValue.contains(key) ? .disabled : .enabled, scope: key)
+            }
+        }
     }
     private var disabledInMemory: [String] = []
     /// This Mac's agent hooks choices (Hosts settings), by launch key. Only a yes allows them: unset is no, so nothing
@@ -42,7 +49,15 @@ final class ChatCoordinator {
     /// `disabledIntegrations` stays off whatever this says.
     var localHooks: [String: Bool] {
         get { let memory = localHooksInMemory; return defaults?.dictionary(forKey: "localAgentHooks") as? [String: Bool] ?? memory }
-        set { localHooksInMemory = newValue; defaults?.set(newValue, forKey: "localAgentHooks") }
+        set {
+            let previous = localHooks
+            localHooksInMemory = newValue
+            defaults?.set(newValue, forKey: "localAgentHooks")
+            for key in Set(previous.keys).union(newValue.keys).sorted() where previous[key] != newValue[key] {
+                let choice: SafetyRecord.Choice = newValue[key].map { $0 ? .allow : .deny } ?? .removed
+                SafetyHistory.shared.record(.localHook, choice, scope: key)
+            }
+        }
     }
     private var localHooksInMemory: [String: Bool] = [:]
     /// Allowed only by a yes: this agent's (This Mac's Install, Restore All Defaults), else the first launch's Yes;
@@ -134,6 +149,7 @@ final class ChatCoordinator {
         for session in sessions.values { connectHelper(session) }
     }
     func setEnabled(_ value: Bool) {
+        SafetyHistory.shared.changed(.chat, from: enabled, to: value)
         enabled = value; defaults?.set(value, forKey: "agentChatEnabled")
         error = nil
         installationFailures.removeAll()

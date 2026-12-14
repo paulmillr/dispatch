@@ -182,6 +182,18 @@ final class SSHConsentPresentationTests: RecordedCase {
         }
     }
 
+    func testRestrictedClearsHelperAndAgentChoices() async throws {
+        let grant = try await prompt { _, buttons in
+            try click("UDP transport", buttons)
+            try click("Restricted · SSH only", buttons)
+            XCTAssertTrue(buttons.prefix(8).allSatisfy { $0.state == .off })
+            try click("Connect", buttons)
+        }
+        XCTAssertEqual(grant?.profile, .ordinary)
+        XCTAssertEqual(grant?.capabilities, [])
+        XCTAssertTrue(lastAgents?.isEmpty == true)
+    }
+
     func testPlainSSHAndCancellation() async throws {
         let ordinary = try await prompt { _, buttons in
             try click("Upload the Dispatch helper", buttons)

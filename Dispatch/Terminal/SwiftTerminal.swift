@@ -292,6 +292,7 @@ private final class SwiftHost: SurfaceHost {
                 alert.addButton(withTitle: "Paste")
                 // Return to the session immediately: a prompt must not hold its parser/render lock.
                 alert.beginSheetModal(for: window) { [weak view, weak window] response in
+                    SafetyHistory.shared.record(.paste, response == .alertSecondButtonReturn ? .allow : .deny)
                     guard response == .alertSecondButtonReturn, let view, let window, view.window === window,
                           let backend = view.surface as? SwiftBackend,
                           ObjectIdentifier(backend.session.surface) == surfaceID else { return }

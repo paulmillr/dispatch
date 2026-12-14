@@ -1260,10 +1260,17 @@ struct SettingsView: View {
                             Text("\(entry.scope.destination) (\(entry.scope.account)) · \(status)")
                         }
                         Text("SSH commands keep the account’s access. Disabling the helper leaves installed hooks and remote files in place.")
+                        SafetyHistoryView()
                         Text("Background activity and storage").bold()
                         Text("\(runtime.chat.sessions.values.filter(\.busy).count) busy chat sessions · \(workspace.spaces.count) spaces · \(workspace.hosts.records.keys.filter { $0 != .local }.count) saved hosts")
                         Text(draft.autoReconnectSSH ? "Automatic SSH reconnect on" : "Automatic SSH reconnect off")
-                        Text(draft.autoGrantNewHosts ? "New hosts get default helper permissions automatically" : "New hosts ask before installing the helper")
+                        if draft.enableHostDetection {
+                            Text(draft.autoGrantNewHosts ? "New hosts get default helper permissions automatically" : "New hosts ask before installing the helper")
+                        } else {
+                            Text("Remote helper off for new connections")
+                        }
+                        Text(runtime.chat.enabled ? "Chat integration on" : "Chat integration off")
+                        Text(draft.secureKeyboardEntry ? "Secure keyboard entry on" : "Secure keyboard entry only at detected password prompts")
                         Text(draft.restoreTerminalOutput ? "Terminal output saved for relaunch" : "Terminal output saving off")
                         Text("Spaces, drafts, reviews and login choices can remain on disk. Remote sessions and queued work can outlive a tab.")
                         Text(draft.attentionTextContent ? "Notification previews on" : "Notification previews off")

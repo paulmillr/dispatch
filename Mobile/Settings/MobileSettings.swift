@@ -8,11 +8,19 @@ import Observation
 final class MobileSettings {
     static let programClipboardKey = "allowProgramClipboard"
     var allowProgramClipboard: Bool {
-        didSet { defaults.set(allowProgramClipboard, forKey: Self.programClipboardKey) }
+        didSet {
+            guard allowProgramClipboard != oldValue else { return }
+            defaults.set(allowProgramClipboard, forKey: Self.programClipboardKey)
+            SafetyHistory.shared.changed(.clipboard, from: oldValue, to: allowProgramClipboard)
+        }
     }
     static let autoApproveUnsafePastesKey = "autoApproveUnsafePastes"
     var autoApproveUnsafePastes: Bool {
-        didSet { defaults.set(autoApproveUnsafePastes, forKey: Self.autoApproveUnsafePastesKey) }
+        didSet {
+            guard autoApproveUnsafePastes != oldValue else { return }
+            defaults.set(autoApproveUnsafePastes, forKey: Self.autoApproveUnsafePastesKey)
+            SafetyHistory.shared.changed(.unsafePaste, from: oldValue, to: autoApproveUnsafePastes)
+        }
     }
     static func autoApprovesUnsafePastes(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: autoApproveUnsafePastesKey) as? Bool ?? false
@@ -89,7 +97,11 @@ final class MobileSettings {
     /// Background refresh with notifications for agents that need you (off until the user turns it on, which asks
     /// for permission to notify).
     var backgroundRefresh: Bool {
-        didSet { if backgroundRefresh != oldValue { defaults.set(backgroundRefresh, forKey: Self.backgroundRefreshKey) } }
+        didSet {
+            guard backgroundRefresh != oldValue else { return }
+            defaults.set(backgroundRefresh, forKey: Self.backgroundRefreshKey)
+            SafetyHistory.shared.changed(.refresh, from: oldValue, to: backgroundRefresh)
+        }
     }
 
     /// Chat dictation's engine (Apple's by default), and the Whisper model it uses when Whisper is chosen.
@@ -177,7 +189,11 @@ final class MobileSettings {
 
     /// What chats showed is saved on this iPhone, so a chat reads while its host is offline (`ChatHistoryArchive`).
     var chatKeepHistory: Bool {
-        didSet { if chatKeepHistory != oldValue { defaults.set(chatKeepHistory, forKey: Self.chatKeepHistoryKey) } }
+        didSet {
+            guard chatKeepHistory != oldValue else { return }
+            defaults.set(chatKeepHistory, forKey: Self.chatKeepHistoryKey)
+            SafetyHistory.shared.changed(.chatHistory, from: oldValue, to: chatKeepHistory)
+        }
     }
 
     /// What the notifications say (G5, `AgentAlerts`): an agent that needs you (approvals and questions notify
@@ -198,9 +214,13 @@ final class MobileSettings {
         didSet { if notificationSound != oldValue { defaults.set(notificationSound.rawValue, forKey: Self.notificationSoundKey) } }
     }
 
-    /// Banners carry the agent's last line; off, only which conversation and what happened.
+    /// Opt in to reveal the tab, host and agent text in notification banners.
     var notificationText: Bool {
-        didSet { if notificationText != oldValue { defaults.set(notificationText, forKey: Self.notificationTextKey) } }
+        didSet {
+            guard notificationText != oldValue else { return }
+            defaults.set(notificationText, forKey: Self.notificationTextKey)
+            SafetyHistory.shared.changed(.previews, from: oldValue, to: notificationText)
+        }
     }
 
     /// Colorblind-friendly (the Mac's `colorVision`): hosts take that vision's colours (`HostColor.look`), diffs its

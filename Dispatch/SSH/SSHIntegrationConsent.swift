@@ -217,8 +217,8 @@ enum SSHIntegrationConsent {
             restricted.target = self
             restricted.action = #selector(useRestricted(_:))
             restricted.toolTip = "Clear all helper permissions. Shell commands still run as your SSH account."
-            stack.addArrangedSubview(restricted)
             stack.addArrangedSubview(rows)
+            stack.addArrangedSubview(restricted)
             let explanation = label((current == nil ? "Uncheck the helper to connect with plain SSH." :
                 "Reductions apply now. Additions apply on your next connection. The helper stays cached when disabled.")
                 + " Chat transcripts, tmux and herdr integration come with the helper."

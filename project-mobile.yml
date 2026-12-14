@@ -206,6 +206,7 @@ targets:
       # the parts the phone uses, as on the Mac.
       - Dispatch/Files/GitQueries.swift
       - Dispatch/Helper/SystemValue.swift
+      - Dispatch/Helper/SafetyHistory.swift
       - Dispatch/Helper/Chat.swift
       - Dispatch/Helper/Files.swift
       - Dispatch/Helper/Git.swift

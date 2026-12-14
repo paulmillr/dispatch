@@ -1037,7 +1037,7 @@ final class MobileChatSession: Identifiable {
     func answer(_ approval: Approval, with choice: ApprovalChoice) {
         guard let index = approvals.firstIndex(where: { $0.id == approval.id }), approval.pending.pending else { return }
         approvals[index].chosen = choice
-        approval.pending.resolve(choice.role == .deny ? .deny : .allow)
+        approval.pending.resolve(choice.role == .deny ? .deny : .allow, forSession: choice.role == .session)
     }
 
     /// A question form's answers (ClaudeQuestions), or skip.

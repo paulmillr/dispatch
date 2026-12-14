@@ -70,6 +70,11 @@ path = "src/captures.local.test.rs"
 required-features = ["local", "capture"]
 
 # The helper's own crates, upstream's helper/ (README "What it is built from").
+[[test]]
+name = "isolation"
+path = "tests/isolation.rs"
+required-features = ["local"]
+
 [dependencies]
 codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
 # The new protocol: its messages (the app's surface), its request layer, the host and its driver library.

@@ -26,6 +26,8 @@ it's quite bad. There is no native scrolling (with history & search). No native 
 
 **Dispatch has a lot of features, but it stays simple**.
 
+See [Checking access](docs/security.md#checking-access) for restricted SSH profiles and the safety overview, [Offline Mac agent runs](docs/security.md#offline-mac-agent-runs) for read-only local jobs, and [Decision history](docs/security.md#decision-history) for independent verification.
+
 ## Main features
 
 - **tmux and herdr** sessions / spaces displayed as native spaces / tabs

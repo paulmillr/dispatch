@@ -929,6 +929,7 @@ final class PaneBackend: TerminalBackend {
     guard let window = view?.window, window.attachedSheet == nil else { return }
     let (pane, route) = (self.pane, self.route)
     alert.beginSheetModal(for: window) { [weak self] response in
+      SafetyHistory.shared.record(.paste, response == .alertSecondButtonReturn ? .allow : .deny)
       guard response == .alertSecondButtonReturn, let self, !self.closed, self.pane == pane, self.route == route else { return }
       self.text(text)
     }

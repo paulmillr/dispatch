@@ -343,6 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
             }
             await updater.stop()
+            await SafetyHistory.shared.flush()
             // Dispatch's helpers here have stopped, so the removal is not refused or undone.
             if resetOnQuit { await DispatchRemoval.resetLocal() }
             else if let data = removalOnQuit { await DispatchRemoval.finishLocal(data: data) }

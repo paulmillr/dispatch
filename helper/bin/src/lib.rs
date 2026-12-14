@@ -13,6 +13,8 @@ pub mod bootstrap;
 pub mod chat;
 #[cfg(feature = "local")]
 pub mod cli;
+#[cfg(all(feature = "local", target_os = "macos"))]
+mod isolate;
 #[cfg(feature = "local")]
 #[path = "parts/git/gpg.rs"]
 mod gpg;

@@ -38,6 +38,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            SafetyHistoryView()
             Text("Commands keep the account’s access. Installed hooks, remote files and queued work may remain after disconnect.")
             Text(settings.backgroundRefresh ? "Background refresh on for eligible Chat hosts" : "Background refresh off")
             if let watch = composition.watch {
@@ -299,8 +300,8 @@ extension MobileComposition {
         }
         var message: String {
             switch self {
-            case .everything: "Removes every host, the keys and passwords in the Keychain, trusted host keys, read markers, cached lists, drafts, review comments, queued messages and remembered models from this \(MobileDevice.name). Nothing changes on your hosts."
-            case .keepingKeys: "Removes every host, their passwords, trusted host keys, read markers, cached lists, drafts, review comments, queued messages and remembered models from this \(MobileDevice.name). Your SSH keys and their passphrases stay, for new hosts. Nothing changes on your hosts."
+            case .everything: "Removes every host, the keys and passwords in the Keychain, trusted host keys, decision history, read markers, cached lists, drafts, review comments, queued messages and remembered models from this \(MobileDevice.name). Nothing changes on your hosts."
+            case .keepingKeys: "Removes every host, their passwords, trusted host keys, decision history, read markers, cached lists, drafts, review comments, queued messages and remembered models from this \(MobileDevice.name). Your SSH keys and their passphrases stay, for new hosts. Nothing changes on your hosts."
             }
         }
     }
@@ -339,6 +340,7 @@ extension MobileComposition {
         modelMemory.removeAll()
         review.removeAll()
         tabs.removeDeviceState()
+        SafetyHistory.shared.erase()
         MobileFiles.removeUnreadable()
     }
 }

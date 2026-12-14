@@ -94,6 +94,60 @@ import XCTest
         XCTAssertTrue(pasteboard.types?.contains(TerminalClipboard.concealedType) == true)
     }
 
+    func testHistoryInteroperabilityAndIntegrity() throws {
+        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("decisions.tsv")
+        let when = Date(timeIntervalSince1970: 1)
+        let first = SafetyRecord(.approval, .allow, scope: "test-scope", operation: "fictional command", at: when)
+        let one = try System.safetySnapshot(at: url, adding: first)
+        XCTAssertEqual(one.head, "caf47082f4d61ab76bbe6bc538d8788e89d7d3c7b69245ac4fc10d4ef46e7f29")
+        let edit = SafetyRecord(.host, .saved, scope: "studio", capabilities: ["udp", "file.read"], at: when)
+        let two = try System.safetySnapshot(at: url, adding: edit)
+        XCTAssertEqual(two.number, 2)
+        XCTAssertTrue(two.lines[1].contains(one.head))
+        XCTAssertTrue(two.lines[1].contains("file.read,udp"))
+        let data = try Data(contentsOf: url)
+        XCTAssertEqual(data, two.data)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int, 0o600)
+        let text = String(decoding: data, as: UTF8.self)
+        for secret in ["test-scope", "fictional command", "studio"] { XCTAssertFalse(text.contains(secret)) }
+        XCTAssertThrowsError(try SafetySnapshot(data.dropLast()))
+        XCTAssertThrowsError(try SafetySnapshot(Data(data.dropFirst(one.data.count))))
+        let changed = Data(text.replacingOccurrences(of: "allow", with: "deny").utf8)
+        try changed.write(to: url)
+        XCTAssertThrowsError(try System.safetySnapshot(at: url, adding: first))
+        XCTAssertEqual(try Data(contentsOf: url), changed)
+        XCTAssertTrue(try System.safetySnapshot(at: url, erase: true).lines.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testHistoryRecordsEachApprovalOnlyOnce() async throws {
+        let folder = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let history = SafetyHistory(file: folder.appendingPathComponent("decisions.tsv"))
+        let approval = PendingApproval(key: "fictional", operation: "run example") { _ in }
+        approval.resolve(.allow, history: history)
+        approval.resolve(.deny, history: history)
+        let expired = PendingApproval(key: "expired", operation: "unanswered") { _ in }
+        expired.resolve(.expired, history: history)
+        await history.flush()
+        let saved = try await history.snapshot()
+        XCTAssertEqual(saved.number, 1)
+        XCTAssertTrue(saved.lines.first?.contains("\tapproval\tallow\t") == true)
+    }
+
+    func testHistoryRotationKeepsSequenceAndLinks() throws {
+        var history = try SafetySnapshot(Data())
+        let record = SafetyRecord(.approval, .deny, at: Date(timeIntervalSince1970: 2))
+        for _ in 0...SafetySnapshot.limit { try history.append(record) }
+        let checked = try SafetySnapshot(history.data)
+        XCTAssertEqual(checked.lines.count, SafetySnapshot.limit)
+        XCTAssertEqual(checked.head, history.head)
+        XCTAssertEqual(checked.number, SafetySnapshot.limit + 1)
+        XCTAssertThrowsError(try SafetySnapshot(Data((checked.lines[0] + "\n").utf8)))
+    }
+
     /// Settings name the starting folder and shell: written owner-only, and an older readable file is narrowed on load.
     func testSettingsFileIsOwnerOnly() throws {
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)

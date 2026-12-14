@@ -207,11 +207,20 @@ final class PendingApproval: Identifiable {
     }
     var pending: Bool { decision == nil }
     func retire() { decision = .expired }
-    func resolve(_ value: Decision) {
+    func resolve(_ value: Decision, forSession: Bool = false, history: SafetyHistory = .shared) {
         guard decision == nil else { return }
         // Questions require the explicit, complete answer payload below.
         guard questions == nil || value != .allow else { return }
         decision = value
+        if questions == nil, value != .expired {
+            let choice: SafetyRecord.Choice = switch value {
+            case .allow: forSession ? .session : .allow
+            case .deny: .deny
+            case .terminal: .terminal
+            case .expired: .deny
+            }
+            history.record(.approval, choice, scope: interaction ?? key, operation: operation)
+        }
         complete(self)
     }
     /// Freeze both the receipt and the typed wire answers before invoking delivery.

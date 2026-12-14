@@ -578,6 +578,7 @@
 		C026AE857990DE31410D0FB2 /* TmuxEdgeCaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38611C2188794ACA964EE631 /* TmuxEdgeCaseTests.swift */; };
 		C0386E72F7055C3F0B450E81 /* FiraCode-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1A4A278A6455055684A3187A /* FiraCode-Bold.ttf */; };
 		C1F472FFB9B648BDB2BD196A /* ToolCommandPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E83C18D863F1EEB56DCD16CE /* ToolCommandPresentationTests.swift */; };
+		C2D1DBFE85B2FEC8342EF67F /* SafetyHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41841033F7A1AE168CDE0F5B /* SafetyHistory.swift */; };
 		C428D875DE6FFCEED90A259D /* ChatModeSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63D457810CDFF582D7F5C8B8 /* ChatModeSettingsTests.swift */; };
 		C446A6590AEBE2E00C25F891 /* SSHHostIsolationIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BE8F2161826A94A67E7B203 /* SSHHostIsolationIntegrationTests.swift */; };
 		C45A9F59F516F49D0D2BBE4A /* HerdrScroll.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08DF55145665E43525FB1E63 /* HerdrScroll.swift */; };
@@ -1094,6 +1095,7 @@
 		4003E6103403182DC1CCBAE8 /* ReviewScopeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewScopeTests.swift; sourceTree = "<group>"; };
 		40809FA2EE881B7CECC4132B /* HostGlyph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostGlyph.swift; sourceTree = "<group>"; };
 		40C03C583956B4F0967E5062 /* ScrollbackLineLimitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollbackLineLimitTests.swift; sourceTree = "<group>"; };
+		41841033F7A1AE168CDE0F5B /* SafetyHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafetyHistory.swift; sourceTree = "<group>"; };
 		41E56163506F46FBE81B5B89 /* IntegrationPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntegrationPreferencesTests.swift; sourceTree = "<group>"; };
 		4268F4D5A12175A9E43249FD /* ChatTypingRevealTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTypingRevealTests.swift; sourceTree = "<group>"; };
 		429376321C7265121AC41516 /* huf_decompress.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = huf_decompress.c; sourceTree = "<group>"; };
@@ -1822,6 +1824,7 @@
 				7A76006D0767530F5C122B0D /* MobileDrawing.swift */,
 				E6D55ED47114652F084BD7A6 /* Mux.swift */,
 				BB1E449709A6D44C368DBD99 /* Pane.swift */,
+				41841033F7A1AE168CDE0F5B /* SafetyHistory.swift */,
 				88604A1F9DC52ECE204897C3 /* SSH.swift */,
 				16BBDF8E445BD6F4235924B4 /* Stats.swift */,
 				2E515BC51C9A0806BC93AD73 /* System.swift */,
@@ -3245,6 +3248,7 @@
 				0633E3BB16DC20CA467B0ABC /* SSHReconnectOverlay.swift in Sources */,
 				6B023EB85B525B3DACF0E11E /* SSHStatistics.swift in Sources */,
 				D00E2531F41535A6E19FDD04 /* SSHStatisticsStore.swift in Sources */,
+				C2D1DBFE85B2FEC8342EF67F /* SafetyHistory.swift in Sources */,
 				5F6247E38A6E162E14C8AD6D /* SavedChatStore.swift in Sources */,
 				36FDB83D38B5A32319A6BB65 /* SchemeAudit.swift in Sources */,
 				CEBD55DA8ED39BED0F5A9D21 /* SchemeGroup.swift in Sources */,

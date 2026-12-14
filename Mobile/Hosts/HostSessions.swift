@@ -441,6 +441,7 @@ final class HostSessions {
     func add(_ record: HostRecord, probe: HostSession? = nil) {
         store.add(record)
         guard let saved = store.record(record.id) else { return }
+        SafetyHistory.shared.record(.host, .saved, scope: saved.id.uuidString, capabilities: HelperGrant.selected(saved))
         if let probe, probe.id == record.id {
             probe.stats.active = active
             probe.update(saved)
@@ -462,6 +463,9 @@ final class HostSessions {
         store.update(record)
         keyLogins.keep(store.hosts)
         guard let saved = store.record(record.id), let session = sessions[record.id] else { return }
+        if !previous.sameConnection(as: saved) || HelperGrant.selected(previous) != HelperGrant.selected(saved) {
+            SafetyHistory.shared.record(.host, .saved, scope: saved.id.uuidString, capabilities: HelperGrant.selected(saved))
+        }
         if previous.sameConnection(as: saved) {
             session.update(saved)
             // The Helper switch decides at each connection (plain SSH or the helper): a new run, except when it goes off on a
@@ -496,6 +500,7 @@ final class HostSessions {
         quietRefusals[id] = nil
         withdrawQuestions(of: id, mismatches: true)
         store.remove(id)
+        SafetyHistory.shared.record(.host, .removed, scope: id.uuidString)
         keyLogins.keep(store.hosts)
         keys.removePassword(for: id)
         if !store.hosts.contains(where: { $0.address.lowercased() == record.address.lowercased() && $0.port == record.port }) {
@@ -579,6 +584,9 @@ final class HostSessions {
                 break
             }
         }
+        if request.kind == .unknown {
+            SafetyHistory.shared.record(.trust, trusted ? .allow : .deny, scope: request.hostID.uuidString, operation: request.offer.fingerprint)
+        }
         waiting.removeValue(forKey: request.id)?.resume(returning: trusted)
     }
 
@@ -586,6 +594,7 @@ final class HostSessions {
     /// key as on first use.
     func removeAndRetry(_ request: HostTrustRequest) {
         trustRequests.removeAll { $0.id == request.id }
+        SafetyHistory.shared.record(.trust, .removed, scope: request.hostID.uuidString)
         knownHosts.forget(host: request.offer.host, port: request.offer.port)
         guard let session = sessionOf[request.hostID]?.session ?? sessions[request.hostID] else { return }
         // The refused run may still be ending: start a fresh one (the user asked: a Disconnect is lifted).

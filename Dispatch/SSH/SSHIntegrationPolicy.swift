@@ -464,7 +464,9 @@ final class SSHIntegrationPermissions {
     func reset(_ scope: SSHIntegrationScope) {
         pending.removeValue(forKey: scope.key)?.task.cancel()
         cancelHooks(scope)
-        entries.removeValue(forKey: scope.key)
+        if entries.removeValue(forKey: scope.key) != nil {
+            SafetyHistory.shared.record(.host, .removed, scope: scope.key)
+        }
         persist()
         onChange?(scope, .init(profile: .ordinary))
     }
@@ -489,7 +491,10 @@ final class SSHIntegrationPermissions {
         _ = cancelChoices()
         entries.removeAll()
         persist()
-        for scope in scopes { onChange?(scope, .init(profile: .ordinary)) }
+        for scope in scopes {
+            SafetyHistory.shared.record(.host, .removed, scope: scope.key)
+            onChange?(scope, .init(profile: .ordinary))
+        }
     }
 
     func save(_ grant: SSHIntegrationGrant, for scope: SSHIntegrationScope) {
@@ -498,6 +503,7 @@ final class SSHIntegrationPermissions {
         if !grant.hooks { cancelHooks(scope) }
         entries[scope.key] = Entry(scope: scope, grant: grant, hooks: entries[scope.key]?.hooks)
         persist()
+        SafetyHistory.shared.record(.host, .saved, scope: scope.key, capabilities: Array(grant.capabilities))
         onChange?(scope, grant)
     }
 
@@ -556,6 +562,7 @@ final class SSHIntegrationPermissions {
         pendingHooks[scope.key]?.removeValue(forKey: agent)?.task.cancel()
         guard remembered(scope)?.hooks == true, var entry = entries[scope.key] else { return }
         if entry.hooks == nil { entry.hooks = [:] }
+        SafetyHistory.shared.record(.hook, enabled ? .allow : .deny, scope: scope.key, capabilities: [agent.rawValue])
         entry.hooks?[agent.rawValue] = enabled
         entries[scope.key] = entry
         persist()

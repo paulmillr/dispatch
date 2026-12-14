@@ -630,6 +630,15 @@ final class SettingsStore {
         let data = try encoder.encode(preferences)
         let kept = unreadable ? try keepUnreadable() : nil
         try PrivateFile.write(data, to: file)
+        let history = SafetyHistory.shared
+        history.changed(.clipboard, from: values.allowClipboardWrites, to: preferences.allowClipboardWrites)
+        history.changed(.unsafePaste, from: values.autoApproveUnsafePastes, to: preferences.autoApproveUnsafePastes)
+        history.changed(.helper, from: values.enableHostDetection, to: preferences.enableHostDetection)
+        history.changed(.automaticGrants, from: values.autoGrantNewHosts, to: preferences.autoGrantNewHosts)
+        history.changed(.reconnect, from: values.autoReconnectSSH, to: preferences.autoReconnectSSH)
+        history.changed(.keyboard, from: values.secureKeyboardEntry, to: preferences.secureKeyboardEntry)
+        history.changed(.previews, from: values.attentionTextContent, to: preferences.attentionTextContent)
+        history.changed(.terminalHistory, from: values.restoreTerminalOutput, to: preferences.restoreTerminalOutput)
         values = preferences
         unreadable = false
         error = kept.map { "Settings that could not be read are kept in \($0.path)." }

@@ -13,6 +13,25 @@ final class SettingsTests: RecordedCase {
         return UserDefaults(suiteName: name)!
     }
 
+    func testHistoryOrdersChoicesAndErasesAfterPendingWrites() async throws {
+        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let history = SafetyHistory(file: root.appendingPathComponent("decisions.tsv"))
+        history.changed(.refresh, from: false, to: false)
+        history.record(.approval, .session, scope: "request", operation: "private command")
+        history.changed(.refresh, from: false, to: true)
+        let saved = try await history.snapshot()
+        XCTAssertEqual(saved.number, 2)
+        XCTAssertTrue(saved.lines.first?.contains("\tapproval\tsession\t") == true)
+        XCTAssertTrue(saved.lines.last?.contains("\trefresh\tenabled\t") == true)
+        XCTAssertFalse(saved.lines.joined().contains("private command"))
+        history.record(.host, .removed, scope: "fictional")
+        history.erase()
+        let cleared = try await history.snapshot()
+        XCTAssertEqual(cleared.number, 0)
+        XCTAssertFalse(history.missed)
+    }
+
     func testAppearanceIsTheSharedStringKey() {
         let store = defaults()
         let settings = MobileSettings(defaults: store)

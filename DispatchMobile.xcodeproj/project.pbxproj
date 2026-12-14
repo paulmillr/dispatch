@@ -139,6 +139,7 @@
 		32ABEDBE703566CFCEC85FA3 /* SpacesText.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7FD7FE29A003C708D7C66F2 /* SpacesText.swift */; };
 		32BAFC9580D08DBD56BFEF8F /* provenance.md in Resources */ = {isa = PBXBuildFile; fileRef = 8159785D2ABF0982AF24A974 /* provenance.md */; };
 		330EB2F13219F34591282367 /* TerminalFastPathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2260329B7F2DD47595496BED /* TerminalFastPathTests.swift */; };
+		339DED5D75B6F4CE619C3FFB /* SafetyHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54A7DBE362540CA4B62277A1 /* SafetyHistory.swift */; };
 		34CE59DFE6E9F30C7B3CF1B1 /* DiffViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04A55EE306F29A4FF55AF5FE /* DiffViewModel.swift */; };
 		34ED9D45DE79090D9B3CF8A2 /* Stats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 264321563040AD28F4BC4AA4 /* Stats.swift */; };
 		3511D1BD80076A4B5A079570 /* ReviewDiffModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 452A7DA94538323DDD0801EB /* ReviewDiffModel.swift */; };
@@ -890,6 +891,7 @@
 		522252F5B92A109D675E44FC /* HostSwitches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSwitches.swift; sourceTree = "<group>"; };
 		52C34DB115DC81AB5E740902 /* IPadFidelityUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadFidelityUITests.swift; sourceTree = "<group>"; };
 		53C815B9284BB4854E3057AE /* Screen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Screen.swift; sourceTree = "<group>"; };
+		54A7DBE362540CA4B62277A1 /* SafetyHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafetyHistory.swift; sourceTree = "<group>"; };
 		54E35DCD4F32F049D47C1CA2 /* CodeComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeComposer.swift; sourceTree = "<group>"; };
 		54E6C68052C2E85853422AB3 /* TerminalMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalMachine.swift; sourceTree = "<group>"; };
 		55DC5B8AD3329B189965DF0F /* HostWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostWidget.swift; sourceTree = "<group>"; };
@@ -2242,6 +2244,7 @@
 				396CBD23D745F47E15B5B1A6 /* Helper.swift */,
 				0D1057BBDB5C7538284F6804 /* MobileDrawing.swift */,
 				87084855E767A74A7BDB4626 /* Mux.swift */,
+				54A7DBE362540CA4B62277A1 /* SafetyHistory.swift */,
 				264321563040AD28F4BC4AA4 /* Stats.swift */,
 				13A669B65F221F6E641D0511 /* SystemValue.swift */,
 			);
@@ -3058,6 +3061,7 @@
 				816F81C6FE3C76785BB271DE /* ReviewSending.swift in Sources */,
 				1E39904C3CC7CA84781097D5 /* ReviewSheetParts.swift in Sources */,
 				C841C0B9520F9851EF60498D /* SSHInvocation.swift in Sources */,
+				339DED5D75B6F4CE619C3FFB /* SafetyHistory.swift in Sources */,
 				4E5CAF228A5EC2C66931F9C3 /* SchemeAudit.swift in Sources */,
 				63529936FE05E452466BF2A3 /* SchemeGroup.swift in Sources */,
 				FB74543F930443C88EC7C122 /* ScriptedHostSessionDriver.swift in Sources */,

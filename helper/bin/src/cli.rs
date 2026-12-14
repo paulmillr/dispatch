@@ -36,6 +36,11 @@ pub fn main(provider: Provider) -> ExitCode {
     let args: Vec<OsString> =
         alias.map(|(_, key)| vec!["launch".into(), (*key).into()]).unwrap_or_default().into_iter().chain(std::env::args_os().skip(1)).collect();
     let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    // A one-shot local task never joins a running helper, reads its journal or starts a relay.
+    #[cfg(target_os = "macos")]
+    if text.first().map(String::as_str) == Some("isolate") {
+        return finish(crate::isolate::run(&args[1..]).map(Done::Exit));
+    }
     // What no running helper holds goes (0.1.9 hooks.rs:233-235 `storage::collect`); an uninstall touches only what it
     // lists (its dry run nothing).
     #[cfg(feature = "local")]

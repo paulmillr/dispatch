@@ -93,8 +93,10 @@ final class ChatSideConversation: Identifiable {
     /// Answers the request the user saw (`shown`, `ChatSidePermission.id`); nothing when another has replaced it since.
     func resolvePermission(_ allow: Bool, shown: String?) {
         guard let interaction, interaction.id == shown, let question = interaction.questions.first else { return }
+        let operation = permission?.operation ?? ""
         clearPermission()
         guard let helper else { return }
+        SafetyHistory.shared.record(.side, allow && !mode.readOnly ? .allow : .deny, scope: interaction.id, operation: operation)
         // Read-only side chats never allow; option 0 allows, 1 denies.
         let answers: [String: HelperChat.Answer] = [question.id: .options([allow && !mode.readOnly ? 0 : 1])], session = helper.route.session
         perform { try await $0.answer(interaction.id, answers: answers, session: session) }

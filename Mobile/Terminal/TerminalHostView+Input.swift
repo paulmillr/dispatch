@@ -71,10 +71,14 @@ extension TerminalHostView {
             let attachment = presence.attachments
             let alert = UIAlertController(title: "Paste text that could run commands?",
                 message: "This paste contains line breaks or terminal control sequences that could execute commands immediately.", preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.pasteConfirmation = nil })
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+                SafetyHistory.shared.record(.paste, .deny)
+                self?.pasteConfirmation = nil
+            })
             completion.confirmed = true
             let approved = completion
             alert.addAction(UIAlertAction(title: "Paste", style: .default) { [weak self, weak originalFeed, weak window] _ in
+                SafetyHistory.shared.record(.paste, .allow)
                 guard let self else { return }
                 self.pasteConfirmation = nil
                 guard let originalFeed, let window, self.window === window, self.feed === originalFeed,

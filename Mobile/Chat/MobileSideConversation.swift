@@ -191,6 +191,7 @@ final class MobileSideConversation: Identifiable {
         let answers: [String: HelperChat.Answer] = [question.id: .options([allow && !readOnly ? 0 : 1])]
         self.permission = nil
         guard let fork else { return }
+        SafetyHistory.shared.record(.side, allow && !readOnly ? .allow : .deny, scope: shown, operation: permission.display.operation)
         Task {
             do {
                 try await fork.answer(permission.interaction.id, answers: answers, session: nil).confirmed()

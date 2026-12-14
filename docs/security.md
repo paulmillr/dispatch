@@ -350,7 +350,38 @@ The app's folder, `~/Library/Application Support/Dispatch/`, is owner-only (0700
 
 **Imports and export (Settings › Extra).** Only when you ask, Dispatch reads Ghostty's config (`$XDG_CONFIG_HOME/ghostty/config` or `~/.config/ghostty/config`, `~/Library/Application Support/com.mitchellh.ghostty/config`, and files they include), iTerm2's preferences (`com.googlecode.iterm2`) or Terminal's (`com.apple.Terminal`), and shows what it would take before applying anything: fonts, colors, cursor, Option keys, scrollback, shell, and starting folder. It never changes those files. Each color scheme an import would use as your light or dark scheme has its own checkbox for that. A Dispatch export (Import › Dispatch) is listed setting by setting, only those that differ from yours; the startup command, the shell, and the security, clipboard, Kitty graphics and SSH helper switches are listed apart and unchecked until you check them; the setup sheet's record and the automatic updates answer are never imported; and an exported scheme named like one of yours but with other colors is saved under a free name, which the imported settings then use, so yours is never replaced. It always reads Ghostty's own themes folder (`~/.config/ghostty/themes`) to list and use them. Export writes a folder you choose with a Ghostty `config`, your color schemes, and `dispatch-settings.json` (all of Settings, including the starting folder, shell and startup command).
 
-Dispatch doesn't store transcripts, approvals, statistics, or model lists; those stay in memory only. Agent histories and tmux/herdr sessions belong to those tools. Logging is minimal and contains no terminal or chat content.
+Decision history retains approval metadata as described below. The full approval cards, statistics and model lists stay in memory. Agent histories and tmux/herdr sessions belong to those tools. Logging is minimal and contains no terminal or chat content.
+
+## Offline Mac agent runs
+
+Run a self-contained, local command against one selected directory. For example, from a Dispatch terminal with the app installed in Applications, check the project file list first.
+
+```sh
+/Applications/Dispatch.app/Contents/Resources/dispatch-helper isolate "$PWD" /bin/ls -a
+```
+
+Replace `/bin/ls -a` with an **absolute path** to a trusted offline agent and its arguments. The helper uses the selected directory as the working directory. Supply the entire model and any required input files there. Choose a narrow project directory without credentials. The command can read **everything** in it, including hidden files. The helper rejects the filesystem root and the current home directory. Avoid secrets in arguments, which may be visible to local process monitors.
+
+The helper launches the command through macOS `sandbox-exec` with a fixed, default-deny profile. The profile permits reading the workspace, the selected executable and specified system files, running the tool and system commands, and forking children under the same restrictions. It grants no network operations or filesystem writes apart from the null device. The launcher clears the environment, supplies a system PATH and locale, drops inherited handles, disconnects stdin and the controlling terminal, and returns up to 2 MiB of merged text after removing terminal control characters. Review output before acting on it. Processes that require a writable cache, provider connection, credential, interactive login or extra runtime files may fail.
+
+This opt-in path is specific to local Mac command-line jobs. Ordinary terminals, Chat launches, hooks and SSH hosts remain outside it. macOS marks `sandbox-exec` deprecated in its local manual. Its private profile language and dynamic loader rules can change. Startup failure is final. Dispatch never retries this command without the profile. This is a process restriction on a trusted OS, with no CPU, time or process-count quota. It does not isolate a compromised OS, make output trustworthy or protect against resource exhaustion.
+
+## Decision history
+
+**Settings › Hosts › Safety overview** on Mac and iPhone shows the retained count, sequence number and latest SHA-256 fingerprint. Use **Export decision history** to save a text copy. Keep the fingerprint in a separate trusted location. From a checkout, check the exported file using Python 3.
+
+```sh
+python3 scripts/verify-safety-history.py dispatch-decisions.txt
+python3 scripts/verify-safety-history.py dispatch-decisions.txt --checkpoint "$SAVED_FINGERPRINT"
+```
+
+The first check verifies internal consistency. The second requires a saved fingerprint to occur in the linked records or immediately precede the retained window. Keep successive exports if you need a longer history. A checkpoint cannot establish whether later choices are missing. Anyone with sufficient access to the device can delete or replace local history. Without an independent checkpoint a complete rewrite or loss of the newest records can go undetected.
+
+The history includes main and side agent approval choices, including Watch responses handled by the phone, unsafe paste prompt decisions, saved host permissions and removals, phone host trust decisions, Mac hook choices and changes to selected security settings. A terminal handoff can be automatic. Permission saves can result from auto-confirm. Entries record choices made by Dispatch. They cannot prove who acted, that a helper applied the choice, or that a command ran. Ordinary shell commands, form answers, outside changes and decisions made directly in other programs are outside this history.
+
+Each UTF-8 line has ten tab-separated fields ending in LF. In order they are `v1`, sequence, Unix milliseconds, event, choice, SHA-256 of the scope identifier, SHA-256 of the operation, sorted comma-separated capabilities, previous digest and record digest. Unused identifiers hash the empty string. The first predecessor is 64 zeros. The record digest hashes the exact first nine fields joined by tabs without a trailing separator or newline. Times use the device clock. Files omit raw commands, messages, credentials, answers and clipboard contents. Fingerprints can correlate events and may be guessable for common inputs. Treat exports as private.
+
+The app keeps the latest 1,024 decisions in `Safety/decisions.tsv` under its Dispatch application support directory. The file is owner-only and excluded from backup. The phone can read it after first unlock. Writes are serialized in the background and can be lost on abrupt termination. A failed verification blocks further writes to the damaged history. The overview reports read or write failures. Approvals and revocations can still proceed. Reset on Mac or either Remove all data option on iPhone clears the local file. Exported copies stay where you saved them.
 
 ## Checking access
 
