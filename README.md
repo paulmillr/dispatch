@@ -49,7 +49,7 @@ it's quite bad. There is no native scrolling (with history & search). No native 
 
 - Dispatch targets Apple Silicon Macs on macOS 14+; we'll consider other architectures later
 - Our Rust helper does all the heavy lifting. It runs on macOS (Apple silicon), Linux x86-64 + ARM64. It's uploaded to SSH hosts with per
-  requests. Many features still work without it. It opens NO ports - communcation is done via SSH stream
+  requests. Many features still work without it. By default it uses the SSH stream. Enabling UDP transport opens a UDP port on that host.
 - Reproducible builds
 
 ## Building

@@ -320,13 +320,13 @@ struct Preferences: Codable, Equatable {
     var restoreTerminalOutput = false
     /// Off means Plain SSH for new hosts: the helper is never uploaded.
     var enableHostDetection = true
-    /// With the helper allowed, new hosts get every feature instead of the consent sheet.
+    /// With the helper allowed, new hosts get the sheet defaults, excluding UDP.
     var autoGrantNewHosts = false
     /// Programs in any tab, local or remote, can set the clipboard (OSC 52, kitty clipboard, tmux buffers). Stored under
     /// its old name, from when it covered helper hosts only.
-    var allowClipboardWrites = true
-    /// Preserve the existing paste behavior; off asks before an unsafe clipboard paste.
-    var autoApproveUnsafePastes = true
+    var allowClipboardWrites = false
+    /// Unsafe clipboard pastes require confirmation unless explicitly allowed.
+    var autoApproveUnsafePastes = false
     /// A helper connection lost while Dispatch runs logs back in by itself, with keys or the SSH agent only.
     var autoReconnectSSH = false
     /// mosh's MOSH_SERVER_NETWORK_TMOUT (mosh.md "Server over server"), in seconds: how long a host's UDP helper

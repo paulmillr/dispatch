@@ -40,8 +40,10 @@ final class SSHDriverTests: RecordedCase {
     }
 
     func testADeletedKeyIsNeverUsedAgain() async throws {
-        let keys = KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none, secureEnclaveAvailable: false)
+        let vault = MemoryVault()
+        let keys = KeyStore(url: nil, vault: vault, keyProtection: .none, secureEnclaveAvailable: false)
         let key = try await keys.generateED25519(label: "phone")
+        vault.protect(KeyStore.privateAccount(key.id), .biometry)
         let host = HostRecord(name: "studio", address: "studio.local", user: "alex", auth: .key(key.id))
         let driver = ContextRecorder()
         let sessions = TestSupport.owned(HostSessions(store: HostStore(url: nil, hosts: [host]), keys: keys,
@@ -57,7 +59,8 @@ final class SSHDriverTests: RecordedCase {
         let first = try await publicKey(cache.key(context))
         XCTAssertTrue(key.publicKey.hasPrefix(first + " "), first)
         let again = try await publicKey(cache.key(context))
-        XCTAssertEqual(again, first, "kept for the run's reconnects")
+        XCTAssertEqual(again, first)
+        XCTAssertEqual(vault.prompts, 2, "Reconnect authenticates the protected key again")
         keys.delete(key.id)
         do {
             _ = try await cache.key(context)

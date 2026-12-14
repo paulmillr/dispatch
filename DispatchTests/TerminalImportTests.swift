@@ -69,7 +69,7 @@ import XCTest
         XCTAssertEqual(plan("cursor-style = bar\ncursor-style-blink = true").cursor, .bar)
         XCTAssertEqual(plan("working-directory = home").startingDirectory, System.home.path)
         XCTAssertFalse(plan("minimum-contrast = 1").improveTextContrast)
-        XCTAssertTrue(plan("clipboard-write = ask").allowClipboardWrites)
+        XCTAssertFalse(plan("clipboard-write = ask").allowClipboardWrites)
         let later = GhosttyImport.plan(text: "font-size = 20\ncursor-style = bar\ncursor-style =\nfont-size = 11", fonts: fonts, theme: { _ in nil })
         XCTAssertEqual(later.changes.map(\.setting), ["Font size"], "the last value wins; an empty one is Ghostty's default")
         XCTAssertEqual(applied(later).fontSize, 11)

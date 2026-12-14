@@ -817,14 +817,14 @@ struct SettingsView: View {
     private static let idleUDPSessions: [(title: String, seconds: Int?)] = [("1 hour", 3600), ("8 hours", 28800), ("24 hours", nil), ("7 days", 604800)]
 
     /// The helper Dispatch uploads to SSH hosts for stats, files and remote chat; off, hosts connect over plain SSH.
-    /// Without Auto-confirm, a new host asks which features to allow; with it, the helper gets them all.
+    /// Without Auto-confirm, a new host asks which features to allow; with it, the helper gets the defaults except UDP.
     private var remoteHelperSettings: some View {
         integrationCard("Remote helper", detail: "uploads to ~/.dispatch",
                         privacy: "On each SSH host the helper can see processes, files you can read, agent transcripts and Git, as features allow.",
                         enabled: $draft.enableHostDetection,
                         fold: Fold(title: "Options", changed: changed { [$0.autoGrantNewHosts, $0.autoReconnectSSH, $0.moshServerNetworkTimeout] },
                                    isExpanded: $remoteHelperExpanded)) {
-            cardOption("Auto-confirm uploads", detail: "new hosts get every feature without asking", detailBelow: true,
+            cardOption("Auto-confirm uploads", detail: "new hosts get all features except UDP", detailBelow: true,
                        privacy: "Skips choosing what the helper may see on a new host.") {
                 settingToggle("Auto-confirm uploads", isOn: $draft.autoGrantNewHosts)
                     .accessibilityIdentifier("settings-auto-confirm-uploads")

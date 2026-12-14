@@ -25,13 +25,16 @@ final class SettingsTests: RecordedCase {
         XCTAssertEqual(MobileSettings.Appearance.allCases.map(\.rawValue), ["system", "dark", "light"])
     }
 
-    func testUnsafePasteApprovalDefaultsOnAndPersistsOptOut() {
+    func testUnsafePasteApprovalDefaultsOffAndPersistsOptIn() {
         let store = defaults()
         let saved = MobileSettings(defaults: store)
-        XCTAssertTrue(saved.autoApproveUnsafePastes)
-        saved.autoApproveUnsafePastes = false
-        XCTAssertFalse(MobileSettings.autoApprovesUnsafePastes(store))
-        XCTAssertFalse(MobileSettings(defaults: store).autoApproveUnsafePastes)
+        XCTAssertFalse(saved.autoApproveUnsafePastes)
+        XCTAssertFalse(saved.allowProgramClipboard)
+        saved.allowProgramClipboard = true
+        XCTAssertTrue(MobileSettings(defaults: store).allowProgramClipboard)
+        saved.autoApproveUnsafePastes = true
+        XCTAssertTrue(MobileSettings.autoApprovesUnsafePastes(store))
+        XCTAssertTrue(MobileSettings(defaults: store).autoApproveUnsafePastes)
     }
 
     func testSendWhileWorkingQueuesUntilSteerIsChosen() {

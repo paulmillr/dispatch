@@ -51,7 +51,7 @@ struct ImportKeySheet: View {
                 } header: {
                     Text("Private key")
                 } footer: {
-                    Text("An OpenSSH key file such as ~/.ssh/id_ed25519. It is stored in the Keychain on this \(MobileDevice.name) and unlocks with Face ID.")
+                    Text("An OpenSSH key file such as ~/.ssh/id_ed25519. It is stored in the Keychain on this \(MobileDevice.name) and can be used after the first unlock, even while locked.")
                 }
                 if let failure {
                     Section { Text(failure).foregroundStyle(.red) }
@@ -152,7 +152,7 @@ struct CreateKeySheet: View {
                     Text("Type")
                 } footer: {
                     Text(sessions.keys.secureEnclaveAvailable
-                         ? "ED25519 works with every OpenSSH server. A Secure Enclave key never leaves this \(MobileDevice.name) and is offered as ecdsa-sha2-nistp256."
+                         ? "ED25519 can sign while locked after the first unlock. A Secure Enclave key requires Face ID and never leaves this \(MobileDevice.name) and is offered as ecdsa-sha2-nistp256."
                          : "This \(MobileDevice.name) has no Secure Enclave available, so the key is ED25519.")
                 }
                 .disabled(!sessions.keys.secureEnclaveAvailable)

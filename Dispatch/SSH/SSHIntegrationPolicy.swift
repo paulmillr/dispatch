@@ -92,13 +92,13 @@ enum SSHIntegrationFeature: String, Codable, CaseIterable, Sendable {
         switch self {
         case .statistics: "cpu · mem · disk · processes"
         case .files: "list, read and copy out"
-        case .filesWrite: "drop and paste into this host"
+        case .filesWrite: "create or replace files on this host"
         case .chat: "sessions as chat"
         case .hooks: "attention · notifications"
         case .git: "branch · status"
         case .tmux: "sessions → tabs"
         case .herdr: "follow sessions"
-        case .udp: "off keeps all allowed features over SSH"
+        case .udp: "opens a UDP port on the host"
         }
     }
     var capabilities: Set<String> {
@@ -106,8 +106,8 @@ enum SSHIntegrationFeature: String, Codable, CaseIterable, Sendable {
         case .statistics: [Capability.statsSample, Capability.statsPing, Capability.statsProcesses]
         case .files: [Capability.fileRead, Capability.fileText]
         case .filesWrite: [Capability.fileRead, Capability.fileText, Capability.fileWrite]
-        case .git: [Capability.fileRead, Capability.fileText, Capability.gitRead]
-        case .chat: [Capability.agentInspect, Capability.agentVersion, Capability.agentSubmit, Capability.agentEvents, Capability.agentQueue, Capability.agentSide, Capability.backendRegister, Capability.fileRead, Capability.fileText]
+        case .git: [Capability.gitRead]
+        case .chat: [Capability.agentInspect, Capability.agentVersion, Capability.agentSubmit, Capability.agentEvents, Capability.agentQueue, Capability.agentSide, Capability.backendRegister]
         case .hooks: [Capability.hooksConfigure, Capability.agentPi, Capability.agentPiConfigure, Capability.backendRegister]
         case .tmux: [Capability.tmuxPane, Capability.backendRegister]
         case .herdr: [Capability.herdrStart, Capability.herdrRpc, Capability.herdrTerminal, Capability.backendRegister]
@@ -117,7 +117,7 @@ enum SSHIntegrationFeature: String, Codable, CaseIterable, Sendable {
 }
 
 struct SSHIntegrationGrant: Codable, Equatable, Sendable {
-    static let currentRevision = 2
+    static let currentRevision = 3
     let profile: SSHIntegrationProfile
     let hooks: Bool
     let revision: Int
@@ -194,12 +194,23 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
         profile = try values.decode(SSHIntegrationProfile.self, forKey: .profile)
         hooks = try values.decode(Bool.self, forKey: .hooks)
         let stored = try values.decode(Int.self, forKey: .revision)
-        revision = stored == 1 ? Self.currentRevision : stored
+        revision = (1...2).contains(stored) ? Self.currentRevision : stored
         var features = try values.decodeIfPresent(Set<SSHIntegrationFeature>.self, forKey: .features)
         var capabilities = try values.decode(Set<String>.self, forKey: .capabilities)
         // Files granted writing before copying in was its own feature: keep what the user allowed.
         if features?.contains(.files) == true, capabilities.contains(Capability.fileWrite) { features?.insert(.filesWrite) }
         // 0.1.11's grants (revision 1) had no UDP and gain none: UDP is the user's choice per host, never a default.
+        if (1...2).contains(stored), var selected = features {
+            // Old automatic grants were indistinguishable from manually choosing every feature.
+            if selected == Set(SSHIntegrationFeature.allCases) {
+                selected.remove(.udp)
+                capabilities.remove(Capability.udp)
+            }
+            if selected.isDisjoint(with: [.files, .filesWrite]) {
+                capabilities.subtract([Capability.fileRead, Capability.fileText])
+            }
+            features = selected
+        }
         self.features = features
         // A latency echo is part of the existing statistics profile. Preserve
         // remembered choices from before its addition without widening profiles.
@@ -277,8 +288,8 @@ struct SSHIntegrationDraft: Equatable {
             switch self {
             case .stats: "cpu · mem · disk · processes"
             case .files: "list, read and copy out as you"
-            case .filesWrite: "drop and paste into this host"
-            case .udp: "off keeps all allowed features over SSH"
+            case .filesWrite: "create or replace files on this host"
+            case .udp: "opens a UDP port on the host"
             case .agent: "chat hooks · attention"
             }
         }

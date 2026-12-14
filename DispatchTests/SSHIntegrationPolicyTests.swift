@@ -13,6 +13,7 @@ final class SSHIntegrationPolicyTests: RecordedCase {
     }
 
     /// UDP is a per-host choice. A full profile is every capability but UDP; choosing UDP adds it.
+    @MainActor
     func testFullGrantUsesTheRegistryAndUDPIsTheUsersChoice() {
         let full = SSHIntegrationGrant(profile: .full, hooks: true)
         let selected = SSHIntegrationGrant(helperEnabled: true, features: Set(SSHIntegrationFeature.allCases))
@@ -24,6 +25,22 @@ final class SSHIntegrationPolicyTests: RecordedCase {
         XCTAssertTrue(selected.isCurrent, "a grant whose user turned UDP on stays current")
         XCTAssertFalse(SSHIntegrationDraft(current: nil, agents: [:]).features.contains(.udp), "a new host's sheet starts without UDP")
         XCTAssertTrue(SSHIntegrationDraft(current: nil, agents: [:]).isDefault)
+        XCTAssertEqual(SSHCoordinator.fullFeatures.grant.capabilities, noUDP)
+    }
+
+    @MainActor
+    func testOlderGrantsOnlyLoseAmbiguousPermissions() throws {
+        func upgrade(_ features: Set<SSHIntegrationFeature>, extras: [String] = []) throws -> SSHIntegrationGrant {
+            let grant = SSHIntegrationGrant(helperEnabled: true, features: features)
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(grant)) as? [String: Any])
+            json["revision"] = 2
+            json["capabilities"] = Array(grant.capabilities) + extras
+            return try JSONDecoder().decode(SSHIntegrationGrant.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        XCTAssertEqual(try upgrade(Set(SSHIntegrationFeature.allCases)), SSHCoordinator.fullFeatures.grant)
+        XCTAssertEqual(try upgrade([.chat], extras: ["file.text", "file.read"]),
+                       SSHIntegrationGrant(helperEnabled: true, features: [.chat]))
+        XCTAssertTrue(try upgrade([.statistics, .udp]).capabilities.contains("udp"))
     }
 
     /// A grant 0.1.11 saved (revision 1, which had no UDP) gains none, and is current, so no sheet asks again.
@@ -187,6 +204,9 @@ final class SSHIntegrationPolicyTests: RecordedCase {
             XCTAssertEqual(grant.capabilities.contains("herdr.start"), selected.contains(.herdr))
             XCTAssertEqual(grant.capabilities.contains("agent.inspect"), selected.contains(.chat))
             XCTAssertEqual(grant.capabilities.contains("agent.side"), selected.contains(.chat))
+            let reads = selected.contains(.files) || selected.contains(.filesWrite)
+            XCTAssertEqual(grant.capabilities.contains("file.read"), reads)
+            XCTAssertEqual(grant.capabilities.contains("file.text"), reads)
             XCTAssertEqual(grant.capabilities.contains("file.write"), selected.contains(.filesWrite))
             XCTAssertEqual(grant.hooks, selected.contains(.hooks))
             let reduced = SSHIntegrationGrant(profile: .full, hooks: true).reduced(to: grant)

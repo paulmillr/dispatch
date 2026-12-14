@@ -179,6 +179,7 @@ struct SettingsView: View {
                         }
                         Toggle("Show git branches", isOn: $showGitBranches)
                             .accessibilityIdentifier("settings-git-branches")
+                        Toggle("Plain SSH programs can copy", isOn: $settings.allowProgramClipboard)
                         Toggle("Automatically approve unsafe pastes", isOn: $settings.autoApproveUnsafePastes)
                             .accessibilityIdentifier("settings-auto-approve-unsafe-pastes")
                     } header: {
@@ -189,7 +190,7 @@ struct SettingsView: View {
                                 Text("With Color-code hosts off, every host is gray.")
                             }
                             Text("Show git branches puts each space's branch beside its name in Spaces.")
-                            Text("Turn off unsafe pastes to confirm pastes that could run commands immediately. Ordinary bracketed pastes never ask.")
+                            Text("By default, pastes that could run commands immediately ask first. Ordinary bracketed pastes never ask.")
                         }
                     }
 

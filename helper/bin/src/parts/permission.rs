@@ -42,6 +42,11 @@ pub(crate) fn consent(scope: &api::SshDestination, value: &str) -> Option<api::S
 mod policy;
 pub(crate) use policy::{capability, notified, permits, pipe, release, required};
 
+/// Finder staging operations are local. SSH file.write admits only checked writes and archive publication.
+pub(crate) fn local_file_operation(part: u16, id: u16) -> bool {
+    part == commands::FilesWrite::PART && matches!(id, commands::FilesMkdir::ID | commands::FilesMove::ID | commands::FilesRemove::ID)
+}
+
 #[cfg(test)]
 pub(crate) fn allowed(grants: &Grants, part: u16, id: u16, params: &[u8]) -> bool { permits(grants, capability(part, id, params, false)) }
 

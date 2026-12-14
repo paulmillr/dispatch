@@ -10,7 +10,7 @@ struct FilesUnavailableView: View {
         switch session.availability {
         case .plainSSH(let host):
             message(Text("Files need dispatch-helper on ") + Text(host).foregroundStyle(theme.blue),
-                    detail: "This tab connected as plain SSH. The helper lists, reads and copies files; it opens no ports.") {
+                    detail: "This tab connected as plain SSH. The helper lists, reads and copies files; it uses SSH unless UDP is enabled.") {
                 Button("Install helper…") { openIntegration(nil) }
                     .buttonStyle(FilesButtonStyle(primary: true))
                     .help("Choose Full features for this host; the helper starts with its next connection")

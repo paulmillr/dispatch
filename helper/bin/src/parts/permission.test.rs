@@ -498,3 +498,30 @@ fn a_takeover_onto_its_own_udp_open_epoch_keeps_the_grant_and_another_starts_fro
     assert_eq!(takeover(&["stats.sample", "shell.lifecycle"], &["stats.sample", "shell.lifecycle"], (60001, 3)), (BTreeSet::new(), denied.clone(), every.clone()));
     assert_eq!(takeover(&["stats.sample", "shell.lifecycle"], &["stats.sample", "shell.lifecycle"], (60002, 2)), (BTreeSet::new(), denied, every));
 }
+
+#[test]
+fn remote_copy_in_never_grants_local_staging_operations() {
+    struct Files(Grants);
+    impl Part for Files {
+        fn id(&self) -> u16 { commands::FilesWrite::PART }
+        fn permissions(&self) -> Option<Grants> { Some(self.0.clone()) }
+        fn call(&mut self, call: u64, _: u16, _: &[u8], _: u64, out: &mut Out) {
+            out.result(0, call, Outcome::Ok(Vec::new()));
+        }
+    }
+    let grants = std::rc::Rc::new(std::cell::RefCell::new(Some(BTreeSet::from(["file.write".to_owned()]))));
+    let mut reactor = crate::surface::Reactor::new(vec![Box::new(Files(grants))], crate::surface::Peer::Ssh);
+    let calls = [commands::FilesWrite::ID, commands::FilesMkdir::ID, commands::FilesMove::ID, commands::FilesRemove::ID]
+        .into_iter().enumerate().map(|(i, command)| Envelope::Call(api::EnvelopeCall {
+            route: 0, call: i as u64 + 1, part: commands::FilesWrite::PART, command, params: Vec::new(),
+        })).collect();
+    let ready = vec![(false, false); reactor.descriptors().len()];
+    let results = reactor.step(0, calls, &ready, |_| usize::MAX).unwrap();
+    reactor.end(0);
+    assert_eq!(results.len(), 4);
+    for result in results {
+        let Envelope::Result(r) = result else { panic!("expected response") };
+        if r.call == 1 { assert_eq!(r.outcome, Outcome::Ok(Vec::new())); }
+        else { assert!(matches!(r.outcome, Outcome::Error(e) if e.starts_with("permission_denied"))); }
+    }
+}

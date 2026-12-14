@@ -476,7 +476,10 @@ final class TerminalPresence {
         onViewEvent?(event)
     }
 
-    static func systemPasteboard(_ text: String) { UIPasteboard.general.string = text }
+    static func systemPasteboard(_ text: String) {
+        guard UserDefaults.standard.bool(forKey: MobileSettings.programClipboardKey) else { return }
+        UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
+    }
 
     /// The screen as the helper reads it (the Mac's `publishScreen`).
     var screen: TerminalScreen {

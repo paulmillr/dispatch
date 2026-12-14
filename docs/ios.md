@@ -314,7 +314,7 @@ checks write their `dispatch-setup:` reason to stderr only. Both apps send the s
 folder proved unable to run programs, for grants without agent hooks ([security](security.md#ssh-integration)).
 
 **The grant** is the Mac's full profile with hooks less file writes (`HelperGrant`: never `file.write`). Two per-host
-switches narrow it: Chat off drops `hooks.configure` and `agent.*`, Files & git off drops `git.read`. Turning either
+switches narrow it: Chat off drops `hooks.configure` and `agent.*`, Files & git off drops `git.read`, `file.read` and `file.text`. Missing Files choices decode as off. Turning either
 off or back on sends the complete grant with `permission.set`. The app reconnects if the call fails or the
 returned capabilities differ from the request. Enabling a feature absent at login starts a new connection.
 Automatic logins read the current switches again. A third, **UDP transport** (`HostRecord.udp`, off for new hosts and for hosts saved
@@ -403,10 +403,9 @@ The policies below are the ones a change must keep; the screens themselves are d
   An unreadable `known_hosts.json` fails closed, never read as empty. New keys are ED25519 or Secure Enclave P-256.
   Software keys (ED25519, imported), passwords and passphrases are `AfterFirstUnlockThisDeviceOnly` and the app's files
   class C, so connecting, reconnecting, background refresh and watch requests log in without a prompt, also while the
-  phone is locked; only a Secure Enclave key asks Face ID (the enclave's access control, at each signature) and never
-  signs unattended. Software keys older builds kept behind `biometryCurrentSet` move once, at their first use in the
-  foreground, with one Face ID prompt for all of them (`KeyStore.moveFaceIDKeys`, copy first so a cut-short move loses
-  nothing). A key record an older build saved without the details the helper reads from the key shows its kind's
+  phone is locked. Secure Enclave keys require biometrics at signature time. Older protected software keys
+  retain Face ID for each key read. Temporary copies left by older builds restore missing keys behind Face ID.
+  A key record an older build saved without the details the helper reads from the key shows its kind's
   label (`KeyRecord.typeLabel`) until it is read, record by record, so Edit host and the key screens never wait on it. A new host takes the colour the fewest hosts show and keeps it until Edit host's Color picks another
   (Automatic gives back the free one); colours are drawn per machine (`HostColorStore`). Two hosts reaching one machine and account show its spaces and agents once,
   under the first in the list (`sameMachine`), as the Mac keys a host by machine and uid.
@@ -540,9 +539,9 @@ The policies below are the ones a change must keep; the screens themselves are d
   `#{window_activity}`) are not used: any resize redraws a window, and one control client sizing one window resizes
   its siblings, so every tab beside the one just opened read "now".
 - **Files, Review and Commits** read only, through `MobileFilesSource` and `ReviewGitReader` (never `file.write`),
-  only with a connected helper and the host's Files & git switch on (off takes only `git.read` from the grant: the
-  helper would still answer listings and reads, `file.text` and `file.read`, which the phone then does not ask for);
-  their exact commands, bounds and cadences are the ones
+  only with a connected helper and the host's Files & git switch on. Off revokes general reads and Git.
+  Chat still has its own stored attachments.
+  The exact commands, bounds and cadences are the ones
   [security](security.md#dispatch-for-iphone) lists, and the Mac's shared parsers and placement rules apply. Files'
   listing row has Search, the sort menu (its own button: Name, Date or Size, then which way in its words, A to Z or Z
   to A, Oldest or Newest first, Smallest or Largest first; another sort starts at its usual way, Finder's; folders
@@ -1232,7 +1231,7 @@ Release build on a real iPhone, by hand. Nothing below has been run on a device 
 
 1. Launch opens Spaces' empty state.
 2. ED25519 key: no Face ID on connect or reconnect, also with the phone locked. A key made by a build before
-   2026-10-31: one Face ID prompt at its first connect moves every such key, then none again; Cancel fails that login.
+   2026-10-31 that still has Face ID protection must prompt on each interactive read and refuse background reads.
 3. Secure Enclave key: one Face ID prompt per signature.
 4. Copy and Share public key give the exact `authorized_keys` line.
 5. Local Network prompt on the first LAN host; Don't Allow fails LAN hosts only.

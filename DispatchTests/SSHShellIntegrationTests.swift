@@ -227,7 +227,7 @@ final class SSHShellIntegrationTests: RecordedCase {
         pasteboard.clearContents(); pasteboard.setString("untouched", forType: .string)
         let remote = try await activeTerminal()
         try await ssh(helper, from: remote, helper: true)
-        XCTAssertTrue(app.runtime.preferences.allowClipboardWrites, "Programs can copy by default")
+        XCTAssertFalse(app.runtime.preferences.allowClipboardWrites)
         app.runtime.preferences.allowClipboardWrites = false
         try await copy("helper-off", in: remote)
         try await assertRefused("Programs on helper hosts cannot copy with the setting off")

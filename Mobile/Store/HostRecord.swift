@@ -109,7 +109,7 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
 }
 
 extension HostRecord {
-    /// Records saved before a field existed read with its default (`helper`, `chat` and `files` on); a record without
+    /// Records saved before a field existed read with its default (`helper` and `chat` on, `files` and UDP off); a record without
     /// the helper reads with Chat and Files off whatever the file says.
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -123,7 +123,7 @@ extension HostRecord {
         multiplexer = (try? fields.decodeIfPresent(MultiplexerPreference.self, forKey: .multiplexer)) ?? .automatic
         helper = try fields.decodeIfPresent(Bool.self, forKey: .helper) ?? true
         chat = try (fields.decodeIfPresent(Bool.self, forKey: .chat) ?? true) && helper
-        files = try (fields.decodeIfPresent(Bool.self, forKey: .files) ?? true) && helper
+        files = try (fields.decodeIfPresent(Bool.self, forKey: .files) ?? false) && helper
         udp = try fields.decodeIfPresent(Bool.self, forKey: .udp) ?? false
         order = try fields.decodeIfPresent(Int.self, forKey: .order) ?? 0
         parked = try fields.decodeIfPresent(Bool.self, forKey: .parked) ?? false

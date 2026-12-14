@@ -17,10 +17,8 @@ enum KeyMaterial: @unchecked Sendable {
 /// The keys and login secrets on this phone (plan 3.6). Key records are in `keys.json`; every secret is in the
 /// Keychain (`SecretVault`), `AfterFirstUnlockThisDeviceOnly` and never synced: software private keys (ED25519 and
 /// imported files), their passphrases, passwords and Secure Enclave handles, so connecting, reconnecting, a watch
-/// request or background refresh logs in without a prompt, also while the phone is locked. Face ID guards only Secure
-/// Enclave P-256 keys, where the enclave enforces it at each signature (`keyProtection`), so they never sign
-/// unattended. Software keys older builds kept behind Face ID (`biometryCurrentSet`) move once, at their first use in
-/// the foreground, with one Face ID prompt for all of them (`moveFaceIDKeys`).
+/// request or background refresh can log in while the phone is locked. Older software keys retain
+/// their original biometric controls. Secure Enclave keys authenticate at each signature.
 @MainActor @Observable
 final class KeyStore {
     private struct Document: Codable {
@@ -103,7 +101,10 @@ final class KeyStore {
             // A file and passphrase that work replace the stored ones only with a passphrase the engine checked (the
             // helper refuses a wrong one, `passphrase_incorrect`): a mistyped re-import never overwrites a working key.
             guard !parsed.encrypted || parsed.passphraseVerified else { throw OpenSSHKeyError.wrongPassphrase }
-            try vault.set(file, for: Self.privateAccount(existing.id), protection: .none)
+            let account = Self.privateAccount(existing.id)
+            let listing = try vault.listing()
+            let protected = listing[account] == .whenUnlocked || listing[Self.movingPrefix + account] != nil
+            try vault.set(file, for: account, protection: protected ? .biometry : .none)
             if parsed.encrypted, let passphrase {
                 try vault.set(Data(passphrase.utf8), for: Self.passphraseAccount(existing.id), protection: .none)
             } else {
@@ -182,26 +183,23 @@ final class KeyStore {
         save()
     }
 
-    /// The private key for signing, read from the Keychain off the main actor without a prompt; a Secure Enclave key
-    /// asks Face ID at its signature. A software key an older build kept behind Face ID is moved first, in the
-    /// foreground (`moveFaceIDKeys`: one prompt for all such keys, the last one they ever ask). Not `interactive`
-    /// (background refresh): a key behind Face ID fails at once (`SecretVaultError.interactionNotAllowed`).
+    /// Authenticate only the requested key. A background connection cannot prompt.
     func material(for id: UUID, interactive: Bool = true) async throws -> KeyMaterial? {
         guard let record = key(id) else { return nil }
         let vault = vault, label = record.label
         let reason = "Unlock the key “\(label)” to connect."
+        let account = Self.privateAccount(id)
+        let reader: any SecretVault
         if interactive, record.kind != .secureEnclaveP256 {
-            do { try await moveFaceIDKeys(reason: reason) } catch let error as SecretVaultError where error.endsTheAttempt {
-                // The one prompt this connect gets was dismissed or cannot succeed: no second one for the read.
-                throw error
-            } catch {
-                // The key is read as it is stored; a key still behind Face ID asks for it there.
-                Self.log.error("Keychain: moving keys out of Face ID failed: \(error.localizedDescription)")
-            }
+            try await recoverCopies()
+            let protected = try await Task.detached { try vault.listing()[account] == .whenUnlocked }.value
+            reader = protected ? try await vault.authenticated(reason: reason) : vault
+        } else {
+            reader = vault
         }
         return try await Task.detached {
             // The Keychain's buffer is copied into one the app wipes, and released here.
-            guard let secret = try vault.secret(for: Self.privateAccount(id), reason: reason, interactive: interactive)
+            guard let secret = try reader.secret(for: account, reason: reason, interactive: interactive)
                 .map(SecretBytes.init(copying:)) else {
                 return nil
             }
@@ -262,62 +260,32 @@ final class KeyStore {
         }.value
     }
 
-    /// Software keys still behind Face ID were looked for and none is left (once a launch).
-    @ObservationIgnored private var faceIDKeysMoved = false
-    /// The move under way: hosts connecting at the same moment wait for it, so there is one prompt, not one each.
-    @ObservationIgnored private var movingFaceIDKeys: Task<Int, Error>?
+    /// Older versions could leave a temporary copy while changing protection. Recover a missing
+    /// original behind Face ID before deleting its copy. Never rewrite a surviving original.
+    @ObservationIgnored private var recovery: Task<Void, Error>?
 
-    /// Moves the software keys older builds kept behind Face ID (`KeyProtection.biometry`: ED25519 and imported keys)
-    /// to after first unlock, keeping their secrets: one Face ID prompt (`reason`) for all of them, then every later
-    /// connect and reconnect reads them without one. Each is copied to `moving:<account>` before it is rewritten, and the
-    /// copy removed after, so a move cut short loses nothing: the next run puts a missing key back from its copy. Secure
-    /// Enclave handles are never touched (the enclave asks Face ID itself). Runs once a launch until nothing is left;
-    /// throws `SecretVaultError.canceled` when the prompt is dismissed.
-    func moveFaceIDKeys(reason: String) async throws {
-        guard !faceIDKeysMoved else { return }
-        if let movingFaceIDKeys {
-            _ = try await movingFaceIDKeys.value
-            return
-        }
+    private func recoverCopies() async throws {
+        if let recovery { return try await recovery.value }
         let vault = vault
-        let software = Set(keys.filter { $0.kind != .secureEnclaveP256 }.map { Self.privateAccount($0.id) })
-        let task = Task.detached { try await Self.moveFaceIDKeys(vault, software: software, reason: reason) }
-        movingFaceIDKeys = task
-        defer { movingFaceIDKeys = nil }
-        let moved = try await task.value
-        if moved > 0 { Self.log.notice("Keychain: \(moved) keys moved out of Face ID") }
-        faceIDKeysMoved = true
-    }
-
-    /// `moveFaceIDKeys`' work in `vault`: the number of keys moved.
-    nonisolated static func moveFaceIDKeys(_ vault: any SecretVault, software: Set<String>, reason: String) async throws -> Int {
-        let listing = try vault.listing()
-        // A move cut short: a key whose rewrite did not land comes back from its copy (after first unlock, no prompt);
-        // the copy of a key no longer listed is dropped.
-        for (account, _) in listing where account.hasPrefix(movingPrefix) {
-            let original = String(account.dropFirst(movingPrefix.count))
-            if software.contains(original), listing[original] == nil,
-               let copy = try vault.secret(for: account, reason: reason, interactive: false) {
-                try vault.set(copy, for: original, protection: .none)
+        let software = Set(keys.filter { !$0.isSecureEnclave }.map { Self.privateAccount($0.id) })
+        let task = Task.detached {
+            let listing = try vault.listing()
+            for account in listing.keys where account.hasPrefix(Self.movingPrefix) {
+                let original = String(account.dropFirst(Self.movingPrefix.count))
+                if software.contains(original), listing[original] == nil {
+                    guard let copy = try vault.secret(for: account, reason: "", interactive: false) else { continue }
+                    try vault.set(copy, for: original, protection: .biometry)
+                }
+                try vault.remove(account)
             }
-            try vault.remove(account)
         }
-        let behind = listing.filter { software.contains($0.key) && $0.value == .whenUnlocked }.map(\.key).sorted()
-        guard !behind.isEmpty else { return 0 }
-        let unlocked = try await vault.authenticated(reason: reason)
-        var moved = 0
-        for account in behind {
-            guard let secret = try unlocked.secret(for: account, reason: reason, interactive: true) else { continue }
-            try vault.set(secret, for: movingPrefix + account, protection: .none)
-            try vault.set(secret, for: account, protection: .none)
-            try vault.remove(movingPrefix + account)
-            moved += 1
-        }
-        return moved
+        recovery = task
+        do { try await task.value }
+        catch { recovery = nil; throw error }
     }
 
     private nonisolated static let log = Logger(subsystem: "yachts.dispatch.mobile", category: "Keys")
-    /// A key's copy while it moves out of Face ID (`moveFaceIDKeys`).
+    /// Temporary account prefix used by older builds.
     nonisolated static let movingPrefix = "moving:"
     private nonisolated static let passwordPrefix = "password:"
     private nonisolated static let passphrasePrefix = "passphrase:"

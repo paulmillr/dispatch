@@ -6,12 +6,16 @@ import Observation
 /// record instead (`HostRecord.chat`, `HostRecord.multiplexer`).
 @MainActor @Observable
 final class MobileSettings {
+    static let programClipboardKey = "allowProgramClipboard"
+    var allowProgramClipboard: Bool {
+        didSet { defaults.set(allowProgramClipboard, forKey: Self.programClipboardKey) }
+    }
     static let autoApproveUnsafePastesKey = "autoApproveUnsafePastes"
     var autoApproveUnsafePastes: Bool {
         didSet { defaults.set(autoApproveUnsafePastes, forKey: Self.autoApproveUnsafePastesKey) }
     }
     static func autoApprovesUnsafePastes(_ defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: autoApproveUnsafePastesKey) as? Bool ?? true
+        defaults.object(forKey: autoApproveUnsafePastesKey) as? Bool ?? false
     }
     /// Light, dark or the system's (L1a, L2a). The app is dark by default.
     enum Appearance: String, CaseIterable, Identifiable, Sendable {
@@ -247,6 +251,7 @@ final class MobileSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        allowProgramClipboard = defaults.bool(forKey: Self.programClipboardKey)
         autoApproveUnsafePastes = Self.autoApprovesUnsafePastes(defaults)
         appearance = defaults.string(forKey: Self.appearanceKey).flatMap(Appearance.init(rawValue:)) ?? .dark
         backgroundRefresh = defaults.bool(forKey: Self.backgroundRefreshKey)
@@ -306,6 +311,7 @@ final class MobileSettings {
             self[keyPath: key] = saved[keyPath: key]
             changed = true
         }
+        take(\.allowProgramClipboard)
         take(\.autoApproveUnsafePastes)
         take(\.appearance)
         take(\.backgroundRefresh)

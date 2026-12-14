@@ -220,7 +220,8 @@ enum GhosttyImport {
         if let opacity = value("background-opacity").flatMap(Double.init), opacity.isFinite { plan.setTerminalOpacity(opacity) }
         switch value("clipboard-write") {
         case "deny": plan.setClipboardWrites(false)
-        case "allow", "ask": plan.setClipboardWrites(true)
+        case "allow": plan.setClipboardWrites(true)
+        case "ask": plan.setClipboardWrites(false)
         default: break
         }
         if value("clipboard-read") == "allow" { plan.skipped.append("clipboard-read (programs never read the clipboard)") }

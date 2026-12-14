@@ -439,7 +439,7 @@ enum SSHIntegrationConsent {
         private var tracking: NSTrackingArea?
 
         init(title: String, detail: String, parent: Bool = false, last: Bool = false,
-             note: String? = "opens no ports · keeps its own files in ~/.dispatch", radio: Bool = false, nested: Bool = false) {
+             note: String? = "uses SSH unless UDP is selected · stores files in ~/.dispatch", radio: Bool = false, nested: Bool = false) {
             self.detail = detail
             self.parent = parent
             self.last = last

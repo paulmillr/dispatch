@@ -16,7 +16,7 @@ final class SSHCoordinator {
     }
     /// Auto-confirm uploads (Settings › Features › Remote helper) answers the consent sheet with this.
     static let fullFeatures = SSHIntegrationSelection(
-        grant: .init(helperEnabled: true, features: Set(SSHIntegrationFeature.allCases)),
+        grant: .init(helperEnabled: true, features: SSHIntegrationDraft.defaultFeatures),
         agents: [.codex: true, .claude: true, .pi: true])
 
     /// First choice for a login: automatic with Auto-confirm uploads, otherwise the sheet.

@@ -83,7 +83,7 @@ struct MobileHostSessionDriver: HostSessionDriver {
     /// The host kept connected by the reconnect policy (`HostConnection`, upstream's): each connection is an ssh.open,
     /// its loss (the route's end) reconnects, a refusal ends the run. Once connected, the automatic reconnects ask the
     /// user nothing (as the Mac's BatchMode): a host that needs a keyboard-interactive answer fails them, and Connect asks
-    /// again. The key is read once (Face ID once) and kept for the run's reconnects while it is on the phone.
+    /// again. Every connection reads the key again, respecting its current protection.
     func run(_ host: HostRecord, context: HostSessionContext) throws -> HostSessionRun {
         let (events, more) = AsyncStream<HostSessionEvent>.makeStream()
         let (open, keys, once, client) = (open, KeyCache(), ConnectedOnce(), System.uuid(for: "ssh.client"))
@@ -224,24 +224,19 @@ private actor ConnectedOnce {
     func set() { value = true }
 }
 
-/// The host's key as a run's connections read it (upstream KeyCache): read once, kept for its reconnects while it is
-/// still on the phone (a key deleted meanwhile is never used again). An imported file and its passphrase are not kept:
-/// each attempt reads them and wipes them after (`login`), as 0.1.11 kept only the parsed key.
+/// Retain only the hardware reference. Software material belongs to a single login attempt.
 actor KeyCache {
-    private var cached: KeyMaterial?
+    private var reference: KeyMaterial?
     static var missing: String { "This host's key is no longer on this \(MobileDevice.name). Choose another in Edit." }
 
     func key(_ context: HostSessionContext) async throws -> KeyMaterial? {
-        if let cached {
-            guard await context.keyAvailable() else {
-                self.cached = nil
-                throw HostRefusal(Self.missing)
-            }
-            return cached
+        guard await context.keyAvailable() else {
+            reference = nil
+            throw HostRefusal(Self.missing)
         }
+        if let reference { return reference }
         let read = try await context.key()
-        if case .openSSH? = read { return read }
-        cached = read
+        if case .secureEnclaveP256? = read { reference = read }
         return read
     }
 }

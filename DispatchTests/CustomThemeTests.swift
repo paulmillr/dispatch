@@ -228,7 +228,7 @@ final class CustomThemeTests: RecordedCase {
         exported.fontSize = 16
         exported.theme = "Harbor Night"
         exported.startupCommand = "tmux new -A -s main"
-        exported.autoApproveUnsafePastes = false
+        exported.autoApproveUnsafePastes = true
         exported.setupShown = true
         exported.automaticUpdates = true
         try CustomThemes.save(sample(), named: "Harbor Night")

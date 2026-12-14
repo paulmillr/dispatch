@@ -228,9 +228,11 @@ final class KeyStoreTests: RecordedCase {
         let vault = MemoryVault()
         let keys = store(vault)
         let encrypted = try await keys.importKey(Data(Self.encryptedFile.utf8), label: "work", passphrase: "secret")
+        vault.protect(KeyStore.privateAccount(encrypted.id), .biometry)
         let rewritten = "  " + Self.encryptedFile + "\n"  // as a rewrite with other rounds would be: another file, the same key
         let again = try await keys.importKey(Data(rewritten.utf8), label: "other", passphrase: "secret")
         XCTAssertEqual(again, encrypted)
+        XCTAssertEqual(vault.protection(of: KeyStore.privateAccount(encrypted.id)), .biometry)
         XCTAssertEqual(keys.keys.map(\.label), ["work"])
         guard case .openSSH(let file, let passphrase, _)? = try await keys.material(for: encrypted.id) else { return XCTFail() }
         XCTAssertEqual(file.data, Data(rewritten.utf8))
@@ -355,9 +357,11 @@ final class KeyStoreTests: RecordedCase {
         let encrypted = try await keys.importKey(Data(Self.encryptedFile.utf8), label: "work", passphrase: "secret")
         XCTAssertEqual(encrypted.kind, .imported("ssh-ed25519"))
         XCTAssertEqual(encrypted.fingerprint, Self.encryptedFingerprint)
+        vault.protect(KeyStore.privateAccount(encrypted.id), .biometry)
         let rewritten = "  " + Self.encryptedFile + "\n"
         let again = try await keys.importKey(Data(rewritten.utf8), label: "other", passphrase: "secret")
         XCTAssertEqual(again, encrypted)
+        XCTAssertEqual(vault.protection(of: KeyStore.privateAccount(encrypted.id)), .biometry)
         XCTAssertEqual(try vault.secret(for: KeyStore.privateAccount(encrypted.id), reason: ""), Data(rewritten.utf8))
         XCTAssertEqual(try vault.secret(for: KeyStore.passphraseAccount(encrypted.id), reason: ""), Data("secret".utf8))
         let ed25519 = try await keys.importKey(Data(Self.ed25519File.utf8), label: nil)
@@ -571,10 +575,9 @@ enum SSHKeyEncoding {
 
 }
 
-/// Extra 1 (Face ID): software keys older builds kept behind Face ID move to after first unlock once, with one prompt
-/// for all of them, at their first use in the foreground; nothing is lost when a move is cut short.
+/// Connecting must preserve the protection of every saved key.
 extension KeyStoreTests {
-    func testFaceIDKeysMoveOnceWithOnePrompt() async throws {
+    func testFaceIDKeysKeepProtectionAcrossLogins() async throws {
         let vault = MemoryVault()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
         let first = try await keys.generateED25519(label: "one")
@@ -593,16 +596,17 @@ extension KeyStoreTests {
         } catch { XCTAssertEqual(error as? SecretVaultError, .interactionNotAllowed) }
         XCTAssertEqual(vault.prompts, 0)
 
-        // The first foreground use: one prompt moves both keys, then nothing asks again.
         guard case .ed25519(let key)? = try await keys.material(for: first.id) else { return XCTFail("no key") }
-        XCTAssertEqual(key.data, seed, "the same key")
+        XCTAssertEqual(key.data, seed)
         XCTAssertEqual(vault.prompts, 1)
-        XCTAssertEqual(vault.protection(of: firstAccount), KeyProtection.none)
-        XCTAssertEqual(vault.protection(of: secondAccount), KeyProtection.none)
-        XCTAssertFalse(vault.accounts.contains { $0.hasPrefix(KeyStore.movingPrefix) }, "the copies are gone")
+        XCTAssertEqual(vault.protection(of: firstAccount), .biometry)
+        XCTAssertEqual(vault.protection(of: secondAccount), .biometry)
         _ = try await keys.material(for: second.id)
-        _ = try await keys.material(for: first.id, interactive: false)
-        XCTAssertEqual(vault.prompts, 1, "never again, in the foreground or the background")
+        XCTAssertEqual(vault.prompts, 2)
+        do {
+            _ = try await keys.material(for: first.id, interactive: false)
+            XCTFail("background login read a protected key")
+        } catch { XCTAssertEqual(error as? SecretVaultError, .interactionNotAllowed) }
     }
 
     /// A move cut short after the copy was written and the key removed: the next run puts the key back from its copy.
@@ -617,11 +621,12 @@ extension KeyStoreTests {
         guard case .ed25519(let key)? = try await keys.material(for: record.id) else { return XCTFail("lost") }
         XCTAssertEqual(key.data, seed)
         XCTAssertEqual(vault.accounts, [account])
-        XCTAssertEqual(vault.prompts, 0, "the copy reads without Face ID")
+        XCTAssertEqual(vault.prompts, 1)
+        XCTAssertEqual(vault.protection(of: account), .biometry)
     }
 
     /// Dismissing the one prompt fails that connect as a dismissed Face ID did; the key stays where it was.
-    func testADismissedMoveKeepsTheKeyBehindFaceID() async throws {
+    func testADismissedLoginKeepsTheKeyBehindFaceID() async throws {
         final class Refusing: SecretVault, @unchecked Sendable {
             let base = MemoryVault()
             func set(_ secret: Data, for account: String, protection: KeyProtection) throws {
@@ -648,10 +653,10 @@ extension KeyStoreTests {
     }
 }
 
-/// The move out of Face ID under concurrent connects, failed prompts and leftover copies.
+/// Key protection under concurrent connects, failed prompts and leftover copies.
 extension KeyStoreTests {
-    /// Two hosts connecting at once share one move: one prompt, both keys read.
-    func testHostsConnectingTogetherShareOneMove() async throws {
+    /// Two simultaneous logins each authenticate their own key.
+    func testHostsConnectingTogetherAuthenticateSeparately() async throws {
         let vault = MemoryVault()
         let keys = KeyStore(url: nil, vault: vault, keyProtection: .biometry, secureEnclaveAvailable: false)
         let first = try await keys.generateED25519(label: "one"), second = try await keys.generateED25519(label: "two")
@@ -662,7 +667,7 @@ extension KeyStoreTests {
         let (one, two) = try await (a, b)
         XCTAssertNotNil(one)
         XCTAssertNotNil(two)
-        XCTAssertEqual(vault.prompts, 1)
+        XCTAssertEqual(vault.prompts, 2)
     }
 
     /// Face ID that cannot succeed (locked out, not enrolled) ends that connect with its reason: no second prompt for

@@ -2,9 +2,8 @@ import Foundation
 import DispatchWire
 
 /// The grant the phone runs the helper with (docs/ios.md, Helper contract): the Mac's full profile with hooks on
-/// (`SSHIntegrationGrant.capabilities(.full, hooks: true)`) less file writes (`file.write`: the phone never changes a
-/// file). Two per-host switches narrow it: Chat off drops hooks and the agent capabilities, Files & git off drops
-/// `git.read` (read-only `files.git` and `files.branch`). Without the helper (the Helper switch, docs/ios.md Plain SSH)
+/// (`SSHIntegrationGrant.capabilities(.full, hooks: true)`) without general file writes (`file.write`). Two per-host switches narrow it: Chat off drops hooks and the agent capabilities, Files & git off removes general reads and Git.
+/// Without the helper (the Helper switch, docs/ios.md Plain SSH)
 /// nothing runs at all. The New host sheet states what this grant lets it do (`disclosures`); the driver answers the
 /// helper's ssh.open with it. UDP changes only the carrier, never the granted features.
 enum HelperGrant {
@@ -23,15 +22,14 @@ enum HelperGrant {
     /// agents; tmux, herdr, files and stats stay.
     static func chatCapability(_ capability: String) -> Bool { capability.hasPrefix("agent.") || capability == Api.PermissionCapabilityNames.hooksConfigure }
 
-    /// The capability Files & git brings: git's read-only commands in the tab's folder (`files.git`, `files.branch`).
-    static let gitCapability = Api.PermissionCapabilityNames.gitRead
+    private static let fileCapabilities: Set<String> = [Names.fileRead, Names.fileText, Names.gitRead]
 
     /// The grant with Chat off for a host (Settings), Files & git on.
     static let chatOffCapabilities = capabilities(chat: false, files: true)
 
     /// The grant for a host's switches.
     static func capabilities(chat: Bool, files: Bool = true, udp: Bool = false) -> [String] {
-        capabilities.filter { (chat || !chatCapability($0)) && (files || $0 != gitCapability) && (udp || $0 != Api.PermissionCapabilityNames.udp) }
+        capabilities.filter { (chat || !chatCapability($0)) && (files || !fileCapabilities.contains($0)) && (udp || $0 != Api.PermissionCapabilityNames.udp) }
     }
 
     /// Which words of the New host statement disclose each capability, by prefix. Tests keep the statement and the
@@ -53,5 +51,5 @@ enum HelperGrant {
         ("udp", "UDP"),
     ]
 
-    static let statement = "Dispatch installs its helper in ~/.dispatch on the host and runs it over this connection, as your user. It reads your tmux and herdr sessions, your coding agents’ transcripts and the files they show, your repositories’ git status, diffs and history (read only), the host’s CPU, memory and processes, and which machine it is; it adds hooks to Claude Code, Codex and Pi so you can answer them here, and opens terminals and types into them when you ask. It uses UDP when enabled and available, otherwise SSH. "
+    static let statement = "Dispatch installs its helper in ~/.dispatch on the host and runs it over this connection, as your user. It reads your tmux and herdr sessions, your coding agents’ transcripts and files your account can read when Files is on, your repositories’ git status, diffs and history (read only), the host’s CPU, memory and processes, and which machine it is; it adds hooks to Claude Code, Codex and Pi so you can answer them here, and opens terminals and types into them when you ask. It uses UDP when enabled and available, otherwise SSH. "
 }

@@ -204,8 +204,8 @@ final class FilesFoundationTests: RecordedCase {
         XCTAssertEqual(Set(HelperGrant.capabilities).subtracting(HelperGrant.capabilities(chat: true, files: true)), ["udp"])
         let noFiles = HelperGrant.capabilities(chat: true, files: false)
         XCTAssertFalse(noFiles.contains("git.read"))
-        XCTAssertTrue(noFiles.contains("file.read"), "Files & git off keeps what Chat reads")
-        XCTAssertEqual(Set(HelperGrant.capabilities(chat: true, files: true)).subtracting(noFiles), ["git.read"])
+        XCTAssertFalse(noFiles.contains("file.read"))
+        XCTAssertEqual(Set(HelperGrant.capabilities(chat: true, files: true)).subtracting(noFiles), ["git.read", "file.read", "file.text"])
         let neither = Set(HelperGrant.capabilities(chat: false, files: false))
         XCTAssertFalse(neither.contains { $0.hasPrefix("agent.") || $0 == "hooks.configure" || $0 == "git.read" })
         XCTAssertTrue(HelperGrant.chatOffCapabilities.contains("git.read"))
@@ -373,10 +373,10 @@ final class FilesFoundationTests: RecordedCase {
         XCTAssertFalse(record.files, "and keeps it off")
         XCTAssertFalse(HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password, helper: false, files: true).files)
 
-        // Saved before the field existed: on; saved without the helper: off whatever the file says.
+        // Saved before the field existed: off; saved without the helper: off whatever the file says.
         let old = try JSONSerialization.data(withJSONObject: ["id": UUID().uuidString, "name": "ai", "address": "ai.local",
                                                               "user": "alex", "auth": ["password": [:]]])
-        XCTAssertTrue(try JSONDecoder().decode(HostRecord.self, from: old).files)
+        XCTAssertFalse(try JSONDecoder().decode(HostRecord.self, from: old).files)
         var off = HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password)
         off.files = false
         XCTAssertFalse(try JSONDecoder().decode(HostRecord.self, from: JSONEncoder().encode(off)).files)

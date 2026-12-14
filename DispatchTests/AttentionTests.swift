@@ -36,7 +36,7 @@ final class AttentionTests: RecordedCase {
         await coordinator.consent(request, reply: reply)?.value
         try await TestSupport.eventually { (try? await System.read(reply)) != nil }
         let response = try JSONDecoder().decode(SSHConsentResponse.self, from: await System.read(reply))
-        XCTAssertEqual(response.grant?.selectedFeatures, Set(SSHIntegrationFeature.allCases))
+        XCTAssertEqual(response.grant?.selectedFeatures, SSHIntegrationDraft.defaultFeatures)
         XCTAssertEqual(coordinator.permissions.remembered(scope), response.grant)
         XCTAssertEqual(coordinator.permissions.agentHooks(scope), [.codex: true, .claude: true, .pi: true])
     }
@@ -49,8 +49,8 @@ final class AttentionTests: RecordedCase {
         XCTAssertTrue(old.attentionTextContent, "Banners show the reply's start until turned off")
         XCTAssertFalse(old.shipsBell, "Nautical's bell is off until chosen")
         XCTAssertTrue(old.enableHostDetection)
-        XCTAssertTrue(old.allowClipboardWrites, "Programs can set the clipboard by default")
-        XCTAssertTrue(old.autoApproveUnsafePastes, "Existing settings retain automatic paste approval")
+        XCTAssertFalse(old.allowClipboardWrites)
+        XCTAssertFalse(old.autoApproveUnsafePastes)
         XCTAssertFalse(old.showGitBranches)
         let large = try JSONDecoder().decode(Preferences.self, from: Data(#"{"largeSidebarItems":true}"#.utf8))
         XCTAssertFalse(large.showGitBranches, "The removed sidebar switch is ignored")
@@ -69,8 +69,8 @@ final class AttentionTests: RecordedCase {
         updated.attentionSound = false
         updated.shipsBell = true
         updated.enableHostDetection = false
-        updated.allowClipboardWrites = false
-        updated.autoApproveUnsafePastes = false
+        updated.allowClipboardWrites = true
+        updated.autoApproveUnsafePastes = true
         XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(updated)), updated)
     }
 

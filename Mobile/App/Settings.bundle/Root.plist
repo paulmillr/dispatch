@@ -326,7 +326,7 @@
 			<key>Key</key>
 			<string>autoApproveUnsafePastes</string>
 			<key>DefaultValue</key>
-			<true/>
+			<false/>
 		</dict>
 	</array>
 </dict>

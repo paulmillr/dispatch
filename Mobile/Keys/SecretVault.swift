@@ -6,8 +6,7 @@ import Synchronization
 /// How a secret is guarded. Neither class ever leaves this device or reaches a backup (`ThisDeviceOnly`).
 enum KeyProtection: Sendable, Equatable {
     /// `WhenUnlockedThisDeviceOnly` behind `biometryCurrentSet`: Face ID unlocks each use, never with the phone locked
-    /// or unattended. Software keys of builds before 2026-10-31, until `KeyStore.moveFaceIDKeys` moves them; nothing is
-    /// stored this way any more (a Secure Enclave key's own access control asks Face ID, `KeyStore`).
+    /// or unattended. Legacy software keys and restored copies keep this protection.
     case biometry
     /// `AfterFirstUnlockThisDeviceOnly`: readable once the phone was unlocked since it started, also while it is locked,
     /// so connecting, reconnecting, a watch request or background refresh logs in without a prompt (docs/security.md,
@@ -77,7 +76,7 @@ protocol SecretVault: Sendable {
     /// Every account and the class it is stored in, from attributes only: nothing prompts.
     func listing() throws -> [String: VaultClass]
     /// This vault with one Face ID authentication (the prompt says `reason`) that its reads of items behind Face ID
-    /// reuse, so moving several items asks once. Blocks while the user authenticates: call it off the main actor.
+    /// use for one requested key. Blocks while the user authenticates: call it off the main actor.
     func authenticated(reason: String) async throws -> any SecretVault
 }
 
@@ -94,7 +93,7 @@ struct KeychainVault: SecretVault {
     /// A Face ID authentication its reads reuse (`authenticated`); nil reads with a context of their own.
     private var authentication: Authentication?
 
-    /// An evaluated `LAContext`, shared by the reads of one move (it is not `Sendable` itself).
+    /// An evaluated `LAContext`, for one private key read (it is not `Sendable` itself).
     private final class Authentication: @unchecked Sendable {
         let context: LAContext
         init(_ context: LAContext) { self.context = context }
@@ -110,14 +109,15 @@ struct KeychainVault: SecretVault {
     }
 
     func set(_ secret: Data, for account: String, protection: KeyProtection) throws {
-        try remove(account)
         var item = query(account)
         item[kSecValueData as String] = secret
         if let control = protection.accessControl() {
             item[kSecAttrAccessControl as String] = control
         } else {
+            guard protection != .biometry else { throw SecretVaultError.keychain(errSecParam) }
             item[kSecAttrAccessible as String] = protection.accessible
         }
+        try remove(account)
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else { throw SecretVaultError.keychain(status) }
     }

@@ -1689,6 +1689,9 @@ fn take(parts: &mut [Box<dyn Part>], envelope: Envelope, now: u64, out: &mut Out
     }
     match envelope {
         // The app's own helper (no grant set) is unrestricted; a granted client closes only what it owns.
+        Envelope::Call(c) if c.route == 0 && out.permissions.borrow().is_some()
+            && crate::parts::permission::local_file_operation(c.part, c.command) =>
+            out.error(0, c.call, "permission_denied: local file management only"),
         Envelope::Call(c) if unowned && out.permissions.borrow().is_some() => out.error(0, c.call, "permission_denied: this connection does not own that object"),
         Envelope::Call(c) if c.route == 0 && !crate::parts::permission::permits(&out.permissions, capability.expect("a local call has a capability")) => out.error(0, c.call, "permission_denied: This SSH feature is disabled"),
         Envelope::Call(c) if c.route == 0 => match parts.iter_mut().find(|p| p.id() == c.part) {
