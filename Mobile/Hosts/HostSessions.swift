@@ -513,7 +513,7 @@ final class HostSessions {
             return
         }
         let epoch = AppHelper.objects.epoch
-        let requested = HelperGrant.capabilities(chat: session.host.chat, files: session.host.files, udp: session.host.udp).sorted()
+        let requested = HelperGrant.selected(session.host).sorted()
         guard session.loginCapabilities.isSuperset(of: requested) else {
             reconnect(session)
             return
@@ -526,8 +526,9 @@ final class HostSessions {
             guard !Task.isCancelled, session.route == route, AppHelper.objects.epoch == epoch else { return }
             if applied?.capabilities.sorted() != requested {
                 self.reconnect(session)
-            } else if restoringChat && session.host.chat {
-                session.configureHelper(route)
+            } else {
+                session.routeCapabilities = Set(requested)
+                if restoringChat && session.host.chat { session.configureHelper(route) }
             }
         }
     }
@@ -717,7 +718,7 @@ final class HostSessions {
     private func context(for session: HostSession, interactive fixed: Bool? = nil) -> HostSessionContext {
         let auth = session.host.auth, id = session.id
         return HostSessionContext(
-            capabilities: HelperGrant.capabilities(chat: session.host.chat, files: session.host.files, udp: session.host.udp),
+            capabilities: HelperGrant.selected(session.host),
             verifyHostKey: { [weak self, weak session] offer in
                 guard let self, let session else { return false }
                 return await self.verify(offer, for: session)

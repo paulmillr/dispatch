@@ -57,7 +57,7 @@ struct HostLoginChallenge: Equatable, Sendable {
 /// What a session lends its driver.
 struct HostSessionContext: Sendable {
     /// The grant the host's helper gets (permission.ask's answer, HelperGrant).
-    var capabilities = HelperGrant.capabilities
+    var capabilities = HelperGrant.capabilities(chat: true)
     /// Re-read switches before each automatic login. An edit can outlive the connection it was sent to.
     var currentCapabilities: (@MainActor @Sendable () -> [String])? = nil
     /// Asks the known-hosts store, and the user on first use. False: abort the connection (the session shows why).

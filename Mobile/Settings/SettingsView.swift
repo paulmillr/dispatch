@@ -19,6 +19,39 @@ struct SettingsView: View {
     /// The pushed screens (G2 to G5, and Color scheme).
     @State private var path: [Route]
 
+    private var safetyOverview: some View {
+        DisclosureGroup("Safety overview") {
+            ForEach(sessions.ordered) { session in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(session.host.name).bold()
+                    Text("Saved · \(HelperGrant.summary(Set(HelperGrant.selected(session.host))))")
+                    if session.link.isConnected {
+                        if session.isPlain {
+                            Text("Live · SSH only")
+                        } else if session.route != nil {
+                            Text("Live · \(HelperGrant.summary(session.routeCapabilities))")
+                        } else {
+                            Text("Waiting for helper")
+                        }
+                    } else {
+                        Text("No connected session")
+                    }
+                }
+            }
+            Text("Commands keep the account’s access. Installed hooks, remote files and queued work may remain after disconnect.")
+            Text(settings.backgroundRefresh ? "Background refresh on for eligible Chat hosts" : "Background refresh off")
+            if let watch = composition.watch {
+                Text(Self.watchFooter(watch.status.pairing))
+            }
+            Text("\(sessions.keys.keys.count) SSH keys · \(composition.cache.entries.count) cached hosts")
+            Text(settings.chatKeepHistory ? "Chat history saving on" : "Chat history saving off")
+            Text("Host settings, login secrets, drafts and cached conversation summaries can persist separately.")
+            Text(settings.notificationText ? "Notification previews on" : "Notification previews off")
+            Text(settings.allowProgramClipboard ? "Plain SSH clipboard writes on" : "Plain SSH clipboard writes off")
+            Text(settings.autoApproveUnsafePastes ? "Unsafe pastes approved automatically" : "Unsafe pastes ask first")
+        }
+    }
+
     /// Settings' pushed screens.
     enum Route: Hashable {
         case terminalFont, terminalScheme, chatFont, notifications
@@ -174,6 +207,7 @@ struct SettingsView: View {
                     }
 
                     Section {
+                        safetyOverview
                         if !sessions.ordered.isEmpty {
                             Toggle("Color-code hosts", isOn: $settings.showHostColors)
                         }

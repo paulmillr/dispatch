@@ -175,6 +175,8 @@ struct NewHostSheet: View {
                                 ForEach(HostRecord.MultiplexerPreference.allCases, id: \.self) { Text($0.title).tag($0) }
                             }
                         }
+                        Button("Restricted · SSH only") { features.useRestricted() }
+                            .accessibilityHint("Clear all helper permissions. Commands still run as your SSH account.")
                         Toggle("Helper", isOn: $features.helper)
                             .accessibilityHint(Self.helperHint)
                         if features.showsHelperRows {
@@ -388,6 +390,13 @@ struct HostFeatureDraft: Equatable {
 
     /// The multiplexer, Chat and Files & git rows show with the helper only.
     var showsHelperRows: Bool { helper }
+
+    mutating func useRestricted() {
+        helper = false
+        chat = false
+        files = false
+        udp = false
+    }
 
     func apply(to record: inout HostRecord) {
         record.multiplexer = multiplexer

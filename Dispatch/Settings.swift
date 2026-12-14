@@ -347,7 +347,7 @@ struct Preferences: Codable, Equatable {
     var attentionDockBadge = true
     var attentionSound = true
     /// Banners carry the agent's text and where the tab is (its space and host); off, only the tab and what happened.
-    var attentionTextContent = true
+    var attentionTextContent = false
     /// Nautical only: a ship's double bell, instead of the attention sound, when an agent finishes in the background.
     var shipsBell = false
     var startingDirectory = System.home.path

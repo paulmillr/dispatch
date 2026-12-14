@@ -213,6 +213,11 @@ enum SSHIntegrationConsent {
                 choices[row] = button
                 rows.addArrangedSubview(button)
             }
+            let restricted = FooterButton(title: "Restricted · SSH only", identifier: "ssh-consent-restricted")
+            restricted.target = self
+            restricted.action = #selector(useRestricted(_:))
+            restricted.toolTip = "Clear all helper permissions. Shell commands still run as your SSH account."
+            stack.addArrangedSubview(restricted)
             stack.addArrangedSubview(rows)
             let explanation = label((current == nil ? "Uncheck the helper to connect with plain SSH." :
                 "Reductions apply now. Additions apply on your next connection. The helper stays cached when disabled.")
@@ -294,7 +299,7 @@ enum SSHIntegrationConsent {
             let focusedButton = firstResponder as? NSButton
             let usingDefaults = draft.isDefault
             defaultsButton?.isEnabled = !usingDefaults
-            defaultsButton?.toolTip = usingDefaults ? "Already using defaults" : "Select all features. Save to apply."
+            defaultsButton?.toolTip = usingDefaults ? "Already using defaults" : "Select the default features without UDP. Save to apply."
             defaultsButton?.needsDisplay = true
             let needsReconnect = draft.needsReconnect(activeGrants)
             reconnectButton?.isHidden = !needsReconnect
@@ -320,6 +325,11 @@ enum SSHIntegrationConsent {
         @objc private func toggleFeature(_ sender: NSButton) {
             guard let row = choices.first(where: { $0.value === sender })?.key else { return }
             draft.toggle(row)
+            refresh()
+        }
+
+        @objc private func useRestricted(_ sender: Any?) {
+            draft.useRestricted()
             refresh()
         }
 

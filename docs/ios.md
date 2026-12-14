@@ -1,5 +1,7 @@
 # Dispatch for iPhone and iPad
 
+Choose **Restricted · SSH only** in the host editor to clear the helper, Chat, Files and UDP together. **Settings › Hosts › Safety overview** lists saved choices, live grants, background activity and data kept on the phone. Notification banners show only the event by default. **Show message text** also reveals tab and host names.
+
 A thin client for SSH hosts. The device has no shell and starts no processes: the Rust helper on each host does the
 work, and the app speaks the helper protocol (`helper/protocol/messages/README.md`) over one in-process SSH connection per host (UDP once a host's UDP transport is on: [security](security.md#udp-transport)).
 iOS and iPadOS 26+, one app for iPhone and iPad ([iPad](#ipad)), with local device installs and Ad Hoc

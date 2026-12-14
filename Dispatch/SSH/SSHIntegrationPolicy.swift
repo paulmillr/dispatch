@@ -163,6 +163,13 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
         }
     }
 
+    var accessSummary: String {
+        if profile == .ordinary { return "Restricted · SSH only" }
+        return SSHIntegrationFeature.allCases.filter {
+            selectedFeatures.contains($0) && $0.capabilities.isSubset(of: capabilities)
+        }.map(\.title).joined(separator: ", ")
+    }
+
     var shortLabel: String {
         if profile == .ordinary { return "no helper" }
         if selectedFeatures.subtracting([.udp]) == [.statistics] { return "stats only" }
@@ -186,7 +193,7 @@ struct SSHIntegrationGrant: Codable, Equatable, Sendable {
                 && hooks == features.contains(.hooks)
                 && capabilities.isSubset(of: Self.capabilities(profile, hooks: hooks).union(features.contains(.udp) ? [Capability.udp] : []))
         }
-        return Self.capabilities(profile, hooks: hooks).isSubset(of: capabilities)
+        return Self.capabilities(profile, hooks: hooks) == capabilities
     }
 
     init(from decoder: any Decoder) throws {
@@ -302,7 +309,13 @@ struct SSHIntegrationDraft: Equatable {
     private var implied: Set<SSHIntegrationFeature>
 
     /// What a new host's sheet starts with: everything but UDP, which the user turns on per host.
-    static let defaultFeatures = Set(SSHIntegrationFeature.allCases).subtracting([.udp])
+    static let defaultFeatures: Set<SSHIntegrationFeature> = [.statistics, .files, .filesWrite, .chat, .hooks, .git, .tmux, .herdr]
+
+    mutating func useRestricted() {
+        helper = false
+        checked = []
+        implied = []
+    }
 
     init(current: SSHIntegrationGrant?, agents: [SSHHookAgent: Bool]) {
         let features = current?.selectedFeatures ?? Self.defaultFeatures
@@ -313,7 +326,7 @@ struct SSHIntegrationDraft: Equatable {
             case .filesWrite: features.contains(.files) && features.contains(.filesWrite)
             case .udp: features.contains(.udp)
             // Unanswered agents follow the grant's hook permission (on for new hosts).
-            case .agent(let agent): agents[agent] ?? (current?.hooks ?? true)
+            case .agent(let agent): (current?.hooks ?? true) && (agents[agent] ?? true)
             }
         })
         helper = current?.profile != .ordinary

@@ -290,7 +290,7 @@
 			<key>Key</key>
 			<string>notify.text</string>
 			<key>DefaultValue</key>
-			<true/>
+			<false/>
 		</dict>
 		<dict>
 			<key>Type</key>

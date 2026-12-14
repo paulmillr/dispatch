@@ -313,8 +313,8 @@ extension SettingsTests {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         store.set("bar", forKey: MobileSettings.cursorKey)
-        store.set(false, forKey: MobileSettings.notificationTextKey)
-        try await TestSupport.eventually { settings.cursor == .bar && !settings.notificationText }
+        store.set(true, forKey: MobileSettings.notificationTextKey)
+        try await TestSupport.eventually { settings.cursor == .bar && settings.notificationText }
         XCTAssertGreaterThan(restyles.value, 0, "the open terminals take the cursor")
         XCTAssertGreaterThan(changes.value, 0, "the notifications follow")
 

@@ -275,7 +275,7 @@ final class MobileSettings {
         notifyFinished = defaults.object(forKey: Self.notifyFinishedKey) as? Bool ?? true
         notifyFailed = defaults.object(forKey: Self.notifyFailedKey) as? Bool ?? true
         notificationSound = defaults.string(forKey: Self.notificationSoundKey).flatMap(NotificationSound.init(rawValue:)) ?? .standard
-        notificationText = defaults.object(forKey: Self.notificationTextKey) as? Bool ?? true
+        notificationText = defaults.object(forKey: Self.notificationTextKey) as? Bool ?? false
         colorVision = defaults.string(forKey: Self.colorVisionKey).flatMap(ColorVision.init(rawValue:)) ?? .typical
         showHostColors = defaults.object(forKey: Self.hostColorsKey) as? Bool ?? true
         // What the shared models read (`didSet` does not run in an initializer).

@@ -61,7 +61,7 @@ final class AgentAlerts {
         var finished = true
         var failed = true
         var sound = NotificationSound.standard
-        var text = true
+        var text = false
         var badge = true
     }
 
@@ -101,12 +101,11 @@ final class AgentAlerts {
         }
     }
 
-    /// The notification for `event`: titled with the tab and host, the body the agent's last line (with Show message
-    /// text on and a line to show), else what happened.
+    /// Only include the tab, host and message when previews are enabled.
     static func notification(_ event: Event, key: ChatConversationKey, tab: String, host: String, text: String?,
                              policy: Policy) -> RefreshNotification {
         let body = policy.text && event != .stopped ? text ?? event.line : event.line
-        return RefreshNotification(id: key.host.uuidString + ":" + key.node, title: tab + " · " + host, body: body, key: key,
+        return RefreshNotification(id: key.host.uuidString + ":" + key.node, title: policy.text ? tab + " · " + host : "Dispatch", body: body, key: key,
                                    sound: policy.sound, event: event)
     }
 

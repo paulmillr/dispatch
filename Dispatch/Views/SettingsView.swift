@@ -61,6 +61,7 @@ struct SettingsView: View {
     @State private var sizeExpanded = false
     @State private var notificationsExpanded = false
     @State private var securityExpanded = false
+    @State private var safetyExpanded = false
     /// /etc/shells, read when Settings opens.
     @State private var shells: [String] = []
     /// Custom… chosen in Shell: the command being typed, saved like the startup command.
@@ -788,7 +789,7 @@ struct SettingsView: View {
                 cardOption("Sound", detail: "play a sound for new background attention", detailBelow: true) {
                     settingToggle("Attention sound", isOn: $draft.attentionSound)
                 }
-                cardOption("Display text content", detail: "the start of the agent's reply, and the space and host", detailBelow: true,
+                cardOption("Display text content", detail: "show the tab, space, host and message preview", detailBelow: true,
                            privacy: "Banners show the tab, its space and host, and the start of the agent's reply, and can appear on the lock screen.") {
                     settingToggle("Display text content", isOn: $draft.attentionTextContent)
                         .accessibilityIdentifier("settings-notification-text")
@@ -1240,8 +1241,45 @@ struct SettingsView: View {
 
     /// How SSH connections behave and each machine's choices, this Mac first, with its agent hooks; Chat mode itself
     /// is under Features.
+    private var safetyOverview: some View {
+        DisclosureGroup("Safety overview", isExpanded: $safetyExpanded) {
+            if safetyExpanded {
+                TimelineView(.periodic(from: .now, by: 2)) { _ in
+                    let runtime = TerminalRuntime.shared
+                    let links = runtime.ssh.links.values.sorted { $0.scope.key < $1.scope.key }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Live helpers · \(links.count)").bold()
+                        ForEach(links.indices, id: \.self) { i in
+                            let link = links[i]
+                            Text("\(link.scope.destination) (\(link.scope.account)) · \(link.grant.accessSummary)")
+                        }
+                        Text("Saved logins · \(sshPermissions.entries.count)").bold()
+                        ForEach(sshPermissions.entries.values.sorted { $0.scope.key < $1.scope.key }) { entry in
+                            let status = !entry.grant.isCurrent ? "Review required" :
+                                entry.unsupported == true ? "Helper unavailable" : entry.grant.accessSummary
+                            Text("\(entry.scope.destination) (\(entry.scope.account)) · \(status)")
+                        }
+                        Text("SSH commands keep the account’s access. Disabling the helper leaves installed hooks and remote files in place.")
+                        Text("Background activity and storage").bold()
+                        Text("\(runtime.chat.sessions.values.filter(\.busy).count) busy chat sessions · \(workspace.spaces.count) spaces · \(workspace.hosts.records.keys.filter { $0 != .local }.count) saved hosts")
+                        Text(draft.autoReconnectSSH ? "Automatic SSH reconnect on" : "Automatic SSH reconnect off")
+                        Text(draft.autoGrantNewHosts ? "New hosts get default helper permissions automatically" : "New hosts ask before installing the helper")
+                        Text(draft.restoreTerminalOutput ? "Terminal output saved for relaunch" : "Terminal output saving off")
+                        Text("Spaces, drafts, reviews and login choices can remain on disk. Remote sessions and queued work can outlive a tab.")
+                        Text(draft.attentionTextContent ? "Notification previews on" : "Notification previews off")
+                        Text(draft.allowClipboardWrites ? "Program clipboard writes on" : "Program clipboard writes off")
+                        Text(draft.autoApproveUnsafePastes ? "Unsafe pastes approved automatically" : "Unsafe pastes ask first")
+                    }
+                    .font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+            }
+        }.padding(10)
+    }
+
     private var hostSettings: some View {
         VStack(spacing: 8) {
+            safetyOverview
             // Always asked: offline hosts' spaces and every saved choice go too.
             SSHHostsSettings(workspace: workspace, permissions: sshPermissions, resetting: resettingSSH) { confirmingSSHReset = true }
         }.task { TerminalRuntime.shared.chat.loadLaunches() }

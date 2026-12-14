@@ -29,9 +29,9 @@ final class SettingsStyleTests: RecordedCase {
         XCTAssertEqual(settings.chatTextSize, .standard)
         XCTAssertTrue(settings.notifyNeedsYou && settings.notifyFinished && settings.notifyFailed)
         XCTAssertEqual(settings.notificationSound, .standard)
-        XCTAssertTrue(settings.notificationText)
+        XCTAssertFalse(settings.notificationText)
         XCTAssertTrue(settings.alertPolicy.badge, "the badge always counts who waits")
-        XCTAssertEqual(settings.notificationSummary, "Sound, text", "G1's Notifications row")
+        XCTAssertEqual(settings.notificationSummary, "Sound", "G1's Notifications row")
     }
 
     func testEveryChoiceIsSavedAndReadBack() {

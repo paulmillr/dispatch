@@ -51,13 +51,14 @@ final class AgentAlertsTests: RecordedCase {
 
     func testTheBannerSaysWhatSettingsAllow() {
         let key = ChatConversationKey(host: studio.id, node: ResilienceFixture.docsAgent)
-        let full = AgentAlerts.notification(.finished, key: key, tab: "docs", host: "studio", text: "Docs are rebuilt.", policy: .init())
+        let full = AgentAlerts.notification(.finished, key: key, tab: "docs", host: "studio", text: "Docs are rebuilt.", policy: .init(text: true))
         XCTAssertEqual(full.title, "docs · studio")
         XCTAssertEqual(full.body, "Docs are rebuilt.")
         XCTAssertEqual(full.id, studio.id.uuidString + ":" + ResilienceFixture.docsAgent, "one per conversation")
         let quiet = AgentAlerts.notification(.needsYou(question: true), key: key, tab: "docs", host: "studio", text: "Run it?",
                                              policy: .init(sound: .none, text: false))
-        XCTAssertEqual(quiet.body, "Needs you", "only which conversation needs you")
+        XCTAssertEqual(quiet.title, "Dispatch")
+        XCTAssertEqual(quiet.body, "Needs you")
         XCTAssertNil(quiet.content.sound)
         let stopped = AgentAlerts.notification(.stopped, key: key, tab: "docs", host: "studio", text: "Half done", policy: .init())
         XCTAssertEqual(stopped.body, "Stopped while working")
@@ -142,7 +143,7 @@ final class AgentAlertsTests: RecordedCase {
     func testTheRefreshNotifiesFinishedAndStopped() async throws {
         let notifier = FakeNotifier()
         let posted = await run(settings: settings(), cache: cacheWithBothWorking(), result: try finishedAndStopped(), notifier: notifier)
-        XCTAssertEqual(posted.map(\.body).sorted(), ["Docs are rebuilt.", "Stopped while working"])
+        XCTAssertEqual(posted.map(\.body).sorted(), ["Finished", "Stopped while working"])
         XCTAssertEqual(Set(posted.map(\.key.node)), [ResilienceFixture.docsAgent, ResilienceFixture.billingAgent])
         XCTAssertEqual(notifier.badges, [0], "nothing waits for the user")
     }
@@ -225,7 +226,7 @@ final class AgentAlertsTests: RecordedCase {
         let alerts = AgentAlerts(notifier: notifier, settings: settings())
         let key = ChatConversationKey(host: studio.id, node: ResilienceFixture.docsAgent)
         await alerts.arrived(key, tab: "docs", host: "studio", previous: summary(busy: true), current: summary(preview: "Built.\nDone."), muted: false)
-        XCTAssertEqual(notifier.posted.map(\.body), ["Done."])
+        XCTAssertEqual(notifier.posted.map(\.body), ["Finished"])
         alerts.onScreen.insert(key)
         await alerts.arrived(key, tab: "docs", host: "studio", previous: summary(busy: true), current: summary(preview: "Again."), muted: false)
         alerts.onScreen.remove(key)

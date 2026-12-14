@@ -64,6 +64,8 @@ final class HostSession: Identifiable {
     private(set) var route: UInt64?
     /// The grant used when opening this route, before live edits.
     @ObservationIgnored private(set) var loginCapabilities: Set<String> = []
+    /// The last grant sent at login or acknowledged by the helper. Display only on a live helper route.
+    var routeCapabilities: Set<String> = []
     @ObservationIgnored var grantChange: Task<Void, Never>?
     /// The host's identity and account (ssh.open's); kept while offline for the host's labels.
     private(set) var machine: Api.SshHost?
@@ -191,6 +193,7 @@ final class HostSession: Identifiable {
         preference = preferring
         let base = context(self)
         loginCapabilities = Set(base.capabilities)
+        routeCapabilities = loginCapabilities
         var context = HostSessionContext(capabilities: base.capabilities, verifyHostKey: base.verifyHostKey, key: base.key,
                                          password: base.password, retries: retries, keyboardInteractive: base.keyboardInteractive,
                                          keyAvailable: base.keyAvailable, preferences: preferences)
@@ -198,6 +201,7 @@ final class HostSession: Identifiable {
             guard let self else { return [] }
             let selected = self.context(self).capabilities
             self.loginCapabilities = Set(selected)
+            self.routeCapabilities = self.loginCapabilities
             return selected
         }
         let run: HostSessionRun

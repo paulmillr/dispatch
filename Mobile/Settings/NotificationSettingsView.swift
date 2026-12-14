@@ -45,7 +45,7 @@ struct NotificationSettingsView: View {
                     }
                     Toggle("Show message text", isOn: $settings.notificationText)
                 } footer: {
-                    Text("Off, banners say only which conversation needs you. The badge counts conversations waiting for you across hosts.")
+                    Text("Banners show only what happened unless you opt in to show the tab, host and message. The badge counts conversations waiting for you across hosts.")
                 }
                 if let watch = composition.watch {
                     Section {

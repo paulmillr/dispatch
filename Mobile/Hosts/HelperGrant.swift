@@ -27,6 +27,18 @@ enum HelperGrant {
     /// The grant with Chat off for a host (Settings), Files & git on.
     static let chatOffCapabilities = capabilities(chat: false, files: true)
 
+    static func selected(_ host: HostRecord) -> [String] {
+        host.helper ? capabilities(chat: host.chat, files: host.files, udp: host.udp) : []
+    }
+
+    static func summary(_ capabilities: Set<String>) -> String {
+        guard !capabilities.isEmpty else { return "Restricted · SSH only" }
+        let groups = [(Names.statsSample, "Stats"), (Names.tmuxPane, "tmux"), (Names.herdrRpc, "herdr"),
+                      (Names.agentInspect, "Chat"), (Names.hooksConfigure, "Hooks"), (Names.fileRead, "File reads"),
+                      (Names.gitRead, "Git"), (Names.udp, "UDP")]
+        return groups.compactMap { capabilities.contains($0.0) ? $0.1 : nil }.joined(separator: ", ")
+    }
+
     /// The grant for a host's switches.
     static func capabilities(chat: Bool, files: Bool = true, udp: Bool = false) -> [String] {
         capabilities.filter { (chat || !chatCapability($0)) && (files || !fileCapabilities.contains($0)) && (udp || $0 != Api.PermissionCapabilityNames.udp) }

@@ -364,6 +364,33 @@ final class FilesFoundationTests: RecordedCase {
         XCTAssertEqual(FilesOfflineAccessory.ago(since, now: since.addingTimeInterval(3 * 3600)), "3h ago")
     }
 
+    func testEveryHostGrantAndRestrictedProfile() throws {
+        for mask in 0..<16 {
+            var host = HostRecord(name: "studio", address: "studio.local", user: "alex", auth: .password)
+            var draft = HostFeatureDraft()
+            draft.helper = mask & 1 != 0
+            draft.chat = mask & 2 != 0
+            draft.files = mask & 4 != 0
+            draft.udp = mask & 8 != 0
+            draft.apply(to: &host)
+            let saved = try JSONDecoder().decode(HostRecord.self, from: JSONEncoder().encode(host))
+            let grant = Set(HelperGrant.selected(saved))
+            XCTAssertEqual(grant.isEmpty, !draft.helper)
+            XCTAssertFalse(grant.contains("file.write"))
+            for capability in HelperGrant.capabilities {
+                var expected = draft.helper
+                if capability.hasPrefix("agent.") || capability.hasPrefix("hooks.") { expected = expected && draft.chat }
+                if capability.hasPrefix("file.") || capability.hasPrefix("git.") { expected = expected && draft.files }
+                if capability == "udp" { expected = expected && draft.udp }
+                XCTAssertEqual(grant.contains(capability), expected, "\(mask) · \(capability)")
+            }
+            draft.useRestricted()
+            draft.apply(to: &host)
+            XCTAssertFalse(host.helper || host.chat || host.udp || host.files)
+            XCTAssertTrue(HelperGrant.selected(host).isEmpty)
+        }
+    }
+
     func testTheFilesSwitchFollowsTheHelper() throws {
         var record = HostRecord(name: "ai", address: "ai.local", user: "alex", auth: .password)
         XCTAssertTrue(record.files, "on by default")

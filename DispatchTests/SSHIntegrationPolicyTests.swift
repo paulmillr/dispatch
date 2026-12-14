@@ -3,6 +3,48 @@ import DispatchWire
 @testable import DispatchApp
 
 final class SSHIntegrationPolicyTests: RecordedCase {
+    func testEveryConsentCombinationAndUpgrade() throws {
+        let choices = SSHIntegrationDraft.Choice.all
+        for mask in 0..<(1 << choices.count) {
+            var draft = SSHIntegrationDraft(current: nil, agents: [:])
+            draft.useRestricted()
+            draft.toggleHelper()
+            let chosen = Set(choices.enumerated().compactMap { mask & (1 << $0.offset) != 0 ? $0.element : nil })
+            for choice in choices where chosen.contains(choice) { draft.toggle(choice) }
+            let grant = draft.grant
+            let files = chosen.contains(.files) || chosen.contains(.filesWrite)
+            for capability in ["file.read", "file.text", "git.read"] {
+                XCTAssertEqual(grant.capabilities.contains(capability), files)
+            }
+            XCTAssertEqual(grant.capabilities.contains("file.write"), chosen.contains(.filesWrite))
+            XCTAssertEqual(grant.capabilities.contains("udp"), chosen.contains(.udp))
+            XCTAssertEqual(grant.capabilities.contains("stats.sample"), chosen.contains(.stats))
+            XCTAssertEqual(grant.hooks, SSHHookAgent.allCases.contains { chosen.contains(.agent($0)) })
+            for agent in SSHHookAgent.allCases { XCTAssertEqual(draft.selection.agents[agent], chosen.contains(.agent(agent))) }
+            for revision in 1...SSHIntegrationGrant.currentRevision {
+                var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(grant)) as? [String: Any])
+                old["revision"] = revision
+                var features = grant.selectedFeatures
+                var capabilities = grant.capabilities
+                if revision < 3 { capabilities.formUnion(["file.read", "file.text"]) }
+                if revision == 1 { features.remove(.udp); capabilities.remove("udp") }
+                old["features"] = features.map(\.rawValue)
+                old["capabilities"] = Array(capabilities)
+                let upgraded = try JSONDecoder().decode(SSHIntegrationGrant.self, from: JSONSerialization.data(withJSONObject: old))
+                if revision == 2 && features == Set(SSHIntegrationFeature.allCases) { features.remove(.udp) }
+                XCTAssertEqual(upgraded, SSHIntegrationGrant(helperEnabled: true, features: features))
+                XCTAssertTrue(upgraded.isCurrent)
+            }
+            draft.toggleHelper()
+            XCTAssertTrue(draft.grant.capabilities.isEmpty)
+            draft.useRestricted()
+            XCTAssertTrue(draft.checked.isEmpty)
+            XCTAssertTrue(draft.selection.agents.isEmpty)
+            XCTAssertEqual(draft.grant.accessSummary, "Restricted · SSH only")
+            XCTAssertEqual(SSHIntegrationDraft(current: draft.grant, agents: [.pi: true]), draft)
+        }
+    }
+
     func testRestoringALiveFeatureStaysWithinLoginConsent() {
         let login = SSHIntegrationGrant(helperEnabled: true, features: [.statistics, .files])
         let reduced = SSHIntegrationGrant(helperEnabled: true, features: [.statistics])
