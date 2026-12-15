@@ -199,3 +199,350 @@ final class TerminalCoreTests: XCTestCase {
         XCTAssertEqual(p.page.link(id: link).uri, Array("https://example.com".utf8))
     }
 }
+
+/// Term.Regex against Oniguruma, the engine Ghostty's link regexes are written for. The expected spans in
+/// `TermRegexCases` are Oniguruma 6.9.9's own answers (the version Ghostty pins), not this matcher's.
+final class TermRegexTests: XCTestCase {
+    private func cps(_ s: String) -> [UInt32] { s.unicodeScalars.map(\.value) }
+
+    func testWrappedURLOnRenderThread() {
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            defer { done.signal() }
+            let s = Surface(terminal: Terminal(TerminalOptions(cols: 100, rows: 45)), options: HandlerOptions(),
+                            size: RenderSize(screen: (1000, 900), cell: (10, 20)),
+                            now: { 0 }, entropy: { [UInt8](repeating: 1, count: $0) })
+            let url = "https://example.com/" + String(repeating: "a", count: 1510)
+            Array(url.utf8).withUnsafeBufferPointer { s.feed($0) }
+            s.mousePos(x: 5, y: 10, mods: .super)
+            XCTAssertEqual(s.drawLinks(), Set(0..<url.utf8.count))
+        }
+        thread.stackSize = 512 * 1024
+        thread.start()
+        XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
+    }
+
+    func testLongSequencesAndBacktracking() throws {
+        let run = String(repeating: "a", count: 8192)
+        for pattern in ["a+ab", "a+?ab", "(?:aa|a)+ab", "(?=a+b)a+b", "a{8192}b", run + "b"] {
+            let regex = try XCTUnwrap(Regex(pattern))
+            XCTAssertEqual(regex.search(cps(run + "b")), 0..<8193)
+        }
+    }
+
+    func testLookbehindWidths() throws {
+        for pattern in ["(?<!a{65536})b", "(?<!(?:ab){32768})b", "(?<=a{65535}b)c",
+                        "(?<=xa{1,65536})b", "(?<=a{65536}|b)c", "(?<=a{65536,})b",
+                        "(?<=^a{1,65536})b", "(?<=(a){1,65536})b", "(?<=(?:a|bc){32768})b"] {
+            XCTAssertNil(Regex(pattern), pattern)
+            XCTAssertNotNil(Regex.validate(pattern), pattern)
+        }
+        for pattern in ["(?<!a{65535})b", "(?<=é{65535})b", "(?<=(?:ab){32767}c)d",
+                        "(?<!a{1,65536})b", "(?<=a{65535,})b", "(?<=a*)b"] {
+            XCTAssertNil(Regex.validate(pattern), pattern)
+        }
+        let huge = String(repeating: "(?:", count: 5) + "a" + String(repeating: "){100000}", count: 5)
+        XCTAssertNotNil(Regex.validate("(?<=" + huge + ")b"))
+        let limit = try XCTUnwrap(Regex("(?<=a{65535})b"))
+        XCTAssertEqual(limit.search(cps(String(repeating: "a", count: 65535) + "b"), from: 65535), 65535..<65536)
+        // 6.9.9 splits top-level alternatives when the later arms are fixed.
+        XCTAssertNotNil(Regex.validate("(?<=xa{65535,}|b)c"))
+        XCTAssertNotNil(Regex.validate("(?<=xa{65535,}|^)c"))
+        XCTAssertNil(Regex.validate("(?<=xa{65535,}|)c"))
+        XCTAssertNil(Regex.validate("(?<=b|xa{65535,})c"))
+        for empty in ["", "a{0}"] {
+            XCTAssertNotNil(Regex.validate("(?<=xa{65535,}|(" + empty + "))c"))
+            XCTAssertNil(Regex.validate("(?<=xa{65535,}|(?:" + empty + "))c"))
+        }
+        // A nested choice gets its own leading reduction only after a split.
+        XCTAssertNotNil(Regex.validate("(?<=(?:a{1,65536}|b)|c)d"))
+        XCTAssertNotNil(Regex.validate("(?<=(?:xa{65535,}|b)|c)d"))
+        XCTAssertNil(Regex.validate("(?<=xa{65535,}|(?:a{1,65536}|b))d"))
+    }
+
+    func testLookbehindOnlyTriesPlausibleStarts() throws {
+        let rx = try XCTUnwrap(Regex(#"(?<=^|[\s(])foo"#))
+        let result = rx.searchForTest(cps(String(repeating: "a", count: 257) + " foo"), retryLimit: 100_000)
+        XCTAssertFalse(result.exhausted)
+        XCTAssertEqual(result.match, 258..<261)
+    }
+
+    func testLookbehindMeasuresTunedAtoms() throws {
+        // Equal decoded text does not imply one literal token in Oniguruma.
+        for body in [#"a\n"#, #"a\t"#, #"a\r"#, "a(?:b)", "a{1}b", "a{101}", "é{51}", "[a]{2}"] {
+            XCTAssertNotNil(Regex.validate("(?<=(?:" + body + "){1,65536})z"), body)
+        }
+        for body in ["a\n", #"a\."#, "ab", "ab{1}", "a{100}", "é{50}"] {
+            XCTAssertNil(Regex.validate("(?<=(?:" + body + "){1,65536})z"), body)
+        }
+        for (body, text) in [("a+b{1,65535}", "abz"), ("(?:a{2}){1,65536}", "aaz"),
+                             ("[ac]+b{1,65535}", "cbz"), ("a+b{1,65535}", "aaabbz")] {
+            let regex = try XCTUnwrap(Regex("(?<=" + body + ")z"), body)
+            XCTAssertEqual(regex.search(cps(text)), (text.count - 1)..<text.count, body)
+        }
+        for body in ["a+a{1,65535}", "a+?b{1,65535}", "[ab]+b{1,65535}", "a{2,}b{1,65535}"] {
+            XCTAssertNotNil(Regex.validate("(?<=" + body + ")z"), body)
+        }
+    }
+
+    func testSparseLookbehindDoesNotSpendBudgetOnImpossibleWidths() throws {
+        let disjoint = try XCTUnwrap(Regex("(?<=a+b)z"))
+        XCTAssertEqual(disjoint.search(cps(String(repeating: "x", count: 900) + "abz")), 902..<903)
+        for body in ["a.*x|a", "a.{1,100}:|a"] {
+            let mixed = try XCTUnwrap(Regex("(?<=" + body + ")b"))
+            XCTAssertEqual(mixed.search(cps(String(repeating: "a", count: 100) + "b")), 100..<101, body)
+        }
+        let short = String(repeating: "a", count: 400) + "xz"
+        let long = String(repeating: "y", count: 500) + "z"
+        for body in ["x|y{500}", "y{500}|x", "(?:x|y{500})|w"] {
+            for (text, expected) in [(short, 401..<402), (long, 500..<501)] {
+                let positive = try XCTUnwrap(Regex("(?<=" + body + ")z"))
+                let negative = try XCTUnwrap(Regex("(?<!" + body + ")z"))
+                XCTAssertEqual(positive.search(cps(text)), expected, body)
+                let miss = negative.searchForTest(cps(text), retryLimit: 100_000)
+                XCTAssertNil(miss.match, body)
+                XCTAssertFalse(miss.exhausted, body)
+                XCTAssertEqual(negative.search(cps("az")), 1..<2, body)
+            }
+        }
+    }
+
+    func testRepeatAndAssertionBacktracking() throws {
+        for (pattern, text, expected) in [
+            ("a{1,5}ab", "aaaab", 0..<5),
+            ("(a|ab)+c", "abac", 0..<4),
+            ("(ab|a)+?bc", "aabc", 0..<4),
+            ("(?=(?<!x)a+b)a+ab", "aaaab", 0..<5),
+            ("(?<=a|bc)z", "bcz", 2..<3),
+            ("(?<=a$)\\n", "a\n", 1..<2),
+            ("(?<=é{2})b", "ééb", 2..<3),
+            ("(?<=ab{1,3})x", "abbbx", 4..<5)
+        ] {
+            XCTAssertEqual(try XCTUnwrap(Regex(pattern)).search(cps(text)), expected, pattern)
+        }
+    }
+
+    /// Empty-loop exits (Oniguruma's OP_EMPTY_CHECK_END), lookbehind from a later start, line anchors, `.` and the
+    /// Unicode shorthands give Oniguruma's match.
+    func testMatchesOniguruma() throws {
+        for (pattern, text, from, expected) in TermRegexCases.oniguruma {
+            let regex = try XCTUnwrap(Regex(pattern), "\(pattern): \(Regex.validate(pattern) ?? "")")
+            let result = regex.searchForTest(cps(text), from: from, retryLimit: 100_000)
+            XCTAssertFalse(result.exhausted, "\(pattern) on \(text.debugDescription) from \(from)")
+            XCTAssertEqual(result.match, expected, "\(pattern) on \(text.debugDescription) from \(from)")
+        }
+    }
+
+    /// Running out of retries inside a negative lookaround, a loop or an alternation gives up. Before, the failed
+    /// lookaround could read as a pass, or the loop fall through to what follows it, and give a false match.
+    func testRetryBudgetGivesUpWithoutAMatch() throws {
+        for (pattern, text, limit) in TermRegexCases.pathological {
+            let result = try XCTUnwrap(Regex(pattern)).searchForTest(cps(text), retryLimit: limit)
+            XCTAssertNil(result.match, pattern)
+            XCTAssertTrue(result.exhausted, pattern)
+        }
+    }
+
+    /// Syntax outside the subset is refused with a reason, rather than read as literals or run with semantics that
+    /// differ from Oniguruma's. The URL pattern is inside it.
+    func testPatternsOutsideTheSubsetAreRefusedWithAReason() {
+        for pattern in TermRegexCases.refused {
+            XCTAssertNil(Regex(pattern), pattern)
+            XCTAssertNotNil(Regex.validate(pattern), pattern)
+        }
+        XCTAssertNil(Regex.validate(urlRegex))
+    }
+}
+
+private enum TermRegexCases {
+    /// Oniguruma 6.9.9's own answers (the version Ghostty pins; UTF-8, ONIG_OPTION_NONE): pattern, text,
+    /// search start and the match as code point offsets (nil: no match).
+    static let oniguruma: [(String, String, Int, Range<Int>?)] = [
+        ("(|a)*", "aa", 0, 0..<0),
+        ("(|a)*", "ba", 0, 0..<0),
+        ("(a|)*", "aa", 0, 0..<2),
+        ("(a|)*", "ba", 0, 0..<0),
+        ("(a*?)*", "aa", 0, 0..<0),
+        ("(a?)*", "aa", 0, 0..<2),
+        ("(a?)*", "", 0, 0..<0),
+        ("(?:|a)*a", "aa", 0, 0..<1),
+        ("(?:|a){0,3}a", "aa", 0, 0..<1),
+        ("(?:a*?){1,3}a", "aa", 0, 0..<1),
+        ("(?:\\bb?){1,2}", "ba", 0, 0..<1),
+        ("(?:\\bb?){1,2}", "b", 0, 0..<1),
+        ("(?:\\bb?){1,2}", "ab", 0, 0..<0),
+        ("(?:\\bb?){0,2}", "ba", 0, 0..<1),
+        ("(?:\\bb?){0,2}", "b", 0, 0..<1),
+        ("(?:\\bb?){1,2}a", "ba", 0, 0..<2),
+        ("(?:\\bb?){1,2}a", "ab", 0, 0..<1),
+        ("(?:\\bb?)+a", "ba", 0, 0..<2),
+        ("(?:\\bb?)+a", "a", 0, 0..<1),
+        ("(?:\\b(?:|b)){1,2}", "b", 0, 0..<0),
+        ("(?:\\b(?:|b)){1,2}", "ba", 0, 0..<0),
+        ("(?:(?<=a)b||a){1,2}(?:b|c)", "abc", 0, 0..<3),
+        ("(?:(?<=a)b||a){1,2}?(?:b|c)", "abc", 0, 0..<2),
+        ("(?<=a)b", "ab", 0, 1..<2),
+        ("(?<=a)b", "ab", 1, 1..<2),
+        ("(?<=a)b", "bb", 1, nil),
+        ("(?<!a)b", "ab", 0, nil),
+        ("(?<!a)b", "ab", 1, nil),
+        ("(?<!a)b", "cb", 1, 1..<2),
+        ("(?<=\\$\\d*)a", "$123a", 0, 4..<5),
+        ("(?<=\\$\\d*)a", "$a", 0, 1..<2),
+        ("(?<=\\$\\d*)a", "123a", 0, nil),
+        ("(?<!\\$\\d*)a", "$123a", 0, nil),
+        ("(?<!\\$\\d*)a", "$a", 0, nil),
+        ("(?<!\\$\\d*)a", "123a", 0, 3..<4),
+        ("(?<=^|[\\s(])foo", "foo", 0, 0..<3),
+        ("(?<=^|[\\s(])foo", " foo", 0, 1..<4),
+        ("(?<=^|[\\s(])foo", "(foo", 0, 1..<4),
+        ("(?<=^|[\\s(])foo", "afoo", 0, nil),
+        ("(?<=^|[\\s(])foo", "a\u{A}foo", 0, 2..<5),
+        ("^a", "a", 0, 0..<1),
+        ("^a", "\u{A}a", 0, 1..<2),
+        ("^a", "\u{A}a", 1, 1..<2),
+        ("^a", "a\u{A}a", 1, 2..<3),
+        ("^a", "a\u{A}", 1, nil),
+        ("^", "", 0, 0..<0),
+        ("^", "\u{A}", 0, 0..<0),
+        ("^", "\u{A}", 1, nil),
+        ("^", "a\u{A}", 0, 0..<0),
+        ("^", "a\u{A}", 1, nil),
+        ("^", "a\u{A}", 2, nil),
+        ("^", "\u{A}a", 1, 1..<1),
+        ("$", "", 0, 0..<0),
+        ("$", "\u{A}", 0, 0..<0),
+        ("$", "\u{A}", 1, 1..<1),
+        ("$", "a\u{A}", 0, 1..<1),
+        ("$", "a\u{A}", 1, 1..<1),
+        ("$", "a\u{A}", 2, 2..<2),
+        ("$", "a\u{D}\u{A}b", 0, 2..<2),
+        (".", "a", 0, 0..<1),
+        (".", "\u{A}", 0, nil),
+        (".", "\u{A}a", 0, 1..<2),
+        (".+", "a\u{A}b", 0, 0..<1),
+        (".+", "a\u{D}\u{A}b", 0, 0..<2),
+        (".+", "\u{1F680}\u{301}\u{4E2D}", 0, 0..<3),
+        ("\\b\\w+\\b", "a-b", 0, 0..<1),
+        ("\\b\\w+\\b", "\u{3B1}\u{3B2} \u{4E2D}", 0, 0..<2),
+        ("\\b\\w+\\b", "a\u{301}b", 0, 0..<3),
+        ("\\b\\w+\\b", "", 0, nil),
+        ("\\B\\w+\\B", "a_b", 0, 1..<2),
+        ("\\B\\w+\\B", "ab", 0, nil),
+        ("\\B\\w+\\B", "a\u{301}b", 0, 1..<2),
+        ("\\B\\w+\\B", "", 0, nil),
+        ("\\w", "\u{897}", 0, nil),
+        ("\\w", "\u{1C89}", 0, nil),
+        ("\\w", "\u{1E5D0}", 0, nil),
+        ("\\W", "\u{897}", 0, 0..<1),
+        ("\\s", "\u{9}", 0, 0..<1),
+        ("\\s", "\u{A}", 0, 0..<1),
+        ("\\s", "\u{B}", 0, 0..<1),
+        ("\\s", "\u{C}", 0, 0..<1),
+        ("\\s", "\u{D}", 0, 0..<1),
+        ("\\s", " ", 0, 0..<1),
+        ("\\s", "\u{85}", 0, 0..<1),
+        ("\\s", "\u{A0}", 0, 0..<1),
+        ("\\s", "\u{1680}", 0, 0..<1),
+        ("\\s", "\u{2000}", 0, 0..<1),
+        ("\\s", "\u{2001}", 0, 0..<1),
+        ("\\s", "\u{2002}", 0, 0..<1),
+        ("\\s", "\u{2003}", 0, 0..<1),
+        ("\\s", "\u{2004}", 0, 0..<1),
+        ("\\s", "\u{2005}", 0, 0..<1),
+        ("\\s", "\u{2006}", 0, 0..<1),
+        ("\\s", "\u{2007}", 0, 0..<1),
+        ("\\s", "\u{2008}", 0, 0..<1),
+        ("\\s", "\u{2009}", 0, 0..<1),
+        ("\\s", "\u{200A}", 0, 0..<1),
+        ("\\s", "\u{2028}", 0, 0..<1),
+        ("\\s", "\u{2029}", 0, 0..<1),
+        ("\\s", "\u{202F}", 0, 0..<1),
+        ("\\s", "\u{205F}", 0, 0..<1),
+        ("\\s", "\u{3000}", 0, 0..<1),
+        ("\\s", "\u{200B}", 0, nil),
+        ("\\s", "\u{FEFF}", 0, nil),
+        ("\\s", "x", 0, nil),
+        ("\\s+", "x\u{9}\u{A}\u{B}\u{C}\u{D} \u{85}\u{A0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}y", 0, 1..<26),
+        ("\\S+", "  hello\u{3000}world", 0, 2..<7),
+        ("\\W+", "abc---\u{1F680}def", 0, 3..<7),
+        ("\\D+", "123abc\u{661}\u{662}\u{663}def", 0, 3..<6),
+        ("[\\s\\d]+", " \u{A0}\u{661}\u{662}3\u{3000}a", 0, 0..<6),
+        ("[^\\s\\W]+", "  abc_123! ", 0, 2..<9),
+        ("[a-z-0]", "-", 0, 0..<1),
+        ("[a-z-0]", "m", 0, 0..<1),
+        ("[a-z-0]", "0", 0, 0..<1),
+        ("[a-z-0]", "5", 0, nil),
+        ("[a-b-d-f]", "-", 0, 0..<1),
+        ("[a-b-d-f]", "c", 0, nil),
+        ("[a-b-d-f]", "e", 0, 0..<1),
+        ("[\\w-]", "-", 0, 0..<1),
+        ("[\\w-]", "a", 0, 0..<1),
+        ("[\\w-]", "!", 0, nil),
+        ("[!-\\\\-]", "-", 0, 0..<1),
+        ("[!-\\\\-]", "!", 0, 0..<1),
+        ("[!-\\\\-]", "+", 0, 0..<1),
+        ("[!-\\\\-]", "a", 0, nil),
+        ("[&-\\&]", "&", 0, 0..<1),
+        ("[&-\\&]", "-", 0, nil),
+        ("[&-\\&]", "a", 0, nil),
+        ("[a\\&&]", "&", 0, 0..<1),
+        ("[a\\&&]", "a", 0, 0..<1),
+        ("[a\\&&]", "b", 0, nil),
+    ]
+
+    /// Pathological for a backtracker: at this retry limit each must give up, not match.
+    static let pathological: [(String, String, Int)] = [
+        ("(a+)+b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
+        ("a(?!(a+)+b)", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
+        ("(?<!(?:a+)+b)c", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
+        ("((a|a)+b)*", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
+        ("(a+)+b|a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
+    ]
+
+    /// Outside the subset: refused at compile time, each with a reason.
+    static let refused: [String] = [
+        // Both match "aa" on Oniguruma. The numbered case reaches the reference,
+        // the named one is refused earlier at the group.
+        #"(a)\1"#, #"(?<n>a)\k<n>"#,
+        "(^)*", "((?=a))*", "(^|a)*",
+        #"\z"#, #"\Z"#, #"\G"#, #"\h"#, #"\R"#, #"\X"#, #"\K"#,
+        #"\u0041"#, #"\k<n>"#, "(?~a)", "[[:alpha:]]",
+        "\\p{L}",
+        "\\x41",
+        "\\A",
+        "\\1",
+        "abc\\",
+        "[\\b]",
+        "[]",
+        "[a",
+        "[[a]]",
+        "[a&&b]",
+        "[z-a]",
+        "[a-\\w]",
+        "*a",
+        "a**",
+        "a*+",
+        "a{1}?",
+        "a{,3}",
+        "a{5,2}",
+        "a{100001}",
+        "a{999999999999999999999999999999}",
+        "(?=a)*",
+        "\\b*",
+        "^*",
+        "(?:^|a)*",
+        "(?:\\bb?){2}",
+        "(?:a?){50000}",
+        "a)b",
+        "(ab",
+        "a]b",
+        "(?i:a)",
+        "(?<name>a)",
+        "(?>a)",
+        "(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+        "(?<=a(?=b))b",
+        "(?<!(a))b",
+        "(?<=\\b)a",
+    ]
+}
