@@ -115,11 +115,18 @@ private func breaks(_ gb1: BreakClass, _ gb2: BreakClass, _ state: inout BreakSt
 extension Unicode {
     /// Whether a code point's default presentation is emoji (Unicode Emoji_Presentation, as Ghostty's tables).
     public static func isEmojiPresentation(_ cp: UInt32) -> Bool { contains(emojiPresentationRuns, cp) }
-    /// Oniguruma's \w and \d (UTF-8).
+    /// Oniguruma's \w, \d, and \s (UTF-8).
     public static func isWord(_ cp: UInt32) -> Bool { contains(wordRuns, cp) }
     public static func isDigit(_ cp: UInt32) -> Bool { contains(digitRuns, cp) }
+    public static func isSpace(_ cp: UInt32) -> Bool { contains(spaceRuns, cp) }
     /// Symbols the renderer lets span two cells (renderer/cell.zig isSymbol).
     public static func isSymbol(_ cp: UInt32) -> Bool { contains(symbolRuns, cp) }
+
+    /// Oniguruma UTF-8 `\s`: the 25 Unicode White_Space code points, as sorted (start, count) runs.
+    private static let spaceRuns: [(UInt32, UInt32)] = [
+        (0x0009, 5), (0x0020, 1), (0x0085, 1), (0x00A0, 1), (0x1680, 1),
+        (0x2000, 11), (0x2028, 2), (0x202F, 1), (0x205F, 1), (0x3000, 1),
+    ]
 
     /// Whether `cp` falls in one of the sorted (start, count) runs.
     static func contains(_ runs: [(UInt32, UInt32)], _ cp: UInt32) -> Bool {
