@@ -435,6 +435,9 @@ fn footer_model_reads_the_right_side() {
     // Parts before the model are not the model, and the model is never the effort.
     for (side, expected) in [
         ("Fixture part · Gemini 4 Neon · high", ("Gemini 4 Neon", Some("high"))),
+        // As a signed-in agy shows it.
+        ("auto · Gemini 4 Neon · high", ("Gemini 4 Neon", Some("high"))),
+        ("auto · Gemini 4 Carbon", ("Gemini 4 Carbon", None)),
         ("one · two · Gemini 4 Neon · xhigh", ("Gemini 4 Neon", Some("xhigh"))),
         ("Fixture part · Gemini 4 Carbon", ("Gemini 4 Carbon", None)),
         ("Gemini 4 Neon · high", ("Gemini 4 Neon", Some("high"))),
@@ -504,6 +507,54 @@ fn a_draft_is_preserved_and_a_steer_waits_for_the_paste() {
     assert!(
         matches!(walk.next(&goal,&wide(BUSY_DRAFT),true),Step::Submit(keys) if matches!(&keys[..],[Input::Raw(bytes)] if bytes==IMMEDIATELY))
     );
+}
+
+/// agy 1.5.23 shows a paste of more than 15 lines, or one line of more than 1000 characters, as a placeholder
+/// that Return sends in full.
+#[test]
+fn a_collapsed_paste_is_sent_when_its_size_is_the_message() {
+    let lines = (0..16).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let long = "x".repeat(1001);
+    let held = |placeholder: &str| wide(&DRAFTED.replace("hello from dispatch", placeholder));
+    for (text, placeholder, sent) in [
+        (lines.clone(), "[Pasted text #1 +16 lines]", true),
+        // The line ends closing a paste are not counted; blank lines before it are.
+        (format!("\n\n{lines}\n\n"), "[Pasted text #3 +18 lines]", true),
+        (long.clone(), "[Pasted text #1 1001 chars]", true),
+        (format!("{long}\n"), "[Pasted text #12 1001 chars]", true),
+        ("é".repeat(1001), "[Pasted text #1 1001 chars]", true),
+        // Another paste, or text beside the placeholder, is not this message.
+        (lines.clone(), "[Pasted text #1 +17 lines]", false),
+        (long.clone(), "[Pasted text #1 1002 chars]", false),
+        (lines.clone(), "[Pasted text #1 +16 lines] and more", false),
+        (lines.clone(), "[Pasted text #1 +16 lines] [Pasted text #2 +16 lines]", false),
+        (lines.clone(), "[Pasted text # +16 lines]", false),
+        (lines.clone(), "[Image #1]", false),
+    ] {
+        let goal = Goal::Send {
+            text,
+            mode: Mode::PROMPT,
+            command: false,
+        };
+        let mut walk = Walk::default();
+        assert!(
+            matches!(walk.next(&goal,&wide(STARTUP),true),Step::Keys(keys) if matches!(&keys[..],[Input::Paste(_)])),
+            "{placeholder}"
+        );
+        let step = walk.next(&goal, &held(placeholder), true);
+        if sent {
+            assert!(
+                matches!(step,Step::Submit(keys) if matches!(&keys[..],[Input::Key(Key::Enter)])),
+                "{placeholder}"
+            );
+        } else {
+            assert!(matches!(step, Step::Fail(_)), "{placeholder}");
+            // Still drawing: wait rather than fail.
+            let mut walk = Walk::default();
+            walk.next(&goal, &wide(STARTUP), true);
+            assert!(matches!(walk.next(&goal, &held(placeholder), false), Step::Wait), "{placeholder}");
+        }
+    }
 }
 
 // agy 1.5.30. A short pane scrolls the rows, and wraps the keyboard hints.

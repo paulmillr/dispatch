@@ -93,6 +93,16 @@ final class ChatEndToEndTests: RecordedCase {
                 $0.kind == .assistant && $0.text == "Antigravity fixture reply: hello from Dispatch"
             }
         }
+        // agy shows a paste this large as "[Pasted text #1 +16 lines]" in its prompt, and Return sends the text.
+        let paste = (1...16).map { "pasted row \($0)" }.joined(separator: "\n")
+        session.draft = paste
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains {
+                $0.kind == .assistant && $0.text.hasPrefix("Antigravity fixture reply: pasted row 1\n") && $0.text.hasSuffix("pasted row 16")
+            }
+        }
+        XCTAssertTrue(session.turns.flatMap(\.items).contains { $0.kind == .user && $0.text == paste }, diagnostic())
         runtime.chat.openModelPicker(session, column: .model)
         let picker = try XCTUnwrap(session.modelPicker)
         try await TestSupport.eventually(diagnostic: diagnostic()) { !picker.loading }

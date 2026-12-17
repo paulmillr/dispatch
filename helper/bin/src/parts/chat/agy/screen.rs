@@ -57,6 +57,32 @@ fn compact(text: &str) -> String {
     text.split_whitespace().collect()
 }
 
+/// Whether the composer holds `typed` as agy's stand-in for a large paste. agy 1.5.23 shows a paste of more than
+/// 15 lines as '[Pasted text #1 +16 lines]' and one line of more than 1000 characters as
+/// '[Pasted text #1 1001 chars]', and Return sends the text itself. The number counts the session's pastes; the
+/// size is of the paste without the line ends that close it, so it tells this paste from another.
+fn pasted(held: &str, typed: &str) -> bool {
+    let Some((number, size)) = held
+        .trim()
+        .strip_prefix("[Pasted text #")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .and_then(|rest| rest.split_once(' '))
+    else {
+        return false;
+    };
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let text = typed.trim_end_matches(['\n', '\r']);
+    if let Some(lines) = size.strip_prefix('+').and_then(|s| s.strip_suffix(" lines")) {
+        lines.parse() == Ok(text.split('\n').count())
+    } else if let Some(chars) = size.strip_suffix(" chars") {
+        chars.parse() == Ok(text.chars().count())
+    } else {
+        false
+    }
+}
+
 /// The footer row: a known left side (possibly empty) and the model on the right ('Gemini 3.1 Pro · low'),
 /// separated by the padding that right-aligns the model.
 struct Footer<'a> {
@@ -443,7 +469,7 @@ impl Walk {
             None => None,
         };
         match held {
-            Some(held) if compact(&held) == compact(typed) => {
+            Some(held) if compact(&held) == compact(typed) || !command && pasted(&held, typed) => {
                 let busy = shown.is_some_and(|shown| shown.busy);
                 let key = if !command && mode == Mode::STEER && busy {
                     Input::Raw(IMMEDIATELY.to_vec())
