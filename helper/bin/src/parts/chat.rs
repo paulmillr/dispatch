@@ -10,7 +10,7 @@ pub(crate) mod attachments;
 #[cfg(feature = "local")]
 pub(crate) mod pi;
 #[cfg(feature = "local")]
-mod limits;
+pub(crate) use chat_core::limits;
 #[cfg(feature="local")]
 pub(crate) mod date;
 #[cfg(feature="local")]
@@ -18,17 +18,17 @@ mod agy;
 #[cfg(feature="local")]
 pub(crate) mod claude;
 #[cfg(feature="local")]
-pub(crate) mod tool;
+pub(crate) use chat_core::tool;
 #[cfg(feature="local")]
 pub(crate) mod transcript;
 #[cfg(feature="local")]
 mod paging;
 #[cfg(feature = "local")]
-mod json;
+pub(crate) use chat_core::json;
 #[cfg(feature = "local")]
 pub(crate) mod hooks;
 #[cfg(feature = "local")]
-pub(crate) mod write;
+pub(crate) use chat_core::write;
 #[cfg(feature = "local")]
 pub(crate) mod codex;
 #[cfg(feature="local")]
@@ -36,7 +36,7 @@ mod install;
 #[cfg(feature="local")]
 mod projects;
 #[cfg(feature="local")]
-mod window;
+pub(crate) use chat_core::window;
 #[cfg(feature="local")]
 mod overview;
 mod udp;

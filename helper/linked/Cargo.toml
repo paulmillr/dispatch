@@ -52,12 +52,14 @@ debug = false
 strip = "debuginfo"
 
 [profile.dev]
+lto = "off"
+debug = "line-tables-only"
 panic = "abort"
 
 # The same everyday helper profile as helper/bin.
 [profile.local]
 inherits = "release"
-lto = false
+lto = "off"
 codegen-units = 256
 incremental = true
 opt-level = 2

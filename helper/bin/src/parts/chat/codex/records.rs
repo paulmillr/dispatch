@@ -1,6 +1,6 @@
 //! Codex's native rollout lines in the current generated Chat shapes.
 //! Native line offsets and turn context belong to the bounded transcript reader, not the helper wire.
-use codegen::json::Json;
+use json::Json;
 use messages::api::{self, ChatKind, ChatPatch, ChatRecord, ChatValue};
 use std::io;
 use crate::chat::Parsed;

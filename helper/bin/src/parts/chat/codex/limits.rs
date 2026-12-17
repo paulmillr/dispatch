@@ -1,7 +1,7 @@
 //! `chat.limits` for Codex (019 helper/harnesses/codex/src/limits.rs): the ChatGPT plan's usage windows from the App
 //! Server's `account/rateLimits/read`, or, where that cannot answer, the newest `token_count` of the session's rollout.
 //! Nothing is written, and only the windows are kept. docs/security.md, Agent chat.
-use codegen::json::Json;
+use json::Json;
 use messages::api::ChatLimitWindow;
 
 /// How far back a rollout is searched: its newest turn is at the end.

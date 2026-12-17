@@ -1227,7 +1227,7 @@ fn hook(args:&[String])->std::io::Result<()>{
             let ready=crate::io::wait(&[(input.as_raw_fd(),false)],Some(remaining.as_millis().try_into().unwrap_or(u64::MAX)));
             if !ready.first().is_some_and(|r|r.0){continue}let mut bytes=[0;65536];match input.read(&mut bytes){Ok(0)=>break,Ok(n)=>{if n>crate::hooks::LIMIT.saturating_sub(original.len()){return Err(std::io::ErrorKind::InvalidData.into())}original.extend_from_slice(&bytes[..n]);},Err(e) if matches!(e.kind(),std::io::ErrorKind::Interrupted|std::io::ErrorKind::WouldBlock)=>continue,Err(e)=>return Err(e)}
         }
-        let doc=codegen::json::Json::parse(std::str::from_utf8(&original).map_err(|_|std::io::ErrorKind::InvalidData)?).map_err(std::io::Error::other)?;
+        let doc=json::Json::parse(std::str::from_utf8(&original).map_err(|_|std::io::ErrorKind::InvalidData)?).map_err(std::io::Error::other)?;
         let submission=crate::parts::chat::hooks::read(doc,key).map_err(std::io::Error::other)?;
         let interactive=matches!(&submission.event,api::ChatHook::Question(_));
         let params=api::ChatIngestParams{capability:crate::hooks::capability().unwrap_or_default(),source:crate::process::identity(std::process::id())?,agent:submission.agent.map(crate::process::identity).transpose()?,harness:key.clone(),conversation:submission.conversation.clone(),directory:submission.directory.clone(),transcript:submission.transcript.clone(),event:submission.event.clone()};

@@ -39,7 +39,7 @@ required-features = ["harness"]
 
 
 [dependencies]
-codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
+json = { package = "dispatch-protocol-json", path = "../protocol/json" }
 state = { package = "dispatch-protocol-state", path = "../protocol/state", optional = true }
 helper = { package = "dispatch-helper", path = "../bin", default-features = false, features = ["capture"], optional = true }
 ssh = { package = "dispatch-protocol-ssh", path = "../ssh", default-features = false, features = ["swift"], optional = true }

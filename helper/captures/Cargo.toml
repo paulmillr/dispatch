@@ -6,7 +6,7 @@ publish = false
 autotests = false
 
 [dependencies]
-codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
+json = { package = "dispatch-protocol-json", path = "../protocol/json" }
 messages = { package = "dispatch-protocol-messages", path = "../protocol/messages" }
 ssp = { package = "dispatch-protocol-ssp", path = "../protocol/ssp" }
 state = { package = "dispatch-protocol-state", path = "../protocol/state" }

@@ -7,20 +7,14 @@
 pub mod api;
 mod calls;
 mod objects;
-pub mod json;
+pub use json;
 pub mod model;
 pub mod rust;
 pub mod schema;
 pub mod surface;
 pub mod swift;
 pub mod prototype;
-// The generator and generated runtime share the portable hash implementation.
-#[allow(unsafe_code, dead_code)]
-mod sha256;
 pub use sha256::hash;
-
-/// Shared SHA-256 runtime source, emitted beside the generated messages (no runtime/build dependency cycle).
-pub const SHA256: &str = include_str!("sha256.rs");
 
 /// Writes `text` to `path` when what is there differs (a temporary file renamed over it, so builds running at once
 /// never leave half a file); true when it wrote. For generated files that are committed (Xcode never runs cargo).

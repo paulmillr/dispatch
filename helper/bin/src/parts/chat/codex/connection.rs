@@ -3,7 +3,7 @@ use super::{APPROVAL,endpoint::Endpoint,native,side,rpc::{self,Incoming},websock
 use crate::channel::{Channel,Event as Io};
 use super::super::json;
 use crate::{chat::{Binding,Event},tape::Tape,value};
-use codegen::json::Json;
+use ::json::Json;
 use messages::api::{ChatValue,Outcome};
 use std::{path::PathBuf,process::Command,os::{fd::AsRawFd,unix::ffi::OsStringExt},collections::{BTreeMap,BTreeSet,VecDeque},io::{self,Read},sync::{Arc,RwLock}};
 

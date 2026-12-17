@@ -1,6 +1,6 @@
 //! Current capture container observations. A readable prefix is never certified as complete.
 use captures::trace::{self,Header,Layer,Record};
-use codegen::json::Json;
+use json::Json;
 use messages::wire::Cursor;
 use std::{collections::BTreeMap,io::{self,Read,Write}};
 

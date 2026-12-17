@@ -1,5 +1,5 @@
 use super::Questions;
-use codegen::json::Json;
+use json::Json;
 
 fn form(questions: &[(&str, &str)]) -> Json {
     let rows = questions.iter().map(|(id, text)| format!(

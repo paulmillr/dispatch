@@ -77,18 +77,19 @@ debug = false
 strip = "debuginfo"
 
 [profile.dev]
+lto = "off"
+debug = "line-tables-only"
 panic = "abort"
-# As the helper workspace builds them (helper/Cargo.toml): the open tests install this helper itself as the payload,
-# hundreds of MB unoptimized, hashed with messages' SHA-256 (bootstrap.rs) within their setup bounds.
-[profile.dev.package.dispatch-helper]
+# Keep hot leaf crates optimized without paying O2 compile times on the full helper/messages crates.
+[profile.dev.package.dispatch-protocol-json]
 opt-level = 2
-[profile.dev.package.dispatch-protocol-messages]
+[profile.dev.package.dispatch-protocol-sha256]
 opt-level = 2
 
 # The same everyday helper profile as helper/bin.
 [profile.local]
 inherits = "release"
-lto = false
+lto = "off"
 codegen-units = 256
 incremental = true
 opt-level = 2

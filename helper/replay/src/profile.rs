@@ -1,6 +1,6 @@
 //! The bed remains the source of profile settings. Unsupported netem shaping is an error.
 use crate::net::Flow;
-use codegen::json::Json;
+use json::Json;
 use std::io;
 
 fn fields(value: &Json) -> Option<&[(String, Json)]> { if let Json::Object(fields) = value { Some(fields) } else { None } }

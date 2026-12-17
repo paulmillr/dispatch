@@ -1,7 +1,7 @@
 //! `capture store STAGE REPLAYS [--failed]`: a capture run's cases into the corpus, upstream's command (test/scrub.py
 //! calls it after `capture replace`).
 use super::tools::files;
-use codegen::json::Json;
+use json::Json;
 use std::{collections::BTreeMap, fs, io::{self, Write}, path::Path};
 
 #[cfg(test)]

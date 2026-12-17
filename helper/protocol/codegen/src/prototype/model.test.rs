@@ -60,5 +60,5 @@ fn rules() {
 /// The real definitions load, each version checked against the one before.
 #[test]
 fn definitions() {
-    versions(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/src/udp/frames")).unwrap();
+    versions(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../udp/src/frames")).unwrap();
 }

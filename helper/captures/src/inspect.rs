@@ -518,7 +518,7 @@ pub mod tools {
     /// `timeout`: a line per capture (status, milliseconds, path) and a report.jsonl row in the new `output`, beside each
     /// capture's stderr and diagnostics. Status: pass, fail (diverged), timeout, or skip (holds I/O replay cannot answer).
     fn replay(source: &Path, output: &Path, timeout: std::time::Duration) -> io::Result<Vec<(PathBuf,&'static str)>> {
-        use codegen::json::Json;
+        use json::Json;
         fs::DirBuilder::new().recursive(true).mode(0o700).create(output.parent().filter(|path|!path.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
         fs::DirBuilder::new().mode(0o700).create(output)?;
         let worker=std::env::current_exe()?.with_file_name("replay-worker");

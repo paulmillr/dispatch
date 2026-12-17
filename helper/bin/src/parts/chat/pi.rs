@@ -1,6 +1,6 @@
 //! Pi's verified native session, authenticated extension stream, and transcript projection.
 //! Native events enter the shared Chat owner; this module does not own helper-wire state.
-use codegen::json::Json;
+use json::Json;
 use messages::api::{self,ChatRecord, ChatKind};
 
 /// Pi's existing bounded transcript line policy.

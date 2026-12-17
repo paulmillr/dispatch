@@ -1,22 +1,12 @@
 //! Filesystem work and generated protocol values. Blocking work stays on one bounded disk worker.
-use messages::api::{self, Call, commands};
-use std::{collections::{BTreeMap,BTreeSet,VecDeque},fs,io::{self,Read,Write},os::{fd::{AsRawFd,RawFd},unix::{ffi::{OsStrExt,OsStringExt},fs::MetadataExt}},path::{Path,PathBuf},sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}}};
-#[path="native/unix.rs"] mod unix;
-#[path="native/archive.rs"] mod archive;
-#[path="native/tar.rs"] mod tar;
-#[path="native/space.rs"] mod space;
-#[path="native/operations.rs"] mod operations;
+use files_native::{Stop, Transfers, absolute};
+pub(super) use files_native::{kind, revision};
+use messages::api::{self, Call};
+use std::{collections::{BTreeMap,VecDeque},fs,io,os::unix::{ffi::{OsStrExt,OsStringExt},fs::MetadataExt},path::{Path,PathBuf},sync::{Arc,Mutex}};
 
-#[derive(Clone,Default)]
-struct Stop(Arc<AtomicBool>);
-impl Stop { fn set(&self) {self.0.store(true,Ordering::Release)} fn is_set(&self)->bool { self.0.load(Ordering::Acquire) } }
-struct Staging { path:PathBuf,target:PathBuf,folder:api::FilesIdentity,parent:api::FilesIdentity }
-struct UnpackJob { archive:PathBuf,staging:Staging,policy:api::FilesPolicy,names:BTreeSet<Vec<u8>>,replacements:BTreeMap<Vec<u8>,api::FilesIdentity>,stop:Stop }
 pub(super) enum Request { List(PathBuf), Read { path:PathBuf,offset:u64,length:u64,revision:Option<api::FilesRevision> }, Operation(api::command::Files,u64) }
 pub(super) enum Answer { List(api::FilesListing), Read(api::FilesRevision,Vec<u8>), Operation(Vec<u8>) }
 pub(super) struct Event { pub call:u64,pub result:Result<Answer,String> }
-#[derive(Default)]
-struct Transfers { swept:bool,packs:BTreeMap<String,PathBuf>,unpacks:BTreeMap<String,UnpackJob> }
 pub(super) struct Native { private:PathBuf,closed:bool,cleanup:Option<u64>,close_error:Option<io::Error>,work:super::work::Worker<Event>,queue:VecDeque<(u64,Request)>,busy:bool,serial:u64,calls:BTreeMap<u64,Stop>,stops:BTreeMap<String,Stop>,transfers:Arc<Mutex<Transfers>>,tape:crate::tape::Tape,section:String,access:Arc<std::sync::RwLock<()>> }
 impl Native {
     pub fn new(tape:crate::tape::Tape,section:String,access:Arc<std::sync::RwLock<()>>,private:PathBuf)->io::Result<Self> { Ok(Self { private,closed:false,cleanup:None,close_error:None,work:super::work::Worker::new(1,1,tape.clone(),format!("{section}/worker"))?,queue:VecDeque::new(),busy:false,serial:0,calls:BTreeMap::new(),stops:BTreeMap::new(),transfers:Default::default(),tape,section,access }) }
@@ -71,12 +61,6 @@ impl Native {
     pub fn clear(&mut self) {for stop in self.calls.values(){stop.set();}self.calls.clear();self.stops.clear();self.queue.clear(); }
 }
 fn code(e:&io::Error)->&'static str { match e.kind() { io::ErrorKind::NotFound=>"not_found",io::ErrorKind::PermissionDenied=>"permission_denied",io::ErrorKind::InvalidInput=>"invalid_request",io::ErrorKind::AlreadyExists=>"exists",io::ErrorKind::NotADirectory=>"not_directory",io::ErrorKind::IsADirectory=>"is_directory",io::ErrorKind::StaleNetworkFileHandle=>"changed",io::ErrorKind::QuotaExceeded=>"limit",io::ErrorKind::WouldBlock=>"busy",_=>"io" } }
-pub(super) fn kind(value:&fs::Metadata)->api::FilesKind { if value.is_file() {api::FilesKind::FILE} else if value.is_dir() {api::FilesKind::DIRECTORY} else if value.file_type().is_symlink() {api::FilesKind::SYMLINK} else {api::FilesKind::OTHER} }
-pub(super) fn revision(value:fs::Metadata)->io::Result<api::FilesRevision> {
-    let stamp=|s:i64,n:i64| i64::try_from(i128::from(s)*1_000_000_000+i128::from(n)).map_err(|_|io::Error::other("file time is out of range"));
-    Ok(api::FilesRevision {kind:kind(&value),size:value.len(),device:value.dev(),inode:value.ino(),modified_ns:stamp(value.mtime(),value.mtime_nsec())?,changed_ns:stamp(value.ctime(),value.ctime_nsec())?})
-}
-fn absolute(path:&Path)->io::Result<()> { if !path.is_absolute() {return Err(io::ErrorKind::InvalidInput.into())} Ok(()) }
 fn list(path:&Path)->io::Result<api::FilesListing> {
     absolute(path)?;let before=fs::metadata(path)?;if !before.is_dir() {return Err(io::ErrorKind::NotADirectory.into())}
     let mut names=fs::read_dir(path)?.map(|entry|entry.map(|e|e.file_name())).collect::<io::Result<Vec<_>>>()?;names.sort();
@@ -115,6 +99,3 @@ fn run(request:Request,transfers:&mut Transfers,tape:&crate::tape::Tape,section:
         })?;Ok(Answer::Operation(bytes))}
     }
 }
-fn encoded<C:Call>(value:C::Result)->Vec<u8>{let mut bytes=Vec::new();C::write_result(&value,&mut bytes);bytes}
-fn path(bytes:Vec<u8>)->io::Result<PathBuf>{let p=PathBuf::from(std::ffi::OsString::from_vec(bytes));absolute(&p)?;Ok(p)}
-fn nonce()->io::Result<String>{let mut bytes=[0;16];fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())}

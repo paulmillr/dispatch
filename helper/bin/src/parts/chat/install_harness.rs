@@ -2,7 +2,7 @@
 //! JSON is external agent configuration; generated Chat edits remain binary values.
 use super::worker::{self, File};
 use messages::api;
-use codegen::json::Json;
+use json::Json;
 use std::{io, path::Path};
 
 fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidData,"Invalid agent installation configuration; existing files were preserved") }

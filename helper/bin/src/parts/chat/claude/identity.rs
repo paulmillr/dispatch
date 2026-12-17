@@ -1,6 +1,6 @@
 //! Claude's process-owned native session registration, preserving the upstream identity policy.
 use crate::process;
-use codegen::json::Json;
+use json::Json;
 use messages::api;
 use std::{collections::BTreeSet,io,path::{Path,PathBuf}};
 

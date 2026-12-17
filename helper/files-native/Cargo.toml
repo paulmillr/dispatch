@@ -1,0 +1,21 @@
+[package]
+name = "dispatch-helper-files-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+
+[lib]
+name = "files_native"
+path = "src/lib.rs"
+
+[dependencies]
+messages = { package = "dispatch-protocol-messages", path = "../protocol/messages" }
+zstd = { package = "dispatch-protocol-zstd", path = "../protocol/zstd" }
+
+[dev-dependencies]
+isolation = { package = "dispatch-protocol-isolation", path = "../isolation" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

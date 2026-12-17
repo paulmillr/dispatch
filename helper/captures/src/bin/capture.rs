@@ -6,7 +6,7 @@ use std::{fs::File, io::{self, Write}, process::ExitCode};
 mod tests;
 
 fn check(input: impl io::Read, limit: usize, mut output: impl Write) -> io::Result<bool> {
-    use codegen::json::Json;
+    use json::Json;
     use trace;
     let (mut header,mut records) = (None,0u64);
     let result = (|| -> io::Result<()> {

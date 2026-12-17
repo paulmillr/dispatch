@@ -50,8 +50,11 @@ fn main() {
     codegen::model::bounded(newest).expect("every shipped string/bytes declaration has a byte bound and reason");
     newest.staging().expect("upload metadata has a finite encoded maximum");
     // The definitions as data (`schema`) beside each set's code: what the replay check compares by.
-    std::fs::write(out.join("messages.rs"), codegen::rust::generate(newest) + &codegen::surface::rust(newest) + &codegen::schema::types(newest, "SCHEMA")).unwrap();
-    std::fs::write(out.join("sha256.rs"), codegen::SHA256).unwrap();
+    // Split legacy method/value/surface definitions into a test-only include so normal builds only compile
+    // the live frames, their reachable types, capture Mosh types, error codes, and schema.
+    let (live, legacy) = codegen::rust::generate_split(newest);
+    std::fs::write(out.join("messages.rs"), live + &codegen::schema::types(newest, "SCHEMA")).unwrap();
+    std::fs::write(out.join("messages_legacy.rs"), legacy + &codegen::surface::rust(newest)).unwrap();
     println!("cargo::rerun-if-changed=fixtures/example");
     let api = |dir: &str| codegen::api::versions(&manifest.join(dir)).unwrap_or_else(|e| panic!("{dir}: {e}")).pop().unwrap();
     let (parts, example) = (api("api"), api("fixtures/example"));

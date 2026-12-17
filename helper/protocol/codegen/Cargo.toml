@@ -10,5 +10,9 @@ autobenches = false
 name = "codegen"
 path = "src/lib.rs"
 
+[dependencies]
+json = { package = "dispatch-protocol-json", path = "../json" }
+sha256 = { package = "dispatch-protocol-sha256", path = "../sha256" }
+
 [lints.rust]
 unsafe_code = "deny"

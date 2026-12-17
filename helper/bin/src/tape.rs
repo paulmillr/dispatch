@@ -119,7 +119,7 @@ impl Mode {
         unstreamed.iter().any(|prefix|section.starts_with(prefix.as_str())).then(||io::Error::new(io::ErrorKind::Unsupported,format!("capture's helper never opened {section}")))
     }
     fn reject(&mut self,error:io::Error)->io::Error{match self{Self::Replay{fault,..}=>ReplayFault::keep(fault,error),_=>error}}
-    fn front(&mut self,section:&str,op:&str,missing:io::ErrorKind,check:impl Fn(usize,&Record)->io::Result<()>)->io::Result<usize>{
+    fn front(&mut self,section:&str,op:&str,missing:io::ErrorKind,check:&dyn Fn(usize,&Record)->io::Result<()>)->io::Result<usize>{
         let Self::Replay{records,sections,fault,elidable,..}=self else{unreachable!("only replay asks for a recorded effect")};
         if let Some(error)=fault{return Err(error.error())}
         // What the helper asks is served as its section's next row whichever pass asks it (a section is one stream:
@@ -149,32 +149,69 @@ impl Tape {
         Ok(())
     }
     /// Required resource facts retain structural faults; decoded recorded OS errors remain ordinary results.
+    #[inline]
     pub fn fact<T>(&self, section:&str, op:&str, args:Vec<u8>, live:impl FnOnce()->std::io::Result<Vec<u8>>, decode:impl FnOnce(&[u8])->std::io::Result<T>)->std::io::Result<T> {
         #[cfg(feature="capture")]
-        if let Some(mode)=&self.0 {let mut mode=mode.lock().unwrap();if let Some(error)=mode.unstreamed(section){return Err(error)}if let Some(error)=mode.never_asked(section,op).or_else(||mode.unreread(section,op,&args)){return Err(error)}
-        if matches!(*mode,Mode::Replay{..}){mode.verified(section,op,&args);mode.front(section,op,std::io::ErrorKind::Unsupported,|index,record|sections::check(index,record,section,op,&args))?;}}
-        let bytes=self.call(section,op,args,live)?;
+        let bytes = {
+            let mut live = Some(live);
+            self.fact_bytes(section, op, args, &mut || live.take().unwrap()())?
+        };
+        #[cfg(not(feature="capture"))]
+        let bytes = { let _ = (section, op, args); live()? };
         self.decoded(section,op,&bytes,decode)
     }
 
+    #[cfg(feature="capture")]
+    fn fact_bytes(&self, section:&str, op:&str, args:Vec<u8>, live:&mut dyn FnMut()->std::io::Result<Vec<u8>>)->std::io::Result<Vec<u8>> {
+        if let Some(mode)=&self.0 {let mut mode=mode.lock().unwrap();if let Some(error)=mode.unstreamed(section){return Err(error)}if let Some(error)=mode.never_asked(section,op).or_else(||mode.unreread(section,op,&args)){return Err(error)}
+        if matches!(*mode,Mode::Replay{..}){mode.verified(section,op,&args);mode.front(section,op,std::io::ErrorKind::Unsupported,&|index,record|sections::check(index,record,section,op,&args))?;}}
+        self.call_dyn(section,op,args,live)
+    }
+
+    #[cfg(feature="capture")]
+    fn reject_decoded(&self, section:&str, op:&str, error:std::io::Error) -> std::io::Error {
+        if let Some(mode)=&self.0 {return mode.lock().unwrap().reject(io::Error::new(error.kind(),format!("invalid resource fact {section}:{op}: {error}")))}
+        error
+    }
+
     /// Decode a successful raw fact; a malformed recording remains fatal when its caller handles the error.
+    #[inline]
     pub fn decoded<T>(&self,section:&str,op:&str,bytes:&[u8],decode:impl FnOnce(&[u8])->std::io::Result<T>)->std::io::Result<T>{
         match decode(bytes) {
             Ok(value)=>Ok(value),Err(error)=>{
                 #[cfg(feature="capture")]
-                if let Some(mode)=&self.0 {return Err(mode.lock().unwrap().reject(io::Error::new(error.kind(),format!("invalid resource fact {section}:{op}: {error}"))))}
-                Err(error)
+                return Err(self.reject_decoded(section, op, error));
+                #[cfg(not(feature="capture"))]
+                { let _ = (section, op); Err(error) }
             }
         }
     }
 
     /// Capture resource creation before its first consumer; replay owns only its recorded identity.
+    #[inline]
     pub fn descriptor(&self, section:&str, op:&str, args:Vec<u8>, live:impl FnOnce()->std::io::Result<i32>) -> std::io::Result<crate::io::Descriptor> {
-        let fd=self.fact(section,op,args,||{
+        #[cfg(feature="capture")]
+        {
+            let mut live = Some(live);
+            return self.descriptor_dyn(section, op, args, &mut || live.take().unwrap()());
+        }
+        #[cfg(not(feature="capture"))]
+        {
+            let _ = (section, op, args);
+            let fd = live()?;
+            if fd < 0 { return Err(std::io::ErrorKind::InvalidData.into()); }
+            Ok(crate::io::Descriptor::Live(fd))
+        }
+    }
+
+    #[cfg(feature="capture")]
+    fn descriptor_dyn(&self, section:&str, op:&str, args:Vec<u8>, live:&mut dyn FnMut()->std::io::Result<i32>) -> std::io::Result<crate::io::Descriptor> {
+        let fd=self.fact_bytes(section,op,args,&mut ||{
             let fd=live()?;
             if fd<0{return Err(std::io::ErrorKind::InvalidData.into())}
             Ok(crate::value::signed(i64::from(fd)).encoded())
-        },|bytes|{
+        })?;
+        let fd = self.decoded(section,op,&fd,|bytes|{
             let value=crate::value::read(bytes)?;
             crate::value::view(&value).signed().and_then(|fd|i32::try_from(fd).ok()).filter(|fd|*fd>=0).ok_or_else(||std::io::ErrorKind::InvalidData.into())
         })?;
@@ -208,32 +245,45 @@ impl Tape {
 
 impl Tape {
     /// Actual read bytes and errors, shared with upstream System::read. Replay never invokes `live`.
+    #[inline]
     pub fn read(&self,section:&str,fd:i32,bytes:&mut [u8],live:impl FnOnce(&mut [u8])->std::io::Result<usize>)->std::io::Result<usize> {
         #[cfg(feature="capture")]
-        if self.replaying(){return self.stream(section,"read",fd,bytes)}
+        {
+            let mut live = Some(live);
+            return self.read_dyn(section, fd, bytes, &mut |b| live.take().unwrap()(b));
+        }
         #[cfg(not(feature="capture"))]
-        let _=(section,fd);
-        let result=live(bytes);
-        #[cfg(feature="capture")]
-        self.record_stream(section,"read",fd,bytes,&result);
-        result
+        { let _=(section,fd); live(bytes) }
     }
 
     /// The accepted prefix, not an intended write or reconstructed notification, is the recorded effect.
+    #[inline]
     pub fn write(&self,section:&str,fd:i32,bytes:&[u8],live:impl FnOnce(&[u8])->std::io::Result<usize>)->std::io::Result<usize> {
         #[cfg(feature="capture")]
-        if self.replaying(){return self.stream(section,"write",fd,&mut bytes.to_vec())}
+        {
+            let mut live = Some(live);
+            return self.write_dyn(section, fd, bytes, &mut |b| live.take().unwrap()(b));
+        }
         #[cfg(not(feature="capture"))]
-        let _=(section,fd);
-        let result=live(bytes);
-        #[cfg(feature="capture")]
-        self.record_stream(section,"write",fd,bytes,&result);
-        result
+        { let _=(section,fd); live(bytes) }
     }
 }
 
 #[cfg(feature="capture")]
 impl Tape {
+    fn read_dyn(&self,section:&str,fd:i32,bytes:&mut [u8],live:&mut dyn FnMut(&mut [u8])->std::io::Result<usize>)->std::io::Result<usize> {
+        if self.replaying(){return self.stream(section,"read",fd,bytes)}
+        let result=live(bytes);
+        self.record_stream(section,"read",fd,bytes,&result);
+        result
+    }
+
+    fn write_dyn(&self,section:&str,fd:i32,bytes:&[u8],live:&mut dyn FnMut(&[u8])->std::io::Result<usize>)->std::io::Result<usize> {
+        if self.replaying(){return self.stream(section,"write",fd,&mut bytes.to_vec())}
+        let result=live(bytes);
+        self.record_stream(section,"write",fd,bytes,&result);
+        result
+    }
     fn record_stream(&self,section:&str,op:&str,fd:i32,bytes:&[u8],result:&io::Result<usize>){
         if !self.recording(){return}
         let args=crate::value::map(vec![("fd",crate::value::signed(fd.into())),("length",crate::value::unsigned(bytes.len() as u64))]).encoded();
@@ -249,7 +299,7 @@ impl Tape {
         let key=(section.into(),fd,op.into());
         let pending=match &*mode{Mode::Replay{streams,..}=>streams.get(&key).is_some_and(|p|!p.is_empty()),_=>unreachable!("replay mode checked")};
         if !pending {
-            let index=mode.front(section,op,io::ErrorKind::InvalidData,|index,record|{
+            let index=mode.front(section,op,io::ErrorKind::InvalidData,&|index,record|{
                 let args=crate::value::read(&record.args).map_err(|_|unread(section,op))?;let args=crate::value::view(&args);
                 if args.get("fd").and_then(crate::value::View::signed)!=Some(fd.into()){return Err(io::Error::new(io::ErrorKind::InvalidData,format!("invalid file capture: record {index} on {section}: descriptor differs")))}
                 let length=args.get("length").and_then(crate::value::View::unsigned).ok_or_else(||unread(section,op))?;
@@ -383,14 +433,20 @@ impl Tape {
 
     /// `op` on `section` with `args`: live, what `live` answers (a recording keeps it); a replay's, the recorded answer,
     /// which must be for the same operation with the same arguments (`live` never runs).
+    #[inline]
     pub fn call(&self, section: &str, op: &str, args: Vec<u8>, live: impl FnOnce() -> io::Result<Vec<u8>>) -> io::Result<Vec<u8>> {
+        let mut live = Some(live);
+        self.call_dyn(section, op, args, &mut || live.take().unwrap()())
+    }
+
+    fn call_dyn(&self, section: &str, op: &str, args: Vec<u8>, live: &mut dyn FnMut() -> io::Result<Vec<u8>>) -> io::Result<Vec<u8>> {
         self.checked()?;
         let Some(mode) = &self.0 else { return live() };
         {let mut mode=mode.lock().unwrap();if matches!(*mode,Mode::Replay{..}){
             if let Some(error)=mode.unstreamed(section).or_else(||mode.never_asked(section,op)){return Err(error)}
             mode.resample(section,op,Some(&args));
             if mode.reask(section,op,&args){return Ok(Vec::new())}
-            let index=mode.front(section,op,io::ErrorKind::InvalidData,|index,record|sections::check(index,record,section,op,&args))?;
+            let index=mode.front(section,op,io::ErrorKind::InvalidData,&|index,record|sections::check(index,record,section,op,&args))?;
             mode.pop(section);let Mode::Replay{records,..}=&mut *mode else{unreachable!()};return answer(&records[index]);
         }}
         let answer = live();
@@ -401,15 +457,23 @@ impl Tape {
     /// `section`'s next asynchronous result (`op`: a job's completion, a thread's answer): recording, `live`'s, kept
     /// when it came; replaying, the recorded one once the replay reached the pass it came in (its arguments with it).
     /// A section is one stream: its rows come in their recorded order, whatever another section has served.
+    #[inline]
     pub fn ready(&self, section: &str, op: &str, live: impl FnOnce() -> Option<(Vec<u8>, io::Result<Vec<u8>>)>) -> io::Result<Option<(Vec<u8>, io::Result<Vec<u8>>)>> {
-        self.ready_among(None, section, op, live)
+        let mut live = Some(live);
+        self.ready_among_dyn(None, section, op, &mut || live.take().unwrap()())
     }
 
     /// `ready` of a stream that one reader looks at in turn with others (`reader`: the section they are all under):
     /// within its pass a result comes once that reader's results of its kind recorded before it there were taken. The
     /// live reader had not found them all at once: one that arrived while it was busy with another stream it found only
     /// when it looked again later in the pass.
+    #[inline]
     pub fn ready_among(&self, reader: Option<&str>, section: &str, op: &str, live: impl FnOnce() -> Option<(Vec<u8>, io::Result<Vec<u8>>)>) -> io::Result<Option<(Vec<u8>, io::Result<Vec<u8>>)>> {
+        let mut live = Some(live);
+        self.ready_among_dyn(reader, section, op, &mut || live.take().unwrap()())
+    }
+
+    fn ready_among_dyn(&self, reader: Option<&str>, section: &str, op: &str, live: &mut dyn FnMut() -> Option<(Vec<u8>, io::Result<Vec<u8>>)>) -> io::Result<Option<(Vec<u8>, io::Result<Vec<u8>>)>> {
         self.checked()?;
         let Some(mode) = &self.0 else { return Ok(live()) };
         {let mut mode=mode.lock().unwrap();mode.resample(section,op,None);
@@ -423,7 +487,7 @@ impl Tape {
                     .any(|row|records[row].op==op&&records[row].section!=section&&theirs(row)&&sections.front(&records[row].section).is_some_and(|front|front<=row));
                 if earlier{return Ok(None)}
             }
-            let index=mode.front(section,op,io::ErrorKind::InvalidData,|_,_|Ok(()))?;
+            let index=mode.front(section,op,io::ErrorKind::InvalidData,&|_,_|Ok(()))?;
             mode.pop(section);let Mode::Replay{records,answered,..}=&mut *mode else{unreachable!()};let record=&records[index];
             if section=="native/idle"&&op=="complete"{answered.insert(record.args.clone(),index);}
             return Ok(Some((record.args.clone(),answer(record))));

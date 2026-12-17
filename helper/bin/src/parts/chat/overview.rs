@@ -2,7 +2,7 @@
 //! The existing transcript Manager owns jobs, watches and cleanup; this bounded read only keeps what a row shows.
 use super::transcript::Key;
 use crate::parts::files::source::{Io,Metadata};
-use codegen::json::Json;
+use json::Json;
 use std::{io,path::Path,sync::atomic::AtomicBool};
 
 const TAIL:u64=256*1024;

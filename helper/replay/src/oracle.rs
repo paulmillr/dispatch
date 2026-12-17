@@ -154,7 +154,7 @@ impl Oracle {
         for (&call,m) in &self.measures {
             let duration = |a:Option<u64>,b:Option<u64>|a.zip(b).map_or_else(||"null".to_owned(),|(a,b)|b.checked_sub(a).expect("call events are ordered").to_string());
             println!("{{\"call\":{},\"record\":{},\"command\":{},\"total_ms\":{},\"to_host_ms\":{},\"host_ms\":{},\"return_sync_cache_ms\":{}}}",call,m.record,
-                codegen::json::Json::Text(m.name.clone()).write(),duration(Some(m.start),m.end),duration(Some(m.start),m.received),duration(m.received,m.reply),duration(m.reply,m.end));
+                json::Json::Text(m.name.clone()).write(),duration(Some(m.start),m.end),duration(Some(m.start),m.received),duration(m.received,m.reply),duration(m.reply,m.end));
         }
         Ok(())
     }

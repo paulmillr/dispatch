@@ -11,7 +11,7 @@ autobenches = false
 default = ["local"]
 # Local processes (spec "Protocol": "local ptys stuff are under compilation flags"): this machine's multiplexers,
 # harnesses, files and statistics, and OpenSSH. Off where processes cannot start (the iPhone app's linked helper).
-local = ["captures?/reader"]
+local = ["captures?/reader", "dep:files_native", "dep:chat_core"]
 # Test instrument, as in helper/core: no recording controls in ordinary builds. `frames`: the link's record alone (what
 # the app's replay serves, in the captures crate's format; the iPhone's linked helper, which has no helper/core);
 # `capture`: that and the reactor's record and tape (core's plain values), which a helper replay reads.
@@ -76,7 +76,7 @@ path = "tests/isolation.rs"
 required-features = ["local"]
 
 [dependencies]
-codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
+json = { package = "dispatch-protocol-json", path = "../protocol/json" }
 # The new protocol: its messages (the app's surface), its request layer, the host and its driver library.
 messages = { package = "dispatch-protocol-messages", path = "../protocol/messages" }
 state = { package = "dispatch-protocol-state", path = "../protocol/state" }
@@ -94,9 +94,9 @@ filestates = { package = "dispatch-protocol-files", path = "../plugins/files" }
 captures = { package = "dispatch-protocol-captures", path = "../captures", default-features = false, optional = true }
 
 zstd = { package = "dispatch-protocol-zstd", path = "../protocol/zstd" }
-
-[build-dependencies]
-codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
+udp_core = { package = "dispatch-helper-udp", path = "../udp" }
+files_native = { package = "dispatch-helper-files-native", path = "../files-native", optional = true }
+chat_core = { package = "dispatch-helper-chat-core", path = "../chat-core", optional = true }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

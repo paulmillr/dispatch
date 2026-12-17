@@ -16,7 +16,7 @@ use super::super::{
     tool::{self, text},
 };
 use crate::chat::Parsed;
-use codegen::json::Json;
+use json::Json;
 use messages::api::{ChatKind as RecordKind, ChatRecord as Record, ChatTool as Tool};
 use std::{
     collections::VecDeque,

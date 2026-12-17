@@ -14,6 +14,7 @@ path = "src/lib.rs"
 [dependencies]
 # The parts' types' behaviour (the generated `api` declares them).
 derive = { package = "dispatch-protocol-derive", path = "../derive" }
+sha256 = { package = "dispatch-protocol-sha256", path = "../sha256" }
 
 [build-dependencies]
 codegen = { package = "dispatch-protocol-codegen", path = "../codegen" }

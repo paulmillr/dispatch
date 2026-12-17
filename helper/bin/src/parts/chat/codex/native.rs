@@ -1,5 +1,5 @@
 //! Codex's external JSON fields projected directly into the generated chat values.
-use codegen::json::Json;
+use json::Json;
 use messages::api::{ChatChoice, ChatGoal, ChatModel, ChatUsage, ChatValue};
 use std::{collections::BTreeSet, io};
 
@@ -1190,15 +1190,15 @@ impl Reading {
 
 /// Native pending-input projection, ported from the Codex harness.
 pub(super) mod queue {
-pub fn input(text:&str,attachments:&[messages::api::ChatAttachment])->Vec<codegen::json::Json>{
-    use codegen::json::Json;
+pub fn input(text:&str,attachments:&[messages::api::ChatAttachment])->Vec<json::Json>{
+    use json::Json;
     let text=super::super::super::attachments::fallback(text,attachments);
     let object=|pairs:Vec<(&str,Json)>|Json::Object(pairs.into_iter().map(|(k,v)|(k.into(),v)).collect());
     let mut input=Vec::new();if !text.trim().is_empty(){input.push(object(vec![("type",Json::Text("text".into())),("text",Json::Text(text)),("text_elements",Json::List(Vec::new()))]));}
     input.extend(attachments.iter().filter(|a|a.image).map(|a|object(vec![("type",Json::Text("localImage".into())),("path",Json::Text(std::str::from_utf8(&a.path).unwrap().into()))])));input
 }
 // Port of upstream Codex queue.rs row/page and control.rs snapshot/check.
-use codegen::json::Json;
+use json::Json;
 use messages::api::{ChatMode,ChatPreview,ChatPreviewAttachment,ChatPreviewText,ChatQueued};
 use std::{collections::BTreeSet,io};
 fn invalid()->io::Error {io::Error::other("queue: The agent returned an invalid native queue.")}

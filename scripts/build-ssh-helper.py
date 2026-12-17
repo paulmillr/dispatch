@@ -5,6 +5,7 @@ three binaries into the app.
 Xcode runs the build in its own target, in parallel with the terminal frameworks, and the
 app target only installs the finished binaries (--install-only)."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import fcntl
 import gzip
@@ -162,21 +163,23 @@ def codec(messages, committed):
     return re.search(r"static let version: UInt64 = (\d+)", text).group(1) + "\n"
 
 
-def build(profile, target_dir, helper="helper", dry_run=False, capture=None):
+def build(profile, target_dir, helper="helper", dry_run=False, capture=None, host_only=None):
     settings = HELPERS[helper]
     capture = default_capture() if capture is None else capture
+    host_only = default_host_only(profile) if host_only is None else (host_only and profile != "release")
     # Debug test runs: recorded cases replay through the replay crate's peer (DISPATCH_REPLAY_PEER); `capture replace`
     # (test/scrub.py) replays native captures in the worker beside the helper.
     tools = ("replay-peer", "replay-worker", "replay-parent-worker") if capture else ()
-    artifacts = ARTIFACTS + tools
+    built_names = ("darwin-arm64",) if host_only else NAMES
+    artifacts = (*built_names, "version") + tools
     toolchain = ROOT / "build/rust"
     # Validate every required target without installing or fetching anything.
     if not dry_run:
         run("python3", str(ROOT / "scripts/setup-ssh-rust.py"), "--offline")
     target_dir = target_dir.resolve()
-    # Helpers without the capture feature keep their own Cargo cache, so switching between Debug and
-    # Release reuses each fully optimized link instead of redoing it. Both publish to target_dir/bin.
-    cache = target_dir if capture else target_dir / "without-capture"
+    # Share one Cargo target directory across capture/non-capture builds: Cargo keys feature sets by unit hash,
+    # so switching Debug/Release reuses shared dependencies (zstd, messages, term, mux, ssp, ...).
+    cache = target_dir
     if not dry_run:
         cache.mkdir(parents=True, exist_ok=True)
     app_version = release()
@@ -200,9 +203,11 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None):
         host = next(line.removeprefix("host: ") for line in rustc.splitlines() if line.startswith("host: "))
         # Apple silicon only: the app and every macOS SSH host it sets up (an Intel Mac falls back to plain SSH).
         darwin = ["aarch64-apple-darwin"]
+        linux_arches = () if host_only else ("aarch64", "x86_64")
         print(("Planning " if dry_run else "Building ") + helper +
               " (" + profile + (", capture" if capture else ", without capture") +
-              f", {len(darwin) + 2} targets in parallel)", flush=True)
+              (", host-only" if host_only else "") +
+              f", {len(darwin) + len(linux_arches)} target{'s' if len(darwin) + len(linux_arches) != 1 else ''} in parallel)", flush=True)
         linker = toolchain / "lib/rustlib" / host / "bin/rust-lld"
         linux_flags = ["-C", "linker=" + str(linker), "-C", "linker-flavor=ld.lld", "-C", "target-feature=+crt-static"]
         # One Cargo scheduler shares host dependencies and the CPU job budget
@@ -224,24 +229,28 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None):
             command += ["--target", target]
             if mac_flags is not None:
                 command += ["--config", "target." + target + ".rustflags=" + json.dumps(mac_flags)]
-        for arch in ("aarch64", "x86_64"):
+        for arch in linux_arches:
             target = arch + "-unknown-linux-musl"
             command += ["--target", target, "--config", "target." + target + ".rustflags=" + json.dumps(linux_flags)]
         output = target_dir / "bin"
         if dry_run:
             print(json.dumps(dict(command=command, cwd=str(crate),
                                   setup=["python3", str(ROOT / "scripts/setup-ssh-rust.py"), "--offline"],
-                                  outputs=[str(output / name) for name in NAMES]), indent=2))
+                                  outputs=[str(output / name) for name in built_names]), indent=2))
             return
         # Each variant keeps its last build, published to bin/ from there: switching between Debug and Release, or
         # building unchanged sources (a Swift edit, a VM given the host's build), runs no Cargo.
-        variant = target_dir / "variants" / (profile + ("-capture" if capture else "") + ("-symbols" if symbols() else ""))
+        variant = target_dir / "variants" / (profile + ("-capture" if capture else "") + ("-symbols" if symbols() else "") + ("-host-only" if host_only else ""))
         stamp = variant / "inputs"
-        parameters = [helper, profile, capture, symbols(), darwin, mac_flags, rustc, app_version]
+        parameters = [helper, profile, capture, symbols(), host_only, darwin, mac_flags, rustc, app_version]
         before = sources(helper, settings.get("codec"))
         if (stamp.is_file() and stamp.read_text() == inputs_key(parameters, before)
                 and all((variant / name).is_file() for name in artifacts)):
             print("Reusing the " + variant.name + " helper build: its inputs are unchanged", flush=True)
+            if host_only:
+                for name in NAMES:
+                    if name not in built_names:
+                        (output / name).unlink(missing_ok=True)
             publish(variant, output, artifacts)
             return
         stamp.unlink(missing_ok=True)
@@ -265,16 +274,21 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None):
             native = stage / "darwin-arm64"
             shutil.copyfile(cache / darwin[0] / profile / binary, native)
             run("codesign", "--force", "--sign", "-", "--identifier", "yachts.dispatch." + helper, str(native))
-            for arch in ("aarch64", "x86_64"):
+            for arch in linux_arches:
                 shutil.copyfile(cache / (arch + "-unknown-linux-musl") / profile / binary, stage / ("linux-" + arch))
-            for name in NAMES:
+            for name in built_names:
                 (stage / name).chmod(0o755)
                 replace_if_changed(stage / name, variant / name)
-            version = hashlib.sha256(b"".join(hashlib.sha256((variant / name).read_bytes()).digest() for name in NAMES)).hexdigest()
+            version = hashlib.sha256(b"".join(hashlib.sha256((variant / name).read_bytes()).digest() for name in built_names)).hexdigest()
             write_if_changed(variant / "version", version + "\n")
         for name in tools:
             if name != "replay-parent-worker":
                 replace_if_changed(cache / host / profile / name, variant / name)
+        if host_only:
+            # Never leave stale Linux helpers in bin/ after a host-only build.
+            for name in NAMES:
+                if name not in built_names:
+                    (output / name).unlink(missing_ok=True)
         publish(variant, output, artifacts)
         # Sources edited during the build may not be in it; only the generated API's own rewrite is.
         after = sources(helper, settings.get("codec"))
@@ -305,15 +319,21 @@ def install(target_dir, helper="helper"):
     compressed = NAMES if phone else COMPRESSED
     for directory in (compatibility, destination):
         directory.mkdir(parents=True, exist_ok=True)
+        compress_jobs = []
         for name in ARTIFACTS:
             # The Mac app's darwin-arm64 links to the one signed dispatch-helper (scripts/bundle-helper.sh).
             if directory == destination and name == "darwin-arm64" and not phone:
                 continue
             if directory == destination and name in compressed:
-                replace_if_changed(output / name, directory / (name + ".gz"), compress=True)
-                (directory / name).unlink(missing_ok=True)
+                compress_jobs.append((output / name, directory / (name + ".gz"), directory / name))
                 continue
             replace_if_changed(output / name, directory / name)
+        if compress_jobs:
+            with ThreadPoolExecutor(max_workers=len(compress_jobs)) as pool:
+                futures = [pool.submit(replace_if_changed, src, dst, True) for src, dst, _ in compress_jobs]
+                for future, (_, _, stale) in zip(futures, compress_jobs):
+                    future.result()
+                    stale.unlink(missing_ok=True)
     # ssh.open's payloads are named by platform: a macOS host takes darwin-universal (this Mac's signed helper).
     alias = destination / ("darwin-universal" + (".gz" if phone else ""))
     staging = alias.with_name(alias.name + ".next")
@@ -394,6 +414,12 @@ def symbols():
     return os.environ.get("DISPATCH_HELPER_SYMBOLS") == "1"
 
 
+def default_host_only(profile):
+    # Opt-in fast local iteration (skips Linux cross-targets); never active for Release or Xcode archives.
+    return (profile != "release" and os.environ.get("CONFIGURATION") != "Release"
+            and os.environ.get("ACTION") != "install" and os.environ.get("DISPATCH_HELPER_HOST_ONLY") == "1")
+
+
 def default_profile():
     # The fully optimized helper (fat LTO, no incremental builds) takes ~35s to rebuild after any edit,
     # so it is reserved for archives and explicit requests (`./build.sh --release`); other builds use `local`.
@@ -412,6 +438,8 @@ if __name__ == "__main__":
                         help="Default: release for Xcode archives or DISPATCH_HELPER_PROFILE=release, local otherwise")
     parser.add_argument("--target-dir", type=Path, default=ROOT / "build/helper-rust",
                         help="Cargo output directory; override for isolated cold-build measurements")
+    parser.add_argument("--host-only", action="store_true", default=None,
+                        help="Build only the host target for local iteration (ignored for release)")
     parser.add_argument("--dry-run", action="store_true", help="Print build commands and outputs without writing files")
     args = parser.parse_args()
     if args.profile not in ("local", "release"):
@@ -419,7 +447,7 @@ if __name__ == "__main__":
     if args.install_only and args.dry_run:
         parser.error("--install-only cannot be combined with --dry-run")
     if not args.install_only:
-        build(args.profile, args.target_dir, dry_run=args.dry_run)
+        build(args.profile, args.target_dir, dry_run=args.dry_run, host_only=args.host_only)
     # Debug builds (the capture feature) check the helper against the corpus right after building it.
     if args.build_only and default_capture() and not args.dry_run:
         verify(args.target_dir.resolve())

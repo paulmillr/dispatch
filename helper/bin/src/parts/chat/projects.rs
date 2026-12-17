@@ -2,7 +2,7 @@
 //! host's agents worked in, newest first, from their own session stores (Claude Code projects, Codex rollouts, Pi
 //! sessions). Reads only: the first lines of a bounded number of session files and their modification times. A worker
 //! reads them, off the reactor; the whole answer is one fact on its tape section, so a replay never reads the disk.
-use codegen::json::Json;
+use json::Json;
 use messages::api;
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Read}, path::{Path, PathBuf}, time::UNIX_EPOCH};
 use std::os::unix::ffi::OsStrExt;

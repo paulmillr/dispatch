@@ -1,10 +1,10 @@
 //! Native Codex integration; external JSON ends at these typed projections.
 pub mod native;
-pub(crate) mod side;
-pub mod install;
-pub mod rpc;
+pub(crate) use chat_core::codex::side;
+pub use chat_core::codex::install;
+pub use chat_core::codex::rpc;
 pub mod endpoint;
-pub mod websocket;
+pub use chat_core::codex::websocket;
 pub mod connection;
 mod backend;
 mod discovery;

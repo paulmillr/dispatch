@@ -592,8 +592,8 @@ fn side(mode:Side) {
                         app.call(send+50,commands::ChatOpen::PART,commands::ChatOpen::ID,api::ChatOpenParams{object:output,key:api::ChatKey::Output(api::ChatKeyOutput{chat:target,record:record.id})}.encoded());app.result(send+50);
                         let Envelope::Notify(n)=app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Chat(notify::Chat::Text(v))) if v.object==output&&v.text.is_some())))else{unreachable!()};
                         let Some(Notify::Chat(notify::Chat::Text(v)))=Notify::read(n.part,n.notify,&n.data)else{unreachable!()};
-                        let document=codegen::json::Json::parse(v.text.as_deref().unwrap()).unwrap();
-                        let codegen::json::Json::Object(answers)=document.get("answers").unwrap()else{panic!("native answers are an object")};
+                        let document=json::Json::parse(v.text.as_deref().unwrap()).unwrap();
+                        let json::Json::Object(answers)=document.get("answers").unwrap()else{panic!("native answers are an object")};
                         let answers=answers.iter().map(|(key,value)|(key.as_str(),value.get("answers").unwrap().list().unwrap().iter().map(|value|value.text().unwrap()).collect::<Vec<_>>())).collect::<std::collections::BTreeMap<_,_>>();
                         assert_eq!(answers,if skip{[("approach",vec![]),("detail",vec![])].into()}else{[("approach",vec!["Small change (Recommended)"]),("detail",vec!["Custom side answer λ"])].into()});
                     }

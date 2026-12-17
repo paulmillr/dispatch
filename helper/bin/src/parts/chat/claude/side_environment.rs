@@ -1,6 +1,6 @@
 //! Claude side launch settings selected from the verified parent.
 use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf},io::{self,Read}};
-use codegen::json::Json;
+use json::Json;
 
 /// The parent's variables every side takes (docs/security.md, Side conversations), read from the
 /// parent process (upstream CodexProcess.sideEnvironment): the process basics an `apiKeyHelper`

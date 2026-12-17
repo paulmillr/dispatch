@@ -1,5 +1,5 @@
 //! Claude's native JSONL history, including invisible parent links. No filesystem or runtime effects.
-use codegen::json::Json;
+use json::Json;
 use messages::api::{self,ChatKind};
 use std::{collections::{BTreeMap,BTreeSet,VecDeque},io,path::{Path,PathBuf}};
 mod identity;

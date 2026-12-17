@@ -927,16 +927,9 @@ impl Link for Stream {
 #[path = "udp.test.rs"]
 mod tests;
 
-pub mod conn;
-mod flight;
-pub mod frame;
-pub mod key;
-pub mod pace;
-mod set;
-mod stream;
-pub(crate) use stream::Ranges;
-pub mod way;
-mod wire;
+pub use udp_core::{conn, frame, key, pace, way};
+pub(crate) use udp_core::stream::Ranges;
+use udp_core::stream;
 pub mod socket;
 pub mod bind;
 

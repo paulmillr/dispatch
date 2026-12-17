@@ -46,7 +46,7 @@ fn a_claude_status_line_run_is_its_sessions_limits() {
 #[test]
 fn agy_hooks_report_lifecycle_only() {
     for name in ["PreInvocation","SessionStart","Stop","PreToolUse","PermissionRequest"] {
-        let doc=codegen::json::Json::parse(&format!(r#"{{"hookEventName":"{name}","conversationId":"12345678-1234-1234-1234-123456789abc","transcriptPath":"/other/path"}}"#)).unwrap();
+        let doc=json::Json::parse(&format!(r#"{{"hookEventName":"{name}","conversationId":"12345678-1234-1234-1234-123456789abc","transcriptPath":"/other/path"}}"#)).unwrap();
         let event=super::read(doc,"agy");
         if matches!(name,"PermissionRequest"|"PreToolUse"){assert!(event.is_err());continue}
         let submission=event.unwrap();

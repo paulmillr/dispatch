@@ -1,5 +1,5 @@
 //! Codex native tool fields and external output presentation; no helper wire or runtime values.
-use codegen::json::Json;
+use json::Json;
 use messages::api::{self,ChatContent as Block,ChatTool as Tool};
 use std::path::Path;
 use super::records::decode;

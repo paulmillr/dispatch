@@ -1,10 +1,9 @@
 //! Claude's native hook/control JSON at the external edge. Only generated questions/answers cross the helper link.
-use codegen::json::Json;
+use json::Json;
 use messages::api::{ChatAnswer, ChatChoice, ChatContent, ChatContentCode, ChatInteraction, ChatQuestion, ChatReply};
 use std::collections::BTreeMap;
 
-#[path = "grapheme.rs"]
-mod grapheme;
+use chat_core::grapheme;
 
 pub struct Request {
     pub interaction: ChatInteraction,

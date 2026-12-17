@@ -1,6 +1,6 @@
 //! Attachments in harness transcripts: what history shows of a user message's images and stored files.
 use crate::parts::chat::{claude, pi};
-use codegen::json::Json;
+use json::Json;
 use messages::api::{ChatContent, ChatContentFile, ChatKind};
 use std::path::Path;
 

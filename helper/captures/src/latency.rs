@@ -11,7 +11,7 @@ struct Pending { row:Row,text:Option<String>,seen:usize }
 
 impl Row {
     fn write(&self, result:Option<(u64,u64)>,status:&str,out:&mut impl Write)->io::Result<()> {
-        let quoted=|v:&str|codegen::json::Json::Text(v.to_owned()).write();
+        let quoted=|v:&str|json::Json::Text(v.to_owned()).write();
         let (record,ns)=match result {
             Some((record,clock))=>(record.to_string(),clock.checked_sub(self.clock).ok_or_else(||invalid("latency clock went backwards"))?.to_string()),
             None=>("null".into(),"null".into()),

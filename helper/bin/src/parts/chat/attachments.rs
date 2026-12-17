@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::{fs::File, io::{self, Write}, os::unix::fs::MetadataExt};
 use messages::api::{ChatAttachment,ChatContent,ChatContentFile};
-use codegen::json::Json;
+use json::Json;
 use super::tool::text;
 pub const LIMIT: u64 = 8 << 20;
 pub const COUNT: usize = 10;

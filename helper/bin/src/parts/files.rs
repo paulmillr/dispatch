@@ -37,7 +37,7 @@ use super::work;
 #[cfg(feature = "local")]
 #[path = "files/native.rs"] mod native;
 #[cfg(feature = "local")]
-#[path = "files/packs.rs"] pub(crate) mod packs;
+pub(crate) use files_native::packs;
 #[cfg(feature = "local")]
 use crate::watch as observe;
 

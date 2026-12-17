@@ -1,6 +1,6 @@
 //! Pi archive selection follows its native parent links, including invisible entries.
 use super::{Key,Page,Parsed};
-use codegen::json::Json;
+use json::Json;
 use std::{collections::VecDeque,io,sync::atomic::AtomicBool};
 
 fn text<'a>(value:&'a Json,key:&str)->Option<&'a str> {value.get(key)?.text()}

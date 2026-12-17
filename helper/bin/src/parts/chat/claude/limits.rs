@@ -4,7 +4,7 @@
 //! session's one run of it and puts the file back, byte for byte. The command is the installed hook's; Claude's JSON comes
 //! in like a hook's and only `rate_limits` is kept. A status line that arrives with no read waiting was left by a helper
 //! that died mid-read: its entry is taken out again (`repair`). docs/security.md, Agent chat.
-use codegen::json::Json;
+use json::Json;
 use messages::api::ChatLimitWindow;
 use std::{io, path::{Path, PathBuf}};
 use super::super::write::{self, Expected, Guard};

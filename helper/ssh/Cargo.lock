@@ -247,12 +247,15 @@ dependencies = [
 name = "dispatch-helper"
 version = "0.1.0"
 dependencies = [
+ "dispatch-helper-chat-core",
+ "dispatch-helper-files-native",
+ "dispatch-helper-udp",
  "dispatch-protocol-captures",
  "dispatch-protocol-chat",
- "dispatch-protocol-codegen",
  "dispatch-protocol-files",
  "dispatch-protocol-git",
  "dispatch-protocol-interop",
+ "dispatch-protocol-json",
  "dispatch-protocol-messages",
  "dispatch-protocol-mux",
  "dispatch-protocol-predict",
@@ -264,11 +267,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "dispatch-helper-chat-core"
+version = "0.1.0"
+dependencies = [
+ "dispatch-protocol-chat",
+ "dispatch-protocol-json",
+ "dispatch-protocol-messages",
+]
+
+[[package]]
+name = "dispatch-helper-files-native"
+version = "0.1.0"
+dependencies = [
+ "dispatch-protocol-messages",
+ "dispatch-protocol-zstd",
+]
+
+[[package]]
+name = "dispatch-helper-udp"
+version = "0.1.0"
+dependencies = [
+ "dispatch-protocol-codegen",
+ "dispatch-protocol-messages",
+ "dispatch-protocol-ssp",
+ "dispatch-protocol-zstd",
+]
+
+[[package]]
 name = "dispatch-protocol-captures"
 version = "0.1.0"
 dependencies = [
  "dispatch-capture-trace",
  "dispatch-protocol-codegen",
+ "dispatch-protocol-json",
  "dispatch-protocol-messages",
  "dispatch-protocol-ssp",
  "dispatch-protocol-state",
@@ -286,6 +317,10 @@ dependencies = [
 [[package]]
 name = "dispatch-protocol-codegen"
 version = "0.1.0"
+dependencies = [
+ "dispatch-protocol-json",
+ "dispatch-protocol-sha256",
+]
 
 [[package]]
 name = "dispatch-protocol-derive"
@@ -322,11 +357,16 @@ name = "dispatch-protocol-isolation"
 version = "0.1.0"
 
 [[package]]
+name = "dispatch-protocol-json"
+version = "0.1.0"
+
+[[package]]
 name = "dispatch-protocol-messages"
 version = "0.1.0"
 dependencies = [
  "dispatch-protocol-codegen",
  "dispatch-protocol-derive",
+ "dispatch-protocol-sha256",
 ]
 
 [[package]]
@@ -342,6 +382,10 @@ version = "0.1.0"
 dependencies = [
  "dispatch-protocol-term",
 ]
+
+[[package]]
+name = "dispatch-protocol-sha256"
+version = "0.1.0"
 
 [[package]]
 name = "dispatch-protocol-ssh"

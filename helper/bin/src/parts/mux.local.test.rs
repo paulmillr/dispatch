@@ -22,7 +22,7 @@ mod revoke;
 #[cfg(target_os = "linux")]
 #[path = "mux.bound.test.rs"]
 mod bound;
-use codegen::json::Json;
+use json::Json;
 #[path = "mux.ended.test.rs"]
 mod ended;
 #[path = "mux.cancel.test.rs"]

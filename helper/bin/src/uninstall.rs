@@ -7,7 +7,7 @@
 //! A handler is Dispatch's when its command runs a dispatch-helper* executable as `hook <agent>`,
 //! from any path, so stale entries of older helpers go too. Other handlers and settings stay;
 //! matcher groups and events left empty by the removal are dropped.
-use codegen::json::Json;
+use json::Json;
 #[derive(Clone, Copy)]
 pub enum Format { Antigravity, Compact, PrettySortedUnescaped }
 use std::{

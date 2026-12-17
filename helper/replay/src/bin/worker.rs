@@ -19,7 +19,7 @@ fn main() -> std::process::ExitCode {
                 let status = if error.get_ref().is_some_and(|inner|inner.is::<WrongBuild>()) { "wrong build" }
                     else if matches!(error.kind(),io::ErrorKind::Unsupported|io::ErrorKind::InvalidInput) { "not replayable" } else { "diverged" };
                 let reason = error.to_string();
-                let value = codegen::json::Json::Object(vec![("status".into(),codegen::json::Json::Text(status.into())),("reason".into(),codegen::json::Json::Text(reason))]);
+                let value = json::Json::Object(vec![("status".into(),json::Json::Text(status.into())),("reason".into(),json::Json::Text(reason))]);
                 println!("{}",value.write());
                 eprintln!("helper replay: {error}");std::process::ExitCode::FAILURE
             },

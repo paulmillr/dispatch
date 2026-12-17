@@ -6,13 +6,14 @@ extern crate self as messages;
 
 pub mod context;
 /// Shared CPU-selected SHA-256 and portable comparison path.
-#[allow(unsafe_code)]
-pub mod sha256 { include!(concat!(env!("OUT_DIR"), "/sha256.rs")); }
+pub use sha256;
 pub mod ranges;
 pub mod schema;
 pub mod wire;
 
 include!(concat!(env!("OUT_DIR"), "/messages.rs"));
+#[cfg(test)]
+include!(concat!(env!("OUT_DIR"), "/messages_legacy.rs"));
 
 /// The parts' definitions (`api/<N>.json`, one file per version): their types, `Command` and `Notify`, and the
 /// envelope that carries them (helper/protocol/codegen `api`).

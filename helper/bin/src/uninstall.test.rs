@@ -1,5 +1,5 @@
 //! Removal uses only an isolated account fixture, including its configured agent directories.
-use codegen::json::Json;
+use json::Json;
 use std::{collections::BTreeMap, os::unix::fs::DirBuilderExt, path::{Path, PathBuf}, process::{Command, Output}};
 
 struct Home(PathBuf);
