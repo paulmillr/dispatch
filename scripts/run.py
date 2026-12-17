@@ -393,6 +393,9 @@ def main():
     parser.add_argument('--build-number', metavar='N',
                         help='CFBundleVersion of every app (CURRENT_PROJECT_VERSION), e.g. 20261030.1345: App Store '
                              'Connect takes each number once per version')
+    parser.add_argument('--no-dsym', action='store_true',
+                        help='with --release: skip dSYM generation (DEBUG_INFORMATION_FORMAT=dwarf) for faster local '
+                             'Release builds; never used for --archive or release scripts')
     args = parser.parse_args()
     if args.build_number is not None and not re.fullmatch(r'[0-9]+(\.[0-9]+){0,2}', args.build_number):
         parser.error('--build-number is one to three dot-separated integers')
@@ -418,6 +421,8 @@ def main():
                      os.environ.get('CONFIGURATION', 'Debug'))
     env = dict(environment(), CONFIGURATION=configuration,
                DISPATCH_SETUP_OFFLINE=os.environ.get('DISPATCH_SETUP_OFFLINE', '0'))
+    if args.ios:
+        env.setdefault('DISPATCH_MOBILE_PLATFORM', 'iphoneos' if (args.ios_device is not None or args.archive) else 'iphonesimulator')
     # The production build is the one shipped: size-optimized helpers and a stripped app (dSYM beside it).
     production = configuration == 'Release'
     if production:
@@ -452,7 +457,7 @@ def main():
             ui.step('Preparing dependencies', ['bash', 'scripts/setup.sh', *(['--mobile'] if args.ios else [])], env,
                     interactive=True)
             ui.step('Generating Xcode project',
-                    ['python3', 'scripts/generate-project.py'], env)
+                    ['python3', 'scripts/generate-project.py', '--mobile' if args.ios else '--mac'], env)
             if args.ios:
                 phone = find_iphone(ui, args, env) if args.ios_device is not None else None
                 watch = simulator = None
@@ -467,7 +472,7 @@ def main():
                                          ios_target(args, phone, simulator))
                 command = ['xcodebuild', '-project', 'DispatchMobile.xcodeproj', '-scheme', 'DispatchMobile',
                            '-configuration', configuration, '-destination', destination,
-                           '-derivedDataPath', IOS_DERIVED_DATA, 'build']
+                           '-derivedDataPath', IOS_DERIVED_DATA, 'COMPILER_INDEX_STORE_ENABLE=NO', 'build']
                 if args.archive:
                     # Ad hoc, with each target's entitlements (the watch's App Group): export on the signing machine
                     # replaces the signature with Apple Distribution and the App Store profiles (docs/releasing.md).
@@ -477,6 +482,8 @@ def main():
                     # Automatic signing from the command line: Xcode's account makes or renews the certificate and
                     # the profile (7 days for a free Apple ID) and registers the phone with the team.
                     command[-1:-1] = ['-allowProvisioningUpdates', '-allowProvisioningDeviceRegistration']
+                if args.no_dsym and production and not args.archive:
+                    command.append('DEBUG_INFORMATION_FORMAT=dwarf')
                 if args.build_number:
                     command.append(f'CURRENT_PROJECT_VERSION={args.build_number}')
                 if env.get('DISPATCH_BUILD_JOBS'):
@@ -500,12 +507,14 @@ def main():
                 helper_complete = Path(progress) / 'helper-complete'
                 command = ['xcodebuild', '-project', 'Dispatch.xcodeproj',
                         '-scheme', 'Dispatch', '-configuration', configuration,
-                        '-derivedDataPath', 'build', 'build']
+                        '-derivedDataPath', 'build', 'COMPILER_INDEX_STORE_ENABLE=NO', 'build']
                 # Environment, not a build setting: a per-run command-line setting changes every target's build
                 # description, so each build recompiled everything from scratch.
                 env['DISPATCH_HELPER_BUILD_COMPLETE'] = str(helper_complete)
                 if production:
                     command.append('DISPATCH_STRIP_APP=YES')
+                    if args.no_dsym:
+                        command.append('DEBUG_INFORMATION_FORMAT=dwarf')
                 if args.build_number:
                     command.append(f'CURRENT_PROJECT_VERSION={args.build_number}')
                 if env.get('DISPATCH_BUILD_JOBS'):

@@ -221,14 +221,31 @@ fn keys_and_call_numbers_follow_the_definitions() {
 #[test]
 fn committed_swift_is_what_the_definitions_generate() {
     let swift = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../swift");
-    for (generated, name) in [
-        (include_str!(concat!(env!("OUT_DIR"), "/Api.swift")), "Sources/DispatchWire/Api.swift"),
-        (include_str!(concat!(env!("OUT_DIR"), "/Example.swift")), "Tests/DispatchWireTests/Example.swift"),
-    ] {
-        let path = swift.join(name);
-        // A copy of this crate alone has no Swift package beside it.
-        let Ok(committed) = std::fs::read_to_string(&path) else { continue };
-        assert!(committed == generated, "{} is not what the definitions generate (they are in {}): put that copy back", path.display(), env!("OUT_DIR"));
+    let wire_dir = swift.join("Sources/DispatchWire");
+    let wire_out = std::path::Path::new(env!("OUT_DIR")).join("dispatch_wire");
+    let expected: std::collections::BTreeSet<String> = include_str!(concat!(env!("OUT_DIR"), "/dispatch_wire_manifest.txt"))
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    if wire_dir.is_dir() {
+        for file in &expected {
+            let path = wire_dir.join(file);
+            let generated = std::fs::read_to_string(wire_out.join(file)).unwrap();
+            let committed = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("missing {}: {e}", path.display()));
+            assert!(committed == generated, "{} is not what the definitions generate (they are in {}): put that copy back", path.display(), wire_out.display());
+        }
+        for entry in std::fs::read_dir(&wire_dir).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if (name == "Api.swift" || name.starts_with("Api+")) && name.ends_with(".swift") {
+                assert!(expected.contains(&name), "unexpected stale generated file in {}: {name}", wire_dir.display());
+            }
+        }
+    }
+    let example = swift.join("Tests/DispatchWireTests/Example.swift");
+    if let Ok(committed) = std::fs::read_to_string(&example) {
+        let generated = include_str!(concat!(env!("OUT_DIR"), "/Example.swift"));
+        assert!(committed == generated, "{} is not what the definitions generate (they are in {}): put that copy back", example.display(), env!("OUT_DIR"));
     }
 }
 

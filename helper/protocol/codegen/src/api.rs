@@ -459,13 +459,14 @@ pub fn rust(api: &Api) -> String {
     out + &crate::objects::rust(api) + &crate::calls::rust(api)
 }
 
-pub fn swift(api: &Api, ns: &str) -> String {
+fn swift_sections(api: &Api, ns: &str) -> (String, String, String) {
     let g = crate::swift::Gen::new(&api.defs, ns);
-    let mut out = format!("    public static let version: Swift.UInt32 = {}\n\n    /// A command's descriptor (`{ns}.Commands.<Part><Command>`): its numbers, params and result.\n    public protocol Call {{\n        associatedtype Params\n        associatedtype Result\n        static var part: Swift.UInt16 {{ get }}\n        static var id: Swift.UInt16 {{ get }}\n        static var name: Swift.String {{ get }}\n        /// Its \"last one wins\" params fields.\n        static var key: [Swift.String]? {{ get }}\n        static func command(_ params: Params) -> {ns}.Command\n        static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result?\n        static func writeResult(_ v: Result, _ w: inout WireWriter)\n    }}\n\n{}", api.defs.version, g.types());
+    let mut header = format!("    public static let version: Swift.UInt32 = {}\n\n    /// A command's descriptor (`{ns}.Commands.<Part><Command>`): its numbers, params and result.\n    public protocol Call {{\n        associatedtype Params\n        associatedtype Result\n        static var part: Swift.UInt16 {{ get }}\n        static var id: Swift.UInt16 {{ get }}\n        static var name: Swift.String {{ get }}\n        /// Its \"last one wins\" params fields.\n        static var key: [Swift.String]? {{ get }}\n        static func command(_ params: Params) -> {ns}.Command\n        static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result?\n        static func writeResult(_ v: Result, _ w: inout WireWriter)\n    }}\n\n", api.defs.version);
+    let mut tail = String::new();
     for (name, values) in &api.names {
         let entries: String = values.iter().map(|(_, key, text)| format!("        public static let {} = {}\n", crate::swift::ident(key), Json::Text(text.clone()).write())).collect();
         let all = values.iter().map(|(_, key, _)| crate::swift::ident(key)).collect::<Vec<_>>().join(", ");
-        out += &format!("    /// The declared string names of {}.\n    public enum {}Names {{\n{entries}        public static let all: [Swift.String] = [{all}]\n    }}\n\n", camel(name), camel(name));
+        tail += &format!("    /// The declared string names of {}.\n    public enum {}Names {{\n{entries}        public static let all: [Swift.String] = [{all}]\n    }}\n\n", camel(name), camel(name));
     }
     let mut descriptors = String::new();
     for (enumeration, plural, entries) in [("Command", "commands", &api.commands), ("Notify", "notifications", &api.notifies)] {
@@ -499,9 +500,48 @@ pub fn swift(api: &Api, ns: &str) -> String {
             let cases = entries.iter().map(|e| format!("({}, {})", e.part.0, e.id)).collect::<Vec<_>>().join(", ");
             format!("\n        /// Whether this version declares the notification, independently of its payload.\n        public static func knows(_ part: Swift.UInt16, _ id: Swift.UInt16) -> Swift.Bool {{\n            switch (part, id) {{\n            case {cases}: true\n            default: false\n            }}\n        }}\n")
         } else { String::new() };
-        out += &format!("    /// The app's {plural} (spec \"How protocol works?\"): one case per part, each the part's own.\n    public enum {enumeration}: Swift.Hashable, Swift.Sendable {{\n{cases}\n{inner}\n        /// Its part's number and its own within the part.\n        public var id: (part: Swift.UInt16, id: Swift.UInt16) {{\n            switch self {{\n{ids}            }}\n        }}\n\n        /// Writes its data.\n        public func write(_ w: inout WireWriter) {{\n            switch self {{\n{writes}            }}\n        }}\n\n        public func encoded() -> [Swift.UInt8] {{\n            var w = WireWriter()\n            write(&w)\n            return w.out\n        }}\n\n        /// One from its part's number, its own and its data; nil for one this version does not know or data that does\n        /// not read.\n        public static func read(_ part: Swift.UInt16, _ id: Swift.UInt16, _ bytes: Swift.UnsafeRawBufferPointer) -> {enumeration}? {{\n            switch (part, id) {{\n{reads}            default: nil\n            }}\n        }}\n{known}    }}\n\n");
+        tail += &format!("    /// The app's {plural} (spec \"How protocol works?\"): one case per part, each the part's own.\n    public enum {enumeration}: Swift.Hashable, Swift.Sendable {{\n{cases}\n{inner}\n        /// Its part's number and its own within the part.\n        public var id: (part: Swift.UInt16, id: Swift.UInt16) {{\n            switch self {{\n{ids}            }}\n        }}\n\n        /// Writes its data.\n        public func write(_ w: inout WireWriter) {{\n            switch self {{\n{writes}            }}\n        }}\n\n        public func encoded() -> [Swift.UInt8] {{\n            var w = WireWriter()\n            write(&w)\n            return w.out\n        }}\n\n        /// One from its part's number, its own and its data; nil for one this version does not know or data that does\n        /// not read.\n        public static func read(_ part: Swift.UInt16, _ id: Swift.UInt16, _ bytes: Swift.UnsafeRawBufferPointer) -> {enumeration}? {{\n            switch (part, id) {{\n{reads}            default: nil\n            }}\n        }}\n{known}    }}\n\n");
     }
-    format!("// Generated by helper/protocol/codegen from a parts' definitions directory (version {}): do not edit.\n\n/// The parts' types, `Commands` each command's descriptor.\npublic enum {ns} {{\n    public enum Commands {{}}\n}}\n\nextension {ns} {{\n{out}}}\n\nextension {ns}.Commands {{\n{descriptors}}}\n", api.defs.version)
+    let _ = &mut header;
+    (header, tail, descriptors)
+}
+
+pub fn swift(api: &Api, ns: &str) -> String {
+    let g = crate::swift::Gen::new(&api.defs, ns);
+    let (header, tail, descriptors) = swift_sections(api, ns);
+    format!("// Generated by helper/protocol/codegen from a parts' definitions directory (version {}): do not edit.\n\n/// The parts' types, `Commands` each command's descriptor.\npublic enum {ns} {{\n    public enum Commands {{}}\n}}\n\nextension {ns} {{\n{header}{}{tail}}}\n\nextension {ns}.Commands {{\n{descriptors}}}\n", api.defs.version, g.types())
+}
+
+/// Same Swift declarations as `swift()`, split into `{ns}.swift`, per-part `{ns}+<Part>.swift`, and
+/// `{ns}+Commands.swift` so Swift compiles the protocol in parallel across cores instead of one 21k-line file.
+pub fn swift_files(api: &Api, ns: &str) -> Vec<(String, String)> {
+    let g = crate::swift::Gen::new(&api.defs, ns);
+    let (header, tail, descriptors) = swift_sections(api, ns);
+    let banner = format!("// Generated by helper/protocol/codegen from a parts' definitions directory (version {}): do not edit.\n\n", api.defs.version);
+    let mut part_buckets: Vec<(String, String)> = api.parts.iter().map(|p| (p.name.clone(), String::new())).collect();
+    let mut shared_types = String::new();
+    for t in &api.defs.types {
+        let prefix = t.name.split('_').next().unwrap_or("");
+        if let Some((_, bucket)) = part_buckets.iter_mut().find(|(p, _)| p == prefix) {
+            g.type_def(t, bucket);
+        } else {
+            g.type_def(t, &mut shared_types);
+        }
+    }
+    let mut files = Vec::new();
+    files.push((
+        format!("{ns}.swift"),
+        format!("{banner}/// The parts' types, `Commands` each command's descriptor.\npublic enum {ns} {{\n    public enum Commands {{}}\n}}\n\nextension {ns} {{\n{header}{shared_types}{tail}}}\n"),
+    ));
+    for (part, body) in part_buckets {
+        if !body.is_empty() {
+            files.push((format!("{ns}+{}.swift", camel(&part)), format!("{banner}extension {ns} {{\n{body}}}\n")));
+        }
+    }
+    if !descriptors.is_empty() {
+        files.push((format!("{ns}+Commands.swift"), format!("{banner}extension {ns}.Commands {{\n{descriptors}}}\n")));
+    }
+    files
 }
 
 /// Names as string literals (field names: no escapes), comma separated.

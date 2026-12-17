@@ -18,8 +18,8 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
     OTHER_LDFLAGS: ["-lc++"]
     OTHER_SWIFT_FLAGS: ["-Xcc", "-Wno-incomplete-umbrella"]
-    # CZstd: the app journal's capture files (target Zstd).
-    SWIFT_INCLUDE_PATHS: ["$(SRCROOT)/Vendor/Zstd"]
+    SWIFT_EMIT_LOC_STRINGS: NO
+    EAGER_COMPILATION: YES
     # `./build.sh --release` sets YES: the shipped app is stripped (its symbols stay in the dSYM). Off for
     # other Release builds, whose app hosts the tests (BUNDLE_LOADER needs its symbols).
     DISPATCH_STRIP_APP: NO

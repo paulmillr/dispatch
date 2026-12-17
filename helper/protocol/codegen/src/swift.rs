@@ -59,17 +59,22 @@ impl<'d> Gen<'d> {
         Gen { d, ns }
     }
 
+    /// One type, inside the namespace.
+    pub(crate) fn type_def(&self, t: &crate::model::Type, out: &mut String) {
+        match &t.body {
+            Body::Message(fields) => self.message(&t.name, &t.doc, fields, out),
+            Body::Struct(fields) => self.structure(&t.name, &t.doc, fields, out),
+            Body::Enum(width, values) => self.enumeration(&t.name, &t.doc, *width, values, out),
+            Body::Flags(bits) => self.flags(&t.name, &t.doc, bits, out),
+            Body::Union(variants) => self.union(&t.name, &t.doc, variants, out),
+        }
+    }
+
     /// Every type, inside the namespace.
     pub(crate) fn types(&self) -> String {
         let mut out = String::new();
         for t in &self.d.types {
-            match &t.body {
-                Body::Message(fields) => self.message(&t.name, &t.doc, fields, &mut out),
-                Body::Struct(fields) => self.structure(&t.name, &t.doc, fields, &mut out),
-                Body::Enum(width, values) => self.enumeration(&t.name, &t.doc, *width, values, &mut out),
-                Body::Flags(bits) => self.flags(&t.name, &t.doc, bits, &mut out),
-                Body::Union(variants) => self.union(&t.name, &t.doc, variants, &mut out),
-            }
+            self.type_def(t, &mut out);
         }
         out
     }

@@ -54,6 +54,7 @@ def release():
 # The generated Swift API: the messages build rewrites it when the definitions change it (helper/protocol/messages
 # build.rs), so it may differ after a build.
 REGISTRY = "helper/protocol/swift/Sources/DispatchWire/Api.swift"
+REGISTRY_PREFIX = "helper/protocol/swift/Sources/DispatchWire/Api+"
 # The last corpus replay that passed (verify): the helper and corpus it passed on.
 REPLAY_STAMP = "replay-verified.json"
 
@@ -85,12 +86,21 @@ def tree(*tops, skip=()):
     return sorted((str(path.relative_to(ROOT)), path) for path in paths)
 
 
-def sources(helper, codec):
-    """The build's inputs by content, not mtime: a VM given the same sources computes the same digests, so it
-    reuses a helper the host built (test/vm.py syncs it) instead of building and replaying the corpus again."""
+def sources(helper, codec, content=True):
+    """The build's inputs by content (or stat metadata when `content=False`): a VM given the same sources computes
+    the same content digests, so it reuses a helper the host built (test/vm.py syncs it) instead of building and
+    replaying the corpus again. Local unchanged rebuilds hit the fast stat stamp (~10 ms instead of hashing ~25 MB)."""
     inputs = (helper, *INPUTS) + ((str(codec.relative_to(ROOT)),) if codec else ())
-    return {name: "link:" + os.readlink(path) if path.is_symlink() else digest_file(path)
-            for name, path in tree(*inputs, skip=(helper + "/target",))}
+    result = {}
+    for name, path in tree(*inputs, skip=(helper + "/target",)):
+        if path.is_symlink():
+            result[name] = "link:" + os.readlink(path)
+        elif content:
+            result[name] = digest_file(path)
+        else:
+            st = path.stat()
+            result[name] = f"{st.st_size} {st.st_mtime_ns} {st.st_ctime_ns} {st.st_ino}"
+    return result
 
 
 def inputs_key(parameters, files):
@@ -173,9 +183,6 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None, hos
     built_names = ("darwin-arm64",) if host_only else NAMES
     artifacts = (*built_names, "version") + tools
     toolchain = ROOT / "build/rust"
-    # Validate every required target without installing or fetching anything.
-    if not dry_run:
-        run("python3", str(ROOT / "scripts/setup-ssh-rust.py"), "--offline")
     target_dir = target_dir.resolve()
     # Share one Cargo target directory across capture/non-capture builds: Cargo keys feature sets by unit hash,
     # so switching Debug/Release reuses shared dependencies (zstd, messages, term, mux, ssp, ...).
@@ -192,6 +199,20 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None, hos
     binary = "dispatch-" + helper
     protocol = settings["protocol"]
     cargo = str(toolchain / "bin/cargo")
+    # Global rustflags override target-specific flags. Preserve caller flags
+    # for macOS while keeping the existing static Linux linker configuration.
+    encoded_flags = env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+    rustflags = env.pop("RUSTFLAGS", None)
+    if encoded_flags is not None:
+        mac_flags = encoded_flags.split("\x1f") if encoded_flags else []
+    else:
+        mac_flags = rustflags.split() if rustflags is not None else None
+    darwin = ["aarch64-apple-darwin"]
+    linux_arches = () if host_only else ("aarch64", "x86_64")
+    output = target_dir / "bin"
+    variant = target_dir / "variants" / (profile + ("-capture" if capture else "") + ("-symbols" if symbols() else "") + ("-host-only" if host_only else ""))
+    stamp = variant / "inputs"
+    stat_stamp = variant / "inputs-stat"
     with nullcontext() if dry_run else (target_dir / ".build.lock").open("a") as lock:
         if lock is not None:
             try:
@@ -199,11 +220,28 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None, hos
             except BlockingIOError:
                 print("Waiting for another SSH helper build: " + str(target_dir), flush=True)
                 fcntl.flock(lock, fcntl.LOCK_EX)
-        rustc = subprocess.check_output([str(toolchain / "bin/rustc"), "-vV"], env=env, text=True)
+        rustc_bin = toolchain / "bin/rustc"
+        if not dry_run and rustc_bin.is_file() and stat_stamp.is_file() and all((variant / name).is_file() for name in artifacts):
+            st = rustc_bin.stat()
+            rustc_stat = [str(rustc_bin.resolve()), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+            stat_params = [helper, profile, capture, symbols(), host_only, darwin, mac_flags, rustc_stat, app_version]
+            if stat_stamp.read_text() == inputs_key(stat_params, sources(helper, settings.get("codec"), content=False)):
+                print("Reusing the " + variant.name + " helper build: its inputs are unchanged", flush=True)
+                if host_only:
+                    for name in NAMES:
+                        if name not in built_names:
+                            (output / name).unlink(missing_ok=True)
+                publish(variant, output, artifacts)
+                return
+        # Validate every required target without installing or fetching anything.
+        if not dry_run:
+            run("python3", str(ROOT / "scripts/setup-ssh-rust.py"), "--offline")
+        rustc = subprocess.check_output([str(rustc_bin), "-vV"], env=env, text=True)
         host = next(line.removeprefix("host: ") for line in rustc.splitlines() if line.startswith("host: "))
+        st = rustc_bin.stat()
+        rustc_stat = [str(rustc_bin.resolve()), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+        stat_params = [helper, profile, capture, symbols(), host_only, darwin, mac_flags, rustc_stat, app_version]
         # Apple silicon only: the app and every macOS SSH host it sets up (an Intel Mac falls back to plain SSH).
-        darwin = ["aarch64-apple-darwin"]
-        linux_arches = () if host_only else ("aarch64", "x86_64")
         print(("Planning " if dry_run else "Building ") + helper +
               " (" + profile + (", capture" if capture else ", without capture") +
               (", host-only" if host_only else "") +
@@ -217,14 +255,6 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None, hos
             command += ["--features", "dispatch-" + helper + "/capture"]
         if symbols():
             command += ["--config", "profile." + profile + ".strip=false"]
-        # Global rustflags override target-specific flags. Preserve caller flags
-        # for macOS while keeping the existing static Linux linker configuration.
-        encoded_flags = env.pop("CARGO_ENCODED_RUSTFLAGS", None)
-        rustflags = env.pop("RUSTFLAGS", None)
-        if encoded_flags is not None:
-            mac_flags = encoded_flags.split("\x1f") if encoded_flags else []
-        else:
-            mac_flags = rustflags.split() if rustflags is not None else None
         for target in darwin:
             command += ["--target", target]
             if mac_flags is not None:
@@ -232,7 +262,6 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None, hos
         for arch in linux_arches:
             target = arch + "-unknown-linux-musl"
             command += ["--target", target, "--config", "target." + target + ".rustflags=" + json.dumps(linux_flags)]
-        output = target_dir / "bin"
         if dry_run:
             print(json.dumps(dict(command=command, cwd=str(crate),
                                   setup=["python3", str(ROOT / "scripts/setup-ssh-rust.py"), "--offline"],
@@ -240,13 +269,12 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None, hos
             return
         # Each variant keeps its last build, published to bin/ from there: switching between Debug and Release, or
         # building unchanged sources (a Swift edit, a VM given the host's build), runs no Cargo.
-        variant = target_dir / "variants" / (profile + ("-capture" if capture else "") + ("-symbols" if symbols() else "") + ("-host-only" if host_only else ""))
-        stamp = variant / "inputs"
         parameters = [helper, profile, capture, symbols(), host_only, darwin, mac_flags, rustc, app_version]
         before = sources(helper, settings.get("codec"))
         if (stamp.is_file() and stamp.read_text() == inputs_key(parameters, before)
                 and all((variant / name).is_file() for name in artifacts)):
             print("Reusing the " + variant.name + " helper build: its inputs are unchanged", flush=True)
+            write_if_changed(stat_stamp, inputs_key(stat_params, sources(helper, settings.get("codec"), content=False)))
             if host_only:
                 for name in NAMES:
                     if name not in built_names:
@@ -254,6 +282,7 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None, hos
             publish(variant, output, artifacts)
             return
         stamp.unlink(missing_ok=True)
+        stat_stamp.unlink(missing_ok=True)
         messages = run(*command, cwd=crate, env=env, stdout=subprocess.PIPE, text=True).stdout
         if settings.get("codec"):
             protocol = codec(messages, settings["codec"])
@@ -293,8 +322,9 @@ def build(profile, target_dir, helper="helper", dry_run=False, capture=None, hos
         # Sources edited during the build may not be in it; only the generated API's own rewrite is.
         after = sources(helper, settings.get("codec"))
         changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
-        if set(changed) <= {REGISTRY}:
+        if all(name == REGISTRY or name.startswith(REGISTRY_PREFIX) for name in changed):
             write_if_changed(stamp, inputs_key(parameters, after))
+            write_if_changed(stat_stamp, inputs_key(stat_params, sources(helper, settings.get("codec"), content=False)))
         else:
             print("Helper inputs changed during the build (" + ", ".join(changed[:3]) + "): the next build runs Cargo again", flush=True)
 

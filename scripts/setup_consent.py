@@ -135,12 +135,67 @@ def plan(mobile=False):
     return missing
 
 
+def _setup_stamp_key(mobile):
+    """Fast stat-only key for `--setup` so warm builds skip xcodebuild/cargo subprocesses (~10 ms)."""
+    watched = [ROOT / 'scripts/build.lock.json', ROOT / 'helper/Cargo.lock',
+               ROOT / 'build/rust/bin/cargo', ROOT / 'build/rust/bin/rustc']
+    if mobile:
+        watched += [ROOT / 'helper/linked/Cargo.lock', ROOT / 'build/mobile-ssh/DispatchHelper.xcframework/Info.plist']
+        headers = ROOT / 'helper/protocol/swift/Sources/CDispatchHelper'
+        if headers.is_dir():
+            watched += sorted(headers.iterdir())
+    entries = []
+    for path in watched:
+        if not path.exists():
+            return None
+        st = path.stat()
+        entries.append([str(path.relative_to(ROOT)), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino])
+    xcode_link = Path('/var/db/xcode_select_link')
+    xcode_select = os.readlink(xcode_link) if xcode_link.is_symlink() else ''
+    return {
+        'mobile': mobile,
+        'developer_dir': os.environ.get('DEVELOPER_DIR', ''),
+        'xcode_select': xcode_select,
+        'entries': entries,
+    }
+
+
+def _setup_stamp_ready(mobile):
+    stamp = ROOT / 'build' / ('setup-ready-mobile.json' if mobile else 'setup-ready.json')
+    key = _setup_stamp_key(mobile)
+    if key is None or not stamp.is_file():
+        return False
+    try:
+        saved = json.loads(stamp.read_text())
+    except (OSError, ValueError):
+        return False
+    if saved.get('key') != key:
+        return False
+    xcodegen = saved.get('xcodegen')
+    if not xcodegen or not Path(xcodegen).is_file():
+        return False
+    if mobile and not load_script('setup_mobile').current():
+        return False
+    return True
+
+
+def _write_setup_stamp(mobile, xcodegen):
+    key = _setup_stamp_key(mobile)
+    if key is None:
+        return
+    stamp = ROOT / 'build' / ('setup-ready-mobile.json' if mobile else 'setup-ready.json')
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(json.dumps({'key': key, 'xcodegen': str(xcodegen)}) + '\n')
+
+
 def main():
     if sys.argv[1:] in (['--setup'], ['--setup', '--mobile']):
         wants_mobile = sys.argv[2:] == ['--mobile']
         os.environ.update(environment())
         for key in ('TMPDIR', 'CFFIXED_USER_HOME'):
             Path(os.environ[key]).mkdir(parents=True, exist_ok=True)
+        if _setup_stamp_ready(wants_mobile):
+            return
         if not (succeeds(['xcodebuild', '-version']) and
                 succeeds(['xcrun', '--sdk', 'macosx', '--find', 'swiftc'])):
             raise RuntimeError('Full Xcode is required. Install/select Xcode and complete its first-launch setup.')
@@ -152,10 +207,10 @@ def main():
         os.environ[APPROVAL] = ','.join(components)
         tools = load_script('setup-build-tools')
         with progress(f'XcodeGen {LOCK["xcodegen"]["version"]} · preparing project generator'):
-            tools.resolve('xcodegen')
+            xcodegen = tools.resolve('xcodegen')
         with progress(f'Rust {LOCK["rust"]["version"]} · preparing SSH helper toolchain'):
             subprocess.run([sys.executable, str(ROOT / 'scripts/setup-ssh-rust.py')], check=True)
-        if not helper_crates_ready():
+        if 'helper-crates' in components:
             with progress('Helper crates · build/cargo'):
                 fetch_helper_crates(os.environ.get('DISPATCH_SETUP_OFFLINE') == '1')
         mobile = load_script('setup_mobile')
@@ -163,6 +218,7 @@ def main():
             # SwiftPM resolves the iPhone package's binary target before any build script runs.
             with progress('iPhone SSH engine · building build/mobile-ssh'):
                 mobile.ensure()
+        _write_setup_stamp(wants_mobile, xcodegen)
         return
     if len(sys.argv) > 1:
         # Shell download sites must be covered by the original approval, even if

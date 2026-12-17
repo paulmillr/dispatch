@@ -12,13 +12,26 @@ if [[ "${1:-}" == --dry-run ]]; then
   exit 0
 fi
 [[ $# == 0 ]] || { echo 'Usage: bundle-helper.sh [--dry-run]' >&2; exit 1; }
+identity="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+stamp="${DERIVED_FILE_DIR:+${DERIVED_FILE_DIR}/bundle-helper.stamp}"
+# Skip copying and re-signing when the bundled binary and symlink already match the built helper and identity.
+if [[ -n "$stamp" && -f "$stamp" && -x "$destination" && "$(readlink "$alias" 2>/dev/null || true)" == "../dispatch-helper" ]]; then
+  current="$(python3 -c 'import os, sys; s = os.stat(sys.argv[1]); d = os.stat(sys.argv[2]); print(s.st_size, s.st_mtime_ns, s.st_ino, d.st_size, d.st_mtime_ns, d.st_ino, sys.argv[3])' "$source" "$destination" "$identity" 2>/dev/null || true)"
+  if [[ -n "$current" && "$(cat "$stamp" 2>/dev/null || true)" == "$current" ]]; then
+    exit 0
+  fi
+fi
 mkdir -p "$(dirname "$alias")"
 staging="${destination}.next"
 link="${alias}.next"
 trap 'rm -f "$staging" "$link"' EXIT
 cp "$source" "$staging"
 chmod 700 "$staging"
-codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --identifier yachts.dispatch.helper "$staging"
+codesign --force --sign "$identity" --identifier yachts.dispatch.helper "$staging"
 mv -f "$staging" "$destination"
 ln -sfn ../dispatch-helper "$link"
 mv -fh "$link" "$alias"
+if [[ -n "$stamp" ]]; then
+  mkdir -p "$(dirname "$stamp")"
+  python3 -c 'import os, sys; s = os.stat(sys.argv[1]); d = os.stat(sys.argv[2]); print(s.st_size, s.st_mtime_ns, s.st_ino, d.st_size, d.st_mtime_ns, d.st_ino, sys.argv[3])' "$source" "$destination" "$identity" > "$stamp"
+fi

@@ -44,9 +44,9 @@ unsafe_op_in_unsafe_fn = "deny"
 
 # The linked helper's profiles: the app is the process, a panic ends it (no unwinding across the C entries).
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 panic = "abort"
 debug = false
 strip = "debuginfo"

@@ -126,7 +126,7 @@ def xcode_command(scheme, simulator_platform, udid, derived_data):
     return ['xcodebuild', '-project', 'DispatchMobile.xcodeproj', '-scheme', scheme, '-configuration', 'Debug',
                '-destination', f'platform={simulator_platform} Simulator,id={udid}',
                # ./build.sh --ios's DerivedData: not the Mac's build/, whose build database one build at a time holds.
-               '-derivedDataPath', derived_data,
+               '-derivedDataPath', derived_data, 'COMPILER_INDEX_STORE_ENABLE=NO',
                *XCTEST_LIMITS]
 
 
@@ -139,12 +139,13 @@ def build_xctest(command, platform, log):
         fcntl.flock(guard, fcntl.LOCK_EX)
         # XcodeGen, the Rust toolchain's iOS targets, the helper's locked crates and its XCFramework, which Xcode resolves
         # for every scheme of DispatchMobile.xcodeproj (the watch's too) before any build script. Asks once before any download.
-        subprocess.run(['bash', 'scripts/setup.sh', '--mobile'], cwd=ROOT, check=True)
+        mobile_env = dict(os.environ, CONFIGURATION='Debug', DISPATCH_MOBILE_PLATFORM='iphonesimulator')
+        subprocess.run(['bash', 'scripts/setup.sh', '--mobile'], cwd=ROOT, env=mobile_env, check=True)
         if platform == 'ios':
             # Xcode resolves the binary framework before the app's build script can replace it.
             subprocess.run(['python3', 'scripts/build-mobile-ssh.py', '--platform', 'iphonesimulator', '--profile', 'local'],
-                           cwd=ROOT, env=dict(os.environ, CONFIGURATION='Debug'), check=True)
-        subprocess.run(['python3', 'scripts/generate-project.py'], cwd=ROOT, check=True)
+                           cwd=ROOT, env=mobile_env, check=True)
+        subprocess.run(['python3', 'scripts/generate-project.py', '--mobile'], cwd=ROOT, check=True)
         with log.open('w') as stream:
             built = subprocess.run([*command, 'build-for-testing'], cwd=ROOT, stdout=stream,
                                    stderr=subprocess.STDOUT).returncode

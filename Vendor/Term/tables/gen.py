@@ -105,17 +105,14 @@ for line in open(tables):
         start, count, value = rest.split()
         runs.append((int(start), int(count), int(value, 16)))
     elif kind == 'constraint':
+        # A text line per entry (hundreds of closures in one array literal slows WMO -O compilation).
         start, count, kv = rest.split(' ', 2)
         f = fields(kv)
-        h = lambda k: 'Double(bitPattern: 0x%s)' % f[k]
-        size = {'fit_cover1': 'fitCover1'}.get(f['size'], f['size'])
-        cfields = [f'c.size = .{size}', f'c.alignVertical = .{f["av"]}', f'c.alignHorizontal = .{f["ah"]}']
-        cfields += [f'c.{n} = {h(k)}' for n, k in (('padTop', 'pt'), ('padLeft', 'pl'), ('padRight', 'pr'), ('padBottom', 'pb'), ('relativeWidth', 'rw'),
-                                                    ('relativeHeight', 'rh'), ('relativeX', 'rx'), ('relativeY', 'ry'))]
-        if f['xy'] != '-':
-            cfields.append(f'c.maxXYRatio = {h("xy")}')
-        cfields += [f'c.maxConstraintWidth = {f["mcw"]}', f'c.iconHeight = {"true" if f["h"] == "icon" else "false"}']
-        constraints.append(f'    ({start}, {count}, {{ var c = GlyphConstraint(); ' + '; '.join(cfields) + '; return c }()),')
+        constraints.append(' '.join([
+            start, count, f['size'], f['av'], f['ah'],
+            f['pt'], f['pl'], f['pr'], f['pb'], f['rw'], f['rh'], f['rx'], f['ry'],
+            f['xy'], f['mcw'], '1' if f['h'] == 'icon' else '0',
+        ]))
     elif kind in ('emoji_presentation', 'word', 'digit', 'symbol'):
         coverage.setdefault(kind, []).append('(%s, %s)' % tuple(rest.split()))
     elif kind == 'key':
@@ -206,8 +203,8 @@ open(out, 'w').write('\n'.join([
     'let digitRuns: [(UInt32, UInt32)] = [' + ', '.join(coverage['digit']) + ']',
     '/// Code point runs the renderer treats as symbols (renderer/cell.zig).',
     'let symbolRuns: [(UInt32, UInt32)] = [' + ', '.join(coverage['symbol']) + ']',
-    '/// The Nerd Font glyph attributes (font/nerd_font_attributes.zig) as runs of equal constraints.',
-    'let glyphConstraints: [(start: UInt32, count: UInt32, constraint: GlyphConstraint)] = [', *constraints, ']',
+    '/// The Nerd Font glyph attributes (font/nerd_font_attributes.zig) as runs of equal constraints, one line per run.',
+    'let glyphConstraintTable = """', *constraints, '"""', '',
     '/// The default link\'s pattern (config/url.zig).',
     'public let urlRegex = ##"' + url_regex + '"##', '',
     '/// Mac virtual keycodes (keycodes.zig mac column, first match like apprt/embedded.zig).',

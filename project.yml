@@ -27,22 +27,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: yachts.dispatch.termapple
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
-  # Zstandard (Vendor/Zstd/PROVENANCE.md): Debug app journals are written and read with it. Only Debug code
-  # calls it, so a Release link takes nothing from the archive. Optimized in every configuration: the corpus is
-  # hundreds of megabytes expanded.
-  Zstd:
-    type: library.static
-    platform: macOS
-    sources:
-      - path: Vendor/Zstd/lib/common
-      - path: Vendor/Zstd/lib/compress
-      - path: Vendor/Zstd/lib/decompress
-    settings:
-      base:
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Vendor/Zstd/lib"]
-        GCC_PREPROCESSOR_DEFINITIONS: ["XXH_NAMESPACE=ZSTD_"]
-        GCC_OPTIMIZATION_LEVEL: "2"
-        GCC_WARN_INHIBIT_ALL_WARNINGS: YES
   Dispatch:
     type: application
     platform: macOS
@@ -106,8 +90,6 @@ targets:
       - target: Term
         embed: false
       - target: TermApple
-        embed: false
-      - target: Zstd
         embed: false
       # SwiftUI's VideoPlayer (_AVKit_SwiftUI) subclasses AVKit's player view, and nothing names AVKit itself:
       # unlinked, the first video played aborts (superclass metadata not found).

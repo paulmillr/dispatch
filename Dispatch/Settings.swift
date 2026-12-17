@@ -20,7 +20,7 @@ enum AppTheme: String, Codable, CaseIterable {
 
     /// The code that unlocks Nautical when typed in the Settings window. Nautical is an easter egg: Settings shows its
     /// switch once the code is typed, or while it is the theme.
-    static let nauticalCode = "dispatch.yachts"
+    static let nauticalCode: String = "dispatch.yachts"
 }
 
 enum SpaceOrder: String, Codable, CaseIterable { case flat, tree, urgency }
@@ -220,41 +220,41 @@ enum InterfaceFont: String, Codable, CaseIterable {
 }
 
 struct Preferences: Codable, Equatable {
-    var spaceOrder = SpaceOrder.flat
+    var spaceOrder: SpaceOrder = .flat
     /// Tabs follow the agent's conversation, a running program's title, then the folder.
-    var automaticTabNames = true
-    var fontFamily = TerminalFontCatalog.defaultFamily
+    var automaticTabNames: Bool = true
+    var fontFamily: String = TerminalFontCatalog.defaultFamily
     /// The code font's ligatures (`->` as an arrow, in Hasklig, Fira Code…) in terminals, code and the file preview.
-    var fontLigatures = true
-    var chatFont = ChatFont.system
-    var interfaceFont = InterfaceFont.system
+    var fontLigatures: Bool = true
+    var chatFont: ChatFont = .system
+    var interfaceFont: InterfaceFont = .system
     /// Terminal and interface text: Source Code Pro at 14 has the lowercase height of the system's 13-point text, and
     /// every terminal font draws at that apparent size (`TerminalFontScale`). Layouts grow from a 12.5 design base
     /// (`AppTypography.expanded`).
-    var fontSize = 14.0
+    var fontSize: Double = 14.0
     /// The host picker's rows are the default.
-    var sidebarStyle = SidebarStyle.icons
+    var sidebarStyle: SidebarStyle = .icons
     /// Any but the dense, compact sidebar; setting it picks large or compact.
     var largeSidebarItems: Bool {
         get { sidebarStyle != .compact }
         set { sidebarStyle = newValue ? .large : .compact }
     }
     /// Branch names beside each space; used to come with large sidebar items.
-    var showGitBranches = false
+    var showGitBranches: Bool = false
     /// Branch names show only while git is on.
     var showsGitBranches: Bool { showGitBranches && gitEnabled }
     /// macOS 26 Liquid Glass for the chat input, tab strips and sidebar, the same in a window and full screen.
     /// On by default; earlier systems ignore it and keep the flat chrome.
-    var liquidGlass = true
+    var liquidGlass: Bool = true
     /// Colors chosen for SSH hosts, by HostTint.machine; others keep their automatic color.
     var hostColors: [String: HostColor] = [:]
     /// Off draws remote hosts in neutral gray: they stay marked, but not by hue.
-    var showHostColors = true
+    var showHostColors: Bool = true
     /// Match sidebar to terminal (Theme › Appearance): the sidebar in the terminal's and chat's background in place of
     /// its glass or flat fill (`SidebarFill`).
-    var sidebarFollowsTerminal = false
+    var sidebarFollowsTerminal: Bool = false
     /// Enable animations (Theme › Appearance): off, the app moves as under the system's Reduce Motion (`MotionStore`).
-    var animations = true
+    var animations: Bool = true
     var sidebarMetrics: SidebarMetrics { sidebarMetrics(glass: false) }
     func sidebarMetrics(glass: Bool) -> SidebarMetrics {
         switch sidebarStyle {
@@ -266,138 +266,138 @@ struct Preferences: Codable, Equatable {
     var sidebarFontSize: Double { sidebarMetrics.nameSize }
     // Reserve the activity slot even when idle so loading never resizes a tile.
     var sidebarRowHeight: Double { sidebarMetrics.rowHeight }
-    var appTheme = AppTheme.automatic
-    var theme = "Default"
-    var lightTheme = "Default"
-    var textContrast = TextContrast.lightThemes
+    var appTheme: AppTheme = .automatic
+    var theme: String = "Default"
+    var lightTheme: String = "Default"
+    var textContrast: TextContrast = .lightThemes
     /// Contrast on every scheme; off leaves the light-theme default (imports, which can't say which side they mean).
     var improveTextContrast: Bool {
         get { textContrast == .always }
         set { textContrast = newValue ? .always : .lightThemes }
     }
     /// Colorblind-friendly: the scheme pickers offer only schemes made for this vision, and new schemes are made for it.
-    var colorVision = ColorVision.typical
+    var colorVision: ColorVision = .typical
     /// The dark and light schemes chosen before colorblind mode replaced them, which turning it off brings back; nil
     /// outside colorblind mode (`ColorSchemes.conform`).
     var typicalTheme: String?
     var typicalLightTheme: String?
     /// How opaque terminals' backgrounds are, `terminalOpacityRange`; below 1 the desktop shows through terminals only.
-    var terminalOpacity = 1.0
+    var terminalOpacity: Double = 1.0
     /// Lower and text over a busy desktop stops reading, whatever the scheme.
-    static let terminalOpacityRange = 0.6...1.0
+    static let terminalOpacityRange: ClosedRange<Double> = 0.6...1.0
     /// Left only by default: the left Option key is Alt for the shell (⌥B, ⌥F), the right one still types é, @, { and [ on
     /// layouts that need it (German, French, Nordic), as iTerm2 and Ghostty users usually set it.
-    var optionAsAlt = OptionKeys.left
-    var cursor = TerminalCursor.block
-    var cursorBlink = true
-    var bell = TerminalBell.sound
+    var optionAsAlt: OptionKeys = .left
+    var cursor: TerminalCursor = .block
+    var cursorBlink: Bool = true
+    var bell: TerminalBell = .sound
     /// The terminal's rows and chat's lines together (Settings › General › Text).
-    var lineSpacing = LineSpacing.normal
-    var scrollback = Scrollback.automatic
+    var lineSpacing: LineSpacing = .normal
+    var scrollback: Scrollback = .automatic
     /// Which spaces answer ⌃B prefix keys: tmux and herdr spaces their own tool's, native spaces tmux's. Native
     /// spaces are left out by default because ⌃B is a shell and editor key there.
-    var prefixKeys = PrefixSpaces.multiplexers
+    var prefixKeys: PrefixSpaces = .multiplexers
     /// The modifiers for choosing spaces, tabs and layouts with the digit keys.
-    var keyGroups = KeyGroups()
-    var enableDiagnostics = false
+    var keyGroups: KeyGroups = KeyGroups()
+    var enableDiagnostics: Bool = false
     /// Settings › Experimental › Slow connection mode (`local.output`, AppHelper.Settings): a terminal whose newest screen
     /// has not been taken for a round trip pauses its program until it is, so keystrokes and replies are not left behind
     /// a flood. Off: programs print as fast as they like and only the newest screen goes, as before.
-    var outputWindow = false
+    var outputWindow: Bool = false
     /// Settings › Experimental › Model sliders: Chat's model picker as two tracks when the agent's models allow it
     /// (`ChatModelPicker.tracksEnabled`). Off: the two lists.
-    var modelTracks = false
-    var hideSingleSpace = true
+    var modelTracks: Bool = false
+    var hideSingleSpace: Bool = true
     /// Vertical tabs: no tab strips. The sidebar goes into the shown space and lists its tabs (a tmux or herdr space's
     /// windows, their panes a line each), with Back to the spaces; each pane keeps a title row for its tab.
-    var verticalTabs = false
+    var verticalTabs: Bool = false
     /// Per multiplexer (the helper's name): open its sessions started in terminals as spaces.
     var spaces: [String: Bool] = [:]
     /// Kitty's terminal image protocol. Disabled unless the user explicitly opts in.
-    var enableKittyGraphics = false
-    var rememberHosts = true
+    var enableKittyGraphics: Bool = false
+    var rememberHosts: Bool = true
     /// Plain local and SSH tabs' output, saved as the app quits for the next launch (with rememberHosts).
-    var restoreTerminalOutput = false
+    var restoreTerminalOutput: Bool = false
     /// Off means Plain SSH for new hosts: the helper is never uploaded.
-    var enableHostDetection = true
+    var enableHostDetection: Bool = true
     /// With the helper allowed, new hosts get the sheet defaults, excluding UDP.
-    var autoGrantNewHosts = false
+    var autoGrantNewHosts: Bool = false
     /// Programs in any tab, local or remote, can set the clipboard (OSC 52, kitty clipboard, tmux buffers). Stored under
     /// its old name, from when it covered helper hosts only.
-    var allowClipboardWrites = false
+    var allowClipboardWrites: Bool = false
     /// Unsafe clipboard pastes require confirmation unless explicitly allowed.
-    var autoApproveUnsafePastes = false
+    var autoApproveUnsafePastes: Bool = false
     /// A helper connection lost while Dispatch runs logs back in by itself, with keys or the SSH agent only.
-    var autoReconnectSSH = false
+    var autoReconnectSSH: Bool = false
     /// mosh's MOSH_SERVER_NETWORK_TMOUT (mosh.md "Server over server"), in seconds: how long a host's UDP helper
     /// outlives a connection it no longer hears from. nil is the helper's own 24 hours (AppHelper.launchEnvironment).
     var moshServerNetworkTimeout: Int? = nil
     /// Keystrokes kept from other apps whenever Dispatch is active; off, only at a password prompt (SecureKeyboardEntry).
-    var secureKeyboardEntry = false
+    var secureKeyboardEntry: Bool = false
     /// nil until onboarding is answered; both nil and false make no automatic update requests.
     var automaticUpdates: Bool? = nil
     /// The first-launch setup sheet (LocalAgentsConsent) has been shown on this Mac, by this build or another sharing
     /// these settings: it is not shown again, whether or not it was answered.
-    var setupShown = false
+    var setupShown: Bool = false
     var newHostPolicy: NewHostPolicy {
         get { !enableHostDetection ? .plain : autoGrantNewHosts ? .full : .ask }
         set { enableHostDetection = newValue != .plain; autoGrantNewHosts = newValue == .full }
     }
-    var attentionNotifications = true
-    var attentionDockBadge = true
-    var attentionSound = true
+    var attentionNotifications: Bool = true
+    var attentionDockBadge: Bool = true
+    var attentionSound: Bool = true
     /// Banners carry the agent's text and where the tab is (its space and host); off, only the tab and what happened.
-    var attentionTextContent = false
+    var attentionTextContent: Bool = false
     /// Nautical only: a ship's double bell, instead of the attention sound, when an agent finishes in the background.
-    var shipsBell = false
-    var startingDirectory = System.home.path
+    var shipsBell: Bool = false
+    var startingDirectory: String = System.home.path
     /// What a new local tab runs: empty for the login shell, else a program (by full path) and its arguments.
-    var shell = ""
+    var shell: String = ""
     /// The shell's program, its first word; nil for the login shell.
     var shellProgram: String? {
         let command = shell.trimmingCharacters(in: .whitespaces)
         return command.isEmpty ? nil : String(command.split(separator: " ", maxSplits: 1)[0])
     }
     /// A line typed into each new local shell as it starts (iTerm's "send text at start"); empty types nothing.
-    var startupCommand = ""
+    var startupCommand: String = ""
     /// Files mode itself. Off, no tab offers it and tabs showing it return to their terminals.
-    var filesEnabled = true
+    var filesEnabled: Bool = true
     /// Files mode: copy in from Finder, out to Finder, or onto a terminal as paths.
-    var filesDragAndDrop = true
+    var filesDragAndDrop: Bool = true
     /// Each tab's ⇧⌘. overrides this for that tab only (FilesSession.showHidden).
-    var filesShowHidden = true
+    var filesShowHidden: Bool = true
     /// The Files tab's preview. Off, no file's contents are read to show it: the list spans the view and ⌥⌘P does
     /// nothing there (Commits' diffs still show).
-    var filesPreviews = true
+    var filesPreviews: Bool = true
     /// The file preview's line numbers.
-    var filesLineNumbers = true
+    var filesLineNumbers: Bool = true
     /// The file preview wraps long lines; each tab's wrap button overrides it for that tab (FilesSession.previewWrap).
-    var filesWrapLines = true
+    var filesWrapLines: Bool = true
     /// The file preview shows Markdown rendered rather than as its source; each tab's eye button overrides it for that
     /// tab (FilesSession.previewRendered).
-    var filesRenderMarkdown = true
+    var filesRenderMarkdown: Bool = true
     /// Git in files mode (the Commits tab) and the sidebar's branch names. Off, Dispatch reads nothing of any repository.
-    var gitEnabled = true
+    var gitEnabled: Bool = true
     /// Chat's Return while the agent works: queue the message (⌥⌘⏎ steers) or steer it into the turn (⌥⌘⏎ queues).
-    var chatSendWhileWorking = ChatSendWhileWorking.queue
+    var chatSendWhileWorking: ChatSendWhileWorking = .queue
     /// A tab whose terminal starts an agent shows Chat, or stays on the terminal (`ChatCoordinator.agentStart`).
-    var chatAgentStart = ChatAgentStart.chat
+    var chatAgentStart: ChatAgentStart = .chat
     /// How tool groups show in the transcript until opened or closed (`ChatSession.toolSteps`).
-    var chatToolSteps = ChatToolGroupDisclosure.current
+    var chatToolSteps: ChatToolGroupDisclosure = .current
     /// Chat dictation's engine, and the Whisper model it uses when Whisper is chosen (DictationModelStore downloads it,
     /// and Parakeet's).
     /// Chat's microphone beside Send. Off, the composer shows none.
-    var dictationEnabled = true
+    var dictationEnabled: Bool = true
     /// Hold this key to dictate into the active chat (release inserts, ↩ sends); tap it to dictate hands-free.
-    var dictationKey = VoiceKey.rightCommand
+    var dictationKey: VoiceKey = .rightCommand
     /// "Dispatch, …" switches spaces and tabs (VoiceNavigation) instead of becoming text.
-    var dictationNavigation = true
+    var dictationNavigation: Bool = true
     /// Conversation mode reads its chat's replies aloud and says when other agents finish or need you.
-    var dictationReadReplies = true
+    var dictationReadReplies: Bool = true
     /// The words "Dispatch, …" commands start with (WakeWords checks them).
-    var dictationWakeWords = VoiceCommand.defaultWakeWords
-    var dictationEngine = DictationEngine.apple
-    var whisperModel = WhisperModel.small
+    var dictationWakeWords: [String] = VoiceCommand.defaultWakeWords
+    var dictationEngine: DictationEngine = .apple
+    var whisperModel: WhisperModel = .small
 
     func resolvedTheme(systemIsDark: Bool) -> String {
         let selected = appTheme.isDark(systemIsDark: systemIsDark) ? theme : lightTheme
@@ -592,12 +592,12 @@ extension UserDefaults {
 
 @MainActor @Observable
 final class SettingsStore {
-    var values = Preferences()
+    var values: Preferences = Preferences()
     var error: String?
     /// The file is there but could not be read (not JSON, a value of the wrong type, no permission): `values` are
     /// the defaults, and the first save moves the file aside (`settings.unreadable-<time>-<id>.json`) before writing, so
     /// what it held is never lost to defaults.
-    private(set) var unreadable = false
+    private(set) var unreadable: Bool = false
     @ObservationIgnored var onSave: ((Preferences) -> Void)?
     private let file: URL
 

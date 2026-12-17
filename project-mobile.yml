@@ -38,6 +38,21 @@ settingGroups:
 packages:
   MobileTransport:
     path: Mobile/Transport
+aggregateTargets:
+  # Builds the linked iPhone Rust helper in parallel with TermMobile/MobileTransport/Dictation/DispatchWire
+  # instead of serially as a pre-build barrier inside DispatchMobile.
+  MobileSSHEngine:
+    settings:
+      SUPPORTED_PLATFORMS: iphonesimulator iphoneos
+    buildScripts:
+      - name: Build SSH engine
+        script: |
+          if [ "$CONFIGURATION" = Debug ]; then
+            python3 "$SRCROOT/scripts/build-mobile-ssh.py" --platform "$PLATFORM_NAME" --profile local
+          else
+            python3 "$SRCROOT/scripts/build-mobile-ssh.py" --platform "$PLATFORM_NAME"
+          fi
+        basedOnDependencyAnalysis: false
 targets:
   # The terminal for Dispatch for iPhone (docs/ios.md): the same sources as Term and TermApple, built for iOS.
   # Their products keep the module names Term and TermApple, so shared sources import them unchanged.
@@ -82,8 +97,26 @@ targets:
         script: |
           set -euo pipefail
           destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ThirdPartyLicenses"
+          stamp="${DERIVED_FILE_DIR:+${DERIVED_FILE_DIR}/licences.stamp}"
+          state="$(python3 -c 'import hashlib, os, sys
+          h = hashlib.sha256()
+          for top in sys.argv[1:]:
+              for d, ns, fs in os.walk(top):
+                  ns.sort(); fs.sort()
+                  for f in fs:
+                      p = os.path.join(d, f)
+                      st = os.lstat(p)
+                      h.update(f"{p}\0{st.st_size}\0{st.st_mtime_ns}\0{st.st_ctime_ns}\n".encode())
+          print(h.hexdigest())' "$SRCROOT/ThirdPartyLicenses" "$SRCROOT/Mobile/ThirdPartyLicenses")"
+          if [[ -n "$stamp" && -f "$stamp" && -d "$destination" && "$(cat "$stamp")" == "$state" ]]; then
+            exit 0
+          fi
           mkdir -p "$destination"
           rsync -a --delete "$SRCROOT/ThirdPartyLicenses/" "$SRCROOT/Mobile/ThirdPartyLicenses/" "$destination/"
+          if [[ -n "$stamp" ]]; then
+            mkdir -p "$(dirname "$stamp")"
+            printf '%s\n' "$state" > "$stamp"
+          fi
         basedOnDependencyAnalysis: false
       # The terminal's fonts, where TermApple's FontCollection looks for them on iOS (TermFonts: an iOS bundle
       # cannot have a top-level Resources folder).
@@ -98,14 +131,6 @@ targets:
         inputFiles: ["$(SRCROOT)/Vendor/Term/Sources/TermApple/Resources/JetBrainsMono-Variable.ttf", "$(SRCROOT)/Vendor/Term/Sources/TermApple/Resources/JetBrainsMono-Italic-Variable.ttf", "$(SRCROOT)/Vendor/Term/Sources/TermApple/Resources/SymbolsNerdFont-Regular.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/SourceCodePro-Regular.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/SourceCodePro-Bold.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/SourceCodePro-Italic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/SourceCodePro-BoldItalic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/FiraCode-Regular.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/FiraCode-Bold.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/0xProto-Regular.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/0xProto-Bold.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/0xProto-Italic.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/DepartureMono-Regular.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/lmroman10-regular.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/lmroman10-italic.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/lmroman10-bold.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/lmroman10-bolditalic.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/CascadiaCode-Variable.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/CascadiaCode-Italic-Variable.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/CommitMono-400-Regular.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/CommitMono-400-Italic.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/CommitMono-700-Regular.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/CommitMono-700-Italic.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/GeistMono-Variable.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/GeistMono-Italic-Variable.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/Hack-Regular.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/Hack-Bold.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/Hack-Italic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/Hack-BoldItalic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/Hasklig-Regular.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/Hasklig-Bold.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/Hasklig-It.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/Hasklig-BoldIt.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/IBMPlexMono-Regular.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IBMPlexMono-Bold.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IBMPlexMono-Italic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IBMPlexMono-BoldItalic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/Inconsolata-Variable.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IntelOneMono-Regular.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IntelOneMono-Bold.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IntelOneMono-Italic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IntelOneMono-BoldItalic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IoskeleyMonoTerm-Regular.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IoskeleyMonoTerm-Bold.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IoskeleyMonoTerm-Italic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/IoskeleyMonoTerm-BoldItalic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/lmmono10-regular.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/lmmono10-italic.otf", "$(SRCROOT)/Dispatch/Resources/Fonts/MapleMono-Variable.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/MapleMono-Italic-Variable.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/RecMonoCasual-Regular.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/RecMonoCasual-Bold.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/RecMonoCasual-Italic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/RecMonoCasual-BoldItalic.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/VictorMono-Variable.ttf", "$(SRCROOT)/Dispatch/Resources/Fonts/VictorMono-Italic-Variable.ttf"]
         outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/JetBrainsMono-Variable.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/JetBrainsMono-Italic-Variable.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/SymbolsNerdFont-Regular.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/SourceCodePro-Regular.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/SourceCodePro-Bold.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/SourceCodePro-Italic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/SourceCodePro-BoldItalic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/FiraCode-Regular.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/FiraCode-Bold.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/0xProto-Regular.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/0xProto-Bold.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/0xProto-Italic.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/DepartureMono-Regular.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/lmroman10-regular.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/lmroman10-italic.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/lmroman10-bold.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/lmroman10-bolditalic.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/CascadiaCode-Variable.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/CascadiaCode-Italic-Variable.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/CommitMono-400-Regular.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/CommitMono-400-Italic.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/CommitMono-700-Regular.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/CommitMono-700-Italic.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/GeistMono-Variable.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/GeistMono-Italic-Variable.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hack-Regular.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hack-Bold.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hack-Italic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hack-BoldItalic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hasklig-Regular.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hasklig-Bold.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hasklig-It.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hasklig-BoldIt.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IBMPlexMono-Regular.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IBMPlexMono-Bold.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IBMPlexMono-Italic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IBMPlexMono-BoldItalic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Inconsolata-Variable.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IntelOneMono-Regular.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IntelOneMono-Bold.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IntelOneMono-Italic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IntelOneMono-BoldItalic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IoskeleyMonoTerm-Regular.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IoskeleyMonoTerm-Bold.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IoskeleyMonoTerm-Italic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/IoskeleyMonoTerm-BoldItalic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/lmmono10-regular.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/lmmono10-italic.otf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/MapleMono-Variable.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/MapleMono-Italic-Variable.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/RecMonoCasual-Regular.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/RecMonoCasual-Bold.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/RecMonoCasual-Italic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/RecMonoCasual-BoldItalic.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/VictorMono-Variable.ttf", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/VictorMono-Italic-Variable.ttf"]
     preBuildScripts:
-      - name: Build SSH engine
-        script: |
-          if [ "$CONFIGURATION" = Debug ]; then
-            python3 "$SRCROOT/scripts/build-mobile-ssh.py" --platform "$PLATFORM_NAME" --profile local
-          else
-            python3 "$SRCROOT/scripts/build-mobile-ssh.py" --platform "$PLATFORM_NAME"
-          fi
-        basedOnDependencyAnalysis: false
       - name: Install SSH helpers
         # The phone uploads every helper (the Mac one too) to hosts: all three are gzipped resources in helper/
         # (App Store Connect refuses a Mach-O file that is not a bundle's executable; HelperBootstrap expands them).
@@ -221,8 +246,6 @@ targets:
       base:
         PRODUCT_NAME: DispatchMobile
         PRODUCT_MODULE_NAME: DispatchMobile
-        # No CZstd: only the Mac's Debug journals (AppReplay) compress captures (docs/ios.md).
-        SWIFT_INCLUDE_PATHS: ""
         PRODUCT_BUNDLE_IDENTIFIER: $(DISPATCH_BUNDLE_ID_PREFIX).mobile$(DISPATCH_BUNDLE_ID_SUFFIX)
         INFOPLIST_FILE: Mobile/App/Info.plist
         MARKETING_VERSION: "0.1.11"
@@ -233,7 +256,8 @@ targets:
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        ENABLE_PREVIEWS: YES
+        ENABLE_PREVIEWS: NO
+        ENABLE_DEBUG_DYLIB: NO
       configs:
         # Release is what goes on a phone (docs/ios.md, Release): the executable is stripped once
         # its dSYM is made (half of it is symbols). The iPhone tests never run against Release: they need @testable and
@@ -243,6 +267,7 @@ targets:
           STRIP_INSTALLED_PRODUCT: YES
     dependencies:
       - package: MobileTransport
+      - target: MobileSSHEngine
       - target: SSHHelpers
       - framework: build/mobile-ssh/DispatchHelper.xcframework
         embed: false
@@ -355,7 +380,6 @@ targets:
       base:
         PRODUCT_NAME: DispatchWatch
         PRODUCT_MODULE_NAME: DispatchWatch
-        SWIFT_INCLUDE_PATHS: ""
         # Must extend the phone app's id, suffix included, as WKCompanionAppBundleIdentifier names it.
         PRODUCT_BUNDLE_IDENTIFIER: $(DISPATCH_BUNDLE_ID_PREFIX).mobile$(DISPATCH_BUNDLE_ID_SUFFIX).watchkitapp
         INFOPLIST_FILE: Watch/App/Info.plist
@@ -364,7 +388,8 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        ENABLE_PREVIEWS: YES
+        ENABLE_PREVIEWS: NO
+        ENABLE_DEBUG_DYLIB: NO
   # The watch's complications (docs/watch.md, Complications): a WidgetKit extension embedded in the watch app, signed as
   # it is, reading the entry the app writes to their App Group.
   DispatchWatchWidgets:
@@ -387,7 +412,6 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Watch/Widgets/DispatchWatchWidgets.entitlements
         MARKETING_VERSION: "0.1.11"
         CURRENT_PROJECT_VERSION: "1"
-        SWIFT_INCLUDE_PATHS: ""
         SKIP_INSTALL: YES
   DispatchWatchTests:
     type: bundle.unit-test

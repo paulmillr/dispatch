@@ -453,11 +453,11 @@ class BuildEntryPointTests(unittest.TestCase):
             expected = ['tests --list ' + option] + (['tests ' + option] if status == 0 else [])
             self.assertEqual((code, calls, (self.root / 'build').exists()), (status, expected, False))
         code, calls = self.invoke('root', '--test', 'ChatTests')
-        self.assertEqual((code, calls), (0, ['tests --list ChatTests', 'setup unset', 'tools', 'generate', 'generate', 'tests ChatTests']))
+        self.assertEqual((code, calls), (0, ['tests --list ChatTests', 'setup unset', 'tools', 'generate', 'tests ChatTests']))
         code, calls = self.invoke('root', '--test', 'ChatTests', TOOLS_EXIT='9')
         self.assertEqual((code, calls), (9, ['tests --list ChatTests', 'setup unset', 'tools']))
         code, calls = self.invoke('root', '--test', 'ChatTests', DISPATCH_SETUP_OFFLINE='1')
-        self.assertEqual((code, calls), (0, ['tests --list ChatTests', 'setup 1', 'tools', 'generate', 'generate', 'tests ChatTests']))
+        self.assertEqual((code, calls), (0, ['tests --list ChatTests', 'setup 1', 'tools', 'generate', 'tests ChatTests']))
 
     def testOfflineOverrideIsPreservedInBothModes(self):
         for args in ((), ('--prod',)):

@@ -97,7 +97,48 @@ def files(path):
                     yield Path(directory) / name
 
 
+_FILE_SHA256_CACHE = {}
+# Racy-clean guard: never trust a cached stat digest for a file modified within 1 s of the lookup/save.
+_STAT_CACHE_SETTLE_NS = 1_000_000_000
+
+
+def _file_sha256(item, metadata, disk_cache, now_ns):
+    stat_key = [metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns, metadata.st_ino]
+    settled = max(metadata.st_mtime_ns, metadata.st_ctime_ns) <= now_ns - _STAT_CACHE_SETTLE_NS
+    path_key = str(item)
+    if settled:
+        cached = _FILE_SHA256_CACHE.get(path_key)
+        if cached is not None and cached[0] == stat_key:
+            return cached[1], False
+        entry = disk_cache.get(path_key)
+        if entry is not None and entry[0] == stat_key:
+            raw = bytes.fromhex(entry[1])
+            _FILE_SHA256_CACHE[path_key] = (stat_key, raw)
+            return raw, False
+    file_digest = hashlib.sha256()
+    with item.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            file_digest.update(chunk)
+    raw = file_digest.digest()
+    if settled:
+        _FILE_SHA256_CACHE[path_key] = (stat_key, raw)
+        disk_cache[path_key] = [stat_key, raw.hex()]
+        return raw, True
+    return raw, False
+
+
 def fingerprint(root, paths):
+    cache_path = root / "build/test-tools/sha256-cache.json"
+    disk_cache = {}
+    if cache_path.is_file():
+        try:
+            loaded = json.loads(cache_path.read_text())
+            if isinstance(loaded, dict):
+                disk_cache = loaded
+        except (OSError, ValueError):
+            disk_cache = {}
+    now_ns = time.time_ns()
+    dirty = False
     digest = hashlib.sha256()
     for source in sorted(paths):
         path = root / source
@@ -110,10 +151,17 @@ def fingerprint(root, paths):
             if item.is_symlink():
                 digest.update(os.readlink(item).encode())
             else:
-                with item.open("rb") as stream:
-                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(chunk)
+                file_hash, updated = _file_sha256(item, metadata, disk_cache, now_ns)
+                dirty = dirty or updated
+                digest.update(file_hash)
             digest.update(b"\0")
+    if dirty and cache_path.parent.is_dir():
+        temporary = cache_path.with_suffix(".tmp")
+        try:
+            temporary.write_text(json.dumps(disk_cache))
+            temporary.replace(cache_path)
+        except OSError:
+            temporary.unlink(missing_ok=True)
     return digest.hexdigest()
 
 
@@ -194,7 +242,8 @@ def ensure_build(root, profile, force=False):
     with profile.stage("test_build"):
         subprocess.run(["xcodebuild", "-project", "Dispatch.xcodeproj", "-scheme", "Dispatch",
                         "-configuration", "Debug", "-derivedDataPath", "build",
-                        "-destination", "platform=macOS", "build-for-testing"], cwd=root, check=True)
+                        "-destination", "platform=macOS", "COMPILER_INDEX_STORE_ENABLE=NO",
+                        "build-for-testing"], cwd=root, check=True)
     # A plan an earlier Xcode/SDK wrote (Dispatch_macosx27.0-…) beside this build's would make two.
     plans = sorted((root / "build/Build/Products").glob("Dispatch_*.xctestrun"))
     if any(plan.stat().st_mtime >= started for plan in plans):

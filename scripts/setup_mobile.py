@@ -51,7 +51,15 @@ def ensure(offline=None, quiet=False):
     if current():
         return
     try:
-        run([ROOT / 'scripts/build-mobile-ssh.py', *([] if offline else ['--fetch'])])
+        arguments = [ROOT / 'scripts/build-mobile-ssh.py']
+        if not offline:
+            arguments.append('--fetch')
+        platform = os.environ.get('DISPATCH_MOBILE_PLATFORM')
+        if platform:
+            arguments += ['--platform', platform]
+        if os.environ.get('CONFIGURATION') == 'Debug':
+            arguments += ['--profile', 'local']
+        run(arguments)
     except subprocess.CalledProcessError:
         if offline:
             raise SystemExit('The iPhone helper needs its crates: run python3 scripts/build-mobile-ssh.py --fetch '

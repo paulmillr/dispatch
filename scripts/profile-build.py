@@ -22,6 +22,10 @@ def main():
     parser.add_argument('--clean', action='store_true', help='Clean the selected DerivedData build products first')
     parser.add_argument('--diagnostics', action='store_true', help='Record Swift function body times (changes compiler flags)')
     parser.add_argument('--cache', action='store_true', help='Opt in to Xcode compiler caching and explicit modules')
+    parser.add_argument('--explicit-modules', action='store_true',
+                        help='Opt in to explicit Swift/Clang modules without compiler caching')
+    parser.add_argument('--no-index', action='store_true', help='Disable compiler index store (COMPILER_INDEX_STORE_ENABLE=NO)')
+    parser.add_argument('--no-dsym', action='store_true', help='Skip dSYM generation (DEBUG_INFORMATION_FORMAT=dwarf)')
     parser.add_argument('build_settings', nargs='*', help='Optional Xcode NAME=VALUE overrides')
     args = parser.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_.-]+', args.label):
@@ -39,6 +43,12 @@ def main():
     command.append(args.action)
     if args.cache:
         command += ['COMPILATION_CACHE_ENABLE_CACHING=YES', 'SWIFT_ENABLE_EXPLICIT_MODULES=YES']
+    elif args.explicit_modules:
+        command += ['SWIFT_ENABLE_EXPLICIT_MODULES=YES', 'CLANG_ENABLE_EXPLICIT_MODULES=YES']
+    if args.no_index:
+        command.append('COMPILER_INDEX_STORE_ENABLE=NO')
+    if args.no_dsym:
+        command.append('DEBUG_INFORMATION_FORMAT=dwarf')
     command += args.build_settings
     if args.diagnostics:
         command.append('OTHER_SWIFT_FLAGS=$(inherited) -Xfrontend -debug-time-function-bodies '

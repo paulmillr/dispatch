@@ -69,14 +69,26 @@ fn main() {
     // and kept in OUT_DIR for the test that checks the committed ones are what the definitions generate. Not a rerun
     // input: they are this script's output, and a touch of them would rebuild every crate that depends on this one.
     let swift = manifest.join("../swift");
-    for (name, text) in [
-        ("Sources/DispatchWire/Api.swift", codegen::api::swift(&parts, "Api") + &swift_tmux),
-        ("Tests/DispatchWireTests/Example.swift", "import DispatchWire\n\n".to_string() + &codegen::api::swift(&example, "ExampleParts")),
-    ] {
-        std::fs::write(out.join(std::path::Path::new(name).file_name().unwrap()), &text).unwrap();
-        let path = swift.join(name);
-        if path.parent().unwrap().is_dir() && codegen::write(&path, &text).unwrap() {
+    let wire_out = out.join("dispatch_wire");
+    std::fs::create_dir_all(&wire_out).unwrap();
+    let mut api_files = codegen::api::swift_files(&parts, "Api");
+    if let Some((_, text)) = api_files.iter_mut().find(|(name, _)| name == "Api.swift") {
+        text.push_str(&swift_tmux);
+    }
+    let mut manifest_names = Vec::new();
+    for (file, text) in &api_files {
+        manifest_names.push(file.as_str());
+        std::fs::write(wire_out.join(file), text).unwrap();
+        let path = swift.join("Sources/DispatchWire").join(file);
+        if path.parent().unwrap().is_dir() && codegen::write(&path, text).unwrap() {
             println!("cargo::warning={} rewritten from the definitions: commit it with them", path.display());
         }
+    }
+    std::fs::write(out.join("dispatch_wire_manifest.txt"), manifest_names.join("\n")).unwrap();
+    let example_text = "import DispatchWire\n\n".to_string() + &codegen::api::swift(&example, "ExampleParts");
+    std::fs::write(out.join("Example.swift"), &example_text).unwrap();
+    let example_path = swift.join("Tests/DispatchWireTests/Example.swift");
+    if example_path.parent().unwrap().is_dir() && codegen::write(&example_path, &example_text).unwrap() {
+        println!("cargo::warning={} rewritten from the definitions: commit it with them", example_path.display());
     }
 }
