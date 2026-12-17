@@ -14,9 +14,26 @@ struct Directory {
     pending: bool,
 }
 
-pub struct Watch { helper: observe::Shared, directories: BTreeMap<Below,Directory> }
+/// The home's folders macOS guards as a whole, and those whose every child it guards on its own (the app's
+/// Dispatch/Files/ProtectedFolders.swift): opening one, even for a watch (O_EVTONLY), raises the consent prompt and blocks
+/// the opening thread, this helper's reactor, until it is answered.
+const GUARDED: [&str; 5] = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Pictures/Photos Library.photoslibrary"];
+const GUARDED_PARENTS: [&str; 3] = ["Library/CloudStorage", "Library/Containers", "Library/Group Containers"];
+
+/// Whether `path` is one of this Mac's guarded places: a subdirectory listed there is not watched (its listing, which the
+/// user asks for by opening it, is what asks). Never elsewhere: nothing else prompts.
+pub(crate) fn guarded(path: &Path, home: &Path) -> bool {
+    if !cfg!(target_os = "macos") { return false }
+    // The data volume's own path for a home folder is the same folder.
+    let path = path.strip_prefix("/System/Volumes/Data").map_or_else(|_| path.to_path_buf(), |p| Path::new("/").join(p));
+    GUARDED.iter().any(|folder| path == home.join(folder))
+        || path.parent().is_some_and(|parent| parent == Path::new("/Volumes") || GUARDED_PARENTS.iter().any(|folder| parent == home.join(folder)))
+}
+
+pub struct Watch { helper: observe::Shared, home: std::path::PathBuf, directories: BTreeMap<Below,Directory> }
 impl Watch {
-    pub fn new(helper: observe::Shared) -> Self { Self { helper,directories:BTreeMap::new() } }
+    /// `home`: the account's (Helper::home), against which the guarded places are found.
+    pub fn new(helper: observe::Shared, home: std::path::PathBuf) -> Self { Self { helper,home,directories:BTreeMap::new() } }
 
     /// Subscribe before reading; a second invalidation during that read waits for its completion.
     pub fn begin(&mut self, below: &Below, path: &Path) -> io::Result<bool> {
@@ -41,7 +58,10 @@ impl Watch {
         });
         for name in &entries {
             if !directory.children.contains_key(*name) && directory.children.len() < CHILDREN {
-                match self.helper.borrow_mut().watch(&path.join(std::ffi::OsStr::from_bytes(name)),false) {
+                let child = path.join(std::ffi::OsStr::from_bytes(name));
+                // Listing `~` must not ask for Desktop, Documents and Downloads, nor hold the helper while it asks.
+                if guarded(&child, &self.home) { continue }
+                match self.helper.borrow_mut().watch(&child,false) {
                     Ok(token) => {
                         directory.children.insert(name.to_vec(),token);
                         // Changes before the child subscription must be included in a following parent read.

@@ -452,7 +452,7 @@ impl Files {
                 if self.stream.active(p.object) { return Err("object is in use by a file read".into()) }
                 let path = PathBuf::from(std::ffi::OsString::from_vec(p.path));
                 self.serial += 1;
-                let (mut sent, state, resend, mut watch) = self.opened.remove(&p.object).filter(|open| open.path == path).map(|open| (open.sent, open.state, open.resend, open.watch)).unwrap_or_else(|| (BTreeMap::new(), State::new(self.serial, &[]), Resend::default(), watch::Watch::new(self.observer.clone())));
+                let (mut sent, state, resend, mut watch) = self.opened.remove(&p.object).filter(|open| open.path == path).map(|open| (open.sent, open.state, open.resend, open.watch)).unwrap_or_else(|| (BTreeMap::new(), State::new(self.serial, &[]), Resend::default(), watch::Watch::new(self.observer.clone(), self.helper.home())));
                 if !p.deep { sent.retain(|below, _| below.is_empty()); }
                 watch.reopen(p.deep);
                 self.opened.insert(p.object, Opened { path, deep: p.deep, serial: self.serial, answer: Some(call), sent, state, resend, watch });
