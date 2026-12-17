@@ -15,9 +15,8 @@ Two commands: `scripts/release.sh X.Y.Z` on the commit machine pushes the versio
 rest. The commit machine has no way into the signing machine. No tag exists before its release does: a version that
 fails on the way leaves a version commit on `main` and nothing else; fix the problem and run the same command again.
 
-The iPhone app is released Ad Hoc, to registered devices only, by a third command on the signing machine,
-`scripts/release/iphone.sh [BRANCH|COMMIT]`, from the checked-out commit or any other, with no version of its own
-([iPhone](#iphone)).
+The iPhone app is released Ad Hoc, to registered devices only, by a separate tool on the signing machine that is not
+part of these scripts, from any pushed commit, with no version of its own ([iPhone](#iphone)).
 
 The maintainer's everyday Mac takes no part: it builds nothing that ships and holds no key. Anyone can check a
 published release afterwards with `scripts/release/verify.sh`, and with `--reproduce` rebuild it byte for byte
@@ -343,7 +342,7 @@ holds, and `git archive` leaves submodules out). The two at the top are the two 
 machine) and `release-publish.sh` (the signing machine). In `scripts/release/`: `source.sh` (the signed version
 commit, then its own scripts), `build.sh` (with `normalize.py` and `zip.py`), `builder.sh` and `rebuild.sh` (the second
 build and the comparison, `compare.py`), `notarize.sh`, `verify.sh` (also `--reproduce`), `config.py` (reads
-`app.json`), `ui.sh` (the checklist), `signer-setup.sh`, and for an iPhone app `iphone.sh` with `adhoc.py`. The app's own:
+`app.json`), `ui.sh` (the checklist) and `signer-setup.sh`. The app's own:
 
 - **`scripts/release/app.json`**: `name` (the `.app`, the DMG `<name>-X.Y.Z.dmg`), `repository`, `tap` and `cask`
   (`Casks/<cask>.rb` there: one tap holds every app's cask), `version_files` (where `MARKETING_VERSION` is set),
@@ -365,84 +364,48 @@ The iPhone app is released Ad Hoc: signed with Apple Distribution for the iPhone
 the developer portal, installed from Safari, with no App Store, TestFlight or Apple review. It is published nowhere
 public: the `.ipa` lists every registered device's UDID (each app in it carries its profile,
 `embedded.mobileprovision`, which anyone holding the file can read). Nobody can check it against GitHub's attested
-build the way `release/verify.sh` checks the DMG, so GitHub builds no iPhone app; the signing machine builds it once,
-from a signed commit.
+build the way `release/verify.sh` checks the DMG, so GitHub builds no iPhone app and the release scripts above build
+none either.
 
-An iPhone build needs no version commit: it is made from any commit, as often as there is something to test. For now
-the commit key's signature is only checked, not required: an unsigned commit gets a warning, and its scripts run on the
-signing machine with its keys, so build only commits you know (`--build-as-user` keeps the build itself away from
-them). It keeps the version the commit has (the Mac app's), and its build number is the commit's UTC time. On the
-signing machine: `scripts/release/iphone.sh [BRANCH|COMMIT] [--variant NAME] [--no-push] [--build-as-user USER]`, in
-the same checklist style; with neither, the commit checked out in that clone. A branch name means origin's branch;
-anything else, a commit the clone has.
+The build, the signature and the install page are a separate tool's, the maintainer's `adhoc`, which makes Ad Hoc
+releases of any Xcode app and runs on the machine that holds the Apple Distribution key. From a clone of this
+repository on that machine:
 
-1. **Checks.** The commit and whether the pinned key signed it. Warnings only, none stops the build: not signed, on no
-   branch of origin (nobody else can see what was built), behind origin's copy of the checked-out branch (`git pull`
-   first to build that) and uncommitted changes in the clone (the build has the commit's code, not the files). Then the
-   commit's own scripts (in the work folder's `iphone/<commit>/source/`), as `release-publish.sh` does. Then: the team
-   in `<variant>.env`, the login keychain, the Apple Distribution identity, the Ad Hoc profiles (`release/adhoc.py`: the
-   three bundle ids, Ad Hoc, unexpired, the App Group on the two watch ones, made for this machine's certificate; it
-   names what is wrong), the release record and its install site (below: clean, on a branch, a git author, push access,
-   not a public GitHub repository; a site it can fill in), the deploy command, the pinned Xcode and the build user.
-   Then it shows the plan (build, sign, record, deploy), the install page's full address and asks
-   `ship 0.1.7-20261110.1432 for iPhone? [y/N]` once, before the build: nothing after waits on you.
-2. **Build.** `release/builder.sh --platform ios --cache`, as you or as the build user (a failed build keeps the tree's own logs, Xcode's included, in `build.logs/` beside its `build.log`, and the log names them there: the tree in `/private/tmp/release-build` is removed as the builder exits): an `.xcarchive` built unsigned
-   and signed ad hoc with each target's entitlements (`release/app.sh`). Unlike the Mac build, which starts from nothing
-   so that it matches GitHub's, it keeps the tree's `build/` between builds, in
-   `/private/tmp/release-build-cache-<user>/ios/` (the build user's alone): the Rust toolchain, the crates, the helpers
-   (reused while their sources are the same) and the SSH engine's dependencies. The first build after a restart (which
-   empties `/private/tmp`) downloads and compiles all of them; later ones mostly archive the app. Every source file gets
-   the current time first, so Cargo never takes an output for another commit's. The step's line shows the phase (tools,
-   Xcode archive and its target, ad hoc signatures, zipping), and afterwards how long each took.
-3. **Ship.** The archive is exported with Apple
-   Distribution and the profiles (manual signing) into `Dispatch.ipa`, checked (signature, profile, bundle id,
-   version, build). Then recorded and deployed (below).
+```sh
+git pull && adhoc ship        # or: adhoc ship --build-only, which only builds (no key, no Apple, no upload)
+```
 
-`--no-push` checks, builds and signs, but records and deploys nothing. After a failure, run it again: a finished step is skipped
-(markers in `work/<variant>/iphone/<commit>/`).
+What this repository gives it:
 
-### Ad Hoc builds
+- **The commit, alone.** It builds a clean copy of the clone's `HEAD`, never the folder's files, and stops when tracked
+  files have uncommitted changes or no branch of origin has the commit. Nothing checks the commit key's signature:
+  the commit's scripts (the prebuild, Xcode's build phases) run on the signing machine, so build only commits you know.
+- **The app.** From `DispatchMobile.xcodeproj`: the scheme `DispatchMobile`, the phone app
+  `yachts.dispatch.pilot.mobile` and what it embeds, the watch app `….mobile.watchkitapp` and its widgets
+  `….mobile.watchkitapp.widgets`, each with its entitlements (the two watch ones name the App Group
+  `group.yachts.dispatch.pilot.mobile`). `adhoc plan` shows what it found.
+- **`adhoc.json`**, the prebuild, run in the copy before the archive: `scripts/setup.sh --mobile` (the pinned Rust
+  toolchain, the crates and the iPhone SSH engine, for `iphoneos` only), the helpers for every host
+  (`scripts/build-ssh-helper.sh --build-only`, release profile: the app's `Install SSH helpers` phase only copies
+  them) and the project again (`scripts/generate-project.py --mobile`). The copy's `build/` is kept between ships, so
+  later builds reuse the toolchain, the crates and the helpers. Anything new the iPhone build needs before Xcode
+  runs goes into the prebuild too.
+- **The version**, `MARKETING_VERSION`, the commit's (the Mac app's). The build number is the ship's UTC time,
+  `YYYYMMDD.HHMM`, passed as `CURRENT_PROJECT_VERSION`.
 
-Each iPhone, and each Apple Watch that should get the watch app, is registered by UDID (Finder: the phone, click the
-line under its name; at most 100 iPhones per membership year, a removed one frees its slot only at renewal). Ad Hoc
-profiles last a year or until the certificate expires; an installed build stops launching then, and does not update
-itself.
+The tool archives unsigned, signs ad hoc with each target's entitlements, then exports with Apple Distribution and
+Ad Hoc profiles it makes or renews through the App Store Connect API for every registered device. Apple's API cannot
+create an App Group or attach one to an App ID: once, in the developer portal (Identifiers), the group
+`group.yachts.dispatch.pilot.mobile`, checked under App Groups on `….mobile.watchkitapp` and
+`….mobile.watchkitapp.widgets`; the tool names these steps when they are missing.
 
-Once, and again when the certificate expires, a capability changes or a device is added, in the developer portal
-(Certificates, Identifiers & Profiles):
+Each iPhone, and each Apple Watch that should get the watch app, is registered by UDID (`adhoc device add`, or
+Finder: the phone, click the line under its name; at most 100 iPhones per membership year, a removed one frees its
+slot only at renewal). Ad Hoc profiles last a year or until the certificate expires; an installed build stops
+launching then, and does not update itself. A new device needs a new ship.
 
-1. Identifiers: the App Group `group.yachts.dispatch.pilot.mobile`, and the App IDs `yachts.dispatch.pilot.mobile`,
-   `….mobile.watchkitapp` and `….mobile.watchkitapp.widgets` (the two watch ones with App Groups, that group).
-2. Profiles, +, Distribution: Ad Hoc, one per App ID, certificate Apple Distribution, all the devices. Download them
-   into `~/.config/dispatch-release/<variant>-adhoc-profiles/` on the signing machine, replacing the old ones.
-
-The build is named by its version and build number, `0.1.7-20261110.1432`.
-
-Signing is manual: automatic signing from the command line needs an Admin API key, and Xcode refuses its own profiles
-("iOS Team …", Xcode-managed) for manual signing.
-
-Where it goes is the maintainer's own, never in this repository: the release record, a private git repository cloned
-next to this one (`<cask>-release`, `dispatch-release`; `RELEASE_RECORD` in `release.env` moves it). Its
-`adhoc-site/` is the install site as it is served: `index.html`, an install page whose `itms-services://` link installs
-the app from Safari on a registered iPhone (and the watch app on a registered watch), `manifest.plist`, which names the
-`.ipa` by its HTTPS address (a valid certificate: an iPhone installs over nothing else), the icons, and the `.ipa`.
-`release/adhoc.py site` fills in each build: the `.ipa` under the name the manifest gives it, the manifest's
-`bundle-version`, and the page's `<span>version …</span>`; the addresses, the design and the rest stay as they are.
-The record also keeps each build in `<variant>/<name>/`, `Dispatch.ipa` and `build.json`; the build is committed
-(`Dispatch for iPhone 0.1.7-20261110.1432`) and pushed. Then it goes online, as
-`~/.config/dispatch-release/<variant>-adhoc.env` on the signing machine says (the old flow's `DISPATCH_ADHOC_URL`,
-`DISPATCH_ADHOC_SITE` and `DISPATCH_ADHOC_DEPLOY` count too):
-
-- `RELEASE_ADHOC_URL`: the https address the site is served at, the only place it is set: each build writes it into
-  the manifest's addresses. Without it the manifest's own addresses stay.
-- `RELEASE_ADHOC_SITE`: the folder served at that address, when it is not `adhoc-site/` itself; a plain one, or in a
-  clone of a private repository. The site's files are copied over it (an old flow's `<variant>/` folder there goes),
-  and a clone gets one commit with no parent, force-pushed, so that its history keeps no old `.ipa`.
-- `RELEASE_ADHOC_DEPLOY`: a shell command that puts it online, run in that clone (or folder, or `adhoc-site/`).
-  Without one, pushing the clone has to deploy it, or you deploy it yourself.
-
-The last lines name the install page's address. One build is online at a time. Serve it only where nobody can list or
-browse it, under a path nobody can guess, and share the link only with the testers.
+Where the build is served is the maintainer's own, never in this repository: behind the testers' password, with
+install links that expire, and nothing listable. Share it only with the testers.
 
 ## Builds that are not notarized
 

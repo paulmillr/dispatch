@@ -27,7 +27,7 @@ the helper ([Plain SSH](#plain-ssh)) needs only SSH and a login shell.
 ./build.sh --ios-device ["<name or UDID>"] [--release] --run # paired iPhone or iPad; Debug without --release
 test/run.sh --platform ios [--simulator NAME] [--suite full] [Class]   # Testing, below
 python3 test/ios-release.py [--simulator NAME]               # Release check, below
-./build.sh --archive PATH [--build-number N]                 # unsigned App Store archive (docs/releasing.md)
+./build.sh --archive PATH [--build-number N]                 # Release archive for any iPhone, signed ad hoc
 ```
 
 - Needs Xcode 27 with an iOS simulator runtime. The simulator window is DeviceHub (`com.apple.dt.Devices`, which
@@ -83,8 +83,8 @@ builds Release for simulator and device, checks the helpers' architectures and v
 privacy manifest, and that every required-reason API the executable imports is declared in
 `Mobile/App/PrivacyInfo.xcprivacy`; the same for the embedded watch app. The fast suite cannot run against Release
 (`@testable`, Debug-only demos). `./build.sh --archive` builds Release for any iPhone without signing
-(`CODE_SIGNING_ALLOWED=NO`; Xcode signs iOS code only with a team); the Ad Hoc release signs and exports it
-([releasing.md](releasing.md#iphone)). Not applied yet: deduplicating licence texts (2.8 MB), `-Osize` for app
+(`CODE_SIGNING_ALLOWED=NO`; Xcode signs iOS code only with a team). The Ad Hoc release makes its own archive the same
+way, from `adhoc.json`'s prebuild ([releasing.md](releasing.md#iphone)). Not applied yet: deduplicating licence texts (2.8 MB), `-Osize` for app
 code.
 
 ## Architecture and data flow

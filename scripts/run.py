@@ -388,11 +388,9 @@ def main():
                              'scripts/ios-signing.py; add --release for the build to keep on the phone)')
     parser.add_argument('--archive', type=Path, metavar='PATH',
                         help='build Dispatch for iPhone (Release, any device) into an .xcarchive at PATH, signed ad hoc: '
-                             'no team or certificate here; the signing machine re-signs it for App Store Connect '
-                             '(docs/releasing.md)')
+                             'no team or certificate needed (the Ad Hoc release makes its own: docs/releasing.md)')
     parser.add_argument('--build-number', metavar='N',
-                        help='CFBundleVersion of every app (CURRENT_PROJECT_VERSION), e.g. 20261030.1345: App Store '
-                             'Connect takes each number once per version')
+                        help='CFBundleVersion of every app (CURRENT_PROJECT_VERSION), e.g. 20261030.1345')
     parser.add_argument('--no-dsym', action='store_true',
                         help='with --release: skip dSYM generation (DEBUG_INFORMATION_FORMAT=dwarf) for faster local '
                              'Release builds; never used for --archive or release scripts')

@@ -36,7 +36,6 @@ runner = load('run_script', 'scripts/run.py')
 simulators = load('ios_simulator', 'scripts/ios_simulator.py')
 watches = load('watch_simulator', 'scripts/watch_simulator.py')
 setup_mobile = load('setup_mobile', 'scripts/setup_mobile.py')
-adhoc = load('release_adhoc', 'scripts/release/adhoc.py')
 
 
 class RunnerSignalTests(unittest.TestCase):
@@ -446,158 +445,11 @@ def elf(machine):
     return b'\x7fELF\x02\x01\x01' + bytes(11) + machine.to_bytes(2, 'little') + bytes(40)
 
 
-class AdHocTests(unittest.TestCase):
-    """scripts/release/adhoc.py: the Ad Hoc profiles release/iphone.sh signs with, and the install page."""
-    TEAM, PHONE = 'ABCDE12345', 'example.fictional.mobile'
-    CERTIFICATE = b'fictional distribution certificate'
-
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-        self.folder = self.root / 'profiles'
-        self.folder.mkdir()
-        self.decoded = {}
-        xcode = [self.root / 'xcode-new', self.root / 'xcode-old']
-        patcher = unittest.mock.patch.object(adhoc, 'XCODE', xcode)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        patcher = unittest.mock.patch.object(adhoc.subprocess, 'run', self.run_tool)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def run_tool(self, command, **_):
-        if command[:2] == ['security', 'find-identity']:
-            digest = hashlib.sha1(self.CERTIFICATE).hexdigest().upper()
-            return subprocess.CompletedProcess(command, 0, f'  1) {digest} "Apple Distribution: Fictional Person ({self.TEAM})"\n', '')
-        return subprocess.CompletedProcess(command, 0, plistlib.dumps(self.decoded[command[-1]]), b'')
-
-    def profile(self, bundle, name=None, **changes):
-        from datetime import datetime, timedelta
-        entitlements = {'application-identifier': f'{self.TEAM}.{bundle}'}
-        if bundle != self.PHONE:
-            entitlements['com.apple.security.application-groups'] = ['group.' + self.PHONE]
-        profile = {'Name': f'Fictional {bundle}', 'UUID': f'UUID-{bundle}', 'TeamIdentifier': [self.TEAM],
-                   'Entitlements': entitlements, 'ProvisionedDevices': ['fictional-udid-1', 'fictional-udid-2'],
-                   'DeveloperCertificates': [self.CERTIFICATE], 'CreationDate': datetime(2026, 1, 1),
-                   'ExpirationDate': datetime.now() + timedelta(days=200)}
-        profile.update(changes)
-        path = self.folder / f'{name or bundle}.mobileprovision'
-        path.write_bytes(b'signed')
-        self.decoded[str(path)] = profile
-
-    def check(self):
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            adhoc.profiles(str(self.folder), self.TEAM, self.PHONE, str(self.root / 'options.plist'))
-        return output.getvalue()
-
-    def test_profiles_are_installed_and_named_in_the_export_options(self):
-        bundles = [self.PHONE, self.PHONE + '.watchkitapp', self.PHONE + '.watchkitapp.widgets']
-        for bundle in bundles:
-            self.profile(bundle)
-        self.assertRegex(self.check(), r'^3 profiles, until \d{4}-\d\d-\d\d, 2 devices\n$')
-        options = plistlib.loads((self.root / 'options.plist').read_bytes())
-        self.assertEqual(options['provisioningProfiles'], {bundle: f'UUID-{bundle}' for bundle in bundles})
-        self.assertEqual((options['method'], options['signingStyle'], options['teamID']), ('release-testing', 'manual', self.TEAM))
-        for folder in adhoc.XCODE:
-            self.assertEqual(sorted(path.name for path in folder.iterdir()),
-                             sorted(f'UUID-{bundle}.mobileprovision' for bundle in bundles))
-
-    def test_the_newest_usable_profile_of_a_bundle_wins(self):
-        from datetime import datetime
-        for bundle in [self.PHONE, self.PHONE + '.watchkitapp', self.PHONE + '.watchkitapp.widgets']:
-            self.profile(bundle)
-        self.profile(self.PHONE, name='newer', UUID='UUID-newer', CreationDate=datetime(2026, 6, 1))
-        self.check()
-        options = plistlib.loads((self.root / 'options.plist').read_bytes())
-        self.assertEqual(options['provisioningProfiles'][self.PHONE], 'UUID-newer')
-
-    def test_names_what_is_wrong_with_each_profile(self):
-        from datetime import datetime
-        self.profile(self.PHONE, ProvisionedDevices=[])
-        self.profile(self.PHONE, name='expired', ExpirationDate=datetime(2025, 1, 1))
-        self.profile(self.PHONE + '.watchkitapp', Entitlements={'application-identifier': f'{self.TEAM}.{self.PHONE}.watchkitapp'})
-        self.profile(self.PHONE + '.watchkitapp.widgets', DeveloperCertificates=[b'another certificate'])
-        self.profile(self.PHONE + '.watchkitapp.widgets', name='managed', IsXcodeManaged=True)
-        with self.assertRaises(SystemExit) as stopped:
-            self.check()
-        message = str(stopped.exception.code)
-        for expected in ('not a Distribution, Ad Hoc profile', 'expired on 2025-01-01', 'no App Group group.' + self.PHONE,
-                         'made for another certificate', 'Xcode-managed',
-                         f'no usable Ad Hoc profile for {self.PHONE}, {self.PHONE}.watchkitapp, {self.PHONE}.watchkitapp.widgets'):
-            self.assertIn(expected, message)
-        self.assertFalse((self.root / 'options.plist').exists())
-
-    def test_another_teams_identity_signs_nothing(self):
-        self.TEAM = 'ZYXWV98765'
-        with self.assertRaises(SystemExit) as stopped:
-            adhoc.profiles(str(self.folder), 'ZYXWV98764', self.PHONE, str(self.root / 'options.plist'))
-        self.assertIn('no valid Apple Distribution identity of team ZYXWV98764', str(stopped.exception.code))
-
-    def site(self, page='<div class="fine"><span>version 0.0.1</span><span>iOS 26+</span></div>', url=None):
-        folder = self.root / 'site'
-        folder.mkdir(exist_ok=True)
-        (folder / 'index.html').write_text(f'<h1>Fictional</h1>{page}')
-        (folder / 'manifest.plist').write_bytes(plistlib.dumps({'items': [{
-            'assets': [{'kind': 'software-package', 'url': url or 'https://example.invalid/hidden/Dispatch.ipa'},
-                       {'kind': 'display-image', 'url': 'https://example.invalid/hidden/icon.png'}],
-            'metadata': {'bundle-identifier': self.PHONE, 'bundle-version': '0.0.1', 'kind': 'software', 'title': 'Dispatch'}}]}))
-        return folder
-
-    def test_the_site_gets_the_build_and_keeps_its_addresses(self):
-        folder, ipa = self.site(), self.root / 'built.ipa'
-        ipa.write_bytes(b'fictional ipa')
-        before = plistlib.loads((folder / 'manifest.plist').read_bytes())
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            adhoc.site(str(folder), self.PHONE)
-        self.assertEqual(output.getvalue(), 'installs Dispatch.ipa, from 2 files\n')
-        adhoc.site(str(folder), self.PHONE, str(ipa), '1.2.3', adhoc.label('1.2.3', '20260101.1200'))
-        self.assertEqual((folder / 'Dispatch.ipa').read_bytes(), b'fictional ipa')
-        after = plistlib.loads((folder / 'manifest.plist').read_bytes())
-        self.assertEqual(after['items'][0]['metadata']['bundle-version'], '1.2.3')
-        self.assertEqual(after['items'][0]['assets'], before['items'][0]['assets'])
-        self.assertEqual((folder / 'index.html').read_text(),
-                         '<h1>Fictional</h1><div class="fine"><span>version 1.2.3-20260101.1200</span><span>iOS 26+</span></div>')
-        self.assertEqual(adhoc.label('0.1.7', '20261110.0403'), '0.1.7-20261110.0403')
-        self.assertEqual(adhoc.address(str(folder)), 'https://example.invalid/hidden/')
-
-    def test_the_configured_address_replaces_the_manifests(self):
-        folder, ipa = self.site(), self.root / 'built.ipa'
-        ipa.write_bytes(b'fictional ipa')
-        elsewhere = 'https://example.invalid/elsewhere'
-        self.assertEqual(adhoc.address(str(folder), elsewhere + '/'), elsewhere + '/')
-        adhoc.site(str(folder), self.PHONE, str(ipa), '1.2.3', '1.2.3-20260101.1200', elsewhere)
-        after = plistlib.loads((folder / 'manifest.plist').read_bytes())
-        self.assertEqual([asset['url'] for asset in after['items'][0]['assets']],
-                         [elsewhere + '/Dispatch.ipa', elsewhere + '/icon.png'])
-        with self.assertRaises(SystemExit) as stopped:
-            adhoc.site(str(folder), self.PHONE, url='http://example.invalid/elsewhere')
-        self.assertIn('must be an https:// address', str(stopped.exception.code))
-
-    def test_a_site_it_cannot_fill_in_stops_it(self):
-        for page, url, expected in [('<p>no version</p>', None, 'must say the version once'),
-                                    ('<span>version 1</span><span>version 2</span>', None, 'must say the version once'),
-                                    (None, 'http://example.invalid/Dispatch.ipa', 'an https:// address ending in .ipa'),
-                                    (None, 'https://example.invalid/Dispatch.zip', 'an https:// address ending in .ipa')]:
-            with self.subTest(expected=expected, page=page, url=url):
-                folder = self.site(**({'page': page} if page else {}), url=url)
-                with self.assertRaises(SystemExit) as stopped:
-                    adhoc.site(str(folder), self.PHONE)
-                self.assertIn(expected, str(stopped.exception.code))
-        with self.assertRaises(SystemExit) as stopped:
-            adhoc.site(str(self.site()), 'example.fictional.other')
-        self.assertIn('the bundle-identifier must be example.fictional.other', str(stopped.exception.code))
-        with self.assertRaises(SystemExit):
-            adhoc.site(str(self.root / 'nothing'), self.PHONE)
-
-
 class ReleaseScriptTests(unittest.TestCase):
     """scripts/release/ui.sh, which the signing machine's scripts share."""
 
     def test_a_step_hides_none_of_the_callers_variables(self):
-        # iphone.sh's publish_record runs in a step and names the record's folder and the page after $label: a local
-        # of step's under that name made every build "recorded".
+        # A caller's $label, read inside its step: a local of step's under that name once replaced it with the step's.
         script = ('source "$1/scripts/release/ui.sh"; out="$2" label=0.1.7-20261110.1432 log=mine begun=early; '
                   'record() { echo "$label $log $begun" > "$out/seen"; }; step recorded "$out/step.log" record')
         with tempfile.TemporaryDirectory() as folder:
