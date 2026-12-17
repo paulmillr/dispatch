@@ -20,6 +20,19 @@
 			);
 			productName = SSHHelpers;
 		};
+		FD7FF75880680CF720794D1B /* MobileSSHEngine */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = 573E867678D88649E327A512 /* Build configuration list for PBXAggregateTarget "MobileSSHEngine" */;
+			buildPhases = (
+				C2AECC268D072CF34AFB7EC7 /* Build SSH engine */,
+			);
+			dependencies = (
+			);
+			name = MobileSSHEngine;
+			packageProductDependencies = (
+			);
+			productName = MobileSSHEngine;
+		};
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
@@ -624,6 +637,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = F7200DB2AAA9B8D383EC6D21;
 			remoteInfo = DispatchWatchWidgets;
+		};
+		AE0C8024A3645598BE98266D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0673AE2BDD5F375CA3EE2BE4 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = FD7FF75880680CF720794D1B;
+			remoteInfo = MobileSSHEngine;
 		};
 		AEF1202E6DD7AFE2D2633DF0 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -2290,7 +2310,6 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = BA261CCB385B61731BC3476E /* Build configuration list for PBXNativeTarget "DispatchMobile" */;
 			buildPhases = (
-				FD0DDF5AC3E7CE829F61346C /* Build SSH engine */,
 				36920E6167CF08FE3495CE6B /* Install SSH helpers */,
 				38B1AAF15214F738E04FE120 /* Sources */,
 				8934F08076EB04B64A0CB3DD /* Resources */,
@@ -2302,6 +2321,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				00837C166028D7820C864FF5 /* PBXTargetDependency */,
 				DAFCC15BAAAB75AB4BD51806 /* PBXTargetDependency */,
 				ECD06CA0C7451720FB3CF50F /* PBXTargetDependency */,
 				132C68E161D9551551B84030 /* PBXTargetDependency */,
@@ -2488,6 +2508,9 @@
 					F7200DB2AAA9B8D383EC6D21 = {
 						ProvisioningStyle = Automatic;
 					};
+					FD7FF75880680CF720794D1B = {
+						ProvisioningStyle = Manual;
+					};
 				};
 			};
 			buildConfigurationList = FA923EB29E356A1359260075 /* Build configuration list for PBXProject "DispatchMobile" */;
@@ -2518,6 +2541,7 @@
 				F7200DB2AAA9B8D383EC6D21 /* DispatchWatchWidgets */,
 				8297AA2952E802341FBCA762 /* DispatchWatchTests */,
 				83B55C705F5EED70D8D4005B /* DispatchWatchUITests */,
+				FD7FF75880680CF720794D1B /* MobileSSHEngine */,
 				EC2039081288843BE7DB3D87 /* SSHHelpers */,
 			);
 		};
@@ -2601,7 +2625,26 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -euo pipefail\ndestination=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ThirdPartyLicenses\"\nmkdir -p \"$destination\"\nrsync -a --delete \"$SRCROOT/ThirdPartyLicenses/\" \"$SRCROOT/Mobile/ThirdPartyLicenses/\" \"$destination/\"\n";
+			shellScript = "set -euo pipefail\ndestination=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ThirdPartyLicenses\"\nstamp=\"${DERIVED_FILE_DIR:+${DERIVED_FILE_DIR}/licences.stamp}\"\nstate=\"$(python3 -c 'import hashlib, os, sys\nh = hashlib.sha256()\nfor top in sys.argv[1:]:\n    for d, ns, fs in os.walk(top):\n        ns.sort(); fs.sort()\n        for f in fs:\n            p = os.path.join(d, f)\n            st = os.lstat(p)\n            h.update(f\"{p}\\0{st.st_size}\\0{st.st_mtime_ns}\\0{st.st_ctime_ns}\\n\".encode())\nprint(h.hexdigest())' \"$SRCROOT/ThirdPartyLicenses\" \"$SRCROOT/Mobile/ThirdPartyLicenses\")\"\nif [[ -n \"$stamp\" && -f \"$stamp\" && -d \"$destination\" && \"$(cat \"$stamp\")\" == \"$state\" ]]; then\n  exit 0\nfi\nmkdir -p \"$destination\"\nrsync -a --delete \"$SRCROOT/ThirdPartyLicenses/\" \"$SRCROOT/Mobile/ThirdPartyLicenses/\" \"$destination/\"\nif [[ -n \"$stamp\" ]]; then\n  mkdir -p \"$(dirname \"$stamp\")\"\n  printf '%s\\n' \"$state\" > \"$stamp\"\nfi\n";
+		};
+		C2AECC268D072CF34AFB7EC7 /* Build SSH engine */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build SSH engine";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"$CONFIGURATION\" = Debug ]; then\n  python3 \"$SRCROOT/scripts/build-mobile-ssh.py\" --platform \"$PLATFORM_NAME\" --profile local\nelse\n  python3 \"$SRCROOT/scripts/build-mobile-ssh.py\" --platform \"$PLATFORM_NAME\"\nfi\n";
 		};
 		D022E20D3C90F0F6F87736E0 /* Bundle terminal fonts */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -2760,25 +2803,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "bash \"$SRCROOT/scripts/build-ssh-helper.sh\" --build-only";
-		};
-		FD0DDF5AC3E7CE829F61346C /* Build SSH engine */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Build SSH engine";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "if [ \"$CONFIGURATION\" = Debug ]; then\n  python3 \"$SRCROOT/scripts/build-mobile-ssh.py\" --platform \"$PLATFORM_NAME\" --profile local\nelse\n  python3 \"$SRCROOT/scripts/build-mobile-ssh.py\" --platform \"$PLATFORM_NAME\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -3382,6 +3406,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		00837C166028D7820C864FF5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = FD7FF75880680CF720794D1B /* MobileSSHEngine */;
+			targetProxy = AE0C8024A3645598BE98266D /* PBXContainerItemProxy */;
+		};
 		132C68E161D9551551B84030 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = C9ABBF0DBB075B422DEC5019 /* TermMobile */;
@@ -3493,7 +3522,6 @@
 				PRODUCT_NAME = DispatchWatchWidgets;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
-				SWIFT_INCLUDE_PATHS = "";
 				TARGETED_DEVICE_FAMILY = 4;
 			};
 			name = Release;
@@ -3573,8 +3601,9 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEPLOYMENT_POSTPROCESSING = YES;
+				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
-				ENABLE_PREVIEWS = YES;
+				ENABLE_PREVIEWS = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"\"build/mobile-ssh\"",
@@ -3593,7 +3622,6 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_INCLUDE_PATHS = "";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -3729,6 +3757,13 @@
 			};
 			name = Release;
 		};
+		7069966EDA2D4E75FD9D2ECF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
+			};
+			name = Debug;
+		};
 		737DDCE3D4AFA7830B8C0801 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -3786,8 +3821,9 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DISPATCH_APP_GROUP = "group.$(DISPATCH_BUNDLE_ID_PREFIX).mobile$(DISPATCH_BUNDLE_ID_SUFFIX)";
+				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
-				ENABLE_PREVIEWS = YES;
+				ENABLE_PREVIEWS = NO;
 				INFOPLIST_FILE = Watch/App/Info.plist;
 				MARKETING_VERSION = 0.1.11;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(DISPATCH_BUNDLE_ID_PREFIX).mobile$(DISPATCH_BUNDLE_ID_SUFFIX).watchkitapp";
@@ -3795,7 +3831,6 @@
 				PRODUCT_NAME = DispatchWatch;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
-				SWIFT_INCLUDE_PATHS = "";
 				TARGETED_DEVICE_FAMILY = 4;
 			};
 			name = Release;
@@ -3852,6 +3887,13 @@
 			};
 			name = Release;
 		};
+		B5D3EE0F29FEF5AD0C6E638A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
+			};
+			name = Release;
+		};
 		C3CEAE2D70354AA24BEC1C54 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 6A91FE3419FCFA505A4ADB61 /* Signing.xcconfig */;
@@ -3866,8 +3908,9 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DISPATCH_APP_GROUP = "group.$(DISPATCH_BUNDLE_ID_PREFIX).mobile$(DISPATCH_BUNDLE_ID_SUFFIX)";
+				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
-				ENABLE_PREVIEWS = YES;
+				ENABLE_PREVIEWS = NO;
 				INFOPLIST_FILE = Watch/App/Info.plist;
 				MARKETING_VERSION = 0.1.11;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(DISPATCH_BUNDLE_ID_PREFIX).mobile$(DISPATCH_BUNDLE_ID_SUFFIX).watchkitapp";
@@ -3875,7 +3918,6 @@
 				PRODUCT_NAME = DispatchWatch;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
-				SWIFT_INCLUDE_PATHS = "";
 				TARGETED_DEVICE_FAMILY = 4;
 			};
 			name = Debug;
@@ -3928,7 +3970,6 @@
 				PRODUCT_NAME = DispatchWatchWidgets;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
-				SWIFT_INCLUDE_PATHS = "";
 				TARGETED_DEVICE_FAMILY = 4;
 			};
 			name = Debug;
@@ -3973,6 +4014,7 @@
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DISPATCH_BUNDLE_ID_PREFIX = yachts.dispatch.pilot;
 				DISPATCH_STRIP_APP = NO;
+				EAGER_COMPILATION = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -4004,9 +4046,7 @@
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
-				SWIFT_INCLUDE_PATHS = (
-					"$(SRCROOT)/Vendor/Zstd",
-				);
+				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;
@@ -4055,6 +4095,7 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DISPATCH_BUNDLE_ID_PREFIX = yachts.dispatch.pilot;
 				DISPATCH_STRIP_APP = NO;
+				EAGER_COMPILATION = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -4080,9 +4121,7 @@
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_COMPILATION_MODE = wholemodule;
-				SWIFT_INCLUDE_PATHS = (
-					"$(SRCROOT)/Vendor/Zstd",
-				);
+				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;
@@ -4102,8 +4141,9 @@
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
-				ENABLE_PREVIEWS = YES;
+				ENABLE_PREVIEWS = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"\"build/mobile-ssh\"",
@@ -4121,7 +4161,6 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_INCLUDE_PATHS = "";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -4152,6 +4191,15 @@
 			buildConfigurations = (
 				15C7E48F39A757855CBA54C5 /* Debug */,
 				122AD1AE5B9C2190AC70F9E1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		573E867678D88649E327A512 /* Build configuration list for PBXAggregateTarget "MobileSSHEngine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7069966EDA2D4E75FD9D2ECF /* Debug */,
+				B5D3EE0F29FEF5AD0C6E638A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
