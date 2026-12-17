@@ -711,7 +711,7 @@ struct ChatSettingsSheet: View {
                             model = choice.name
                         } label: {
                             HStack {
-                                Text(choice.detail.isEmpty ? choice.name : choice.detail).foregroundStyle(.primary)
+                                Text(AgentModelMenu.label(for: choice.detail.isEmpty ? choice.name : choice.detail)).foregroundStyle(.primary)
                                 Spacer()
                                 if choice.name == model { Image(systemName: "checkmark").foregroundStyle(Color.dispatchPink) }
                             }

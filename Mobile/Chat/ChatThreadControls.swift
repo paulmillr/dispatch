@@ -67,7 +67,7 @@ struct ChatThreadMenuItems: View {
         }
     }
 
-    /// Model's subtitle, as a fresh chat's intro names them: "opus-5.5 · high", or "Model and effort" before the agent
+    /// Model's subtitle, as a fresh chat's intro names them: "opus 5.5 · high", or "Model and effort" before the agent
     /// reports either.
     static func model(_ session: MobileChatSession) -> String {
         [session.modelLabel ?? session.model, session.effort].compactMap { $0 }.joined(separator: " · ").nilIfEmpty

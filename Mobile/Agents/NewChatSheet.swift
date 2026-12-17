@@ -216,13 +216,15 @@ struct NewChatSheet: View {
                     if let agent {
                         let remembered = memory.agent(agent)
                         if !remembered.models.isEmpty || model != nil {
+                            let selection = remembered.models.first { $0.id == model }?.label ?? model
+                            let modelLabel = selection.map(AgentModelMenu.label(for:)) ?? "Default"
                             field("Model") {
                                 Menu {
                                     Button("Default") { model = nil; effort = nil }
-                                    ForEach(remembered.models) { choice in Button(choice.label) { choose(model: choice.id) } }
+                                    ForEach(remembered.models) { choice in Button(AgentModelMenu.label(for: choice.label)) { choose(model: choice.id) } }
                                 } label: {
                                     HStack {
-                                        Text(remembered.models.first { $0.id == model }?.label ?? model ?? "Default").foregroundStyle(.primary)
+                                        Text(modelLabel).foregroundStyle(.primary)
                                         Spacer()
                                         Image(systemName: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
                                     }
@@ -233,9 +235,9 @@ struct NewChatSheet: View {
                                     .background(Color.bubbleAgent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 }
                                 .tint(.primary)
-                                // "Model, fable-5.1": the field's name, the model id as its value.
+                                // "Model, fable 5.1": the field's name, the model id as its value.
                                 .accessibilityLabel("Model")
-                                .accessibilityValue(remembered.models.first { $0.id == model }?.label ?? model ?? "Default")
+                                .accessibilityValue(modelLabel)
                             }
                         }
                         if let model, let efforts = remembered.efforts[model], !efforts.isEmpty {

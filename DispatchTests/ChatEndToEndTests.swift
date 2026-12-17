@@ -93,6 +93,23 @@ final class ChatEndToEndTests: RecordedCase {
                 $0.kind == .assistant && $0.text == "Antigravity fixture reply: hello from Dispatch"
             }
         }
+        runtime.chat.openModelPicker(session, column: .model)
+        let picker = try XCTUnwrap(session.modelPicker)
+        try await TestSupport.eventually(diagnostic: diagnostic()) { !picker.loading }
+        XCTAssertNil(picker.error, diagnostic())
+        let neon = try XCTUnwrap(picker.models.first { picker.displayName($0) == "neon 4" }, diagnostic())
+        XCTAssertEqual(neon.name, "Gemini 4 Neon")
+        picker.selectModel(neon.name)
+        try await TestSupport.eventually(diagnostic: diagnostic()) { !picker.loading }
+        XCTAssertNil(picker.error, diagnostic())
+        XCTAssertEqual(picker.efforts.map(\.name), ["low", "medium", "high", "xhigh"])
+        XCTAssertTrue(terminal.agentMenuScreen.contains("Gemini 3.1 Pro · low"), "Browsing must leave the model unchanged")
+        picker.selectEffort(try XCTUnwrap(picker.efforts.first { $0.name == "high" }))
+        try await TestSupport.eventually(diagnostic: diagnostic()) {
+            session.modelPicker == nil && session.model == neon.name && session.effort == "high"
+                && terminal.agentMenuScreen.contains("Gemini 4 Neon · high")
+        }
+        XCTAssertEqual(ChatModelControls.label(for: session.model), "neon 4")
         session.draft = "tool please"
         runtime.chat.sendFromComposer(session)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {

@@ -508,7 +508,7 @@ The policies below are the ones a change must keep; the screens themselves are d
   its value (other pushed screens keep their labelled pill). Beside it one glass capsule holds the host's glyph on a
   disc of its colour, the tab's title and `host · folder` under it, one line each (a long title truncates; VoiceOver
   reads all of it); a tap opens the tab's one menu (`TabMenuItems`, the landscape rail's and iPad's disc opens the
-  same): on Chat Model first (the model and effort the agent reports under it, `opus-5.5 · high` as a fresh chat's
+  same): on Chat Model first (the model and effort the agent reports under it, `opus 5.5 · high` as a fresh chat's
   intro names them; it opens the model and effort sheet, `ChatSettingsSheet`, while the conversation is verified),
   then Search, the host's Stats, Side Conversation (read-only; one with changes is the composer's `/side`)
   or the open one, and Manage goal; elsewhere Stats first; the pane picker when the segment can show more than one pane

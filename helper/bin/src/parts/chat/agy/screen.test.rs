@@ -489,3 +489,126 @@ fn a_draft_is_preserved_and_a_steer_waits_for_the_paste() {
         matches!(walk.next(&goal,&wide(BUSY_DRAFT),true),Step::Submit(keys) if matches!(&keys[..],[Input::Raw(bytes)] if bytes==IMMEDIATELY))
     );
 }
+
+// agy 1.5.30. A short pane scrolls the rows, and wraps the keyboard hints.
+fn picker(rows: &str, track: &str, range: &str) -> Screen {
+    wide(&format!(
+        "---\n>\n---\nSwitch Model\n\n  Search:\n          ────────────────────\n\n{rows}\n\n  Effort  ◂  {track}  ▸\n             low      high\n  [{range} of 3 items]\n\nKeyboard: ↑/↓ Navigate  ←/→ Effort\n  enter Select  esc Go Back\n\n|"
+    ))
+}
+
+fn open_picker(goal: &Goal) -> Walk {
+    let mut walk = Walk::default();
+    assert!(
+        matches!(walk.next(goal, &wide(STARTUP), true), Step::Keys(keys) if matches!(&keys[..], [Input::Raw(text)] if text == b"/model"))
+    );
+    let slash = wide(&SLASH.replace("> /\n", "> /model\n"));
+    assert!(
+        matches!(walk.next(goal, &slash, false), Step::Keys(keys) if matches!(&keys[..], [Input::Key(Key::Enter)]))
+    );
+    walk
+}
+
+const LAST_ROWS: &str = "  Gemini 4 Carbon\n> Gemini 3.1 Pro    (current · 512K)";
+const FIRST_ROWS: &str = "> Gemini 4 Neon\n  Gemini 4 Carbon";
+
+#[test]
+fn catalog_collects_scrolled_models_then_dismisses_the_preview() {
+    let mut walk = open_picker(&Goal::Models);
+    let last = picker(LAST_ROWS, "◉────○", "2-3");
+    let first = picker(FIRST_ROWS, "◉────○", "1-2");
+    assert!(
+        matches!(walk.next(&Goal::Models, &last, false), Step::Keys(keys) if matches!(keys[..], [Input::Key(Key::Down)]))
+    );
+    assert!(matches!(walk.next(&Goal::Models, &last, false), Step::Wait));
+    assert!(
+        matches!(walk.next(&Goal::Models, &first, false), Step::Keys(keys) if matches!(keys[..], [Input::Key(Key::Escape)]))
+    );
+    let Step::Done(menu) = walk.next(&Goal::Models, &wide(STARTUP), false) else {
+        panic!("catalog")
+    };
+    assert_eq!(menu.current.as_deref(), Some("Gemini 3.1 Pro"));
+    assert_eq!(
+        menu.choices
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        ["Gemini 4 Neon", "Gemini 4 Carbon", "Gemini 3.1 Pro"]
+    );
+}
+
+#[test]
+fn selection_waits_for_both_the_effort_marker_and_the_new_footer() {
+    let goal = Goal::Select {
+        model: "Gemini 4 Neon".into(),
+        effort: Some("high".into()),
+    };
+    let mut walk = open_picker(&goal);
+    let low = picker(FIRST_ROWS, "◉────○", "1-2");
+    let high = picker(FIRST_ROWS, "●━━━━◉", "1-2");
+    assert!(
+        matches!(walk.next(&goal, &low, false), Step::Keys(keys) if matches!(keys[..], [Input::Key(Key::Right)]))
+    );
+    assert!(matches!(walk.next(&goal, &low, false), Step::Wait));
+    assert!(
+        matches!(walk.next(&goal, &high, false), Step::Keys(keys) if matches!(keys[..], [Input::Key(Key::Enter)]))
+    );
+    let mut done = wide(STARTUP);
+    assert!(matches!(walk.next(&goal, &done, false), Step::Wait));
+    done.text = done.text.replace(MODEL, "Gemini 4 Neon · high");
+    assert!(matches!(walk.next(&goal, &done, false), Step::Done(_)));
+}
+
+#[test]
+fn picker_preserves_drafts_and_refuses_a_changed_menu() {
+    assert!(
+        matches!(Walk::default().next(&Goal::Models, &wide(DRAFTED), true), Step::Fail(e) if e.to_string().contains("terminal_draft"))
+    );
+    let goal = Goal::Efforts {
+        model: "Gemini 4 Neon".into(),
+    };
+    let mut walk = open_picker(&goal);
+    assert!(matches!(
+        walk.next(&goal, &picker(LAST_ROWS, "◉────○", "2-3"), false),
+        Step::Keys(_)
+    ));
+    let other = picker(&FIRST_ROWS.replace("Carbon", "Argon"), "◉────○", "1-2");
+    assert!(matches!(walk.next(&goal, &other, true), Step::Fail(_)));
+}
+
+#[test]
+fn a_partial_redraw_or_edited_slash_command_is_not_confirmed() {
+    let mut walk = Walk::default();
+    let goal = Goal::Models;
+    assert!(matches!(
+        walk.next(&goal, &wide(STARTUP), false),
+        Step::Keys(_)
+    ));
+    let edited = wide(&SLASH.replace("> /\n", "> /mo del\n"));
+    assert!(matches!(walk.next(&goal, &edited, true), Step::Fail(_)));
+    let mut clipped = picker(FIRST_ROWS, "◉────○", "1-2");
+    clipped.text = clipped
+        .text
+        .replace("1-2 of 3 items]", "1-2 of 3 items]\n  extra row");
+    assert!(matches!(
+        open_picker(&goal).next(&goal, &clipped, true),
+        Step::Fail(_)
+    ));
+}
+
+#[test]
+fn an_unavailable_effort_dismisses_without_selecting() {
+    let goal = Goal::Select {
+        model: "Gemini 4 Neon".into(),
+        effort: Some("absent".into()),
+    };
+    let mut walk = open_picker(&goal);
+    let list = picker(FIRST_ROWS, "◉────○", "1-2");
+    assert!(
+        matches!(walk.next(&goal, &list, false), Step::Keys(keys) if matches!(keys[..], [Input::Key(Key::Escape)]))
+    );
+    assert!(matches!(
+        walk.next(&goal, &wide(STARTUP), false),
+        Step::Fail(_)
+    ));
+}

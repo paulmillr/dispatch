@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class MobileRowTests: RecordedCase {
-    private func row(dot: MobileRow<Image>.Dot?, subtitle: String? = "astra-6 · needs approval", lines: Int = 1) -> some View {
+    private func row(dot: MobileRow<Image>.Dot?, subtitle: String? = "astra 6 · needs approval", lines: Int = 1) -> some View {
         MobileRow(dot: dot, tint: .purple, name: "codex", detail: "e2e · mba2", time: "9:31", subtitle: subtitle, lines: lines) {
             Image(systemName: "apple.logo")
         }
@@ -81,7 +81,7 @@ final class MobileRowTests: RecordedCase {
     func testRowsRender() throws {
         let rows = VStack(spacing: 0) {
             row(dot: .unread)
-            row(dot: .working, subtitle: "fable-5.1 · thinking 48s")
+            row(dot: .working, subtitle: "fable 5.1 · thinking 48s")
             row(dot: nil, subtitle: "~/src/docs")
         }.background(.black)
         let renderer = ImageRenderer(content: rows)

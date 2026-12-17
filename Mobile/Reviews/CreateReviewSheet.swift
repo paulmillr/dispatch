@@ -37,7 +37,7 @@ struct CreateReviewSheet: View {
         }
     }
 
-    /// "this tab · app · fable-5.1", "claude · app · fable-5.1" for another tab.
+    /// "this tab · app · fable 5.1", "claude · app · fable 5.1" for another tab.
     static func caption(_ target: ReviewTarget) -> String {
         ([target.here ? "this tab" : target.tab, target.space] + [target.model].compactMap { $0 }).joined(separator: " · ")
     }

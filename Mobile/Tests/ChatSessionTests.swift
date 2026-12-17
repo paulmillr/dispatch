@@ -2150,12 +2150,12 @@ extension ChatSessionTests {
         XCTAssertEqual(setters.first?.effort, effort.name)
         XCTAssertEqual(chat.model, model.name)
         XCTAssertEqual(chat.effort, effort.name)
-        XCTAssertEqual(chat.modelLabel, "astra-6", "The selected model keeps the app’s short label")
+        XCTAssertEqual(chat.modelLabel, "astra 6", "The selected model keeps the app’s short label")
 
         // Claude reports its real model ID: the phone shows the Mac's short label, never that raw ID.
         let claude = try await opened("Say hello for the case")
         try await TestSupport.eventually { claude.model == "claude-opus-5-5" }
-        XCTAssertEqual(claude.modelLabel, "opus-5.5")
+        XCTAssertEqual(claude.modelLabel, "opus 5.5")
     }
 
     func testModelReadbackFailurePreservesTheReportedSelection() async throws {

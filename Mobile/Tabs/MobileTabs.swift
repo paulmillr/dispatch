@@ -18,7 +18,7 @@ struct TabsHostInput {
 }
 
 /// Every host's workspace for the Tabs section, plus what other areas inject: per-terminal urgency (Chat owns it) and
-/// the line a chat row shows ("fable-5.1 · thinking 48s").
+/// the line a chat row shows ("fable 5.1 · thinking 48s").
 @MainActor @Observable
 final class MobileTabs {
     private(set) var workspaces: [MobileWorkspace] = []

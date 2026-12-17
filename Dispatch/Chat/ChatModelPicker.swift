@@ -325,7 +325,7 @@ final class ChatModelPicker: Identifiable {
         }
     }
 
-    /// Rows name the model as the footer does (opus-5.5, sol-6.1): Claude's rows name aliases ("Opus"), so theirs
+    /// Rows name the model as the footer does (opus 5.5, sol 6.1): Claude's rows name aliases ("Opus"), so theirs
     /// comes from the detail ("Opus 5.5 · …"); other rows name the model ID.
     func displayName(_ choice: AgentModelMenu.Choice) -> String {
         ChatModelControls.label(for: ClaudeModelMenu.modelID(detail: choice.detail) ?? choice.name)

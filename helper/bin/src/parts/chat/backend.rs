@@ -552,7 +552,7 @@ impl Backend {
                 let revision=self.claude.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.refresh()?;
                 self.reads.insert(id,(self.live[&params.chat].binding.clone(),revision));
             }
-            api::command::Chat::Model(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="claude")=>self.model(id,params,now)?,
+            api::command::Chat::Model(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"))=>self.model(id,params,now)?,
             api::command::Chat::Answer(params) if self.live.get(&params.chat).and_then(|live|live.prompt.as_ref()).is_some_and(|form|form.id==params.interaction)=>self.choose(id,params,now)?,
             api::command::Chat::Answer(params) if self.controls.contains_key(&params.chat)=>self.model_answer(id,params,now)?,
             api::command::Chat::Get(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="agy")=>{
@@ -1685,6 +1685,18 @@ pub(super) fn fence(text:&str)->String {
 }
 
 enum Menu {Pi{text:String,command:super::pi::screen::Command},Reading{reading:codex::native::menu::Reading,session:Option<String>},Catalog(Option<String>),Select(api::ChatModelParams),Input(claude::menu::Goal),Choice{form:api::ChatInteraction,choice:Option<u32>,turn:Option<String>,entered:bool}}
+impl Menu {
+    fn goal(&self)->claude::menu::Goal {
+        use claude::menu::Goal;
+        match self {
+            Menu::Catalog(None)=>Goal::Models,
+            Menu::Catalog(Some(model))=>Goal::Efforts{model:model.clone()},
+            Menu::Select(params)=>Goal::Select{model:params.model.clone(),effort:params.effort.clone()},
+            Menu::Input(goal)=>goal.clone(),
+            Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..}=>unreachable!(),
+        }
+    }
+}
 pub(super) struct Navigation {agy:agy::screen::Walk,menu:Menu,walk:claude::menu::Walk,submitted:bool,typed:bool,identifying:bool}
 fn selected(text:&str)->Vec<String> {
     claude::menu::read(text).map(|view|vec![view.selected,view.effort.unwrap_or_default()])
@@ -1694,8 +1706,8 @@ impl Backend {
     pub(super) fn catalog_open(&mut self,key:&api::ChatKeyCatalog,now:u64)->std::io::Result<()> {
         if self.sides.contains(key.chat){return Err(std::io::Error::new(std::io::ErrorKind::Unsupported,"A Claude side has no terminal model menu."))}
         let live=self.live.get(&key.chat).filter(|live|!live.retired).ok_or(std::io::ErrorKind::NotFound)?;
-        if live.value.key!="claude" {let standalone=*live.standalone.as_ref().map_err(|bytes|crate::value::failure(bytes).unwrap_or_else(|error|error))?;return self.codex.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.catalog_open(live.binding.clone(),live.value.clone(),standalone,now)}
-        if self.closing||!self.active("claude")||!crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.models")){return Err(std::io::ErrorKind::PermissionDenied.into())}
+        if !matches!(live.value.key.as_str(),"claude"|"agy") {let standalone=*live.standalone.as_ref().map_err(|bytes|crate::value::failure(bytes).unwrap_or_else(|error|error))?;return self.codex.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.catalog_open(live.binding.clone(),live.value.clone(),standalone,now)}
+        if self.closing||!self.active(&live.value.key)||!crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.models")){return Err(std::io::ErrorKind::PermissionDenied.into())}
         if self.controls.contains_key(&key.chat){return Err(std::io::ErrorKind::WouldBlock.into())}
         let binding=live.binding.clone();self.serial=self.serial.checked_add(1).ok_or(std::io::ErrorKind::InvalidData)?;
         let walk=std::mem::take(&mut self.live.get_mut(&key.chat).unwrap().walk);
@@ -1703,11 +1715,11 @@ impl Backend {
         self.catalogs.remove(&(key.chat,key.model.clone()));Ok(())
     }
     pub(super) fn catalog(&self,key:&api::ChatKeyCatalog)->Option<api::ChatCatalog> {
-        if self.live.get(&key.chat).is_some_and(|live|live.value.key=="claude") {return self.catalogs.get(&(key.chat,key.model.clone())).cloned()}
+        if self.live.get(&key.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy")) {return self.catalogs.get(&(key.chat,key.model.clone())).cloned()}
         self.codex.as_ref()?.catalog(key.chat,key.model.as_deref())
     }
     fn model(&mut self,call:u64,params:&api::ChatModelParams,now:u64)->std::io::Result<()> {
-        let live=self.live.get(&params.chat).filter(|live|!live.retired&&live.value.key=="claude").ok_or(std::io::ErrorKind::NotFound)?;
+        let live=self.live.get(&params.chat).filter(|live|!live.retired&&matches!(live.value.key.as_str(),"claude"|"agy")).ok_or(std::io::ErrorKind::NotFound)?;
         if self.controls.contains_key(&params.chat){return Err(std::io::ErrorKind::WouldBlock.into())}
         let binding=live.binding.clone();let walk=std::mem::take(&mut self.live.get_mut(&params.chat).unwrap().walk);
         self.controls.insert(params.chat,Control::new(call,binding,Navigation{agy:Default::default(),menu:Menu::Select(params.clone()),walk,submitted:false,typed:false,identifying:false},now));Ok(())
@@ -1785,13 +1797,13 @@ impl Backend {
                     Ok(menu)=>api::ChatCatalog{models:if model.is_none(){menu.choices.iter().cloned().map(|choice|api::ChatModel{choice,efforts:Vec::new(),default:None}).collect()}else{Vec::new()},
                         default:menu.default,current:menu.current.or_else(||self.live.get(&chat).and_then(|live|if model.is_none(){live.value.model.clone()}else{live.value.effort.clone()})),
                         efforts:if model.is_some(){menu.choices}else{Vec::new()},error:None},
-                    Err(outcome)=>api::ChatCatalog{error:Some(match outcome{api::Outcome::Error(error)=>error,_=>"Claude's native menu did not complete.".into()}),..Default::default()},
+                    Err(outcome)=>api::ChatCatalog{error:Some(match outcome{api::Outcome::Error(error)=>error,_=>"The agent's native menu did not complete.".into()}),..Default::default()},
                 };self.catalogs.insert((chat,model.clone()),catalog);None
             }
             Menu::Select(params)=>{
                 let outcome=match result {
                     Ok(menu)=>{
-                        if !control.state.walk.cancelled&&let Some(live)=self.live.get_mut(&chat){
+                        if !control.state.walk.cancelled&&let Some(live)=self.live.get_mut(&chat)&&live.value.key=="claude"{
                             let model=menu.current.unwrap_or_else(||params.model.clone());
                             live.chosen=Some((live.configured.clone(),model.clone(),params.effort.clone()));
                             live.value.model=Some(model);live.value.model_label=Some(params.model.clone());live.value.effort=params.effort.clone();
@@ -1827,7 +1839,7 @@ impl Backend {
         };
         if let Some(outcome)=outcome{self.deliver(vec![crate::chat::Event::Reply{call:control.call,outcome}]);}
         if let Some(live)=self.live.get_mut(&chat){control.clear(&mut live.value);}
-        let answer=api::ChatSent{written:success,uncertain:false,reason:(!success).then(||"Claude's model selection did not complete.".into())};
+        let answer=api::ChatSent{written:success,uncertain:false,reason:(!success).then(||"The agent's model selection did not complete.".into())};
         for event in control.answered(&answer){if let Some((id,outcome))=self.receive(event)&&let Some((client,call,_))=self.requests.remove(&id)&&let Some(client)=self.clients.get_mut(&client){client.replies.push_back((call,outcome));}}
         if let Some(live)=self.live.get_mut(&chat)&&!live.retired&&live.value.key=="claude"&&live.binding==control.binding{live.walk=control.state.walk;}
         self.rebuild(chat);
@@ -1864,7 +1876,7 @@ impl Backend {
                 self.controls.insert(chat,control);continue
             }
             if control.state.identifying&&identified {control.state.identifying=false;control.next=now;control.at=now;}
-            let selection=|text:&str|if input{vec![text.to_owned()]}else{selected(text)};
+            let selection=|text:&str|if input||is_agy{vec![text.to_owned()]}else{selected(text)};
             let progress=self.native.as_ref().ok_or_else(||std::io::Error::from(std::io::ErrorKind::NotConnected)).and_then(|native|control.progress(&native.borrow(),valid,false,now,selection));
             let step=match progress {
                 Ok(Progress::Wait)=>{self.controls.insert(chat,control);continue},
@@ -1889,7 +1901,7 @@ impl Backend {
                     if is_agy {
                         let shown=codex::native::menu::Screen{text:screen.text};
                         match &control.state.menu {
-                            Menu::Input(goal)=>control.state.agy.next(goal,&shown,screen.settled),
+                            Menu::Catalog(_)|Menu::Select(_)|Menu::Input(_)=>control.state.agy.next(&control.state.menu.goal(),&shown,screen.settled),
                             Menu::Choice{form,choice,..} if self.live[&chat].prompt.as_ref()==Some(form)=>control.state.agy.choose(form,*choice,&shown,screen.settled),
                             _=>Step::Fail(std::io::Error::other("question: The native prompt changed.")),
                         }
@@ -1908,7 +1920,7 @@ impl Backend {
                     }else{
                     control.state.walk.settled=Some(screen.settled);
                     let name=self.live.get(&chat).and_then(|live|live.value.title.as_deref());
-                    let goal=match &control.state.menu {Menu::Catalog(None)=>claude::menu::Goal::Models,Menu::Catalog(Some(model))=>claude::menu::Goal::Efforts{model:model.clone()},Menu::Select(params)=>claude::menu::Goal::Select{model:params.model.clone(),effort:params.effort.clone()},Menu::Input(goal)=>goal.clone(),Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..}=>unreachable!()};
+                    let goal=control.state.menu.goal();
                     control.state.walk.next(control.binding.session.as_deref().unwrap_or_default(),self.live.get(&chat).and_then(|live|live.value.activity.as_deref()).unwrap_or("unknown"),name,&goal,&claude::menu::Screen{text:screen.text,cursor:screen.cursor,faint_tail:screen.faint_tail})
                     }
                 },Err(error)=>Step::Fail(error),

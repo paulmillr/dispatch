@@ -9,8 +9,7 @@ struct ChatModelControls: View {
     /// Where the footer is tight: the model name's widest, truncated in the middle (its help names it in full).
     var modelWidth: CGFloat? = nil
 
-    /// The model's ID, never an agent's alias or catalog name for it ("Opus", "Claude Opus 5.5").
-    private var modelLabel: String { Self.label(for: session.model) }
+    private var modelLabel: String { session.reportsModel ? Self.label(for: session.model) : session.agentTitle }
     /// Claude's banner and footer name the effort only when it differs from the
     /// model's default, and Codex reports none while it is unset, so a known model
     /// without one is on its default effort.
@@ -36,7 +35,7 @@ struct ChatModelControls: View {
                 Text(modelLabel).lineLimit(1).truncationMode(.middle).frame(maxWidth: modelWidth, alignment: .leading)
                     .footerMenuUnderline(theme.muted)
                     .modifier(FooterMenuHover())
-            }.help(blocked.map { "\(session.model) · \($0)" } ?? "\(session.model) · ⇧⌘M").accessibilityLabel("Choose model").accessibilityValue(session.model)
+            }.help(blocked.map { "\(modelLabel) · \($0)" } ?? "\(modelLabel) · ⇧⌘M").accessibilityLabel("Choose model").accessibilityValue(modelLabel)
                 .accessibilityHint(blocked ?? "")
                 .accessibilityIdentifier("chat-model-picker")
                 .keyboardShortcut(focused ? KeyboardShortcut("m", modifiers: [.command, .shift]) : nil)

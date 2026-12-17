@@ -12,7 +12,7 @@ struct WatchThread: Codable, Equatable, Sendable {
     var title: String
     /// "Claude Code", "Codex" (`MobileChatSession.agentName`).
     var agent: String?
-    /// The model as the phone names it ("opus-5.5", `MobileChatSession.modelLabel`).
+    /// The model as the phone names it ("opus 5.5", `MobileChatSession.modelLabel`).
     var model: String?
     var phase: WatchPhase
     /// Why input is paused (`MobileChatSession.Phase.paused`), or the host's problem while offline.

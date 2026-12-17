@@ -6,8 +6,8 @@ import Foundation
 struct ChatModelLadder: Equatable {
     struct Rung: Equatable, Identifiable {
         let family: String
-        /// The model's ID as the footer names it (opus-5.5).
-        let label: String
+        let shortID: String
+        var label: String { AgentModelMenu.label(forShortID: shortID) }
         /// The agent's row to send.
         let choice: AgentModelMenu.Choice
         /// Every row naming this model: the row to send and a default row folded into it.
@@ -41,24 +41,24 @@ struct ChatModelLadder: Equatable {
     /// least two rungs. A default row naming the same model as another row folds into it; in a family that lists older
     /// generations, only each model's newest is a rung.
     init?(_ rows: [AgentModelMenu.Choice]) {
-        let named = rows.map { (choice: $0, label: Self.label($0)) }
+        let named = rows.map { (choice: $0, shortID: Self.shortID($0)) }
         var kept = named.filter { row in
-            !row.choice.isDefault || !named.contains { !$0.choice.isDefault && $0.label.lowercased() == row.label.lowercased() }
+            !row.choice.isDefault || !named.contains { !$0.choice.isDefault && $0.shortID == row.shortID }
         }
         guard let known = Self.families.first(where: { known in
-            kept.allSatisfy { known.rungs.contains(Self.family(of: $0.label)) || Self.family(of: $0.label) == known.security }
+            kept.allSatisfy { known.rungs.contains(Self.family(of: $0.shortID)) || Self.family(of: $0.shortID) == known.security }
         }) else { return nil }
         if known.newestOnly {
             let all = kept
             kept = all.filter { row in
-                !all.contains { Self.family(of: $0.label) == Self.family(of: row.label) && Self.newer(Self.version(of: $0.label), than: Self.version(of: row.label)) }
+                !all.contains { Self.family(of: $0.shortID) == Self.family(of: row.shortID) && Self.newer(Self.version(of: $0.shortID), than: Self.version(of: row.shortID)) }
             }
         }
-        guard Set(kept.map { Self.family(of: $0.label) }).count == kept.count else { return nil }
+        guard Set(kept.map { Self.family(of: $0.shortID) }).count == kept.count else { return nil }
         func rung(_ family: String) -> Rung? {
-            guard let row = kept.first(where: { Self.family(of: $0.label) == family }) else { return nil }
-            let folded = named.filter { $0.choice.isDefault && $0.label.lowercased() == row.label.lowercased() }
-            return Rung(family: family, label: row.label, choice: row.choice,
+            guard let row = kept.first(where: { Self.family(of: $0.shortID) == family }) else { return nil }
+            let folded = named.filter { $0.choice.isDefault && $0.shortID == row.shortID }
+            return Rung(family: family, shortID: row.shortID, choice: row.choice,
                         rows: Set(folded.map(\.choice.name) + [row.choice.name]),
                         isDefault: row.choice.isDefault || !folded.isEmpty)
         }
@@ -69,8 +69,8 @@ struct ChatModelLadder: Equatable {
 
     /// The one stop that can be drawn before the agent's list is known, for a model of a known family.
     static func provisional(model: String) -> ChatModelLadder? {
-        let label = AgentModelMenu.label(for: AgentModelMenu.claudeModelID(model) ?? model), family = family(of: label)
-        let rung = Rung(family: family, label: label, choice: .init(number: 1, name: model, detail: "", current: true, isDefault: false),
+        let id = AgentModelMenu.shortID(for: AgentModelMenu.claudeModelID(model) ?? model), family = family(of: id)
+        let rung = Rung(family: family, shortID: id, choice: .init(number: 1, name: model, detail: "", current: true, isDefault: false),
                         rows: [model], isDefault: false)
         if families.contains(where: { $0.security == family }) { return ChatModelLadder(rungs: [], security: rung) }
         return families.contains { $0.rungs.contains(family) } ? ChatModelLadder(rungs: [rung], security: nil) : nil
@@ -78,13 +78,13 @@ struct ChatModelLadder: Equatable {
 
     /// Whether a model an agent reports is one of the families' security models.
     static func isSecurity(model: String) -> Bool {
-        let family = family(of: AgentModelMenu.label(for: AgentModelMenu.claudeModelID(model) ?? model))
+        let family = family(of: AgentModelMenu.shortID(for: AgentModelMenu.claudeModelID(model) ?? model))
         return families.contains { $0.security == family }
     }
 
     /// A row's ID label: Claude's rows name the model ("Sonnet 5.5") or describe it ("Opus" · "Opus 5.5 · …").
-    static func label(_ choice: AgentModelMenu.Choice) -> String {
-        AgentModelMenu.label(for: AgentModelMenu.claudeModelID(choice.name) ?? AgentModelMenu.claudeModelID(choice.detail) ?? choice.name)
+    private static func shortID(_ choice: AgentModelMenu.Choice) -> String {
+        AgentModelMenu.shortID(for: AgentModelMenu.claudeModelID(choice.name) ?? AgentModelMenu.claudeModelID(choice.detail) ?? choice.name)
     }
 
     /// An ID label without its version and `[suffix]`: opus-5.5[1m] is opus, daybreak-blue is daybreak-blue.
@@ -116,9 +116,9 @@ struct ChatModelLadder: Equatable {
     /// an older generation of the family is off the ladder.
     func rung(reported model: String) -> Rung? {
         if let row = all.first(where: { $0.rows.contains(model) }) { return row }
-        let label = AgentModelMenu.label(for: AgentModelMenu.claudeModelID(model) ?? model)
-        guard let rung = rung(family: Self.family(of: label)) else { return nil }
-        let reported = Self.version(of: label), own = Self.version(of: rung.label)
+        let id = AgentModelMenu.shortID(for: AgentModelMenu.claudeModelID(model) ?? model)
+        guard let rung = rung(family: Self.family(of: id)) else { return nil }
+        let reported = Self.version(of: id), own = Self.version(of: rung.shortID)
         return reported.isEmpty || own.isEmpty || reported == own ? rung : nil
     }
 

@@ -251,7 +251,7 @@ struct ChatMessageDetailsView: View {
     @ViewBuilder private func facts(_ summary: ChatTurnSummary?) -> some View {
         let usage = info.session?.usage
         let model = info.session.map { session in
-            [session.model, session.effort].compactMap { $0 }.joined(separator: " · ")
+            [ChatModelControls.label(for: session.model), session.effort].compactMap { $0 }.joined(separator: " · ")
         }
         if summary?.files.isEmpty == false || usage != nil || model?.isEmpty == false {
             card {

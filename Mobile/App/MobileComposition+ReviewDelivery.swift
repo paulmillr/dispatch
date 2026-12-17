@@ -62,7 +62,7 @@ extension MobileComposition {
     /// The sample names its agent tabs after their agents; its models are the mockup's.
     private static func sampleAgent(_ key: ChatConversationKey, _ pane: MobilePane) -> (agent: String, model: String?) {
         let agent = pane.key.hasSuffix("codex") ? "codex" : "claude"
-        return (agent, agent == "codex" ? "astra-6" : "fable-5.1")
+        return (agent, agent == "codex" ? "astra 6" : "fable 5.1")
     }
     #endif
 

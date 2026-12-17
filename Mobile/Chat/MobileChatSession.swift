@@ -174,7 +174,7 @@ final class MobileChatSession: Identifiable {
     private(set) var shells: [ChatShell] = []
     private(set) var activity: String?
     private(set) var model: String?
-    /// The model as the Mac's footer names it (opus-5.5), never the menu's alias or the raw ID (claude-opus-5-5).
+    /// The model as the Mac's footer names it (opus 5.5), never the menu's alias or the raw ID (claude-opus-5-5).
     var modelLabel: String? { model.map(AgentModelMenu.label(for:)) }
     private(set) var effort: String?
     private(set) var attention: String?

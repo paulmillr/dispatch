@@ -151,11 +151,11 @@ enum TabsSample {
         ]
         for (host, key, date) in times { store.note(host: host, key: key, at: date) }
         var urgency: [String: TabUrgency] = [:], status: [String: String] = [:]
-        urgency["p:e2e:codex"] = .needsYou; status["p:e2e:codex"] = "astra-6 · needs approval"
-        urgency["p:app:claude"] = .working; status["p:app:claude"] = "fable-5.1 · thinking 48s"
-        urgency["p:docs:claude"] = .needsYou; status["p:docs:claude"] = "fable-5.1 · asked a question"
-        urgency["p:curves:claude"] = .unseen; status["p:curves:claude"] = "fable-5.1 · finished"
-        status["p:billing:codex"] = "astra-6 · idle"
+        urgency["p:e2e:codex"] = .needsYou; status["p:e2e:codex"] = "astra 6 · needs approval"
+        urgency["p:app:claude"] = .working; status["p:app:claude"] = "fable 5.1 · thinking 48s"
+        urgency["p:docs:claude"] = .needsYou; status["p:docs:claude"] = "fable 5.1 · asked a question"
+        urgency["p:curves:claude"] = .unseen; status["p:curves:claude"] = "fable 5.1 · finished"
+        status["p:billing:codex"] = "astra 6 · idle"
         var keys: [UInt64: String] = [:]
         let installed = [mba2.id: ["herdr", "tmux"], studio.id: ["tmux"], ai.id: ["herdr", "tmux"], vps.id: ["tmux"]]
         var hosts = [(mba2, mbaSketch), (studio, studioSketch), (ai, aiSketch)]

@@ -253,7 +253,7 @@ final class ReviewSendingTests: RecordedCase {
         ])
         tabs.sync([TabsHostInput(host: TabsFixtures.host, topology: sketch.topology)])
         let describe: (ChatConversationKey, MobilePane) -> (agent: String, model: String?) = { key, _ in
-            (String(key.node.dropFirst(2)), key.node == "p:claude" ? "fable-5.1" : nil)
+            (String(key.node.dropFirst(2)), key.node == "p:claude" ? "fable 5.1" : nil)
         }
         func targets(_ key: String) -> [ReviewTarget] {
             MobileComposition.reviewTargets(for: TabRef(host: TabsFixtures.host.id, key: key), tabs: tabs, describe: describe)
@@ -262,7 +262,7 @@ final class ReviewSendingTests: RecordedCase {
         XCTAssertEqual(fromClaude.map(\.agent), ["claude", "codex"])
         XCTAssertEqual(fromClaude.map(\.here), [true, false])
         XCTAssertEqual(fromClaude.first?.key, ChatConversationKey(host: TabsFixtures.host.id, node: "p:claude"))
-        XCTAssertEqual(fromClaude.first.map(CreateReviewSheet.caption), "this tab · web · fable-5.1")
+        XCTAssertEqual(fromClaude.first.map(CreateReviewSheet.caption), "this tab · web · fable 5.1")
         XCTAssertEqual(fromClaude.last.map(CreateReviewSheet.caption), "codex · web")
         let fromShell = targets("herdr:web:1")
         XCTAssertEqual(fromShell.map(\.agent), ["codex", "claude"])
@@ -280,7 +280,7 @@ final class ReviewSendingTests: RecordedCase {
                                             splitMemory: nil, review: MobileReview(repository: ReviewRepository(store: ReviewMemoryStore())))
         let claude = composition.review.targets(tab)
         XCTAssertEqual(claude.map(\.agent), ["claude"])
-        XCTAssertEqual(claude.first.map(CreateReviewSheet.caption), "this tab · app · fable-5.1")
+        XCTAssertEqual(claude.first.map(CreateReviewSheet.caption), "this tab · app · fable 5.1")
         let dev = composition.review.targets(TabRef(host: TabsSample.mba2.id, key: "herdr:app:2"))
         XCTAssertEqual(CreateReviewSheet.noAgentCaption(dev), "Copy the review, or send it to claude · app")
         guard case .success = await composition.review.outlet.send("text", claude[0]) else { return XCTFail("the sample's send succeeds") }
@@ -362,7 +362,7 @@ final class ReviewSendingTests: RecordedCase {
 
         review.targets = { [place] _ in
             [ReviewTarget(key: ChatConversationKey(host: place.host, node: "p:app:claude"), agent: "claude", tab: "claude",
-                          space: "app", model: "fable-5.1", here: false)]
+                          space: "app", model: "fable 5.1", here: false)]
         }
         let (other, noAgent) = try show(CreateReviewSheet(context: context(review)))
         defer { AppReplay.retire { other.isHidden = true } }
@@ -497,7 +497,7 @@ final class ReviewSendingTests: RecordedCase {
 
     private static func target(_ tab: TabRef) -> ReviewTarget {
         ReviewTarget(key: ChatConversationKey(host: tab.host, node: "p:app:claude"), agent: "claude", tab: "claude", space: "app",
-                     model: "fable-5.1", here: true)
+                     model: "fable 5.1", here: true)
     }
 
     func context(_ review: MobileReview) -> ReviewContext {

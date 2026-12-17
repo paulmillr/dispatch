@@ -3,6 +3,9 @@
 //! the approval and question menus that replace it (chat prompts, answered by a terminal selection), and the walk that types
 //! a send, a stop or a menu answer one screen at a time. agy draws inline (no alternate screen): the conversation
 //! scrolls above the composer and may hold anything, so every read anchors on the screen's last rows.
+#[path = "models.rs"]
+mod models;
+
 use super::super::{
     backend,
     claude::menu::Goal,
@@ -361,6 +364,7 @@ pub fn footer_model(screen: &Screen) -> Option<(String, Option<String>)> {
 /// choice moves the highlight one row per screen, then Enter (Escape dismisses).
 #[derive(Debug, Default)]
 pub struct Walk {
+    picker: models::Picker,
     /// Send: the literal typed into the composer.
     typed: Option<String>,
     /// Choose: the menu as first seen (its request and rows), so a different menu is never answered.
@@ -378,7 +382,7 @@ impl Walk {
                 command,
             } => self.send(text.clone(), *mode, *command, screen, settled),
             Goal::Stop => stop(screen, settled),
-            _ => Step::Fail(error("unsupported", "Use /model in Terminal.")),
+            Goal::Models | Goal::Efforts { .. } | Goal::Select { .. } => self.model(goal, screen, settled),
         }
     }
 

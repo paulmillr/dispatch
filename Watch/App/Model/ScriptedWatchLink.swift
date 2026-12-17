@@ -309,9 +309,9 @@ enum WatchFixtures {
         ]
         let tabs = [
             WatchTab(host: studio, space: "tmux:s:$1", key: "tmux:s:$1:@2", name: "Fix the flaky replay test", folder: "~/src/dispatch",
-                     chat: true, agent: "claude", conversation: approval.node, urgency: .needsYou, status: "opus-5.5 · needs you", activity: ago(2)),
+                     chat: true, agent: "claude", conversation: approval.node, urgency: .needsYou, status: "opus 5.5 · needs you", activity: ago(2)),
             WatchTab(host: studio, space: "tmux:s:$1", key: "tmux:s:$1:@4", name: "Refactor the queue drainer", folder: "~/src/dispatch",
-                     chat: true, agent: "codex", conversation: working.node, urgency: .working, status: "gpt-5.5 · editing files", activity: ago(4)),
+                     chat: true, agent: "codex", conversation: working.node, urgency: .working, status: "gpt 5.5 · editing files", activity: ago(4)),
             WatchTab(host: studio, space: "tmux:s:$1", key: "tmux:s:$1:@6", name: "zsh", program: "zsh", folder: "~/src/dispatch", activity: ago(40)),
             WatchTab(host: studio, space: "tmux:s:$2", key: "tmux:s:$2:@7", name: "Draft the release notes", folder: "~/notes", chat: true,
                      agent: "claude", conversation: notes.node, status: "Here's a first draft grouped by area.", activity: ago(95)),
@@ -332,7 +332,7 @@ enum WatchFixtures {
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
         var threads: [WatchConversationKey: WatchThread] = [:]
         threads[approval] = WatchThread(
-            key: approval, generated: now, title: "Fix the flaky replay test", agent: "Claude Code", model: "opus-5.5",
+            key: approval, generated: now, title: "Fix the flaky replay test", agent: "Claude Code", model: "opus 5.5",
             items: [
                 WatchItem(id: "a1", kind: .user, text: "The replay test fails one run in ten. Find out why.", time: ago(9), turn: "t1"),
                 WatchItem(id: "a2", kind: .thinking, text: "The failure looks timing related; checking the burst coalescing.", time: ago(8), turn: "t1"),
@@ -345,7 +345,7 @@ enum WatchFixtures {
                                                 WatchChoice(index: 0, label: "Allow", role: .allow)], verb: .run)],
             route: .queue)
         threads[working] = WatchThread(
-            key: working, generated: now, title: "Refactor the queue drainer", agent: "Codex", model: "gpt-5.5", working: true,
+            key: working, generated: now, title: "Refactor the queue drainer", agent: "Codex", model: "gpt 5.5", working: true,
             activity: "editing files", workingSince: ago(4),
             items: [
                 WatchItem(id: "w1", kind: .user, text: "Split the drain loop so claims and sends are separate steps.", time: ago(6), turn: "t1"),
@@ -353,14 +353,14 @@ enum WatchFixtures {
             queue: [WatchQueued(id: "B2C1D7E0-0000-4000-8000-000000000001", text: "Then update the docs to match.", canSendNow: true)],
             canStop: true, route: .queue)
         threads[notes] = WatchThread(
-            key: notes, generated: now, title: "Draft the release notes", agent: "Claude Code", model: "opus-5.5",
+            key: notes, generated: now, title: "Draft the release notes", agent: "Claude Code", model: "opus 5.5",
             items: [
                 WatchItem(id: "n1", kind: .user, text: "Draft release notes for this week.", time: ago(97), turn: "t1"),
                 WatchItem(id: "n2", kind: .agent, text: "Here's a first draft grouped by area.\n\n• Files: faster tree loading\n• Chat: queued messages survive reconnects",
                           time: ago(95), turn: "t1", caption: "2 steps · 1m 12s", summary: WatchTurnSummary(steps: 2, seconds: 72, files: 1, additions: 24)),
             ])
         threads[question] = WatchThread(
-            key: question, generated: now, title: "Tune the learning rate", agent: "Claude Code", model: "opus-5.5",
+            key: question, generated: now, title: "Tune the learning rate", agent: "Claude Code", model: "opus 5.5",
             items: [
                 WatchItem(id: "q1", kind: .user, text: "Try a few schedules on the small model.", time: ago(12), turn: "t1"),
                 WatchItem(id: "q3", kind: .agent, text: "Cosine decay won on the small model. Which schedule should I use for the next run?", time: ago(1), turn: "t1"),
@@ -459,9 +459,9 @@ enum WatchFixtures {
         ]
         let tabs = [
             WatchTab(host: mba2, space: "ws_1", key: "tab_1", name: "Sidebar theme toggle", chat: true, agent: "claude",
-                     conversation: sidebar.node, urgency: .working, status: "opus-5.5 · Editing Sidebar.tsx", activity: ago(10)),
+                     conversation: sidebar.node, urgency: .working, status: "opus 5.5 · Editing Sidebar.tsx", activity: ago(10)),
             WatchTab(host: mba2, space: "ws_1", key: "tab_2", name: "Rate limiter for the API", chat: true, agent: "codex",
-                     conversation: limiter.node, urgency: .needsYou, status: "gpt-5-codex · needs you", activity: ago(120)),
+                     conversation: limiter.node, urgency: .needsYou, status: "codex 5 · needs you", activity: ago(120)),
             WatchTab(host: mba2, space: "ws_1", key: "tab_3", name: "Docs site migration", chat: true, agent: "claude",
                      conversation: docs.node, status: "Moved the docs to Starlight.", activity: ago(3600)),
             WatchTab(host: mba2, space: "ws_1", key: "tab_4", name: "zsh", program: "zsh", folder: "~/src/app", activity: ago(600)),
@@ -480,7 +480,7 @@ enum WatchFixtures {
         func ago(_ seconds: Double) -> Date { now.addingTimeInterval(-seconds) }
         var threads: [WatchConversationKey: WatchThread] = [:]
         threads[sidebar] = WatchThread(
-            key: sidebar, generated: now, title: "Sidebar theme toggle", agent: "Claude Code", model: "opus-5.5",
+            key: sidebar, generated: now, title: "Sidebar theme toggle", agent: "Claude Code", model: "opus 5.5",
             items: [
                 WatchItem(id: "s1", kind: .user, text: "Add a theme toggle to the sidebar.", time: ago(100), turn: "t1"),
                 WatchItem(id: "s4", kind: .agent, text: "Added a ThemeToggle to the sidebar header and wired it to useTheme.",
@@ -488,7 +488,7 @@ enum WatchFixtures {
                           summary: WatchTurnSummary(steps: 5, seconds: 86, files: 4, additions: 61, deletions: 9)),
             ])
         threads[limiter] = WatchThread(
-            key: limiter, generated: now, title: "Rate limiter for the API", agent: "Codex", model: "gpt-5-codex",
+            key: limiter, generated: now, title: "Rate limiter for the API", agent: "Codex", model: "codex 5",
             items: [
                 WatchItem(id: "r1", kind: .user, text: "Add a token bucket rate limiter to the API.", time: ago(400), turn: "t1"),
                 WatchItem(id: "r2", kind: .agent, text: "The limiter is in; the tests need a run.", time: ago(130), turn: "t1"),
@@ -506,7 +506,7 @@ enum WatchFixtures {
             ])],
             route: .queue)
         threads[docs] = WatchThread(
-            key: docs, generated: now, title: "Docs site migration", agent: "Claude Code", model: "opus-5.5",
+            key: docs, generated: now, title: "Docs site migration", agent: "Claude Code", model: "opus 5.5",
             items: [
                 WatchItem(id: "d1", kind: .user, text: "Move the docs site to Starlight.", time: ago(4000), turn: "t1"),
                 WatchItem(id: "d2", kind: .agent, text: "Moved the docs to Starlight; the old MkDocs config is gone.", time: ago(3600),
@@ -554,7 +554,7 @@ enum WatchFixtures {
                     waitingText: c % 3 == 0 ? "Allow \(h).\(c) " + long : nil))
                 tabs.append(WatchTab(host: id, space: "tmux:s:$\(c % 2)", key: tab, name: "Conversation \(c) on host \(h) with a longer title",
                                      folder: "~/src/project-\(c % 2)", chat: true, agent: "claude", conversation: node,
-                                     urgency: c % 3 == 0 ? .needsYou : .working, status: "opus-5.5 · thinking", activity: time))
+                                     urgency: c % 3 == 0 ? .needsYou : .working, status: "opus 5.5 · thinking", activity: time))
             }
         }
         return WatchSnapshot(generated: now, phone: WatchPhone(foreground: true, needsYou: count * ((perHost + 2) / 3)), hosts: hosts,

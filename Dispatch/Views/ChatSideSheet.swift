@@ -136,7 +136,7 @@ struct ChatSideSheet: View {
         Text(Self.readout(side))
             .font(theme.typography.detail).foregroundStyle(theme.muted.opacity(0.65))
             .lineLimit(1).truncationMode(.middle)
-            .help(side.model + (Self.effort(side).map { " · effort: " + $0 } ?? ""))
+            .help(ChatModelControls.label(for: side.model) + (Self.effort(side).map { " · effort: " + $0 } ?? ""))
     }
 
     static func readout(_ side: ChatSideConversation) -> String {

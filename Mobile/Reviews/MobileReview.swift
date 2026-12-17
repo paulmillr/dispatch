@@ -32,7 +32,7 @@ struct ReviewTarget: Identifiable, Hashable, Sendable {
     /// The tab's shown name and its space's ("web").
     let tab: String
     let space: String
-    /// "fable-5.1"; nil before the agent said.
+    /// "fable 5.1"; nil before the agent said.
     let model: String?
     /// The review's own tab.
     let here: Bool

@@ -237,7 +237,7 @@ final class WatchAgentsViewTests: XCTestCase {
     }
 
     func testTheHeaderSaysWhyInputWaits() {
-        var thread = WatchThread(key: WatchFixtures.approval, generated: now, title: "t", agent: "Claude Code", model: "opus-5.5")
+        var thread = WatchThread(key: WatchFixtures.approval, generated: now, title: "t", agent: "Claude Code", model: "opus 5.5")
         XCTAssertNil(ThreadHeader.status(thread))
         thread.phase = .opening
         XCTAssertEqual(ThreadHeader.status(thread), "Attaching…")

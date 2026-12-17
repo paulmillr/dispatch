@@ -15,15 +15,19 @@ final class ChatModelPickerTests: RecordedCase {
 
     func testModelLabelsDropVendorPrefixes() {
         for (model, expected) in [
-            ("claude-opus-5-5", "opus-5.5"), ("claude-opus-5.5", "opus-5.5"), ("claude-sonnet-5", "sonnet-5"),
-            ("claude-opus-5-5[1m]", "opus-5.5[1m]"), ("claude-haiku-4-5-20251001", "haiku-4.5"),
-            ("claude-3-5-sonnet-20241022", "sonnet-3.5"), ("claude-sonnet-4-5-latest", "sonnet-4.5"),
-            ("us.anthropic.claude-opus-4-1-20250805-v1:0", "opus-4.1"), ("claude-opus-4-1@20250805", "opus-4.1"),
-            ("anthropic/claude-fable-5-1", "fable-5.1"), ("opus", "opus"), ("default", "default"),
-            ("gpt-5.6-sol", "sol-5.6"), ("gpt-6-astra-latest", "astra-6"), ("openai/gpt-6.1-sol", "sol-6.1"),
-            ("gpt-5.5", "gpt-5.5"), ("gpt-4o", "gpt-4o"), ("google/gemini-2.5-pro", "gemini-2.5-pro"),
-            ("gpt-daybreak-blue-latest", "daybreak-blue"),
-            ("dispatch-fixture", "dispatch-fixture"),
+            ("claude-opus-5-5", "opus 5.5"), ("claude-opus-5.5", "opus 5.5"), ("claude-sonnet-5", "sonnet 5"),
+            ("claude-opus-5-5[1m]", "opus 5.5[1m]"), ("claude-haiku-4-5-20251001", "haiku 4.5"),
+            ("claude-3-5-sonnet-20241022", "sonnet 3.5"), ("claude-sonnet-4-5-latest", "sonnet 4.5"),
+            ("us.anthropic.claude-opus-4-1-20250805-v1:0", "opus 4.1"), ("claude-opus-4-1@20250805", "opus 4.1"),
+            ("anthropic/claude-fable-5-1", "fable 5.1"), ("opus", "opus"), ("default", "default"),
+            ("gpt-5.6-sol", "sol 5.6"), ("gpt-6-astra-latest", "astra 6"), ("openai/gpt-6.1-sol", "sol 6.1"),
+            ("gpt-5.5", "gpt 5.5"), ("gpt-4o", "gpt 4o"), ("google/gemini-2.5-pro", "pro 2.5"),
+            ("Gemini 4 Neon", "neon 4"), ("google/gemini-4-neon-high", "neon 4"),
+            ("Gemini 3.8 Flash", "flash 3.8"), ("Gemini 4 Carbon", "carbon 4"),
+            ("MixedCase/Custom MODEL", "custom model"), ("GPT-6.1-SOL", "sol 6.1"),
+            ("gpt-daybreak-blue-latest", "daybreak blue"),
+            ("dispatch-fixture", "dispatch fixture"), ("provider/Some-Multi-Part-ID", "some multi part id"),
+            ("gpt-6.3-astra", "astra 6.3"), ("astra-6.3", "astra 6.3"), ("neon-4", "neon 4"),
         ] {
             XCTAssertEqual(ChatModelControls.label(for: model), expected, model)
         }
@@ -251,8 +255,8 @@ final class ChatModelPickerTests: RecordedCase {
     func testLadderIsOnlyOneKnownFamily() throws {
         let claude = try XCTUnwrap(ChatModelLadder(["claude-fable-5-2", "claude-mythos-5-2", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"].map { row($0) }))
         XCTAssertEqual(claude.rungs.map(\.family), ["haiku", "sonnet", "opus", "fable"])
-        XCTAssertEqual(claude.rungs.map(\.label), ["haiku-5.5", "sonnet-5.5", "opus-5.5", "fable-5.2"])
-        XCTAssertEqual(claude.security?.label, "mythos-5.2")
+        XCTAssertEqual(claude.rungs.map(\.label), ["haiku 5.5", "sonnet 5.5", "opus 5.5", "fable 5.2"])
+        XCTAssertEqual(claude.security?.label, "mythos 5.2")
         let codex = try XCTUnwrap(ChatModelLadder(["gpt-6-astra", "gpt-6-luna", "daybreak-blue"].map { row($0) }))
         XCTAssertEqual(codex.rungs.map(\.family), ["luna", "astra"], "Rungs the agent does not list are not drawn")
         XCTAssertEqual(codex.security?.family, "daybreak-blue")
@@ -284,7 +288,7 @@ final class ChatModelPickerTests: RecordedCase {
             XCTAssertNil(ChatModelLadder(names.map { row($0) }), name)
         }
         XCTAssertNil(ChatModelLadder.provisional(model: "dispatch-fixture"))
-        XCTAssertEqual(ChatModelLadder.provisional(model: "claude-opus-5-5")?.rungs.map(\.label), ["opus-5.5"])
+        XCTAssertEqual(ChatModelLadder.provisional(model: "claude-opus-5-5")?.rungs.map(\.label), ["opus 5.5"])
         XCTAssertEqual(ChatModelLadder.provisional(model: "claude-mythos-5-2")?.security?.family, "mythos")
         XCTAssertTrue(ChatModelLadder.isSecurity(model: "claude-mythos-5-2"))
         XCTAssertFalse(ChatModelLadder.isSecurity(model: "claude-opus-5-5"))
@@ -299,7 +303,7 @@ final class ChatModelPickerTests: RecordedCase {
         XCTAssertEqual(ladder.rungs.map(\.family), ["luna", "terra", "sol", "astra"])
         XCTAssertEqual(ladder.rungs.map(\.choice.name), ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra"])
         XCTAssertEqual(ladder.security?.choice.name, "gpt-daybreak-blue-latest")
-        XCTAssertEqual(ladder.security?.label, "daybreak-blue")
+        XCTAssertEqual(ladder.security?.label, "daybreak blue")
         XCTAssertEqual(ladder.securityCommand?.text, "/daybreak")
         XCTAssertEqual(ladder.rung(reported: "gpt-6.1-sol")?.family, "sol")
         XCTAssertNil(ladder.rung(reported: "gpt-6-sol"), "An older generation is off the ladder")
@@ -419,14 +423,14 @@ final class ChatModelPickerTests: RecordedCase {
         XCTAssertEqual(stops(picker, .model), ["haiku", "sonnet", "opus", "fable"])
         XCTAssertEqual(stops(picker, .effort), TrackAgent.five)
         XCTAssertEqual(picker.trackState(.model).current, 3)
-        XCTAssertEqual(picker.trackState(.model).value, "fable-5.2")
+        XCTAssertEqual(picker.trackState(.model).value, "fable 5.2")
 
         picker.chooseTrackStop(.model, at: 3)
         XCTAssertNil(picker.trackTarget, "Clicking the chosen stop does nothing")
         picker.chooseTrackStop(.model, at: 2)
         let pending = picker.trackState(.model)
         XCTAssertEqual(pending.current, 2); XCTAssertEqual(pending.ghost, 3); XCTAssertTrue(pending.unconfirmed)
-        XCTAssertEqual(pending.value, "opus-5.5"); XCTAssertEqual(picker.trackStatus, "Applies when closed")
+        XCTAssertEqual(pending.value, "opus 5.5"); XCTAssertEqual(picker.trackStatus, "Applies when closed")
         XCTAssertEqual(agent.selects, [], "Nothing is sent while the popover is open")
         picker.sendWaitingChange()
         try await TestSupport.eventually { agent.selects == ["claude-opus-5-5 high"] }
@@ -507,9 +511,9 @@ final class ChatModelPickerTests: RecordedCase {
         try await TestSupport.eventually { agent.selects.count == 1 }
         agent.replies.append(.success(("claude-sonnet-5-5", "high")))
         try await TestSupport.eventually { !picker.trackSending }
-        XCTAssertEqual(picker.error, "Couldn't switch to opus-5.5.")
+        XCTAssertEqual(picker.error, "Couldn't switch to opus 5.5.")
         XCTAssertEqual(picker.trackState(.model).current, 1, "The thumb goes where the readback says")
-        XCTAssertEqual(picker.trackState(.model).caption, .failure("Couldn't switch to opus-5.5."))
+        XCTAssertEqual(picker.trackState(.model).caption, .failure("Couldn't switch to opus 5.5."))
         XCTAssertEqual(picker.trackState(.effort).caption, .ends("quicker", "more thorough"))
         XCTAssertEqual(agent.confirmed, ["claude-sonnet-5-5 high"])
         XCTAssertTrue(picker.presented)
@@ -541,7 +545,7 @@ final class ChatModelPickerTests: RecordedCase {
         XCTAssertEqual(picker.trackState(.effort).note, "was xhigh", "Until the popover closes")
 
         let hatched = picker.trackState(.effort, hover: 3)
-        XCTAssertEqual(hatched.caption, .detail("haiku-5.5 stops at high."))
+        XCTAssertEqual(hatched.caption, .detail("haiku 5.5 stops at high."))
         XCTAssertEqual(hatched.value, "high", "Pointing at a hatched stop changes nothing")
         picker.chooseTrackStop(.effort, at: 4)
         XCTAssertNil(picker.trackTarget, "A hatched stop is inert")
@@ -608,9 +612,9 @@ final class ChatModelPickerTests: RecordedCase {
         XCTAssertTrue(picker.securityOn)
         let track = picker.trackState(.model)
         XCTAssertNil(track.current); XCTAssertTrue(track.dimmed); XCTAssertTrue(track.shield)
-        XCTAssertEqual(track.ghost, 2); XCTAssertEqual(track.value, "mythos-5.2")
+        XCTAssertEqual(track.ghost, 2); XCTAssertEqual(track.value, "mythos 5.2")
         XCTAssertEqual(track.caption, .detail("Off the ladder. A stop here turns it off."))
-        XCTAssertEqual(picker.securityLine, "Off returns to opus-5.5.")
+        XCTAssertEqual(picker.securityLine, "Off returns to opus 5.5.")
         XCTAssertFalse(picker.trackState(.effort).dimmed, "Effort stays live")
 
         picker.stepTrack(-1)
@@ -659,7 +663,7 @@ final class ChatModelPickerTests: RecordedCase {
         let picker = agent.picker()
         picker.pressTrack(.model, at: 3)
         picker.dragTrack(to: 1.25)
-        XCTAssertEqual(picker.trackState(.model).value, "sonnet-5.5", "The header names the nearest stop")
+        XCTAssertEqual(picker.trackState(.model).value, "sonnet 5.5", "The header names the nearest stop")
         XCTAssertEqual(picker.trackState(.model).caption, .detail("About claude-sonnet-5-5"))
         XCTAssertNil(picker.trackTarget); XCTAssertEqual(agent.selects, [], "Never sent mid-drag")
 
@@ -754,6 +758,8 @@ final class ChatModelPickerTests: RecordedCase {
         XCTAssertEqual(picker.shownModels.map(\.name), [names[0]] + names[9...], "Every word, in any order, any case")
         XCTAssertEqual(picker.highlightedModel, names[0], "A highlight the search keeps stays")
 
+        picker.modelQuery = "model 16"
+        XCTAssertEqual(picker.shownModels.map(\.name), [names[15]], "Searching the display label keeps the provider ID")
         picker.modelQuery = "fast"
         XCTAssertEqual(picker.shownModels.map(\.name), [names[15]], "The description counts")
         XCTAssertEqual(picker.highlightedModel, names[15], "A highlight the search hides moves to the first left")
@@ -875,7 +881,7 @@ final class ChatModelPickerTests: RecordedCase {
                                                              context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
         }
         let rest = try await shot("rest")
-        for word in ["model", "effort", "haiku", "sonnet", "opus", "fable", "fable-5.2", "mythos-5.2", "faster", "smarter", "done"] {
+        for word in ["model", "effort", "haiku", "sonnet", "opus", "fable", "fable 5.2", "mythos 5.2", "faster", "smarter", "done"] {
             XCTAssertTrue(rest.contains(word), "\(word) in: \(rest)")
         }
 
@@ -927,7 +933,7 @@ final class ChatModelPickerTests: RecordedCase {
         key(49, " ")
         picker.sendWaitingChange()
         try await TestSupport.eventually { agent.selects.last == "claude-opus-5-5 high" }
-        agent.replies.append(.failure(HerdrFailure("Couldn't switch to opus-5.5.")))
+        agent.replies.append(.failure(HerdrFailure("Couldn't switch to opus 5.5.")))
         try await TestSupport.eventually { !picker.trackSending }
         let failed = try await shot("failed")
         XCTAssertTrue(failed.contains("open in terminal"), failed)
@@ -950,7 +956,7 @@ final class ChatModelPickerTests: RecordedCase {
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(900))
         let text = try await PresentationTestSupport.capture(window, named: "tracks-codex", in: "chat-model-validation").text().lowercased()
-        for word in ["luna", "terra", "sol", "astra", "terra-6.1", "daybreak-blue", "daybreak"] { XCTAssertTrue(text.contains(word), "\(word) in: \(text)") }
+        for word in ["luna", "terra", "sol", "astra", "terra 6.1", "daybreak blue", "daybreak"] { XCTAssertTrue(text.contains(word), "\(word) in: \(text)") }
 
         let frame = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("chat-security-command", in: window).first)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {

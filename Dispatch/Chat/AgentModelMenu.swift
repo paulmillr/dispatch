@@ -100,11 +100,34 @@ private extension String {
 
 /// How chat names a model, on the Mac and the iPhone alike.
 extension AgentModelMenu {
-    /// Family, then version: claude-opus-5-5[1m] → opus-5.5[1m], gpt-6.1-sol → sol-6.1. Also covers dated, legacy
+    static func label(for model: String) -> String {
+        label(forShortID: shortID(for: model))
+    }
+
+    /// The sliders match hyphenated families and versions before formatting the visible name.
+    static func label(forShortID id: String) -> String {
+        id.replacingOccurrences(of: "-", with: " ")
+    }
+
+    /// Lowercase family, then version: claude-opus-5-5[1m] → opus-5.5[1m], gpt-6.1-sol → sol-6.1. Also covers dated, legacy
     /// (claude-3-5-sonnet), Bedrock (us.anthropic.claude-…-v1:0), Vertex (…@20250805) and provider/model IDs; other
     /// models keep their ID, without the provider.
-    static func label(for model: String) -> String {
+    static func shortID(for model: String) -> String {
+        let model = model.lowercased()
         let plain = model.split(separator: "/").last.map(String.init) ?? model
+        // agy's footer says "Gemini 4 Neon" and its transcript says "gemini-4-neon-high".
+        // Effort has its own control. The original model name is still used for selection.
+        if plain.hasPrefix("gemini") {
+            let parts = plain.split { $0 == "-" || $0.isWhitespace }
+            if parts.count >= 3, parts[0] == "gemini",
+               parts[1].range(of: #"^[0-9]+(?:\.[0-9]+)*$"#, options: .regularExpression) != nil {
+                var family = parts.dropFirst(2)
+                if family.count > 1, let last = family.last, ["low", "medium", "high", "xhigh"].contains(last) {
+                    family = family.dropLast()
+                }
+                return family.joined(separator: "-") + "-" + parts[1]
+            }
+        }
         guard let vendor = model.range(of: "(?:^|[./])(?:claude|gpt)-", options: .regularExpression) else { return plain }
         var id = String(model[vendor.upperBound...]), suffix = ""
         if let bracket = id.firstIndex(of: "[") { suffix = String(id[bracket...]); id = String(id[..<bracket]) }

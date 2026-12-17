@@ -46,7 +46,7 @@ enum AgentsDot: Equatable {
 
 /// The agent's mark (`AgentGlyph`), as the phone's tab rows draw it: the Chat segment's bubble for every agent, the
 /// terminal without one. The agent is not told apart by its mark; its name says it where it matters ("Claude Code ·
-/// opus-5.5", "Codex wants to run").
+/// opus 5.5", "Codex wants to run").
 enum AgentsGlyph {
     /// The agent's key ("claude"), or a label naming one ("Claude Code", "Codex", "Antigravity"): the thread page names
     /// its agent by label.

@@ -118,8 +118,8 @@ extension TabsSample {
 
     /// New tab's agents on the sample's hosts (P2e): Claude, Codex and Pi with the models New chat would use.
     static let agentLauncher = SpacesAgentLauncher(choices: { _ in
-        [SpacesAgentChoice(key: "claude", label: "Claude", note: "fable-5.1"),
-         SpacesAgentChoice(key: "codex", label: "Codex", note: "astra-6"),
+        [SpacesAgentChoice(key: "claude", label: "Claude", note: "fable 5.1"),
+         SpacesAgentChoice(key: "codex", label: "Codex", note: "astra 6"),
          SpacesAgentChoice(key: "pi", label: "Pi", note: "pi 1.3")]
     }, start: { _, _ in throw TabsFailure(message: "The sample's hosts start no agents.") })
 
