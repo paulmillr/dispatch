@@ -3,8 +3,8 @@ import Dictation
 import SwiftUI
 import CoreText
 
-/// Compact settings grouped into General (text, the window and terminals, updates), Theme, Features, Keyboard,
-/// Extra (imports, export and troubleshooting), and Hosts.
+/// Compact settings grouped into General (text, terminals, and Dispatch itself: updates, import and export,
+/// experiments and troubleshooting), Theme, Features, Keyboard and Hosts.
 struct SettingsView: View {
     // Keep the controls stable while the user adjusts content typography: half a point under the app's default, so
     // most of its text (the body role, 12 points) stays above macOS's small controls beside it.
@@ -61,6 +61,10 @@ struct SettingsView: View {
     @State private var sizeExpanded = false
     @State private var notificationsExpanded = false
     @State private var securityExpanded = false
+    @State private var importExportExpanded = false
+    @State private var experimentsExpanded = false
+    /// A row to bring into view once its page shows (`SettingsAnchor`): one Search or another page opened a fold for.
+    @State private var scrollTarget: SettingsAnchor?
     @State private var safetyExpanded = false
     /// /etc/shells, read when Settings opens.
     @State private var shells: [String] = []
@@ -142,7 +146,7 @@ struct SettingsView: View {
                             .background(selectedTab == tab ? Chrome.palette.control : .clear,
                                         in: RoundedRectangle(cornerRadius: 5))
                     }.buttonStyle(.plain)
-                        // ⌘1 to ⌘6, in the order shown, as in System Settings' and Xcode's windows.
+                        // ⌘1 to ⌘5, in the order shown, as in System Settings' and Xcode's windows.
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                         .help("\(tab.rawValue) (⌘\(index + 1))")
                         .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
@@ -155,12 +159,6 @@ struct SettingsView: View {
                 case .general: generalSettings
                 case .theme: themeSettings
                 case .keyboard: keySettings
-                case .extra:
-                    VStack(spacing: 8) {
-                        SettingsExtraPage(draft: $draft, schemesChanged: reloadSchemes)
-                        experimentalSettings
-                        troubleshootingSettings
-                    }
                 case .features: featureSettings
                 case .hosts: hostSettings
                 }
@@ -267,17 +265,29 @@ struct SettingsView: View {
         case theme = "Theme"
         case features = "Features"
         case keyboard = "Keyboard"
-        case extra = "Extra"
         case hosts = "Hosts"
     }
 
+    /// Rows a fold opened from elsewhere scrolls to: General's last card sits below the first screen.
+    enum SettingsAnchor: Hashable { case importExport, experiments }
+
     private func settingsPage<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        ScrollView {
-            VStack(spacing: 0, content: content)
-                .padding(.horizontal, 10).padding(.bottom, 16)
-                .background(GeometryReader { proxy in
-                    Color.clear.preference(key: SettingsPageHeights.self, value: ["page": proxy.size.height])
-                })
+        let page = content()
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) { page }
+                    .padding(.horizontal, 10).padding(.bottom, 16)
+                    .background(GeometryReader { proxy in
+                        Color.clear.preference(key: SettingsPageHeights.self, value: ["page": proxy.size.height])
+                    })
+            }
+            // Once the page holding it has laid out with its fold open.
+            .task(id: scrollTarget) {
+                guard let target = scrollTarget else { return }
+                await Task.yield()
+                proxy.scrollTo(target, anchor: .top)
+                scrollTarget = nil
+            }
         }
         // Where a PinnedHeader measures how far it has scrolled above the top.
         .coordinateSpace(name: PinnedHeader<EmptyView, EmptyView>.space)
@@ -286,10 +296,11 @@ struct SettingsView: View {
         })
     }
 
-    /// Text; then the terminals: what survives a relaunch, what new tabs start and how tabs and spaces are listed, and
-    /// what programs in them may do, with the rows few change folded under their options buttons; then updates. Every
-    /// row applies immediately. Colors and the window's look are under Theme; whole features, notifications included,
-    /// are under Features; troubleshooting is under Extra.
+    /// Text; then the terminals: what survives a relaunch and what new tabs start, how tabs and spaces are listed, and
+    /// what programs in them may do, folded under their options buttons; then Dispatch itself: its version with
+    /// automatic updates, import and export, and experiments and troubleshooting, folded. Every row applies
+    /// immediately. Colors and the window's look are under Theme; whole features, notifications included, are under
+    /// Features.
     private var generalSettings: some View {
         VStack(spacing: 8) {
             settingsGroup("Text") {
@@ -306,116 +317,117 @@ struct SettingsView: View {
                 }
             }
             settingsGroup("Terminal") {
-                launchRow
                 tabsAndSpacesOptions
                 securityOptions
             }
-            updateOptions
+            dispatchCard
         }
     }
 
-    /// General's last group, only where the app can update itself: the switch, then the version with the one action
-    /// its update's state allows.
-    @ViewBuilder private var updateOptions: some View {
-        if let updater {
-            settingsGroup("Updates") {
-                row("Automatic updates", detail: "downloads new releases; asks before restarting",
-                    privacy: "Checks the Homebrew release feed on GitHub daily, and reads a newer release’s notes from GitHub. Downloads are verified before installation. No analytics are sent.") {
-                    settingToggle("Automatic updates", isOn: Binding(
-                        get: { draft.automaticUpdates == true }, set: { draft.automaticUpdates = $0 }))
+    /// General's last card, Dispatch itself. Where the app has an updater, its title is the version with the update's
+    /// state and action (`SettingsUpdateHeader`) and Automatic updates is its first row; else it is titled Dispatch.
+    /// Then Import & export and Experiments & troubleshooting, folded.
+    private var dispatchCard: some View {
+        SettingsGroup {
+            if let updater { SettingsUpdateHeader(updater: updater) } else { SettingsGroupTitle(title: "Dispatch") }
+        } content: {
+            if updater != nil {
+                row("Automatic updates", detail: "checks daily, asks before restarting", privacy: SettingsUpdateHeader.privacy) {
+                    settingToggle("Automatic updates", isOn: Binding(get: { draft.automaticUpdates == true },
+                                                                     set: { draft.automaticUpdates = $0 }))
                         .accessibilityIdentifier("settings-automatic-updates")
                 }
-                row("Dispatch \(updater.installed)", detail: updater.status) {
-                    if updater.state == .ready {
-                        Button("Restart and Install") { updater.restart() }
-                            .accessibilityIdentifier("settings-install-update")
-                    } else if updater.cancellable {
-                        HStack(spacing: 8) {
-                            if let progress = updater.progress, progress.expected > 0 {
-                                ProgressView(value: Double(progress.received), total: Double(progress.expected))
-                                    .frame(width: 72)
-                            } else {
-                                ProgressView().controlSize(.small)
-                            }
-                            Button("Cancel") { updater.cancel() }
-                                .accessibilityIdentifier("settings-cancel-update")
+            }
+            importExportOptions
+            experimentsOptions
+        }
+    }
+
+    /// Bringing settings and color schemes in from Dispatch's export and other terminals, and exporting them, folded;
+    /// its title opens it too. Nothing here is a setting, so its button counts none.
+    @ViewBuilder private var importExportOptions: some View {
+        let fold = Fold(title: "Import & export", changed: 0, isExpanded: $importExportExpanded)
+        row("Import & export", detail: "from Terminal, iTerm2, Ghostty or another Mac · export to a folder") {
+            foldButton(fold, card: "Import & export")
+        }
+            .contentShape(Rectangle()).onTapGesture { toggle(fold) }
+            .id(SettingsAnchor.importExport)
+            .accessibilityIdentifier("settings-import-export")
+        if importExportExpanded {
+            foldedOptions { SettingsImportExport(draft: $draft, schemesChanged: reloadSchemes) }
+        }
+    }
+
+    /// Features that are off by default while they prove themselves, then troubleshooting: why SSH integration fell
+    /// back to a plain shell, the app's anonymous diagnostics, and Reset, last. Folded; its title opens it too. The
+    /// detail names what is on, or what is inside while nothing is, and SSH fallbacks once there are some.
+    @ViewBuilder private var experimentsOptions: some View {
+        let fold = Fold(title: "Experiments & troubleshooting", changed: changed { [$0.outputWindow, $0.modelTracks, $0.enableDiagnostics] },
+                        isExpanded: $experimentsExpanded)
+        let setup = SSHSetupLog.shared
+        let fallbacks = setup.fallbacks.values.reduce(0, +)
+        let on = [draft.outputWindow ? "slow connection mode" : nil, draft.modelTracks ? "model sliders" : nil,
+                  draft.enableDiagnostics ? "diagnostics" : nil].compactMap { $0 }
+        let state = on.isEmpty ? "slow connection mode, model sliders, diagnostics, reset" : on.joined(separator: ", ") + " on"
+        row("Experiments & troubleshooting",
+            detail: state + (fallbacks > 0 ? " · \(fallbacks) SSH fallback\(fallbacks == 1 ? "" : "s")" : "")) {
+            foldButton(fold, card: "Experiments & troubleshooting")
+        }
+            .contentShape(Rectangle()).onTapGesture { toggle(fold) }
+            .id(SettingsAnchor.experiments)
+            .accessibilityIdentifier("settings-experiments")
+        if experimentsExpanded {
+            foldedOptions {
+                cardOption("Slow connection mode", detail: "keeps typing and Chat responsive while a tab floods · applies at once", detailBelow: true,
+                           info: "When a tab prints flat out and its newest screen has not reached Dispatch for longer than a round trip, the printing program pauses until it has, so the connection carries your keystrokes, Ctrl-C and Chat replies instead of more output. Nothing is lost (a tmux tab is redrawn from tmux when it continues), and that tab may look choppier on a slow connection. On a fast connection you will notice no difference. Applies at once to this Mac's tabs and to hosts that run the helper.") {
+                    settingToggle("Slow connection mode", isOn: $draft.outputWindow)
+                        .accessibilityIdentifier("settings-output-window")
+                        .help("Off: programs print as fast as they like and Dispatch shows the newest screen. On: a program waits while its screen is still on the way.")
+                }
+                cardOption("Model sliders", detail: "Chat's model and effort as two sliders, when an agent's models allow it · Claude and Codex",
+                           detailBelow: true) {
+                    settingToggle("Model sliders", isOn: $draft.modelTracks)
+                        .accessibilityIdentifier("settings-model-tracks")
+                        .help("Off: Chat's model picker is two lists. On: two sliders, which apply when the picker closes.")
+                }
+                // Troubleshooting, apart from the experiments above.
+                separator.padding(.vertical, 4)
+                if fallbacks > 0 {
+                    // Why SSH integration fell back to a plain shell since Dispatch started; the system log has each one.
+                    cardOption("SSH integration fallbacks", detail: setup.fallbacks.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }
+                        .map { "\($0.key) ×\($0.value)" }.joined(separator: " · "), detailBelow: true) {
+                        Text(verbatim: "\(fallbacks)").foregroundStyle(Chrome.muted)
+                    }
+                    .accessibilityIdentifier("settings-ssh-fallbacks")
+                }
+                cardOption("Diagnostics", detail: "anonymous app diagnostics saved on this Mac", detailBelow: true,
+                           privacy: "Stays on this Mac; nothing is sent anywhere.") {
+                    settingToggle("Enable diagnostics", isOn: $draft.enableDiagnostics)
+                        .accessibilityIdentifier("enable-diagnostics")
+                        .help("No host details, personal information, or conversation content.")
+                }
+                if store.values.enableDiagnostics {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(diagnostics.directory.path)
+                            .font(typography.code(.body))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("diagnostics-log-path")
+                        Button("Copy path") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(diagnostics.directory.path, forType: .string)
+                        }.accessibilityIdentifier("diagnostics-copy-path")
+                        if let error = diagnostics.error {
+                            Text(error).font(typography, .body).foregroundStyle(.red)
                         }
-                    } else if let available = updater.available {
-                        // This copy can't install it itself: the release's own download.
-                        Button("Download…") { NSWorkspace.shared.open(available.url) }
-                            .help("Download Dispatch \(available.version) from GitHub")
-                            .accessibilityIdentifier("settings-download-update")
-                    } else {
-                        Button("Check for Updates") { updater.check() }
-                            .disabled(updater.busy)
-                            .accessibilityIdentifier("settings-check-updates")
-                    }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
                 }
-                // The newer release's notes while it downloads, waits to install, or is one to download by hand.
-                if let notes = updater.notes, notes.version == (updater.release ?? updater.available)?.version,
-                   !notes.changes.isEmpty, updater.state != .upToDate, updater.state != .idle {
-                    UpdateChanges(notes: notes).padding(.bottom, 10)
+                // Last: the one destructive action here.
+                cardOption("Reset Dispatch", detail: "deletes Dispatch’s data on this Mac and starts again from the setup sheet", detailBelow: true,
+                           info: "Dispatch quits, removes its agent hooks, Pi extension and ~/.dispatch from this Mac, deletes its settings, saved spaces and terminal output, drafts, saved hosts and SSH choices and its diagnostics, then opens again as on a fresh install. Your color schemes (~/.config/dispatch/themes) and the dictation models are kept. Nothing changes on your SSH hosts.") {
+                    Button("Reset…") { confirmingReset = true }
+                        .accessibilityIdentifier("settings-reset-dispatch")
                 }
-            }
-        }
-    }
-
-    /// Features that are off by default while they prove themselves; on the Extra page, above Troubleshooting.
-    private var experimentalSettings: some View {
-        settingsGroup("Experimental") {
-            row("Slow connection mode", detail: "keeps typing and Chat responsive while a tab floods · applies at once",
-                info: "When a tab prints flat out and its newest screen has not reached Dispatch for longer than a round trip, the printing program pauses until it has, so the connection carries your keystrokes, Ctrl-C and Chat replies instead of more output. Nothing is lost (a tmux tab is redrawn from tmux when it continues), and that tab may look choppier on a slow connection. On a fast connection you will notice no difference. Applies at once to this Mac's tabs and to hosts that run the helper.") {
-                settingToggle("Slow connection mode", isOn: $draft.outputWindow)
-                    .accessibilityIdentifier("settings-output-window")
-                    .help("Off: programs print as fast as they like and Dispatch shows the newest screen. On: a program waits while its screen is still on the way.")
-            }
-            row("Model sliders", detail: "Chat's model and effort as two sliders, when an agent's models allow it · Claude and Codex") {
-                settingToggle("Model sliders", isOn: $draft.modelTracks)
-                    .accessibilityIdentifier("settings-model-tracks")
-                    .help("Off: Chat's model picker is two lists. On: two sliders, which apply when the picker closes.")
-            }
-        }
-    }
-
-    /// Why SSH integration fell back to a plain shell, the app's anonymous diagnostics, and Reset; on the Extra page.
-    private var troubleshootingSettings: some View {
-        settingsGroup("Troubleshooting") {
-            let setup = SSHSetupLog.shared
-            if !setup.fallbacks.isEmpty {
-                // Why SSH integration fell back to a plain shell since Dispatch started; the system log has each one.
-                row("SSH integration fallbacks", detail: setup.fallbacks.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }
-                    .map { "\($0.key) ×\($0.value)" }.joined(separator: " · ")) {
-                    Text(verbatim: "\(setup.fallbacks.values.reduce(0, +))").foregroundStyle(Chrome.muted)
-                }
-                .accessibilityIdentifier("settings-ssh-fallbacks")
-            }
-            row("Diagnostics", detail: "anonymous app diagnostics saved on this Mac",
-                privacy: "Stays on this Mac; nothing is sent anywhere.") {
-                settingToggle("Enable diagnostics", isOn: $draft.enableDiagnostics)
-                    .accessibilityIdentifier("enable-diagnostics")
-                    .help("No host details, personal information, or conversation content.")
-            }
-            if store.values.enableDiagnostics {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(diagnostics.directory.path)
-                        .font(typography.code(.body))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("diagnostics-log-path")
-                    Button("Copy path") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(diagnostics.directory.path, forType: .string)
-                    }.accessibilityIdentifier("diagnostics-copy-path")
-                    if let error = diagnostics.error {
-                        Text(error).font(typography, .body).foregroundStyle(.red)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
-            }
-            // Last: the one destructive action here.
-            row("Reset Dispatch", detail: "deletes Dispatch’s data on this Mac and starts again from the setup sheet",
-                info: "Dispatch quits, removes its agent hooks, Pi extension and ~/.dispatch from this Mac, deletes its settings, saved spaces and terminal output, drafts, saved hosts and SSH choices and its diagnostics, then opens again as on a fresh install. Your color schemes (~/.config/dispatch/themes) and the dictation models are kept. Nothing changes on your SSH hosts.") {
-                Button("Reset…") { confirmingReset = true }
-                    .accessibilityIdentifier("settings-reset-dispatch")
             }
         }
     }
@@ -638,7 +650,7 @@ struct SettingsView: View {
                                }),
                                switchable: !nautical, following: following, systemLight: !systemDark,
                                matching: matchingScheme(light:), schemesChanged: reloadSchemes,
-                               importSchemes: { selectedTab = .extra }, surprise: surpriseScheme(light:),
+                               importSchemes: { open(.importExport) }, surprise: surpriseScheme(light:),
                                useNow: { draft.appTheme = $0 ? .light : .dark },
                                allCustom: schemes.custom.count)
         }
@@ -921,27 +933,30 @@ struct SettingsView: View {
         }
     }
 
-    /// Terminal's row above Security, folded; its title opens it too: what a new tab starts (folder, shell, startup
-    /// command, scrollback), then how tabs and spaces are listed (git branches, the sidebar with one space, tab names,
-    /// vertical tabs), and a program's bell. The detail summarizes the launch settings and says "vertical tabs" while they are on; the badge
-    /// counts the choices that differ from defaults. How the window looks is under Theme › Appearance.
+    /// Terminal's row above Security, folded; its title opens it too: what comes back at launch, what a new tab starts
+    /// (folder, shell, startup command, scrollback), then how tabs and spaces are listed (git branches, the sidebar
+    /// with one space, tab names, vertical tabs), and a program's bell. The detail summarizes the launch settings and
+    /// says "vertical tabs" while they are on; the badge counts the choices that differ from defaults. How the window
+    /// looks is under Theme › Appearance.
     @ViewBuilder private var tabsAndSpacesOptions: some View {
         // A switch that can't be changed here (git off) isn't counted.
         let fold = Fold(title: "Tabs & spaces", changed: changed {
-            [$0.startingDirectory, $0.shell, $0.startupCommand, $0.scrollback.rawValue,
+            [$0.rememberHosts, $0.restoreTerminalOutput, $0.startingDirectory, $0.shell, $0.startupCommand, $0.scrollback.rawValue,
              $0.hideSingleSpace, $0.automaticTabNames, $0.verticalTabs, $0.bell.rawValue] + (draft.gitEnabled ? [$0.showGitBranches] : [])
         }, isExpanded: $tabsAndSpacesExpanded)
+        let launch = !draft.rememberHosts ? "starts fresh" : draft.restoreTerminalOutput ? "reopens spaces and history" : "reopens spaces"
         let folder = draft.startingDirectory == "/" ? "/" : draft.startingDirectory.replacingOccurrences(of: System.home.path, with: "~")
         let shell = draft.shellProgram.map { ($0 as NSString).lastPathComponent } ?? "login shell"
         let command = draft.startupCommand.trimmingCharacters(in: .whitespaces)
         // The startup command last: the longest, it is the one cut short.
-        row("Tabs & spaces", detail: ([folder, shell, scrollbackDetail] + (draft.verticalTabs ? ["vertical tabs"] : []) + (command.isEmpty ? [] : ["runs \(command)"])).joined(separator: " · ")) {
+        row("Tabs & spaces", detail: ([launch, folder, shell, scrollbackDetail] + (draft.verticalTabs ? ["vertical tabs"] : []) + (command.isEmpty ? [] : ["runs \(command)"])).joined(separator: " · ")) {
             foldButton(fold, card: "Tabs & spaces")
         }
             .contentShape(Rectangle()).onTapGesture { toggle(fold) }
             .accessibilityIdentifier("settings-tabs-and-spaces")
         if tabsAndSpacesExpanded {
             foldedOptions {
+                launchOption
                 startingFolderOption
                 shellOption
                 startupCommandOption
@@ -1033,10 +1048,10 @@ struct SettingsView: View {
         draft.shellProgram.map { !$0.hasPrefix("/") || !FileManager.default.isExecutableFile(atPath: $0) } ?? false
     }
 
-    /// What comes back at launch, as one choice over Reopen spaces and Restore tab history, which needs it: nothing, the
+    /// Tabs & spaces' first option, what comes back at launch, as one choice over Reopen spaces and Restore tab history, which needs it: nothing, the
     /// spaces, or the spaces with their tabs' previous output. A step down deletes what it no longer keeps: the saved
     /// session, or the saved output.
-    private var launchRow: some View {
+    private var launchOption: some View {
         let fresh = "Start fresh", spaces = "Reopen spaces", history = "Reopen spaces and history"
         let shown = !draft.rememberHosts ? fresh : draft.restoreTerminalOutput ? history : spaces
         let detail = switch shown {
@@ -1044,7 +1059,7 @@ struct SettingsView: View {
         case history: "spaces, tabs and their output"
         default: "spaces, tabs and splits"
         }
-        return row("On launch", detail: detail, privacy: "Keeps your spaces, tabs, folders and SSH destinations in a private file on this Mac. No passwords, keys or commands. "
+        return cardOption("On launch", detail: detail, detailBelow: true, privacy: "Keeps your spaces, tabs, folders and SSH destinations in a private file on this Mac. No passwords, keys or commands. "
             + "With history, also writes everything local and plain SSH tabs showed to disk on quit, including any secrets you typed or printed.") {
             dropdown("On launch", selection: Binding(get: { shown }, set: { choice in
                 draft.rememberHosts = choice != fresh
@@ -1432,20 +1447,23 @@ struct SettingsView: View {
         }
     }
 
-    /// A setting Search finds: its label, where it is, other words for it, and what opens it there (its fold).
+    /// A setting Search finds: its label, where it is, other words for it, what opens it there (its fold), and the
+    /// row to scroll to when it sits below the first screen.
     private struct Searchable {
         let title: String
         let tab: SettingsTab
         let place: String
         var words = ""
         var open: (() -> Void)?
+        var anchor: SettingsAnchor?
     }
 
     /// Every row worth finding, by page, in the order they show.
     private var searchIndex: [Searchable] {
         let fold = { (flag: Binding<Bool>) in { flag.wrappedValue = true } }
         let font = fold($fontExpanded), size = fold($sizeExpanded), tabs = fold($tabsAndSpacesExpanded),
-            security = fold($securityExpanded), appearance = fold($appearanceExpanded), chat = fold($agentsExpanded),
+            security = fold($securityExpanded), transfer = fold($importExportExpanded), experiments = fold($experimentsExpanded),
+            appearance = fold($appearanceExpanded), chat = fold($agentsExpanded),
             files = fold($filesOptionsExpanded), muxes = fold($multiplexersExpanded), notifications = fold($notificationsExpanded),
             helper = fold($remoteHelperExpanded), dictation = fold($dictationExpanded)
         return [
@@ -1456,7 +1474,8 @@ struct SettingsView: View {
             Searchable(title: "Size", tab: .general, place: "Text", words: "font size points zoom"),
             Searchable(title: "Line spacing", tab: .general, place: "Text › Size", words: "line height", open: size),
             Searchable(title: "Cursor", tab: .general, place: "Text", words: "blinking block bar underline"),
-            Searchable(title: "On launch", tab: .general, place: "Terminal", words: "reopen spaces history restore start fresh session"),
+            Searchable(title: "On launch", tab: .general, place: "Terminal › Tabs & spaces", words: "reopen spaces history restore start fresh session",
+                       open: tabs),
             Searchable(title: "Starting folder", tab: .general, place: "Terminal › Tabs & spaces", words: "directory home", open: tabs),
             Searchable(title: "Shell", tab: .general, place: "Terminal › Tabs & spaces", words: "zsh bash fish login", open: tabs),
             Searchable(title: "Startup command", tab: .general, place: "Terminal › Tabs & spaces", words: "run tmux", open: tabs),
@@ -1470,7 +1489,18 @@ struct SettingsView: View {
             Searchable(title: "Automatically approve unsafe pastes", tab: .general, place: "Terminal › Security", words: "paste", open: security),
             Searchable(title: "Secure keyboard entry", tab: .general, place: "Terminal › Security", words: "keystrokes password", open: security),
             Searchable(title: "Kitty graphics", tab: .general, place: "Terminal › Security", words: "images", open: security),
-            Searchable(title: "Automatic updates", tab: .general, place: "Updates", words: "check for updates version download"),
+            Searchable(title: "Automatic updates", tab: .general, place: "Dispatch", words: "check for updates version download"),
+            Searchable(title: "Import", tab: .general, place: "Dispatch › Import & export", words: "ghostty iterm2 terminal dispatch settings",
+                       open: transfer, anchor: .importExport),
+            Searchable(title: "Export settings", tab: .general, place: "Dispatch › Import & export", open: transfer, anchor: .importExport),
+            Searchable(title: "Slow connection mode", tab: .general, place: "Dispatch › Experiments & troubleshooting", words: "experimental",
+                       open: experiments, anchor: .experiments),
+            Searchable(title: "Model sliders", tab: .general, place: "Dispatch › Experiments & troubleshooting",
+                       words: "experimental chat picker tracks effort daybreak", open: experiments, anchor: .experiments),
+            Searchable(title: "Diagnostics", tab: .general, place: "Dispatch › Experiments & troubleshooting", words: "logs",
+                       open: experiments, anchor: .experiments),
+            Searchable(title: "Reset Dispatch", tab: .general, place: "Dispatch › Experiments & troubleshooting", open: experiments,
+                       anchor: .experiments),
             Searchable(title: "Follow system", tab: .theme, place: "Colors", words: "light dark appearance mode"),
             Searchable(title: "Space size", tab: .theme, place: "Colors › Appearance", words: "sidebar compact large", open: appearance),
             Searchable(title: "Terminal opacity", tab: .theme, place: "Colors › Appearance", words: "transparency translucent", open: appearance),
@@ -1511,12 +1541,6 @@ struct SettingsView: View {
             Searchable(title: "Prefix keys", tab: .keyboard, place: "Key bindings", words: "ctrl-b tmux"),
             Searchable(title: "Dictate", tab: .keyboard, place: "Key bindings", words: "voice key"),
             Searchable(title: "Option as Alt", tab: .keyboard, place: "Key bindings", words: "meta"),
-            Searchable(title: "Import", tab: .extra, place: "Extra", words: "ghostty iterm2 terminal dispatch settings"),
-            Searchable(title: "Export settings", tab: .extra, place: "Extra"),
-            Searchable(title: "Slow connection mode", tab: .extra, place: "Experimental"),
-            Searchable(title: "Model sliders", tab: .extra, place: "Experimental", words: "chat picker tracks effort daybreak"),
-            Searchable(title: "Diagnostics", tab: .extra, place: "Troubleshooting", words: "logs"),
-            Searchable(title: "Reset Dispatch", tab: .extra, place: "Troubleshooting"),
             Searchable(title: "This Mac", tab: .hosts, place: "Hosts", words: "agent hooks install remove codex claude pi antigravity agy gemini",
                   open: { SettingsNavigation.shared.host = SSHHostsSettings.localID }),
             Searchable(title: "SSH hosts", tab: .hosts, place: "Hosts", words: "helper choices forget remove reset"),
@@ -1537,6 +1561,17 @@ struct SettingsView: View {
         if typing == .search { typing = nil }
         selectedTab = entry.tab
         entry.open?()
+        scrollTarget = entry.anchor
+    }
+
+    /// General's fold for `anchor`, opened and scrolled to (Theme's Import… opens Import & export).
+    private func open(_ anchor: SettingsAnchor) {
+        selectedTab = .general
+        switch anchor {
+        case .importExport: importExportExpanded = true
+        case .experiments: experimentsExpanded = true
+        }
+        scrollTarget = anchor
     }
 
     /// While searching, the page: each match with where it is; choosing one opens its page there.
@@ -1649,25 +1684,9 @@ struct SettingsView: View {
 
     /// A card's option: its detail beside the title, or below it (wrapping) for a longer one.
     private func cardOption<Control: View>(_ title: String, detail: String? = nil, detailBelow: Bool = false,
-                                           privacy: String? = nil, @ViewBuilder control: () -> Control) -> some View {
-        HStack(spacing: 12) {
-            if detailBelow {
-                VStack(alignment: .leading, spacing: 2) {
-                    SettingsTitle(title: title, privacy: privacy).font(typography, .label)
-                    if let detail {
-                        Text(detail).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    SettingsTitle(title: title, privacy: privacy).font(typography, .label)
-                    if let detail { Text(detail).font(typography, .body).foregroundStyle(SettingsControlStyle.detail).lineLimit(1) }
-                }
-            }
-            Spacer(minLength: 0)
-            control()
-        }.padding(.vertical, 7)
+                                           privacy: String? = nil, info: String? = nil,
+                                           @ViewBuilder control: () -> Control) -> some View {
+        SettingsOption(title: title, detail: detail, detailBelow: detailBelow, privacy: privacy, info: info, control: control)
     }
 
     /// The commands whose sessions a multiplexer's switch opens as spaces, for the multiplexers Dispatch knows; the

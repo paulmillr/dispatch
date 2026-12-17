@@ -179,8 +179,8 @@ enum LocalAgentsConsent {
                 choices.setCustomSpacing(6, after: choices.arrangedSubviews[choices.arrangedSubviews.count - 1])
             }
             choices.addArrangedSubview(Self.group([updates], width: contentWidth))
-            let explanation = Style.label(agents ? "Not Now saves neither. Change them later in Settings › General › Updates and Settings › Hosts › This Mac."
-                                                 : "Change this later in Settings › General › Updates.", size: 11)
+            let explanation = Style.label(agents ? "Not Now saves neither. Change them later in Settings › General and Settings › Hosts › This Mac."
+                                                 : "Change this later in Settings › General.", size: 11)
             explanation.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
             choices.addArrangedSubview(explanation)
             (warning, warningTitle, warningDetail) = Self.warning(width: contentWidth)

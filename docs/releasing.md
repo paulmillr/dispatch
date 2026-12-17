@@ -253,16 +253,17 @@ The first-launch setup sheet (`LocalAgentsConsent`: Chat, Tabs, then the agents 
 Dispatch up to date** checked; existing installations that have not answered get the sheet with that section alone.
 Nothing is requested until Let's roll! (Continue on the updates-only sheet) saves the choice; Not Now saves nothing.
 The sheet shows once per Mac, answered or not: `settings.json` records it (`setupShown`), shared by Release and Debug
-builds, which keep separate defaults. Settings › General › Updates can change the choice and
-check manually without enabling it. Unanswered or off (also the default for older settings files), there are no
+builds, which keep separate defaults. Settings › General's Dispatch card (titled with the version; its Automatic updates row) can change the choice, and
+its title's ↻ checks manually without enabling it. Unanswered or off (also the default for older settings files), there are no
 automatic requests. On, Dispatch checks once a day
 while running and downloads newer versions, then offers **Restart and install** in the updater's sheet on the main
 window (`UpdateSheet`, mockups U1–U4) with the release's notes; **Later** closes it and leaves the update in Settings.
 **Check for Updates** downloads a newer release it finds straight away, without opting in. Dispatch › Check for
 Updates… does it in that sheet, which follows the check to "up to date" (OK) or shows the download's size and
 progress (a ring round its tile, its footer's edge filling), then verification, with **Cancel**, and then **Restart and
-install**; without the main window, or while another sheet is over it, Settings checks instead. Settings › General ›
-Updates' own Check for Updates shows the same steps in its row, the notes under it. The feed request goes out while the
+install**; without the main window, or while another sheet is over it, Settings checks instead. The Dispatch card's own
+↻ shows the same steps on its title line ("Dispatch 0.1.9 → 0.2.0" once a newer release is found, the percentage and
+size, ✕ to cancel, then Restart and Install), the hairline under it the sheet's progress edge, the notes below. The feed request goes out while the
 installed app's signature is checked, so a build that cannot update itself still makes that one request when you
 click, and says whether a newer version is out, with a **Download…** button for its DMG instead of installing it. An
 offer that finds a sheet over the main window (the SSH consent, a close confirmation) waits for it to end. Restart goes through the normal

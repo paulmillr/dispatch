@@ -490,13 +490,24 @@ final class UIBenchmarkTests: RecordedCase {
         let window = try await mount(SettingsView(store: store, workspace: Workspace()), size: .init(width: 560, height: 550))
         defer { AppReplay.retire { close(window) } }
         await display(window)
-        // Extra: General folds its rarely changed rows and fits this window (402 of 409 pt, 2026-11-09); Extra's
-        // troubleshooting rows overflow it by about 200 pt.
-        try await PresentationTestSupport.selectSettingsTab("Extra", in: window)
+        // General: its folded rows fitted this window (402 of 409 pt, 2026-11-09) until the Dispatch card (import and
+        // export, experiments and troubleshooting) joined it from the Extra page; opening Experiments & troubleshooting
+        // makes it overflow by far more than the 100 pt the scroll needs.
+        try await PresentationTestSupport.selectSettingsTab("General", in: window)
         await display(window)
-        // Extra: General folds its rarely changed rows and fits this window (402 of 409 pt, 2026-11-09); Extra's
-        // troubleshooting rows overflow it by about 200 pt.
-        try await PresentationTestSupport.selectSettingsTab("Extra", in: window)
+        // The fold's button is the page's last row: scrolled to, opened, then back to the top to scroll from.
+        let page = try scrollView(window)
+        func scrollPage(toBottom: Bool) {
+            let height = (page.documentView?.bounds.height ?? 0) - page.contentView.bounds.height
+            page.contentView.scroll(to: NSPoint(x: 0, y: toBottom ? max(0, height) : 0))
+            page.reflectScrolledClipView(page.contentView)
+        }
+        scrollPage(toBottom: true)
+        await display(window)
+        let options = try XCTUnwrap(PresentationTestSupport.accessibilityFrames(label: "Experiments & troubleshooting", in: window).first)
+        try PresentationTestSupport.click(window, at: NSPoint(x: options.midX, y: options.midY))
+        try await TestSupport.eventually { !PresentationTestSupport.accessibilityFrames("enable-diagnostics", in: window).isEmpty }
+        scrollPage(toBottom: false)
         await display(window)
         let scroll = try scrollView(window)
         XCTAssertGreaterThan((scroll.documentView?.bounds.height ?? 0) - scroll.contentView.bounds.height, 100,

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A release's notes as the updater shows them (the sheet and Settings › Updates; mockups U1–U4): the GitHub release's
+/// A release's notes as the updater shows them (the sheet and Settings › General's Dispatch card; mockups U1–U4): the GitHub release's
 /// text before its first `---` line (what follows is how to install and check it), its `- ` or `* ` items, the first
 /// five. `area: text` tags an item when the area is one word of at most 12 characters; the tag shows in a spelling of
 /// its own (`display`). Read from GitHub's API for that release's tag, once a newer release is found.

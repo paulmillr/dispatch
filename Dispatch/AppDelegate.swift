@@ -88,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         self.settings = settings
         self.hostSessionStore = hostSessionStore
         super.init()
-        // Settings › Experimental › Slow connection mode: the helper hears it once it is on (AppHelper.Settings).
+        // Settings › General › Experiments & troubleshooting › Slow connection mode: the helper hears it once it is on (AppHelper.Settings).
         let window = settings.values.outputWindow, timeout = settings.values.moshServerNetworkTimeout
         AppHelper.set { $0.outputWindow = window; $0.moshServerNetworkTimeout = timeout }
         ChatModelPicker.tracksEnabled = settings.values.modelTracks
@@ -809,7 +809,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Dispatch › Check for Updates…: checks, in the updater's sheet over the main window (`UpdateSheet`), which follows
     /// it to up to date or through the download to Restart and install, the release's notes in it. Without the window,
-    /// or while another sheet is over it, Settings › General › Updates checks instead.
+    /// or while another sheet is over it, Settings › General's Dispatch card checks instead.
     @objc func checkForUpdates() {
         updater.check()
         if let window, window.isVisible, termination == nil, window.attachedSheet == nil || window.attachedSheet is UpdateSheet.Panel {
@@ -840,7 +840,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             return
         }
-        // The release's notes in it; Later leaves the update in Settings › General › Updates.
+        // The release's notes in it; Later leaves the update in Settings › General's Dispatch card.
         UpdateSheet.present(over: window, updater: updater)
     }
 

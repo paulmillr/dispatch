@@ -1,20 +1,70 @@
 import SwiftUI
 
-/// A titled Settings card: the box every page's rows sit in.
-struct SettingsGroup<Content: View>: View {
-    let title: String
+/// A Settings card: the box every page's rows sit in, under its title or a header of its own (General's Dispatch card
+/// heads with the version and its updates).
+struct SettingsGroup<Header: View, Content: View>: View {
+    @ViewBuilder let header: Header
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).fontWeight(.semibold).foregroundStyle(SettingsControlStyle.selectedText)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 10).padding(.bottom, 7)
+            // Above the rows: a header's progress edge lies over the first row's separator.
+            header.zIndex(1)
             VStack(spacing: 0) { content }
                 .padding(.bottom, 4)
         }.padding(.horizontal, 14)
             .background(Chrome.sidebar, in: RoundedRectangle(cornerRadius: 8))
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Chrome.border) }
+    }
+}
+
+extension SettingsGroup where Header == SettingsGroupTitle {
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.init(header: { SettingsGroupTitle(title: title) }, content: content)
+    }
+}
+
+/// A card's title above its rows.
+struct SettingsGroupTitle: View {
+    let title: String
+
+    var body: some View {
+        Text(title).fontWeight(.semibold).foregroundStyle(SettingsControlStyle.selectedText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 10).padding(.bottom, 7)
+    }
+}
+
+/// A folded option, in the well under its row: the title with its detail beside it, or below it (wrapping) for a
+/// longer one, the control at the trailing edge.
+struct SettingsOption<Control: View>: View {
+    @Environment(\.appTypography) private var typography
+    let title: String
+    var detail: String?
+    var detailBelow = false
+    var privacy: String?
+    var info: String?
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if detailBelow {
+                VStack(alignment: .leading, spacing: 2) {
+                    SettingsTitle(title: title, privacy: privacy, info: info).font(typography, .label)
+                    if let detail {
+                        Text(detail).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    SettingsTitle(title: title, privacy: privacy, info: info).font(typography, .label)
+                    if let detail { Text(detail).font(typography, .body).foregroundStyle(SettingsControlStyle.detail).lineLimit(1) }
+                }
+            }
+            Spacer(minLength: 0)
+            control
+        }.padding(.vertical, 7)
     }
 }
 

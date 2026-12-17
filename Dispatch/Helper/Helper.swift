@@ -176,7 +176,7 @@ actor AppHelper {
   }
 
   /// The app's settings its helper takes, which it passes on to its hosts (parts/local.rs): Low Power Mode (spec
-  /// "Low-power mode", local.power: background periods slow down) and Settings › Experimental › Slow connection mode
+  /// "Low-power mode", local.power: background periods slow down) and Settings › General › Experiments & troubleshooting › Slow connection mode
   /// (local.output: a terminal whose state waits untaken pauses its program). A helper hears one only once it differs
   /// from the helper's default (off), then on every change, back to off too: a session that never changes them says
   /// nothing of them, so its recordings stay as they were.

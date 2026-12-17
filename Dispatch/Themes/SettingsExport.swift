@@ -1,6 +1,6 @@
 import Foundation
 
-/// Settings › Extra › Export: one folder that carries everything. `config` is Ghostty's syntax, so Ghostty (or
+/// Settings › General › Import & export › Export: one folder that carries everything. `config` is Ghostty's syntax, so Ghostty (or
 /// Dispatch's Ghostty import) reads it as is; `themes/` holds every scheme it names that isn't bundled with both apps;
 /// `dispatch-settings.json` is Dispatch's own settings, which Import Dispatch Settings restores exactly.
 enum SettingsExport {

@@ -733,7 +733,7 @@ final class ChatModelPickerTests: RecordedCase {
     }
 
     func testTracksStayOffUnlessTheSettingIsOn() {
-        XCTAssertFalse(ChatModelPicker.tracksEnabled, "Experimental: off by default")
+        XCTAssertFalse(ChatModelPicker.tracksEnabled, "Model sliders: off by default")
         let agent = TrackAgent(); agent.cacheCatalog()
         let picker = agent.picker(tracks: false)
         XCTAssertFalse(picker.showsTracks); XCTAssertNil(picker.ladder)

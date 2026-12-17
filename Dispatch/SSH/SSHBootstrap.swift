@@ -306,7 +306,7 @@ enum SSHTimeout {
 }
 
 /// Why SSH integration fell back to a plain shell, and which setup steps needed a second attempt: counted for
-/// Settings › Troubleshooting, and written to the system log (subsystem yachts.dispatch.app, category SSHSetup).
+/// Settings › General › Experiments & troubleshooting, and written to the system log (subsystem yachts.dispatch.app, category SSHSetup).
 /// Reasons only, as the scripts and the app word them; never a host or an account.
 @MainActor @Observable final class SSHSetupLog {
     static let shared = SSHSetupLog()

@@ -97,7 +97,7 @@ enum DispatchRemoval {
         alert.runModal()
     }
 
-    /// Settings › Extra › Troubleshooting › Reset, as Dispatch quits (its helpers stopped): this Mac's `uninstall`
+    /// Settings › General › Experiments & troubleshooting › Reset, as Dispatch quits (its helpers stopped): this Mac's `uninstall`
     /// (every Dispatch hook, Pi's extension, `~/.dispatch`), then `resetData`, then Dispatch opens again as a fresh
     /// install, setup sheet included. SSH hosts are left alone. A failure is reported before the app opens again.
     static func resetLocal() async {

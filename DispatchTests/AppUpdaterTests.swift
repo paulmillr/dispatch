@@ -101,7 +101,7 @@ final class AppUpdaterTests: RecordedCase {
         XCTAssertEqual(kept, Data("{".utf8))
     }
 
-    /// Settings › Troubleshooting › Reset deletes Dispatch's data (settings with the setup sheet's record, spaces,
+    /// Settings › General › Experiments & troubleshooting › Reset deletes Dispatch's data (settings with the setup sheet's record, spaces,
     /// drafts…), its diagnostics and this build's defaults; the dictation models, your color schemes and another
     /// build's defaults stay.
     func testResetDeletesDataButDictationModels() async throws {
@@ -144,6 +144,12 @@ final class AppUpdaterTests: RecordedCase {
         content.layoutSubtreeIfNeeded()
         _ = try PresentationTestSupport.render(content, named: "update-settings", in: "update-audit")
         XCTAssertFalse(updater.automatic)
+        // The Dispatch card's title takes the newer version and Restart and Install once it is ready (mockup U6e).
+        updater.check()
+        try await TestSupport.eventually { updater.state == .ready }
+        content.layoutSubtreeIfNeeded()
+        _ = try PresentationTestSupport.render(content, named: "update-settings-ready", in: "update-audit")
+        XCTAssertFalse(updater.automatic, "Checking by hand does not opt in")
         await updater.stop()
     }
 

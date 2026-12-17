@@ -300,11 +300,11 @@ struct Preferences: Codable, Equatable {
     /// The modifiers for choosing spaces, tabs and layouts with the digit keys.
     var keyGroups: KeyGroups = KeyGroups()
     var enableDiagnostics: Bool = false
-    /// Settings › Experimental › Slow connection mode (`local.output`, AppHelper.Settings): a terminal whose newest screen
+    /// Settings › General › Experiments & troubleshooting › Slow connection mode (`local.output`, AppHelper.Settings): a terminal whose newest screen
     /// has not been taken for a round trip pauses its program until it is, so keystrokes and replies are not left behind
     /// a flood. Off: programs print as fast as they like and only the newest screen goes, as before.
     var outputWindow: Bool = false
-    /// Settings › Experimental › Model sliders: Chat's model picker as two tracks when the agent's models allow it
+    /// Settings › General › Experiments & troubleshooting › Model sliders: Chat's model picker as two tracks when the agent's models allow it
     /// (`ChatModelPicker.tracksEnabled`). Off: the two lists.
     var modelTracks: Bool = false
     var hideSingleSpace: Bool = true

@@ -88,7 +88,7 @@ final class ChatModelPicker: Identifiable {
         /// Where the thumb is, in stops (1.5: halfway from the second stop to the third).
         var place: Double
     }
-    /// Settings › Experimental › Model sliders, as the helper's pickers read it. Off: always the lists.
+    /// Settings › General › Experiments & troubleshooting › Model sliders, as the helper's pickers read it. Off: always the lists.
     static var tracksEnabled = false
     @ObservationIgnored private var tracksAllowed = false
     /// Nil shows the lists. Before the catalog is known, one stop for a current model of a known family.

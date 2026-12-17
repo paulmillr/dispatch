@@ -94,10 +94,13 @@ The `onboarding` group draws the first-launch setup sheet as it ships (LocalAgen
 Chat, O2 Tabs, O3 Prefs, over a fresh install's window.
 
 The `updates` group (`Screens/Updates.swift`) is the updater's sheet in place of the "is ready" NSAlert, built as
-`UpdateSheet` (U1, U4a, U4b; U3 in Settings; U2 not built): the
+`UpdateSheet` (U1, U4a, U4b; U2 not built): the
 release notes' first five items (the GitHub release's text before its first `---` line, `* ` or `- ` items, `Area:
 text` giving a coloured tag), one line each; U4a downloading (a ring round the tile and the footer's edge fill), U4b
-verifying, U1 ready; U1b a short list, U2 the list in the terminal's colours, U3 the list in Settings › Updates.
+verifying, U1 ready; U1b a short list, U2 the list in the terminal's colours. U6e (`Screens/UpdateRowIdeas.swift`) is
+Settings › General's Dispatch card as built (`SettingsUpdateHeader`): the version as the card's title, where the
+update stands and its one action (↻, ✕, Restart and Install) at the line's end, the hairline under it the download's
+progress, Automatic updates an ordinary row below; at rest, downloading and ready.
 
 The `ladder` group (`Screens/ModelLadder.swift`) explores the model and effort picker for an agent whose models are all
 rungs of one family in a known order (haiku, sonnet, opus, fable; luna, terra, astra), in place of the two lists: E1

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A tab's chat as it stood when the app quit (Settings › General › On launch: Reopen spaces and history): what it had
+/// A tab's chat as it stood when the app quit (Settings › General › Tabs & spaces › On launch: Reopen spaces and history): what it had
 /// loaded, never fetched for the save. It comes back read-only, as a retained conversation (`ChatSession.agentExited`
 /// for a tab whose agent ended with the app), until its agent binds again and the live read merges into it.
 struct SavedChat: Codable, Sendable {

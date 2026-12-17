@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Settings › Extra: bring settings and color schemes in from other terminals, and take everything to another Mac.
-/// Imports show what they'd change first; nothing is applied until confirmed. Troubleshooting follows it on the page.
-struct SettingsExtraPage: View {
+/// Settings › General › Import & export, folded under its row: bring settings and color schemes in from Dispatch's own
+/// export and other terminals, and take everything to another Mac. Imports show what they'd change first; nothing is
+/// applied until confirmed.
+struct SettingsImportExport: View {
     @Environment(\.appTypography) private var typography
     @Binding var draft: Preferences
     /// The schemes on disk changed: the pickers list them again.
@@ -13,20 +14,21 @@ struct SettingsExtraPage: View {
     var loadTerminal: () -> [String: Any]? = TerminalAppImport.load
     @State private var plan: ImportPlan?
     @State private var message: String?
-    /// The other terminals' preferences on this Mac, read when the page opens.
+    /// The other terminals' preferences on this Mac, read when the fold opens.
     @State private var iterm: [String: Any]?
     @State private var terminal: [String: Any]?
     @State private var itermProfile: ImportPlan.Profile?
     @State private var terminalProfile: ImportPlan.Profile?
 
     var body: some View {
-        VStack(spacing: 8) {
-            importGroup
-            exportGroup
+        VStack(spacing: 0) {
+            importRows
+            exportRow
             if let message {
                 Text(message).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
-                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
-                    .accessibilityIdentifier("settings-extra-message")
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 7)
+                    .accessibilityIdentifier("settings-import-export-message")
             }
         }
         .onAppear {
@@ -47,30 +49,29 @@ struct SettingsExtraPage: View {
     // MARK: Import
 
     /// Dispatch's own export first, then the other terminals: Terminal, iTerm2, Ghostty.
-    private var importGroup: some View {
-        SettingsGroup(title: "Import") {
-            SettingsRow(title: "Dispatch", detail: "settings and themes from Export, on this or another Mac") {
-                Button("Choose…") { chooseExport() }.accessibilityIdentifier("settings-import-dispatch")
-            }
-            profileRow("Terminal", preferences: terminal, profiles: terminal.map(TerminalAppImport.profiles(in:)) ?? [], selection: $terminalProfile) { profile in
-                terminal.map { TerminalAppImport.plan(preferences: $0, profile: profile.id, fonts: SettingsView.terminalFontFamilies) }
-            }
-            profileRow("iTerm2", preferences: iterm, profiles: iterm.map(ITermImport.profiles(in:)) ?? [], selection: $itermProfile) { profile in
-                iterm.map { ITermImport.plan(preferences: $0, profile: profile.id, fonts: SettingsView.terminalFontFamilies) }
-            }
-            let ghostty = GhosttyImport.configURL
-            SettingsRow(title: "Ghostty", detail: ghostty.map { "its config, " + $0.path.replacingOccurrences(of: System.home.path, with: "~") }
-                        ?? "no Ghostty config on this Mac") {
-                Button("Import…") { if let plan = GhosttyImport.plan() { review(plan) } }
-                    .disabled(ghostty == nil).accessibilityIdentifier("settings-import-ghostty")
-            }
+    @ViewBuilder private var importRows: some View {
+        SettingsOption(title: "Import from Dispatch", detail: "settings and themes from Export, on this or another Mac", detailBelow: true) {
+            Button("Choose…") { chooseExport() }.accessibilityIdentifier("settings-import-dispatch")
+        }
+        profileRow("Terminal", preferences: terminal, profiles: terminal.map(TerminalAppImport.profiles(in:)) ?? [], selection: $terminalProfile) { profile in
+            terminal.map { TerminalAppImport.plan(preferences: $0, profile: profile.id, fonts: SettingsView.terminalFontFamilies) }
+        }
+        profileRow("iTerm2", preferences: iterm, profiles: iterm.map(ITermImport.profiles(in:)) ?? [], selection: $itermProfile) { profile in
+            iterm.map { ITermImport.plan(preferences: $0, profile: profile.id, fonts: SettingsView.terminalFontFamilies) }
+        }
+        let ghostty = GhosttyImport.configURL
+        SettingsOption(title: "Ghostty", detail: ghostty.map { "its config, " + $0.path.replacingOccurrences(of: System.home.path, with: "~") }
+                       ?? "no Ghostty config on this Mac", detailBelow: true) {
+            Button("Import…") { if let plan = GhosttyImport.plan() { review(plan) } }
+                .disabled(ghostty == nil).accessibilityIdentifier("settings-import-ghostty")
         }
     }
 
     /// An app with profiles: which one (the default first), then Import….
     private func profileRow(_ app: String, preferences: [String: Any]?, profiles: [ImportPlan.Profile],
                             selection: Binding<ImportPlan.Profile?>, plan: @escaping (ImportPlan.Profile) -> ImportPlan?) -> some View {
-        SettingsRow(title: app, detail: preferences == nil ? "no \(app) settings on this Mac" : "a profile’s look, keys and shell") {
+        SettingsOption(title: app, detail: preferences == nil ? "no \(app) settings on this Mac" : "a profile’s look, keys and shell",
+                       detailBelow: true) {
             HStack(spacing: 8) {
                 if profiles.count > 1 {
                     SettingsDropdown(title: "\(app) profile", selection: Binding(
@@ -136,11 +137,9 @@ struct SettingsExtraPage: View {
 
     // MARK: Export
 
-    private var exportGroup: some View {
-        SettingsGroup(title: "Export") {
-            SettingsRow(title: "Export settings", detail: "a folder: Ghostty config, color schemes, settings") {
-                Button("Export…") { export() }.accessibilityIdentifier("settings-export")
-            }
+    private var exportRow: some View {
+        SettingsOption(title: "Export settings", detail: "a folder: Ghostty config, color schemes, settings", detailBelow: true) {
+            Button("Export…") { export() }.accessibilityIdentifier("settings-export")
         }
     }
 

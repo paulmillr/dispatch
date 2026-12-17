@@ -598,9 +598,12 @@ final class SettingsStatsPresentationTests: RecordedCase {
             try PresentationTestSupport.click(window, at: root.convert(NSPoint(x: box.midX * root.bounds.width,
                 y: (root.isFlipped ? 1 - box.midY : box.midY) * root.bounds.height), to: nil))
         }
-        // Diagnostics is a switch in the Extra page's Troubleshooting group.
-        try await click("Extra")
-        try await Task.sleep(for: .milliseconds(200))
+        // Diagnostics is a switch folded under General's Experiments & troubleshooting, at the page's end.
+        try await bottom()
+        try await click("Experiments")
+        try await TestSupport.eventually {
+            !PresentationTestSupport.accessibilityFrames("enable-diagnostics", in: window).isEmpty
+        }
         func toggleDiagnostics() async throws {
             try await bottom()
             let snapshot = try await capture(window, "settings-diagnostics-control")
@@ -786,11 +789,11 @@ final class SettingsStatsPresentationTests: RecordedCase {
             ("General", ["Text", "Font", "Size", "line spacing", "Cursor", "Terminal",
                          "On launch", "Reopen spaces", "Scrollback", "Tabs & spaces", "login shell", "Startup command",
                          "Show git branch in spaces", "Show sidebar with one space", "Automatic tab names", "Vertical tabs",
-                         "Security", "programs can copy"]),
+                         "Security", "no clipboard writes", "Dispatch", "Import & export", "Experiments & troubleshooting"]),
             ("Theme", ["Colors", "Follow system", "light or dark, as macOS is", "Appearance", "space size, opacity, contrast, host colors, sidebar, glass and animations",
                        "Color scheme", "Dark", "Light", "Dispatch", "Fun", "Your color schemes"]),
             ("Keyboard", ["Number keys", "Spaces", "Tabs", "Splits", "Key bindings", "Prefix keys", "Dictate", "Option as Alt"]),
-            ("Features", ["Chat mode", "coding agent CLIs as chat", "Tmux & herdr", "open sessions as native spaces", "Files", "git with review mode", "Remote helper", "uploads to ~/.dispatch", "Dictation", "always local & on-device", "Notifications"]),
+            ("Features", ["Chat mode", "coding agent CLIs as chat", "Tmux & herdr", "open sessions as native spaces", "Files", "git commits", "Remote helper", "uploads to ~/.dispatch", "Dictation", "always local & on-device", "Notifications"]),
             ("Hosts", ["Hosts", "This Mac"])
         ] {
             if tab != "General" { try await PresentationTestSupport.selectSettingsTab(tab, in: window) }
@@ -971,8 +974,9 @@ final class SettingsStatsPresentationTests: RecordedCase {
             return (fitsPage || fillsScreen)
                 // Settings opens on General.
                 && text.contains("Font") && text.contains("Tabs & spaces")
-                // The last row is below the fold when a short screen caps the window.
-                && (!fitsPage || text.contains("programs can copy"))
+                // The last row (the Dispatch card's Experiments & troubleshooting) is below the fold only when a
+                // short screen caps the window.
+                && (!fitsPage || text.contains("Experiments"))
                 && !text.contains("Improve text contrast")
                 && window.frame.height <= screen.visibleFrame.height + 2
         }

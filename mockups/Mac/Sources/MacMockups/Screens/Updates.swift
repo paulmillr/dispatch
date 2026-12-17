@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Exploration: the updater's changelog. Today a downloaded update asks with a bare NSAlert ("Dispatch 0.1.7 is ready",
-// Later · Restart and install) and Settings › General › Updates shows one status line. Here both show what changed:
+// Later · Restart and install) and Settings showed one status line. Here both show what changed:
 // the newest release's notes, at most five items, the rest ignored (no scrolling). One change a line, the whole text
 // as its tooltip, the area in a gutter in a colour of its own.
 //
@@ -24,9 +24,6 @@ enum UpdateScreens {
         },
         Screen("U2-log", group: "updates", "The same as a log in the terminal's colours: `git log --oneline` of the release") {
             over(ReadySheet(style: .log))
-        },
-        Screen("U3-settings", group: "updates", "Settings › Updates: the block under the version row while an update is ready") {
-            SettingsUpdates()
         },
     ]
 
@@ -294,49 +291,6 @@ enum UpdateScreens {
             case .verifying: "checkmark.shield"
             case .ready: "checkmark"
             }
-        }
-    }
-
-    // MARK: Settings › General › Updates
-
-    /// The Updates group as Settings lays it out (title above a rounded card, rows split by a hairline), the block
-    /// under the version row while an update waits.
-    struct SettingsUpdates: View {
-        var body: some View {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Updates").font(uiFont(12, bold: true)).foregroundStyle(muted).padding(.leading, 4)
-                VStack(spacing: 0) {
-                    settingsRow("Automatic updates", detail: "downloads new releases; asks before restarting") {
-                        Toggle("", isOn: .constant(true)).toggleStyle(.switch).labelsHidden().controlSize(.small)
-                    }
-                    Rectangle().fill(Chrome.border).frame(height: 1).padding(.horizontal, 14)
-                    VStack(alignment: .leading, spacing: 10) {
-                        settingsRow("Dispatch 0.1.6", detail: "Dispatch 0.1.7 is ready to install.", padded: false) {
-                            Button("Restart and install") {}.buttonStyle(.borderedProminent).controlSize(.regular)
-                        }
-                        Changelog(style: .gutter, width: 512)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 11)
-                }
-                .background(Chrome.sidebar.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Chrome.border))
-            }
-            .frame(width: 540)
-            .padding(24)
-            .background(Chrome.window, in: RoundedRectangle(cornerRadius: 14))
-        }
-
-        private func settingsRow<Control: View>(_ title: String, detail: String, padded: Bool = true,
-                                                @ViewBuilder control: () -> Control) -> some View {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(uiFont(13)).foregroundStyle(Chrome.ink)
-                    Text(detail).font(uiFont(11.5)).foregroundStyle(muted)
-                }
-                Spacer(minLength: 0)
-                control()
-            }
-            .padding(.horizontal, padded ? 14 : 0).padding(.vertical, padded ? 11 : 0)
         }
     }
 }

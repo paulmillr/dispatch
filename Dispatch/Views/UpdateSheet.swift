@@ -7,7 +7,7 @@ import SwiftUI
 /// step (a ring fills round it as the update downloads, an arc circles it while it checks or verifies, a check once
 /// ready), the title and a line under it the version and progress, then the release's notes (`UpdateChanges`) once
 /// read. The footer's top edge is the progress line; Release notes opens the release's page; Cancel stops the check or
-/// download, Later keeps a ready update for Settings › Updates, Restart and install quits to install it. The sheet
+/// download, Later keeps a ready update for Settings (`SettingsUpdateHeader`), Restart and install quits to install it. The sheet
 /// closes itself when the updater goes idle (cancelled) or installs.
 @MainActor
 enum UpdateSheet {
@@ -231,9 +231,130 @@ struct UpdateSheetView: View {
     }
 }
 
+/// Settings › General's Dispatch card title (mockup U6e): "Dispatch 0.1.11", then "→ 0.2.0" in the accent once a
+/// newer release is found; at the line's end where the update stands and the one action that state allows (↻ to
+/// check, ✕ to cancel, Restart and Install, Download…). Automatic updates is the card's first row, below it. While it
+/// checks, downloads or verifies, the card's hairline under the title is the sheet's progress edge; a failure, or why
+/// this copy can't install a newer release, follows on a line of its own, and the newer release's notes while they
+/// matter.
+struct SettingsUpdateHeader: View {
+    @Environment(\.appTypography) private var typography
+    let updater: AppUpdater
+
+    static let privacy = "Checks the Homebrew release feed on GitHub daily, and reads a newer release’s notes from GitHub. Downloads are verified before installation. No analytics are sent."
+
+    private var phase: UpdateSheet.Phase? { UpdateSheet.phase(updater) }
+    /// The newer release found: the one downloading or ready, or one this copy can't install itself.
+    private var found: UpdateRelease? { updater.release ?? updater.available }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                title
+                Spacer(minLength: 8)
+                if let status {
+                    Text(status).font(typography, .body).monospacedDigit().foregroundStyle(SettingsControlStyle.detail)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("settings-update-status")
+                }
+                action
+            }
+            .frame(minHeight: 24)
+            .padding(.top, 8).padding(.bottom, 5)
+            // What failed, or why this copy can't install the newer release itself.
+            if phase == .failed || phase == .available {
+                Text(updater.status).font(typography, .body)
+                    .foregroundStyle(phase == .failed ? Chrome.palette.warning : SettingsControlStyle.detail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 7)
+                    .accessibilityIdentifier("settings-update-problem")
+            }
+            // The newer release's notes while it downloads, waits to install, or is one to download by hand.
+            if let notes = updater.notes, notes.version == found?.version, !notes.changes.isEmpty,
+               updater.state != .upToDate, updater.state != .idle {
+                UpdateChanges(notes: notes).padding(.bottom, 10)
+            }
+        }
+        // The card's first hairline, below, fills as the sheet's footer edge does.
+        .overlay(alignment: .bottom) {
+            switch phase {
+            case .checking, .downloading, .verifying: UpdateEdge(phase: phase ?? .checking).offset(y: 1)
+            default: EmptyView()
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("settings-updates")
+    }
+
+    /// "Dispatch 0.1.11", and "→ 0.2.0" after it once one is found.
+    private var title: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text("Dispatch \(updater.installed)")
+            if let found {
+                Image(systemName: "arrow.right").imageScale(.small).foregroundStyle(Chrome.accent)
+                Text(found.version).foregroundStyle(Chrome.accent)
+                    .accessibilityLabel("newer release \(found.version)")
+            }
+        }
+        .fontWeight(.semibold).foregroundStyle(SettingsControlStyle.selectedText)
+    }
+
+    /// Where the update stands, before its action; none where the action or the line below says it.
+    private var status: String? {
+        switch phase {
+        case nil: return updater.state == .installing ? "installing…" : nil
+        case .checking: return "checking…"
+        case .downloading:
+            guard let progress = updater.progress, progress.received > 0 else { return "downloading…" }
+            let received = AppUpdater.size(progress.received)
+            guard progress.expected > 0 else { return received }
+            let percent = Int((Double(progress.received) / Double(progress.expected) * 100).rounded(.down))
+            return "\(percent)% · \(received) of \(AppUpdater.size(progress.expected))"
+        case .verifying: return "verifying…"
+        case .upToDate: return "up to date"
+        case .ready, .available, .failed: return nil
+        }
+    }
+
+    /// The one thing to do now: install a ready update, cancel what runs, download one this copy can't install, or check.
+    @ViewBuilder private var action: some View {
+        switch phase {
+        case .ready:
+            Button { updater.restart() } label: {
+                Text("Restart and Install").font(typography, .label).fontWeight(.semibold).foregroundStyle(Chrome.window)
+                    .padding(.horizontal, 11).frame(height: 24)
+                    .background(Chrome.accent, in: Capsule()).contentShape(Capsule())
+            }
+            .buttonStyle(.plain).fixedSize()
+            .accessibilityIdentifier("settings-install-update")
+        case .checking, .downloading, .verifying:
+            icon("xmark", help: "Cancel") { updater.cancel() }
+                .accessibilityIdentifier("settings-cancel-update")
+        case .available:
+            Button("Download…") { if let available = updater.available { NSWorkspace.shared.open(available.url) } }
+                .help("Download Dispatch \(updater.available?.version ?? "") from GitHub")
+                .accessibilityIdentifier("settings-download-update")
+        case nil where updater.state == .installing:
+            EmptyView()
+        default:
+            icon("arrow.clockwise", help: phase == .failed ? "Try again" : "Check for updates now, automatic updates on or off") { updater.check() }
+                .accessibilityIdentifier("settings-check-updates")
+        }
+    }
+
+    /// A bare symbol at the line's end, in the detail's color, named for VoiceOver by its tooltip.
+    private func icon(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(SettingsControlStyle.detail)
+                .frame(width: 22, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help)
+    }
+}
+
 /// A release's notes, one change a line (`UpdateNotes`, five at most): the area's dot and name in a gutter, each area
 /// in a colour of its own, the text cut to one line with the whole of it as its tooltip. In the sheet and in Settings ›
-/// Updates.
+/// General's Dispatch card.
 struct UpdateChanges: View {
     let notes: UpdateNotes
     var width: CGFloat?
