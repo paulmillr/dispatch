@@ -745,8 +745,7 @@ struct SettingsView: View {
             integrationCard("Files", detail: "list, preview, drag · git commits · ⇧⌘F",
                             enabled: $draft.filesEnabled,
                             fold: Fold(title: "Options",
-                                       changed: changed { [$0.gitEnabled, $0.filesDragAndDrop, $0.filesShowHidden, $0.filesPreviews,
-                                                           $0.filesLineNumbers, $0.filesWrapLines, $0.filesRenderMarkdown] },
+                                       changed: changed { [$0.gitEnabled, $0.filesDragAndDrop, $0.filesShowHidden, $0.filesPreviews] },
                                        isExpanded: $filesOptionsExpanded)) {
                 cardOption("Git", detail: "commit log, uncommitted changes and the sidebar's branch names", detailBelow: true) {
                     settingToggle("Git", isOn: $draft.gitEnabled)
@@ -757,7 +756,8 @@ struct SettingsView: View {
                     settingToggle("Drag and drop", isOn: $draft.filesDragAndDrop)
                         .accessibilityIdentifier("settings-files-drag-and-drop")
                 }
-                cardOption("Show hidden files", detail: "dotfiles and ignored folders; ⇧⌘. toggles per tab", detailBelow: true) {
+                cardOption("Show hidden files", detail: "dotfiles and ignored folders, in new tabs; the header's eye (⇧⌘.) sets each tab",
+                           detailBelow: true) {
                     settingToggle("Show hidden files", isOn: $draft.filesShowHidden)
                         .accessibilityIdentifier("settings-files-show-hidden")
                 }
@@ -765,22 +765,6 @@ struct SettingsView: View {
                            detailBelow: true) {
                     settingToggle("Disable file previews", isOn: Binding(get: { !draft.filesPreviews }, set: { draft.filesPreviews = !$0 }))
                         .accessibilityIdentifier("settings-files-disable-previews")
-                }
-                cardOption("Line numbers", detail: "beside the lines of a previewed file", detailBelow: true) {
-                    settingToggle("Line numbers", isOn: $draft.filesLineNumbers)
-                        .disabled(!draft.filesPreviews)
-                        .accessibilityIdentifier("settings-files-line-numbers")
-                }
-                cardOption("Wrap lines", detail: "long lines wrap in the preview; its wrap button sets each tab", detailBelow: true) {
-                    settingToggle("Wrap lines", isOn: $draft.filesWrapLines)
-                        .disabled(!draft.filesPreviews)
-                        .accessibilityIdentifier("settings-files-wrap-lines")
-                }
-                cardOption("Render Markdown", detail: "Markdown files open rendered; the preview's eye button sets each tab",
-                           detailBelow: true) {
-                    settingToggle("Render Markdown", isOn: $draft.filesRenderMarkdown)
-                        .disabled(!draft.filesPreviews)
-                        .accessibilityIdentifier("settings-files-render-markdown")
                 }
             }
                 .accessibilityIdentifier("settings-files")
@@ -1523,9 +1507,6 @@ struct SettingsView: View {
             Searchable(title: "Drag and drop", tab: .features, place: "Files", open: files),
             Searchable(title: "Show hidden files", tab: .features, place: "Files", words: "dotfiles", open: files),
             Searchable(title: "Disable file previews", tab: .features, place: "Files", open: files),
-            Searchable(title: "Line numbers", tab: .features, place: "Files", open: files),
-            Searchable(title: "Wrap lines", tab: .features, place: "Files", open: files),
-            Searchable(title: "Render Markdown", tab: .features, place: "Files", open: files),
             Searchable(title: "Notifications", tab: .features, place: "Features", words: "dock badge banner attention"),
             Searchable(title: "Sound", tab: .features, place: "Notifications", words: "attention", open: notifications),
             Searchable(title: "Display text content", tab: .features, place: "Notifications", open: notifications),

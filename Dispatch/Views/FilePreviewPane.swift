@@ -245,6 +245,14 @@ private struct FilePreviewDetail: View {
                 .accessibilityLabel("Wrap lines")
                 .accessibilityValue(wrap ? "on" : "off")
                 .accessibilityIdentifier("file-preview-wrap")
+                Button { session.previewLineNumbers = !lineNumbers } label: {
+                    Image(systemName: "list.number").font(.system(size: 11))
+                }
+                .buttonStyle(FilePreviewIconButtonStyle(on: lineNumbers))
+                .help(lineNumbers ? "Hide line numbers" : "Show line numbers")
+                .accessibilityLabel("Line numbers")
+                .accessibilityValue(lineNumbers ? "on" : "off")
+                .accessibilityIdentifier("file-preview-line-numbers")
             }
             if rendered, case .markdown(let text) = preview.kind {
                 let document = FileMarkdownDocuments.document(text)
@@ -292,11 +300,10 @@ private struct FilePreviewDetail: View {
         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(theme.border))
     }
 
-    /// This tab's wrap choice, else Settings' (Files › Wrap lines).
-    private var wrap: Bool { session.previewWrap ?? TerminalRuntime.shared.preferences.filesWrapLines }
-    private var lineNumbers: Bool { TerminalRuntime.shared.preferences.filesLineNumbers }
-    /// This tab's choice for Markdown, else Settings' (Files › Render Markdown).
-    private var rendered: Bool { session.previewRendered ?? TerminalRuntime.shared.preferences.filesRenderMarkdown }
+    /// This tab's choices from the header's buttons; until one is used, lines wrap, numbered, and Markdown is rendered.
+    private var wrap: Bool { session.previewWrap ?? true }
+    private var lineNumbers: Bool { session.previewLineNumbers ?? true }
+    private var rendered: Bool { session.previewRendered ?? true }
 
     private var wrappable: Bool {
         switch preview.kind {

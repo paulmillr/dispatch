@@ -12,7 +12,7 @@ struct FilesView: View {
     /// Sorted levels kept between renders: the loading code replaces listings every 2 s.
     @State private var builder = FilesRowBuilder()
 
-    /// Settings › Files › Show hidden files; ⇧⌘. overrides it per tab (`FilesSession.showHidden`).
+    /// Settings › Files › Show hidden files; the header's eye and ⇧⌘. override it per tab (`FilesSession.showHidden`).
     static var hiddenSetting: Bool { TerminalRuntime.shared.preferences.filesShowHidden }
 
     var body: some View {

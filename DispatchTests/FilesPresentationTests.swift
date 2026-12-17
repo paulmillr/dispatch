@@ -156,6 +156,9 @@ final class FilesPresentationTests: RecordedCase {
                 let search = PresentationTestSupport.accessibilityFrames("files-search", in: window).first
                 let pane = PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first
                 guard let title, let place, let search, let pane else { return false }
+                // The Files tab's hidden-files eye leads the pill; the other tabs have none.
+                let eye = PresentationTestSupport.accessibilityFrames("files-show-hidden", in: window).first
+                guard tab == .files ? eye.map({ place.maxX < $0.minX && $0.maxX <= search.minX }) == true : eye == nil else { return false }
                 return title.maxX < place.minX && place.maxX < search.minX && search.maxX <= pane.minX
                     && pane.maxX <= 1_180 - 12 + 0.5
             }

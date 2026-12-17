@@ -60,10 +60,11 @@ import Foundation
         guard let drawnImage, drawnImage.owner == replacedPreview else { return nil }
         return drawnImage
     }
-    /// Nil follows Settings › Files › Wrap lines; the preview's wrap button sets it for this tab.
+    /// The preview's wrap button, for this tab; nil wraps.
     var previewWrap: Bool?
-    /// Nil follows Settings › Files › Render Markdown; the preview's eye button sets it for this tab, for every
-    /// Markdown file it shows.
+    /// The preview's line numbers button, for this tab; nil shows them.
+    var previewLineNumbers: Bool?
+    /// The preview's eye button, for this tab and every Markdown file it shows; nil shows Markdown rendered.
     var previewRendered: Bool?
     /// The sections folded in rendered Markdown (`FileMarkdownDocument.Heading.id`), by the file's path: a file comes
     /// back as it was left while the tab shows others.

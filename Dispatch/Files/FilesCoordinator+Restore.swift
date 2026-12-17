@@ -27,7 +27,7 @@ struct RetainedTabView: Codable {
         /// The tab's views choice (`FilesSession.oneView`); nil follows the layout.
         var oneView: Bool? = nil
         var previewWidth: CGFloat?
-        /// The eye's choice for Markdown (`FilesSession.previewRendered`); nil follows Settings, as older saves do.
+        /// The eye's choice for Markdown (`FilesSession.previewRendered`); nil shows it rendered, as older saves do.
         var previewRendered: Bool? = nil
         var changesSelection: String?
         var diffMode: GitDiffMode

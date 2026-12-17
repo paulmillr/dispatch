@@ -335,7 +335,7 @@ extension FilesSession {
         rows.lazy.filter { $0.isEntry && self.selection.contains($0.id) }.map(\.id).joined(separator: "\n")
     }
 
-    /// ⇧⌘.: this tab's choice overrides the setting.
+    /// ⇧⌘. and the header's eye: this tab's choice overrides the setting.
     func toggleHidden(settingHidden: Bool) {
         showHidden = !showsHidden(default: settingHidden)
     }

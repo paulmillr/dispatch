@@ -303,7 +303,7 @@ final class FilePreviewPresentationTests: RecordedCase {
         let (window, session) = try host(source, preview: guide, size: NSSize(width: 1_000, height: 620))
         try await TestSupport.eventually { if case .markdown = session.preview?.kind { return true }; return false }
         try await TestSupport.eventually(diagnostic: "Markdown did not open rendered") { text(Self.opening, in: window) != nil }
-        XCTAssertNil(session.previewRendered, "Rendered is Settings' choice until the eye says otherwise")
+        XCTAssertNil(session.previewRendered, "Markdown shows rendered until the eye says otherwise")
 
         let reading = FileMarkdownStyle.typography(TerminalRuntime.shared.preferences).prose
         let measure = FileMarkdownStyle.measure(reading)

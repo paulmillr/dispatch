@@ -364,18 +364,11 @@ struct Preferences: Codable, Equatable {
     var filesEnabled: Bool = true
     /// Files mode: copy in from Finder, out to Finder, or onto a terminal as paths.
     var filesDragAndDrop: Bool = true
-    /// Each tab's ⇧⌘. overrides this for that tab only (FilesSession.showHidden).
+    /// Each tab's eye button in the Files header (and ⇧⌘.) overrides this for that tab only (FilesSession.showHidden).
     var filesShowHidden: Bool = true
     /// The Files tab's preview. Off, no file's contents are read to show it: the list spans the view and ⌥⌘P does
     /// nothing there (Commits' diffs still show).
     var filesPreviews: Bool = true
-    /// The file preview's line numbers.
-    var filesLineNumbers: Bool = true
-    /// The file preview wraps long lines; each tab's wrap button overrides it for that tab (FilesSession.previewWrap).
-    var filesWrapLines: Bool = true
-    /// The file preview shows Markdown rendered rather than as its source; each tab's eye button overrides it for that
-    /// tab (FilesSession.previewRendered).
-    var filesRenderMarkdown: Bool = true
     /// Git in files mode (the Commits tab) and the sidebar's branch names. Off, Dispatch reads nothing of any repository.
     var gitEnabled: Bool = true
     /// Chat's Return while the agent works: queue the message (⌥⌘⏎ steers) or steer it into the turn (⌥⌘⏎ queues).
@@ -429,7 +422,7 @@ struct Preferences: Codable, Equatable {
         case sidebarStyle, showGitBranches, liquidGlass, hostColors, showHostColors, sidebarFollowsTerminal, animations
         case textContrast, colorVision, typicalTheme, typicalLightTheme, terminalOpacity
         case spaces, enableKittyGraphics
-        case filesEnabled, filesDragAndDrop, filesPreviews, filesLineNumbers, filesWrapLines, filesRenderMarkdown, gitEnabled
+        case filesEnabled, filesDragAndDrop, filesPreviews, gitEnabled
         case chatSendWhileWorking, chatAgentStart, chatToolSteps
         case dictationEnabled, dictationKey, dictationNavigation, dictationReadReplies, dictationWakeWords, dictationEngine, whisperModel
         // Stored under a new name since hidden files show by default: every save wrote the old key, so its `false`
@@ -516,9 +509,6 @@ struct Preferences: Codable, Equatable {
         filesDragAndDrop = try fields.decodeIfPresent(Bool.self, forKey: .filesDragAndDrop) ?? filesDragAndDrop
         filesShowHidden = try fields.decodeIfPresent(Bool.self, forKey: .filesShowHidden) ?? filesShowHidden
         filesPreviews = try fields.decodeIfPresent(Bool.self, forKey: .filesPreviews) ?? filesPreviews
-        filesLineNumbers = try fields.decodeIfPresent(Bool.self, forKey: .filesLineNumbers) ?? filesLineNumbers
-        filesWrapLines = try fields.decodeIfPresent(Bool.self, forKey: .filesWrapLines) ?? filesWrapLines
-        filesRenderMarkdown = try fields.decodeIfPresent(Bool.self, forKey: .filesRenderMarkdown) ?? filesRenderMarkdown
         gitEnabled = try fields.decodeIfPresent(Bool.self, forKey: .gitEnabled) ?? gitEnabled
         chatSendWhileWorking = try fields.decodeIfPresent(String.self, forKey: .chatSendWhileWorking)
             .flatMap(ChatSendWhileWorking.init(rawValue:)) ?? chatSendWhileWorking

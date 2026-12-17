@@ -67,6 +67,7 @@ struct FilesHeader: View {
             }
             // The search and the pane's toggle: one glass pill with Liquid Glass.
             HStack(spacing: glass ? 2 : 12) {
+                if session.tab == .files, !session.drilled { hiddenToggle }
                 searchSlot
                 if session.tab == .commits { GitLogFilterButton(session: session) }
                 // Nothing to switch where two views do not fit.
@@ -301,6 +302,23 @@ struct FilesHeader: View {
         .accessibilityLabel("Follow the shell’s directory")
         .accessibilityValue(following ? "On" : "Off")
         .accessibilityIdentifier("files-follow-shell")
+    }
+
+    /// Lit while the list shows hidden files (dotfiles, ignored folders): this tab's choice, as ⇧⌘. makes it, else
+    /// Settings › Features › Files › Show hidden files.
+    private var hiddenToggle: some View {
+        let shown = session.showsHidden(default: FilesView.hiddenSetting)
+        return Button { session.toggleHidden(settingHidden: FilesView.hiddenSetting) } label: {
+            Image(systemName: shown ? "eye" : "eye.slash")
+                .font(typography.symbol(.body))
+                .frame(minWidth: typography.expanded(22), minHeight: typography.expanded(22))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(FilesHeaderButtonStyle(on: shown))
+        .help(shown ? "Hide hidden files · ⇧⌘." : "Show hidden files · ⇧⌘.")
+        .accessibilityLabel("Show hidden files")
+        .accessibilityValue(shown ? "On" : "Off")
+        .accessibilityIdentifier("files-show-hidden")
     }
 
     /// "main · 2 ahead of origin/main · 4 files uncommitted · Commits ⌃⌘4".
