@@ -17,18 +17,23 @@ settings:
     CODE_SIGN_STYLE: Manual
     ENABLE_HARDENED_RUNTIME: YES
     OTHER_LDFLAGS: ["-lc++"]
-    OTHER_SWIFT_FLAGS: ["-Xcc", "-Wno-incomplete-umbrella"]
+    DISPATCH_SWIFT_DEBUG_FLAGS: ""
+    OTHER_SWIFT_FLAGS: ["-Xcc", "-Wno-incomplete-umbrella", "$(DISPATCH_SWIFT_DEBUG_FLAGS)"]
     SWIFT_EMIT_LOC_STRINGS: NO
     EAGER_COMPILATION: YES
-    # `./build.sh --release` sets YES: the shipped app is stripped (its symbols stay in the dSYM). Off for
-    # other Release builds, whose app hosts the tests (BUNDLE_LOADER needs its symbols).
+    # `./build.sh --release` sets YES for shipping builds: the shipped app is stripped (its symbols stay in the dSYM).
+    # Off for local Release builds and tests (BUNDLE_LOADER needs its symbols).
     DISPATCH_STRIP_APP: NO
+    # Local `./build.sh --prod` overrides to `singlefile` for parallel + incremental Release builds while Term/TermApple
+    # stay `wholemodule` (target-level override in settingGroups.term). Shipping releases keep `wholemodule`.
+    DISPATCH_RELEASE_COMPILATION_MODE: wholemodule
     # Every app's bundle id starts with this: the Pilot account's apps (docs/ios.md, Bundle ids).
     DISPATCH_BUNDLE_ID_PREFIX: yachts.dispatch.pilot
   configs:
     # Xcode otherwise injects get-task-allow, which notarization rejects.
     Release:
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+      SWIFT_COMPILATION_MODE: "$(DISPATCH_RELEASE_COMPILATION_MODE)"
 settingGroups:
   # The Swift terminal (Vendor/Term) is optimized with whole-module optimization in every
   # configuration: built like the app's Debug code (unoptimized, or file by file) it consumes

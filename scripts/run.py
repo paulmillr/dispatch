@@ -423,10 +423,13 @@ def main():
                DISPATCH_SETUP_OFFLINE=os.environ.get('DISPATCH_SETUP_OFFLINE', '0'))
     if args.ios:
         env.setdefault('DISPATCH_MOBILE_PLATFORM', 'iphoneos' if (args.ios_device is not None or args.archive) else 'iphonesimulator')
-    # The production build is the one shipped: size-optimized helpers and a stripped app (dSYM beside it).
+    # Shipping releases (scripts/release/app.sh or --archive): full WMO, full DWARF dSYM, stripped app, LTO helpers.
+    # Local `./build.sh --prod`: parallel per-file -O (Term/TermApple stay WMO -O), CAS cache, line-tables-only, no dSYM/strip.
     production = configuration == 'Release'
+    shipping = bool(os.environ.get('RELEASE_PRODUCTS') or args.archive)
+    local_prod = production and not shipping
     if production:
-        env.setdefault('DISPATCH_HELPER_PROFILE', 'release')
+        env.setdefault('DISPATCH_HELPER_PROFILE', 'release' if shipping else 'local')
     if sys.version_info < (3, 9):
         parser.error('Python 3.9 or newer is required; use the Python provided with current Xcode.')
     if args.clean:
@@ -482,7 +485,16 @@ def main():
                     # Automatic signing from the command line: Xcode's account makes or renews the certificate and
                     # the profile (7 days for a free Apple ID) and registers the phone with the team.
                     command[-1:-1] = ['-allowProvisioningUpdates', '-allowProvisioningDeviceRegistration']
-                if args.no_dsym and production and not args.archive:
+                if local_prod:
+                    command += [
+                        'DISPATCH_RELEASE_COMPILATION_MODE=singlefile',
+                        'COMPILATION_CACHE_ENABLE_CACHING=YES',
+                        'SWIFT_ENABLE_EXPLICIT_MODULES=YES',
+                        'CLANG_ENABLE_EXPLICIT_MODULES=YES',
+                        'DISPATCH_SWIFT_DEBUG_FLAGS=-gline-tables-only',
+                        'DEBUG_INFORMATION_FORMAT=dwarf',
+                    ]
+                elif args.no_dsym and production and not args.archive:
                     command.append('DEBUG_INFORMATION_FORMAT=dwarf')
                 if args.build_number:
                     command.append(f'CURRENT_PROJECT_VERSION={args.build_number}')
@@ -511,10 +523,19 @@ def main():
                 # Environment, not a build setting: a per-run command-line setting changes every target's build
                 # description, so each build recompiled everything from scratch.
                 env['DISPATCH_HELPER_BUILD_COMPLETE'] = str(helper_complete)
-                if production:
+                if shipping and production:
                     command.append('DISPATCH_STRIP_APP=YES')
-                    if args.no_dsym:
-                        command.append('DEBUG_INFORMATION_FORMAT=dwarf')
+                elif local_prod:
+                    command += [
+                        'DISPATCH_RELEASE_COMPILATION_MODE=singlefile',
+                        'COMPILATION_CACHE_ENABLE_CACHING=YES',
+                        'SWIFT_ENABLE_EXPLICIT_MODULES=YES',
+                        'CLANG_ENABLE_EXPLICIT_MODULES=YES',
+                        'DISPATCH_SWIFT_DEBUG_FLAGS=-gline-tables-only',
+                        'DEBUG_INFORMATION_FORMAT=dwarf',
+                    ]
+                elif production and args.no_dsym:
+                    command.append('DEBUG_INFORMATION_FORMAT=dwarf')
                 if args.build_number:
                     command.append(f'CURRENT_PROJECT_VERSION={args.build_number}')
                 if env.get('DISPATCH_BUILD_JOBS'):

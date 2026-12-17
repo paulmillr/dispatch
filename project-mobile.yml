@@ -47,7 +47,7 @@ aggregateTargets:
     buildScripts:
       - name: Build SSH engine
         script: |
-          if [ "$CONFIGURATION" = Debug ]; then
+          if [ "$CONFIGURATION" = Debug ] || [ "${DISPATCH_HELPER_PROFILE:-}" = local ]; then
             python3 "$SRCROOT/scripts/build-mobile-ssh.py" --platform "$PLATFORM_NAME" --profile local
           else
             python3 "$SRCROOT/scripts/build-mobile-ssh.py" --platform "$PLATFORM_NAME"

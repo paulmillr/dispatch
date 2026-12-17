@@ -57,7 +57,7 @@ def ensure(offline=None, quiet=False):
         platform = os.environ.get('DISPATCH_MOBILE_PLATFORM')
         if platform:
             arguments += ['--platform', platform]
-        if os.environ.get('CONFIGURATION') == 'Debug':
+        if os.environ.get('CONFIGURATION') == 'Debug' or os.environ.get('DISPATCH_HELPER_PROFILE') == 'local':
             arguments += ['--profile', 'local']
         run(arguments)
     except subprocess.CalledProcessError:
