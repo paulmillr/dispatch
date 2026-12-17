@@ -200,10 +200,11 @@ final class SSHTestServer {
         }
         TerminalRuntime.shared.ssh.permissions.save(grant, for: scope)
         // These fixtures preauthorize integration; consent tests exercise the actual prompts. Pi is left off, so a
-        // connection installs its extension only in the tests about it, which save their own answer.
+        // connection installs its extension only in the tests about it, which save their own answer. So is Antigravity:
+        // it reads no config-home variable, so on this server its hooks file is the account's own ~/.gemini.
         if grant.hooks {
             for agent in SSHHookAgent.allCases {
-                TerminalRuntime.shared.ssh.permissions.saveHooks(agent != .pi, for: scope, agent: agent)
+                TerminalRuntime.shared.ssh.permissions.saveHooks(agent != .pi && agent != .agy, for: scope, agent: agent)
             }
         }
         return scope

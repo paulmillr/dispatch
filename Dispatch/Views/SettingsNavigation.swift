@@ -27,6 +27,8 @@ enum LocalAgentHooks {
         case "claude": return folder("CLAUDE_CONFIG_DIR", "~/.claude") + "/settings.json"
         case "codex": return folder("CODEX_HOME", "~/.codex") + "/hooks.json"
         case "pi": return "~/.pi/agent/extensions/dispatch-chat.js"
+        // agy reads no config-home variable.
+        case "agy": return "~/.gemini/config/hooks.json"
         default: return nil
         }
     }

@@ -14,6 +14,7 @@ fn launches_and_setup_answer_before_chats_first_step() {
         api::ChatLaunch{key:"claude".into(),label:"Claude Code".into(),program:Some("claude".into())},
         api::ChatLaunch{key:"pi".into(),label:"Pi".into(),program:Some("pi".into())},
         api::ChatLaunch{key:"codex".into(),label:"Codex".into(),program:Some("codex".into())},
+        api::ChatLaunch{key:"agy".into(),label:"Antigravity".into(),program:Some("agy".into())},
     ]};
     let reply=|call,outcome|api::Envelope::Result(api::EnvelopeResult{route:0,call,outcome});
     assert_eq!(out.envelopes,vec![
@@ -221,7 +222,7 @@ fn walking(waiting:bool)->Backend {
     let mut backend=Backend::new();backend.attach(helper);
     backend.receive(Event::Bound{binding:binding(1),value:api::ChatValue{key:"claude".into(),..Default::default()}});
     backend.clients.insert(3,Client::default());backend.requests.insert(9,(3,69,crate::parts::permission::required("chat.send")));
-    let mut walk=Control::new(9,binding(1),Navigation{menu:Menu::Select(api::ChatModelParams{chat:1,model:"opus".into(),effort:None}),walk:Default::default(),submitted:false,typed:false,identifying:false},0);
+    let mut walk=Control::new(9,binding(1),Navigation{agy:Default::default(),menu:Menu::Select(api::ChatModelParams{chat:1,model:"opus".into(),effort:None}),walk:Default::default(),submitted:false,typed:false,identifying:false},0);
     walk.waiting=waiting;backend.controls.insert(1,walk);backend
 }
 /// The walk of chat 1 ends with its own result.

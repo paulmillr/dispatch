@@ -35,7 +35,7 @@ impl Installer {
         if self.pending.contains_key(&call) { return Err(io::ErrorKind::AlreadyExists.into()) }
         if params.chat.is_some() && params.terminal.is_some()
             || (params.chat.is_some() || params.terminal.is_some()) && binding.is_none()
-            || !matches!(params.harness.as_str(), "claude" | "codex" | "pi") {
+            || !matches!(params.harness.as_str(), "claude" | "codex" | "pi" | "agy") {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let args = crate::value::map(vec![("call", crate::value::unsigned(call)),

@@ -677,7 +677,7 @@ struct AgentsEmptyState: View {
                     text: "Chat is off for \(Self.list(names)), so its agents stay terminals. Turn on Chat in the host's settings to see them here.")
         case .noAgents:
             message(symbol: "bubble.left.and.bubble.right", title: "No agents running",
-                    text: "Start Claude, Codex or Pi in a space's tab, or start a chat here.",
+                    text: "Start Claude, Codex, Pi or Antigravity in a space's tab, or start a chat here.",
                     action: context.newChat.map { new in ("New Chat", new) })
         }
     }

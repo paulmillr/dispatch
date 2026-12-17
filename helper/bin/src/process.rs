@@ -87,7 +87,8 @@ pub fn table() -> io::Result<std::sync::Arc<Vec<Row>>> {
 pub fn rows() -> io::Result<Vec<Row>> { platform::rows() }
 
 /// Native regular jsonl descriptors; the caller rechecks the complete process identity.
-pub fn files(pid:u32)->io::Result<Vec<(PathBuf,u64,u64)>>{platform::files(pid)}
+pub fn files(pid:u32)->io::Result<Vec<(PathBuf,u64,u64)>>{platform::files(pid,"jsonl")}
+pub(crate) fn locks(pid:u32)->io::Result<Vec<(PathBuf,u64,u64)>>{platform::files(pid,"lock")}
 
 /// Raw sampler facts are separate from policy so replay can run the same checks on recorded observations.
 pub fn raw(pid:u32)->io::Result<Snapshot> {
@@ -194,13 +195,13 @@ mod platform {
         let mut bytes=Vec::new();fs::File::open(format!("/proc/{pid}/{}",if environment{"environ"}else{"cmdline"}))?.take(1_048_577).read_to_end(&mut bytes)?;
         if bytes.len()>1_048_576{return Err(invalid())}Ok(bytes)
     }
-    pub(super) fn files(pid:u32)->io::Result<Vec<(PathBuf,u64,u64)>> {
+    pub(super) fn files(pid:u32,suffix:&str)->io::Result<Vec<(PathBuf,u64,u64)>> {
         use std::os::unix::fs::MetadataExt;
         let mut files=std::collections::BTreeSet::new();
         for (index,entry) in std::fs::read_dir(format!("/proc/{pid}/fd"))?.enumerate(){
             if index>=131_072{return Err(invalid())}let entry=entry?;
             let Ok(metadata)=std::fs::metadata(entry.path())else{continue};let Ok(path)=std::fs::read_link(entry.path())else{continue};
-            if metadata.is_file()&&path.extension().is_some_and(|extension|extension=="jsonl") {
+            if metadata.is_file()&&path.extension().is_some_and(|extension|extension==suffix) {
                 files.insert((path,metadata.dev(),metadata.ino()));if files.len()>128{return Err(invalid())}
             }
         }Ok(files.into_iter().collect())
@@ -246,7 +247,7 @@ mod platform {
     #[repr(C)] struct Stat { device:u32,mode:u16,links:u16,inode:u64,uid:u32,gid:u32,atime:i64,ansec:i64,mtime:i64,mnsec:i64,ctime:i64,cnsec:i64,birth:i64,bnsec:i64,size:i64,blocks:i64,blksize:i32,flags:u32,generation:u32,rdev:u32,spare:[i64;2] }
     #[repr(C)] struct Vnode { stat:Stat,kind:i32,pad:i32,fsid:[i32;2] }
     #[repr(C)] struct VnodePath { node:Vnode,path:[u8;1024] }
-    pub(super) fn files(pid:u32)->io::Result<Vec<(PathBuf,u64,u64)>> {
+    pub(super) fn files(pid:u32,suffix:&str)->io::Result<Vec<(PathBuf,u64,u64)>> {
         #[repr(C)]struct Descriptor{fd:i32,kind:u32}
         #[repr(C)]struct Info{flags:u32,status:u32,offset:i64,kind:i32,guard:u32}
         #[repr(C)]struct FilePath{file:Info,node:VnodePath}
@@ -262,7 +263,7 @@ mod platform {
             let end=info.node.path.iter().position(|byte|*byte==0).ok_or_else(invalid)?;used+=end+1;if used>262_144{return Err(invalid())}
             use std::os::unix::ffi::OsStringExt;
             let path=PathBuf::from(std::ffi::OsString::from_vec(info.node.path[..end].to_vec()));
-            if path.extension().is_some_and(|extension|extension=="jsonl"){files.insert((path,info.node.node.stat.device.into(),info.node.node.stat.inode));}
+            if path.extension().is_some_and(|extension|extension==suffix){files.insert((path,info.node.node.stat.device.into(),info.node.node.stat.inode));}
         }Ok(files.into_iter().collect())
     }
     pub(super) fn directory(pid:u32)->io::Result<PathBuf> {

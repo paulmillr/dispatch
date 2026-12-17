@@ -129,8 +129,8 @@ enum TestSupport {
         if !NSApp.isActive { print("Fixture activation: the app did not become active within 2 s") }
     }
 
-    /// The helper's launch keys (helper/harnesses).
-    static let launches: Set<String> = ["claude", "codex", "pi"]
+    /// The helper's chat launch keys.
+    static let launches: Set<String> = ["claude", "codex", "pi", "agy"]
 
     /// Independent cases discover their own hosts; cache reuse remains scoped to each case.
     static func reset(_ cache: HostBackendCache) {

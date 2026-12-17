@@ -38,7 +38,7 @@ final class AttentionTests: RecordedCase {
         let response = try JSONDecoder().decode(SSHConsentResponse.self, from: await System.read(reply))
         XCTAssertEqual(response.grant?.selectedFeatures, SSHIntegrationDraft.defaultFeatures)
         XCTAssertEqual(coordinator.permissions.remembered(scope), response.grant)
-        XCTAssertEqual(coordinator.permissions.agentHooks(scope), [.codex: true, .claude: true, .pi: true])
+        XCTAssertEqual(coordinator.permissions.agentHooks(scope), [.codex: true, .claude: true, .pi: true, .agy: true])
     }
 
     func testPreferencesMigrateAndRoundTrip() throws {

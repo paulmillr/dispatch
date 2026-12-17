@@ -117,7 +117,8 @@ final class SSHConsentPresentationTests: RecordedCase {
         let root = try XCTUnwrap(sheet.contentView)
         root.layoutSubtreeIfNeeded()
         let buttons = PresentationTestSupport.views(of: NSButton.self, in: root)
-        XCTAssertEqual(Array(buttons.prefix(7).map(\.title)), ["Upload the Dispatch helper", "Stats", "Files", "Copy files in", "Codex", "Claude", "Pi"])
+        XCTAssertEqual(Array(buttons.prefix(8).map(\.title)), ["Upload the Dispatch helper", "Stats", "Files", "Copy files in", "Codex", "Claude", "Pi",
+                                                        "Antigravity"])
         XCTAssertEqual(sheet.frame.width, 460, accuracy: 1)
         for button in buttons {
             XCTAssertTrue(root.bounds.contains(button.convert(button.bounds, to: root)), button.title)
@@ -145,7 +146,7 @@ final class SSHConsentPresentationTests: RecordedCase {
         }
         XCTAssertEqual(result?.selectedFeatures, SSHIntegrationDraft.defaultFeatures.subtracting([.files, .filesWrite, .git]))
         XCTAssertTrue(result?.isCurrent == true)
-        XCTAssertEqual(lastAgents, [.codex: true, .claude: true, .pi: true])
+        XCTAssertEqual(lastAgents, [.codex: true, .claude: true, .pi: true, .agy: true])
     }
 
     func testAgentChoicesAnswerHookSetupInTheSameSheet() async throws {
@@ -153,13 +154,13 @@ final class SSHConsentPresentationTests: RecordedCase {
             try click("Claude", buttons)
             try click("Connect", buttons)
         }
-        XCTAssertEqual(lastAgents, [.codex: true, .claude: false, .pi: true])
+        XCTAssertEqual(lastAgents, [.codex: true, .claude: false, .pi: true, .agy: true])
         XCTAssertTrue(some?.hooks == true)
         let none = try await prompt { _, buttons in
-            for title in ["Codex", "Claude", "Pi"] { try click(title, buttons) }
+            for title in ["Codex", "Claude", "Pi", "Antigravity"] { try click(title, buttons) }
             try click("Connect", buttons)
         }
-        XCTAssertEqual(lastAgents, [.codex: false, .claude: false, .pi: false])
+        XCTAssertEqual(lastAgents, [.codex: false, .claude: false, .pi: false, .agy: false])
         XCTAssertFalse(none?.selectedFeatures.contains(.hooks) ?? true, "No agent means no hook permission")
         XCTAssertTrue(none?.selectedFeatures.isSuperset(of: [.chat, .tmux, .herdr]) == true, "Chat, tmux and herdr come with the helper")
         let ordinary = try await prompt { _, buttons in
@@ -174,8 +175,8 @@ final class SSHConsentPresentationTests: RecordedCase {
         let store = SSHIntegrationPermissions(defaults: nil)
         let target = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "fixture", configuration: "user alice\n"))
         store.save(SSHIntegrationSelection(grant: .init(helperEnabled: true, features: Set(SSHIntegrationFeature.allCases)),
-                                           agents: [.codex: false, .claude: true, .pi: true]), for: target)
-        XCTAssertEqual(store.agentHooks(target), [.codex: false, .claude: true, .pi: true])
+                                           agents: [.codex: false, .claude: true, .pi: true, .agy: true]), for: target)
+        XCTAssertEqual(store.agentHooks(target), [.codex: false, .claude: true, .pi: true, .agy: true])
         for agent in SSHHookAgent.allCases {
             let answer = await store.chooseHooks(target, agent: agent) { XCTFail("Answered in the consent sheet"); return nil }
             XCTAssertEqual(answer, agent != .codex)

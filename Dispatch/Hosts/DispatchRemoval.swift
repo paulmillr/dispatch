@@ -19,7 +19,8 @@ enum DispatchRemoval {
     static let cannotRunAdvice = "Its home folder cannot run programs, so Dispatch’s helper there cannot remove itself. "
         + "If a copy runs from its runtime folder, run $XDG_RUNTIME_DIR/dispatch/bin/versions/*/dispatch-helper uninstall there "
         + "(it removes every Dispatch hook too). Otherwise delete ~/.dispatch and $XDG_RUNTIME_DIR/dispatch, and remove "
-        + "Dispatch’s hook entries from ~/.claude/settings.json and ~/.codex/hooks.json if the iPhone app installed any."
+        + "Dispatch’s hook entries from ~/.claude/settings.json and ~/.codex/hooks.json, and its dispatch hook from "
+        + "~/.gemini/config/hooks.json, if the iPhone app installed any."
 
     /// What to run by hand where the app cannot reach.
     static let command = "~/.dispatch/bin/dispatch-helper uninstall"

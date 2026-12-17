@@ -130,6 +130,7 @@ pub(crate) struct Native {
     /// herdr terminals views held are let go.
     pub attended: bool,
     remote: bool,
+    pub(crate) programs: crate::assemble::Programs,
     advanced: bool,
     search:Option<crate::parts::work::Worker<io::Result<(std::ffi::OsString,Option<std::ffi::OsString>)>>>,
     searched:bool,
@@ -149,7 +150,7 @@ impl Native {
         let root=model.create("native/session",Body::Session(mux::Session{name:"Native".into(),..Default::default()}));
         model.edit(backend,|b:&mut mux::Backend|{b.sessions.push(root);b.active=Some(root);});
         model.commit();
-        Ok(Self{startup_failure:None,events:VecDeque::new(),event:0,eventbytes:0,tmux:Default::default(),herdr:None,idle:None,hooks:crate::hooks::Hub::new(startup.clone()),model,panes:BTreeMap::new(),shown:Shown::default(),focus:None,backend,detached:BTreeMap::new(),logins:BTreeMap::new(),orphans:Vec::new(),login_used:BTreeSet::new(),root,serial:0,terminals:1,sample:0,seen:0,observed:0,recheck_idle:false,attended:true,startup,tape:tape.clone(),remote,advanced:false,search:None,searched:false,grants:Default::default(),held:BTreeMap::new()})
+        Ok(Self{programs:crate::assemble::TYPED.iter().map(|(_,key)|*key).collect(),startup_failure:None,events:VecDeque::new(),event:0,eventbytes:0,tmux:Default::default(),herdr:None,idle:None,hooks:crate::hooks::Hub::new(startup.clone()),model,panes:BTreeMap::new(),shown:Shown::default(),focus:None,backend,detached:BTreeMap::new(),logins:BTreeMap::new(),orphans:Vec::new(),login_used:BTreeSet::new(),root,serial:0,terminals:1,sample:0,seen:0,observed:0,recheck_idle:false,attended:true,startup,tape:tape.clone(),remote,advanced:false,search:None,searched:false,grants:Default::default(),held:BTreeMap::new()})
     }
     pub fn initialize(&mut self,tape:crate::tape::Tape,home:PathBuf,storage:PathBuf){
         if self.idle.is_none(){self.idle=Some(crate::process::idle::Worker::new(tape.clone(),"native/idle".into()));}
@@ -244,7 +245,7 @@ impl Native {
     /// helper's shell integration entered again (startup::reentry) from what a native shell starts with (prepare), and
     /// this helper's hook endpoint (hooks::Hub::shared), so a typed agent's launch configures its hooks there too.
     pub fn herdr(&self)->io::Result<Vec<(String,String)>>{
-        let prepared=self.prepare(None,&crate::parts::helper::integration(&self.grants,self.remote))?;
+        let prepared=self.prepare(None,&crate::parts::helper::integration(&self.grants,self.remote,&self.programs))?;
         // The shell's whole environment, as its tmux function sees it: what prepare sets over what it inherits (this
         // helper's own, as recorded startup inputs), for the names reentry reads.
         let inputs=self.startup.inputs();

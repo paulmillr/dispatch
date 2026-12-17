@@ -14,6 +14,8 @@ mod limits;
 #[cfg(feature="local")]
 pub(crate) mod date;
 #[cfg(feature="local")]
+mod agy;
+#[cfg(feature="local")]
 pub(crate) mod claude;
 #[cfg(feature="local")]
 pub(crate) mod tool;
@@ -372,6 +374,7 @@ impl Chat {
         let roots = match key.key.as_str() {
             "claude" => env_root("CLAUDE_CONFIG_DIR", ".claude"),
             "codex" | "nanocodex" => env_root("CODEX_HOME", ".codex"),
+            "agy" => vec![home.join(".gemini/antigravity-cli/brain"),self.helper.home().join(".gemini/antigravity-cli/brain")],
             "pi" => env_root("PI_CODING_AGENT_DIR", ".pi/agent"),
             _ => return Err("unsupported: unknown transcript harness"),
         };
@@ -620,8 +623,8 @@ impl Part for Chat {
                 udp::discard(p.object,out);
             }
             commands::ChatLaunches::ID => {
-                let launches = [("Claude Code","claude"),("Pi","pi"),("Codex","codex")]
-                    .into_iter().map(|(label,key)| api::ChatLaunch {
+                let launches = [("Claude Code","claude"),("Pi","pi"),("Codex","codex"),("Antigravity","agy")]
+                    .into_iter().filter(|(_,key)|self.helper.programs.contains(*key)).map(|(label,key)| api::ChatLaunch {
                         key:key.into(),label:label.into(),program:crate::assemble::TYPED.iter()
                             .find(|(_,launch)| *launch == key).map(|(program,_)| (*program).into()),
                     }).collect();
@@ -696,13 +699,14 @@ impl Part for Chat {
 
     fn deadline(&self,now:u64)->Option<u64> {
         #[cfg(feature="local")]
-        { return self.udp.deadline().into_iter().chain(self.backend.borrow().queue_deadline(now)).chain(self.backend.borrow().sides.deadline()).chain(self.backend.borrow().codex.as_ref().and_then(codex::Codex::deadline)).chain(self.backend.borrow().pi.as_ref().and_then(pi::Pi::deadline)).chain(self.backend.borrow().controls.values().filter(|control|!control.waiting).map(|control|control.next).min()).chain(self.backend.borrow().guards.values().filter_map(|deadline|*deadline).min()).chain(self.backend.borrow().expires.values().copied().min()).chain(self.backend.borrow().written.values().filter_map(|write|write.wait).min()).chain(self.backend.borrow().stall()).chain((!self.backend.borrow().settled().is_empty()).then_some(now)).chain(self.backend.borrow().claude_limits.values().map(|reading|reading.deadline).min()).chain(self.backend.borrow().claude.as_ref().and_then(|claude|claude.deadline())).chain(self.transcripts.deadline(now)).chain(self.backend.borrow().history.as_ref().and_then(|history|history.deadline(now))).chain(self.backend.borrow().summaries.as_ref().and_then(|summaries|summaries.deadline(now))).chain(self.opened.values().filter_map(|opened|opened.due).min()).min() }
+        { return self.udp.deadline().into_iter().chain(self.backend.borrow().queue_deadline(now)).chain(self.backend.borrow().sides.deadline()).chain(self.backend.borrow().codex.as_ref().and_then(codex::Codex::deadline)).chain(self.backend.borrow().pi.as_ref().and_then(pi::Pi::deadline)).chain(self.backend.borrow().controls.values().filter(|control|!control.waiting).map(|control|control.next).min()).chain(self.backend.borrow().guards.values().filter_map(|deadline|*deadline).min()).chain(self.backend.borrow().expires.values().copied().min()).chain(self.backend.borrow().written.values().filter_map(|write|write.wait).min()).chain(self.backend.borrow().stall()).chain((!self.backend.borrow().settled().is_empty()).then_some(now)).chain(self.backend.borrow().claude_limits.values().map(|reading|reading.deadline).min()).chain(self.backend.borrow().agy.as_ref().and_then(|agy|agy.worker.deadline())).chain(self.backend.borrow().claude.as_ref().and_then(|claude|claude.deadline())).chain(self.transcripts.deadline(now)).chain(self.backend.borrow().history.as_ref().and_then(|history|history.deadline(now))).chain(self.backend.borrow().summaries.as_ref().and_then(|summaries|summaries.deadline(now))).chain(self.opened.values().filter_map(|opened|opened.due).min()).min() }
         #[cfg(not(feature="local"))]
         self.udp.deadline()
     }
     #[cfg(feature="local")]
     fn descriptors(&mut self)->Vec<(crate::io::Descriptor,bool,bool)> {
         let mut descriptors:Vec<_>=self.backend.borrow().codex.as_ref().map_or(Vec::new(),codex::Codex::descriptors);
+        if let Some(agy)=&self.backend.borrow().agy { descriptors.extend(agy.worker.descriptors()); }
         descriptors.extend(self.backend.borrow().claude.as_ref().map_or(Vec::new(),claude::discovery::Discovery::descriptors));
         descriptors.extend(self.backend.borrow().sides.descriptors());
         descriptors.extend(self.backend.borrow().preparation_descriptors());
@@ -828,6 +832,7 @@ impl Part for Chat {
         if let Some(client)=self.backend.borrow_mut().clients.get_mut(&self.client){client.listing=false;}
         let watching=self.backend.borrow_mut().watch(self.client,BTreeSet::new());drained(&mut self.failure,watching.map(|()|true));
         if matches!(reason,crate::parts::Close::End)&&let Some(codex)=&mut self.backend.borrow_mut().codex {codex.seal_discovery()}
+        if matches!(reason,crate::parts::Close::End)&&let Some(agy)=&mut self.backend.borrow_mut().agy {agy.seal()}
         if matches!(reason,crate::parts::Close::End)&&let Some(claude)=&mut self.backend.borrow_mut().claude {claude.seal()}
         if matches!(reason,crate::parts::Close::End)&&let Some(pi)=&mut self.backend.borrow_mut().pi {pi.seal()}
         self.cancelled.extend(self.uploading.keys().copied());self.uploads.close();
@@ -855,6 +860,7 @@ impl Part for Chat {
             if let Some(summaries)=&mut backend.summaries {
                 if !drained(&mut self.failure,summaries.finish()){return Ok(false)}
             }
+            if let Some(agy)=&mut backend.agy {if !drained(&mut self.failure,agy.close()){return Ok(false)}}
             if let Some(claude)=&mut backend.claude {
                 let finished=match claude.finished(){Ok(done)=>done,Err(error)=>{self.failure.get_or_insert(error);false}};
                 if !finished{return Ok(false)}

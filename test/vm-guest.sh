@@ -41,7 +41,7 @@ done
 # Recordings name each agent and multiplexer by the checkout's build/test-tools/bin path (TestSupport.tool), as a
 # host run that prepared its tools sees them: link the VM's own there, in TestSupport.tool's fallback order.
 mkdir -p build/test-tools/bin
-for tool in claude codex herdr pi tmux; do
+for tool in agy claude codex herdr pi tmux; do
   if [[ -x "build/test-tools/bin/$tool" ]]; then continue; fi
   candidates=("/Users/admin/dispatch-tests/test-tools/$tool")
   if [[ "$tool" == codex ]]; then

@@ -9,7 +9,7 @@
 //! matcher groups and events left empty by the removal are dropped.
 use codegen::json::Json;
 #[derive(Clone, Copy)]
-pub enum Format { Compact, PrettySortedUnescaped }
+pub enum Format { Antigravity, Compact, PrettySortedUnescaped }
 use std::{
     io::Write,
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -62,10 +62,12 @@ pub fn run(arguments: &[std::ffi::OsString], everything: bool) -> std::io::Resul
         }
     }
     // The app writes Claude settings pretty and sorted, Codex hooks.json compact.
+    let agy = home.as_ref().map(|home| home.join(".gemini/config"));
     let files = claude
         .iter()
         .map(|directory| (directory.join("settings.json"), Format::PrettySortedUnescaped))
-        .chain(codex.iter().map(|directory| (directory.join("hooks.json"), Format::Compact)));
+        .chain(codex.iter().map(|directory| (directory.join("hooks.json"), Format::Compact)))
+        .chain(agy.iter().map(|directory| (directory.join("hooks.json"), Format::Antigravity)));
     let mut failed = false;
     for (path, format) in files {
         match clean(&path, format, dry) {
@@ -97,7 +99,7 @@ pub fn run(arguments: &[std::ffi::OsString], everything: bool) -> std::io::Resul
             failed = true;
         }
     }
-    for lock in claude.iter().chain(&codex).map(|directory| directory.join(".dispatch-hooks.lock")) {
+    for lock in claude.iter().chain(&codex).chain(&agy).map(|directory| directory.join(".dispatch-hooks.lock")) {
         if std::fs::symlink_metadata(&lock).is_ok_and(|m| m.is_file() && m.len() == 0) {
             if !dry && let Err(error) = std::fs::remove_file(&lock) {
                 note!("{}: {error}", lock.display());
@@ -243,6 +245,11 @@ pub fn strip(bytes: &[u8], format: Format) -> Result<Option<(Vec<u8>, usize)>, S
     let invalid = || "not valid hook settings JSON; nothing was changed".to_owned();
     let mut document = Json::parse(std::str::from_utf8(bytes).map_err(|_| invalid())?).map_err(|_| invalid())?;
     let Json::Object(fields) = &mut document else { return Err(invalid()) };
+    if matches!(format,Format::Antigravity) {
+        let before=fields.len();
+        fields.retain(|(name,_)|name!="dispatch");
+        return Ok((fields.len()!=before).then(|| (document.write_pretty(false).into_bytes(),1)))
+    }
     let Some((_, hooks)) = fields.iter_mut().find(|(key,_)| key=="hooks") else { return Ok(None) };
     let Json::Object(events) = hooks else { return Err(invalid()) };
     let mut count = 0;
@@ -267,7 +274,7 @@ pub fn strip(bytes: &[u8], format: Format) -> Result<Option<(Vec<u8>, usize)>, S
     }
     if count==0 { return Ok(None) }
     events.retain(|(event,_)| !removed.contains(event));
-    let text=match format { Format::Compact=>document.write(),Format::PrettySortedUnescaped=>document.write_pretty(false) };
+    let text=match format { Format::Compact=>document.write(),Format::Antigravity|Format::PrettySortedUnescaped=>document.write_pretty(false) };
     let mut bytes=text.into_bytes();bytes.push(b'\n');
     Ok(Some((bytes,count)))
 }

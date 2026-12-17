@@ -6,6 +6,7 @@ pub struct Helper {
     native: Rc<RefCell<crate::native::Native>>,
     chat: Rc<RefCell<crate::parts::chat::Backend>>,
     grants: crate::parts::permission::Grants,
+    pub(crate) programs: crate::assemble::Programs,
     timing: crate::timing::Timing,
     remote: bool,
     tape: crate::tape::Tape,
@@ -25,6 +26,7 @@ impl Helper {
         let paths=tape.call("native/account", "paths", crate::value::null().encoded(), || {
             Ok(crate::value::map(vec![
                 ("home",crate::value::bytes(crate::process::home()?.as_os_str().as_bytes())),
+                ("programs",crate::value::list(crate::assemble::TYPED.iter().map(|(_,key)|crate::value::text(key)).collect())),
                 ("storage",crate::value::bytes(storage()?.as_os_str().as_bytes())),
             ]).encoded())
         })?;
@@ -33,17 +35,21 @@ impl Helper {
             let bytes=crate::value::view(&paths).get(name).and_then(crate::value::View::bytes).ok_or(io::ErrorKind::InvalidData)?;
             Ok(std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec())))
         };
+        // The helper's registered programs determine both the shell startup
+        // scripts and chat.launches. Older accounts recorded the original set.
+        let programs=crate::assemble::programs(crate::value::view(&paths))?;
         let (home,storage)=(path("home")?,path("storage")?);
         io.private(&crate::parts::chat::attachments::root(&storage))?;
         let grants: crate::parts::permission::Grants = Rc::new(RefCell::new(remote.then(BTreeSet::new)));
         let mut native = crate::native::Native::on(remote, &tape,startup)?;
         native.grants = grants.clone();
+        native.programs = programs.clone();
         native.hooks.taped(tape.clone());
         native.initialize(tape.clone(),home.clone(),storage.clone());
         Ok(Self {
             native: Rc::new(RefCell::new(native)),
             chat: Rc::new(RefCell::new(crate::parts::chat::Backend::new())),
-            grants,
+            grants, programs,
             timing: Default::default(),
             remote,
             tape,
@@ -71,7 +77,7 @@ impl Helper {
     pub fn native(&self) -> Rc<RefCell<crate::native::Native>> { self.native.clone() }
     pub fn policy(&self) -> crate::parts::permission::Grants { self.grants.clone() }
     pub fn timing(&self) -> crate::timing::Timing { self.timing.clone() }
-    pub fn integration(&self)->crate::startup::Integration { integration(&self.grants,self.remote) }
+    pub fn integration(&self)->crate::startup::Integration { integration(&self.grants,self.remote,&self.programs) }
     pub fn remote(&self) -> bool { self.remote }
     /// The parts' tests' helper: this account's, untaped, on the native filesystem.
     #[cfg(test)]
@@ -87,9 +93,9 @@ impl Helper {
 
 /// The shell integration of a helper with these grants: its typed wrappers (herdr only with herdr.start, the agents
 /// with hooks.configure), as every shell it starts gets them (Native::prepare, Native::herdr).
-pub(crate) fn integration(grants:&crate::parts::permission::Grants,remote:bool)->crate::startup::Integration {
+pub(crate) fn integration(grants:&crate::parts::permission::Grants,remote:bool,registered:&crate::assemble::Programs)->crate::startup::Integration {
     use messages::api::permission_capability_names as cap;
-    let programs=crate::assemble::typed(remote).filter(|(_,key)|crate::parts::permission::permits(grants,if *key=="herdr"{cap::HERDR_START}else{cap::HOOKS_CONFIGURE})).map(|(p,k)|(p.to_string(),k.to_string())).collect::<Vec<_>>();
+    let programs=crate::assemble::typed(remote).filter(|(_,key)|registered.contains(*key)).filter(|(_,key)|crate::parts::permission::permits(grants,if *key=="herdr"{cap::HERDR_START}else{cap::HOOKS_CONFIGURE})).map(|(p,k)|(p.to_string(),k.to_string())).collect::<Vec<_>>();
     crate::startup::Integration::typed(&programs).native()
 }
 

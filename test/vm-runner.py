@@ -85,6 +85,24 @@ class SynchronizationTests(unittest.TestCase):
                 if source.is_file():
                     self.assertEqual((copied / source.relative_to(registry)).read_bytes(), source.read_bytes())
 
+    def testNativeAgentSyncInstallsThePinAndReusesOnlyMatchingBinaries(self):
+        with tempfile.TemporaryDirectory(prefix='dispatch-agent-sync-') as temporary:
+            for name, banner in [('agy', '1.5.30'), ('claude', 'Claude Code fixture')]:
+                binary = Path(temporary).resolve() / name
+                binary.write_bytes(name.encode())
+                current = [hashlib.sha256(binary.read_bytes()).hexdigest(), banner]
+                old = ['old-hash', banner]
+                with self.subTest(name=name), patch.object(vm, 'pinned_tool', return_value=binary) as pin, \
+                        patch.object(vm, 'guest'), patch.object(vm, 'check_portable'), \
+                        patch.object(vm, 'inspect_binary', side_effect=[old, current, current, old, old]), \
+                        patch.object(vm, 'synchronize') as copy:
+                    self.assertEqual(vm.sync_native_agent('test-vm', name), banner)
+                    pin.assert_called_once_with(name)
+                    self.assertEqual(vm.sync_native_agent('test-vm', name), banner)
+                    copy.assert_called_once_with('test-vm', [str(binary)], vm.GUEST + '/test-tools/' + name)
+                    with self.assertRaisesRegex(RuntimeError, 'does not match'):
+                        vm.sync_native_agent('test-vm', name)
+
     def testCodeModeCompanionIsSynchronizedEvenWhenMainBinaryMatches(self):
         with tempfile.TemporaryDirectory(prefix='dispatch-codex-sync-') as temporary:
             binary = Path(temporary) / 'codex'
@@ -93,9 +111,10 @@ class SynchronizationTests(unittest.TestCase):
             companion.write_bytes(b'code mode host')
             digest = hashlib.sha256(binary.read_bytes()).hexdigest()
             current = subprocess.CompletedProcess([], 0, stdout=digest + ' codex\ncodex-cli current\n')
-            with patch.object(vm, 'CODEX', binary), patch.object(vm, 'synchronize') as copy, patch.object(vm, 'guest', return_value=current):
+            with patch.object(vm, 'CODEX', binary), patch.object(vm, 'pinned_tool', return_value=binary), \
+                    patch.object(vm, 'synchronize') as copy, patch.object(vm, 'guest', return_value=current):
                 vm.sync_codex('test-vm')
-                copy.assert_called_once_with('test-vm', [str(companion)], str(companion))
+                copy.assert_called_once_with('test-vm', [str(companion.resolve())], str(companion))
 
     def testCodexUpgradesAreCopiedAndVerifiedWhileMatchingBinaryIsReused(self):
         with tempfile.TemporaryDirectory(prefix='dispatch-codex-sync-') as temporary:
@@ -104,7 +123,8 @@ class SynchronizationTests(unittest.TestCase):
             expected = hashlib.sha256(binary.read_bytes()).hexdigest()
             current = subprocess.CompletedProcess([], 0, stdout=expected + ' codex\ncodex-cli current\n')
             old = subprocess.CompletedProcess([], 0, stdout='old-hash codex\ncodex-cli old\n')
-            with patch.object(vm, 'CODEX', binary), patch.object(vm, 'synchronize') as copy:
+            with patch.object(vm, 'CODEX', binary), patch.object(vm, 'pinned_tool', return_value=binary), \
+                    patch.object(vm, 'synchronize') as copy:
                 with patch.object(vm, 'guest', return_value=current):
                     self.assertIn('codex-cli current', vm.sync_codex('test-vm'))
                     copy.assert_not_called()

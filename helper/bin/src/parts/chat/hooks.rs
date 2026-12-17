@@ -215,6 +215,15 @@ impl Submission {
 
 pub fn read(doc: Json, harness:&str) -> Result<Submission, String> {
     use messages::api::{ChatHook, ChatHookKind as K, ChatHookObserved, ChatHookQuestion};
+    if harness=="agy" {
+        let kind=match text(&doc,"hookEventName") {
+            Some("SessionStart")=>K::SessionStart,Some("PreInvocation")=>K::UserPromptSubmit,Some("Stop")=>K::Stop,
+            _=>return Err("unsupported native hook event".into()),
+        };
+        let session=text(&doc,"conversationId").filter(|session|uuid(session)).ok_or("invalid native hook session")?;
+        return Ok(Submission{event:ChatHook::Observed(ChatHookObserved{kind,..Default::default()}),
+            conversation:Some(session.into()),directory:None,transcript:None,agent:None,request:None})
+    }
     if harness == "claude" && super::claude::limits::status_line(&doc) {
         // A chat.limits read's status line: its session and the windows only.
         let session = text(&doc,"session_id").filter(|session|uuid(session)).ok_or("invalid native hook session")?;
@@ -291,6 +300,7 @@ pub(crate) fn process(source:&messages::api::SshProcess,owner:&messages::api::Ss
         if !owners.is_empty()&&executable.file_name().is_some_and(|name|name=="codex"){return Err(io::ErrorKind::PermissionDenied.into())}
         let arguments=crate::process::arguments(&sample.process)?;
         let known=match harness {
+            "agy"=>executable.file_name().is_some_and(|name|name=="agy")&&!arguments.is_empty()&&crate::launch::configures("agy",&arguments[1..]),
             "claude"=>{
                 let name=executable.file_name().is_some_and(|n|n=="claude"||n=="claude.exe");
                 let version=executable.parent().is_some_and(|p|p.file_name().is_some_and(|n|n=="versions")

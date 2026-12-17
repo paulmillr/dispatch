@@ -54,7 +54,7 @@ it does not launch the app UI (`TmuxPrefixTableTests` does).
 ## XCTest on the current Mac
 
 Use `./build.sh --test [options]` for first-time setup and test execution. It asks before
-installing missing Codex, Claude Code, Pi, tmux, and herdr tools, pinned by version and
+installing missing Codex, Claude Code, Pi, Antigravity, tmux, and herdr tools, pinned by version and
 SHA-256 in [`scripts/test-tools.lock.json`](../scripts/test-tools.lock.json). Native CLI
 packages are downloaded directly; tmux is built against pinned static libevent and
 macOS ncurses using Xcode. Node, npm, and Homebrew are not needed. Binaries and caches
@@ -418,6 +418,26 @@ python3 scripts/pi_fixture.py [--session ID] [--pi PATH]
 ```
 
 Prompt keywords combine: `thinking`, `tool`, `permission tool`, `question`/`multiple questions`, `formatting`/`long`; anything else echoes. Claude runs with an isolated `CLAUDE_CONFIG_DIR` (with `--api-key-helper`, its settings' `apiKeyHelper` prints the dummy key from `FIXTURE_CLAUDE_KEY` instead of `ANTHROPIC_API_KEY`, and `requests.jsonl` marks such requests `"auth": "helper"`), and Pi with `STATE/pi-home` and only `bash`. Focused checks: `test/claude-chat.py [--endpoint-only]`, `test/pi-chat.py`, `test/pi-bridge.py`, each with a fresh `--keep tmp/profiling/...`. Pi RPC waits for `agent_settled`, not `agent_end`.
+
+### Antigravity (agy) Gemini fixture
+
+The pinned macOS CLI is installed as `agy` like Google's installer does. A symlink to the archive's
+`antigravity` executable alone leaves the process named `antigravity`, so discovery misses it.
+After test setup, run the desktop composer and approval test in the VM or the focused Rust tests.
+
+```sh
+python3 test/vm.py test --live ChatEndToEndTests/testAntigravityChatSendsAndApprovesThroughTerminal
+(cd helper && cargo test --offline -p dispatch-helper --lib agy)
+```
+
+```sh
+python3 scripts/agy_fixture.py serve                   # state /tmp/dispatch-agy-demo; --port, --delay
+python3 scripts/agy_fixture.py launch [--agy PATH] [--home DIR] [-- agy args...]
+```
+
+Prompt keywords are case-sensitive substrings of the newest `<USER_REQUEST>`: `thinking` (a thought part first), `tool` (`run_command` `echo fixture-tool-ran`), `parallel` (two commands), `question` (`ask_question`, Red/Blue), `write file` (`write_file` of `work/fixture-written.txt`), `slow` (30 one-second ticks, stops when the client disconnects), `long`, `error 429`/`error 500`, and `empty`. Anything else echoes `Antigravity fixture reply: <prompt>` word by word. After a tool the reply is `The tool finished.`, plus `Answers received: A1: Red` after a question. A `FIXTURE_BARRIER_<hex>` prompt (see `model-fixtures.py` below) holds only the request that opens the turn, not its tool follow-ups. agy retries an empty reply at once, forever, so `empty` answers normally after 20 empty replies to the same prompt. It retries 429 with backoff (9 attempts), so cancel that turn with Escape.
+
+`launch` waits for the server's `/health`, then seeds `STATE/agy-home` (agy's `HOME`) and keeps any other keys, such as installed hooks. `settings.json` gets `"modelProvider": "gemini"` and `STATE/work` in `trustedWorkspaces`, and `cache/onboarding.json` gets the onboarding flags. agy silently ignores a settings file that doesn't parse and falls back to Google sign-in, which can open a browser. So `launch` refuses to start agy unless the file parses and selects `gemini`. agy runs in `STATE/work` with a minimal environment: `PATH`, terminal, locale, `TMUX*` and `DISPATCH_*` only, with `HOME` and `TMPDIR` inside the state. It also gets the dummy `GEMINI_API_KEY` and a `GOOGLE_GEMINI_BASE_URL` pointing at the fixture. The fixture is also agy's `HTTP(S)_PROXY`: it answers every `CONNECT` and proxied request with 403 and logs the target. agy's updater, `play.googleapis.com` telemetry, gstatic and GitHub requests end there. `requests.jsonl` has one line per request with a `kind` (`post`, `get`, `connect`). Model calls also record `model`, `method`, `request` (the prompt), `after_tool`, `scenario`, the tool names and `contents`. Each new conversation also sends a tool-less title request (`scenario` `title`).
 
 ### Native Chat validation
 

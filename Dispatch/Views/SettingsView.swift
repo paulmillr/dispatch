@@ -1483,7 +1483,7 @@ struct SettingsView: View {
             .init(title: "Liquid Glass", tab: .theme, place: "Colors › Appearance", open: appearance),
             .init(title: "Color scheme", tab: .theme, place: "Theme", words: "theme palette surprise"),
             .init(title: "Your color schemes", tab: .theme, place: "Theme", words: "new add file custom maker"),
-            .init(title: "Chat mode", tab: .features, place: "Features", words: "agents codex claude pi hooks"),
+            .init(title: "Chat mode", tab: .features, place: "Features", words: "agents codex claude pi antigravity agy gemini hooks"),
             .init(title: "While the agent works", tab: .features, place: "Chat mode", words: "queue steer return", open: chat),
             .init(title: "Open agents in", tab: .features, place: "Chat mode", open: chat),
             .init(title: "Tool steps", tab: .features, place: "Chat mode", open: chat),
@@ -1517,7 +1517,7 @@ struct SettingsView: View {
             .init(title: "Model sliders", tab: .extra, place: "Experimental", words: "chat picker tracks effort daybreak"),
             .init(title: "Diagnostics", tab: .extra, place: "Troubleshooting", words: "logs"),
             .init(title: "Reset Dispatch", tab: .extra, place: "Troubleshooting"),
-            .init(title: "This Mac", tab: .hosts, place: "Hosts", words: "agent hooks install remove codex claude pi",
+            .init(title: "This Mac", tab: .hosts, place: "Hosts", words: "agent hooks install remove codex claude pi antigravity agy gemini",
                   open: { SettingsNavigation.shared.host = SSHHostsSettings.localID }),
             .init(title: "SSH hosts", tab: .hosts, place: "Hosts", words: "helper choices forget remove reset"),
         ]

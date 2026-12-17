@@ -63,5 +63,5 @@ enum HelperGrant {
         ("udp", "UDP"),
     ]
 
-    static let statement = "Dispatch installs its helper in ~/.dispatch on the host and runs it over this connection, as your user. It reads your tmux and herdr sessions, your coding agents’ transcripts and files your account can read when Files is on, your repositories’ git status, diffs and history (read only), the host’s CPU, memory and processes, and which machine it is; it adds hooks to Claude Code, Codex and Pi so you can answer them here, and opens terminals and types into them when you ask. It uses UDP when enabled and available, otherwise SSH. "
+    static let statement = "Dispatch installs its helper in ~/.dispatch on the host and runs it over this connection, as your user. It reads your tmux and herdr sessions, your coding agents’ transcripts and files your account can read when Files is on, your repositories’ git status, diffs and history (read only), the host’s CPU, memory and processes, and which machine it is; it adds hooks to Claude Code, Codex, Pi and Antigravity so you can answer them here, and opens terminals and types into them when you ask. It uses UDP when enabled and available, otherwise SSH. "
 }

@@ -42,3 +42,14 @@ fn a_claude_status_line_run_is_its_sessions_limits() {
     assert!(read(Json::parse(line).unwrap(), "codex").is_err());
     assert!(read(Json::parse(r#"{"workspace":{}}"#).unwrap(), "claude").is_err());
 }
+
+#[test]
+fn agy_hooks_report_lifecycle_only() {
+    for name in ["PreInvocation","SessionStart","Stop","PreToolUse","PermissionRequest"] {
+        let doc=codegen::json::Json::parse(&format!(r#"{{"hookEventName":"{name}","conversationId":"12345678-1234-1234-1234-123456789abc","transcriptPath":"/other/path"}}"#)).unwrap();
+        let event=super::read(doc,"agy");
+        if matches!(name,"PermissionRequest"|"PreToolUse"){assert!(event.is_err());continue}
+        let submission=event.unwrap();
+        assert!(submission.request.is_none()&&submission.transcript.is_none());
+    }
+}

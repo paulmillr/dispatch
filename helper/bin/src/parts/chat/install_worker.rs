@@ -177,10 +177,10 @@ pub(super) fn run(home:PathBuf, storage:PathBuf, remote:bool, params:api::ChatSe
     // A test's helper takes no account's home from an environment (its own, the app's under XCTest, is the account's).
     let base=variable("HOME").filter(|home|crate::process::test_root().is_none()||!crate::process::holds_account(home)).unwrap_or(home);
     let (name,default)=match params.harness.as_str() {
-        "claude"=>("CLAUDE_CONFIG_DIR", ".claude"), "codex"=>("CODEX_HOME", ".codex"), "pi"=>("PI_CODING_AGENT_DIR", ".pi/agent"),
+        "agy"=>("", ".gemini/config"), "claude"=>("CLAUDE_CONFIG_DIR", ".claude"), "codex"=>("CODEX_HOME", ".codex"), "pi"=>("PI_CODING_AGENT_DIR", ".pi/agent"),
         _=>return Err(io::ErrorKind::InvalidInput.into()),
     };
-    let directory=variable(name).unwrap_or_else(||base.join(default));
+    let directory=(!name.is_empty()).then(||variable(name)).flatten().unwrap_or_else(||base.join(default));
     let directory=match directory.strip_prefix("~"){Ok(path)=>base.join(path),Err(_)=>directory};
     if !directory.is_absolute(){return Err(io::ErrorKind::InvalidInput.into())}
     crate::process::contained(&directory)?;

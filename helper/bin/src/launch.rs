@@ -3,8 +3,20 @@ use std::{fs::{File,Metadata},io::{self,Read},os::{fd::AsRawFd,unix::{fs::{DirBu
 #[path="launch/codex.rs"] mod codex;
 pub(crate) mod search;
 
-/// The original launcher policy: only interactive Claude/Codex invocations configure their owner first.
+fn agy_interactive(arguments: &[String]) -> bool {
+    const FLAGS: &[&str] = &["-p", "--print", "--prompt", "--version", "-v", "--help", "-h", "-help"];
+    const SUBCOMMANDS: &[&str] = &[
+        "acp", "agent", "agents", "changelog", "conversations", "help", "install", "login", "logout", "mcp",
+        "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage", "version",
+    ];
+    !arguments.iter().any(|arg| {
+        FLAGS.contains(&arg.as_str()) || ["-p=", "--print=", "--prompt="].iter().any(|flag| arg.starts_with(flag))
+    }) && arguments.first().is_none_or(|first| !SUBCOMMANDS.contains(&first.as_str()))
+}
+
+/// Only interactive invocations configure their owner first.
 pub fn configures(key:&str,args:&[String])->bool{match key{
+    "agy"=>agy_interactive(args),
     "codex"=>codex::Invocation::parse(args).is_some(),
     "claude"=>{let flags=["-p","--print","--version","-v","--help","-h","--background","--bg"];let services=["auth","agents","attach","doctor","gateway","import","install","logs","mcp","plugin","plugins","project","respawn","rm","setup-token","stop","kill","ultrareview","update","upgrade"];!args.iter().any(|s|flags.contains(&s.as_str())||s.starts_with("--print="))&&args.first().is_none_or(|s|!services.contains(&s.as_str()))},
     _=>false,
@@ -125,7 +137,7 @@ pub(crate) fn report(phase:&str,error:io::Error)->io::Error{note!("dispatch: {ph
 struct Running {child:Child,group:bool,_terminal:Option<interop::sys::Foreground>}
 impl Drop for Running{fn drop(&mut self){if matches!(self.child.try_wait(),Ok(None)){unsafe extern "C"{fn kill(pid:i32,signal:i32)->i32;}let _=unsafe{kill(if self.group{-(self.child.id() as i32)}else{self.child.id() as i32},9)};}let _=self.child.wait();}}
 pub fn run(key:&str,args:&[String])->io::Result<i32>{
-    if !["claude","codex","pi","herdr"].contains(&key){return Err(io::Error::other("unknown harness key"))}
+    if !["agy","claude","codex","pi","herdr"].contains(&key){return Err(io::Error::other("unknown harness key"))}
     let signals=interop::sys::catch(&[1,2,3,15])?;let (mut command,_server)=match prepared(key,args,&signals){Ok(prepared)=>prepared,Err(error) if error.kind()==io::ErrorKind::NotFound=>{note!("dispatch: could not start {key}: {error}");return Ok(127)},Err(error)=>return Err(error)};
     if let Some(signal)=interop::sys::caught(&signals).first(){return Ok(128+signal)}
     let terminal=interop::sys::Foreground::lend(&mut command,0);let group=terminal.is_some();let child=match command.spawn(){Ok(child)=>child,Err(error)=>{note!("dispatch: could not start {key}: {error}");return Ok(if error.kind()==io::ErrorKind::NotFound{127}else{126})}};

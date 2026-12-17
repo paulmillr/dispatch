@@ -289,6 +289,7 @@ struct SSHIntegrationDraft: Equatable {
             case .agent(.codex): "Codex"
             case .agent(.claude): "Claude"
             case .agent(.pi): "Pi"
+            case .agent(.agy): "Antigravity"
             }
         }
         var detail: String {

@@ -393,7 +393,7 @@ fn grow(source:&dyn Io,owner:(&str,u64),path:&Path,key:&Key,expected:&Cursor,kep
     if metadata.size==expected.metadata.size{return Ok(Some(Grown::Same(kept)))}
     // A Pi page is its session tree's branch, read back to its root as it reads (pi::read): read whole. A Codex page reads
     // back only for turns its lines lack (codex::read), from where its kept lines begin.
-    if !matches!(key.harness.as_str(),"claude"|"codex"|"nanocodex"){return Ok(None)}
+    if !matches!(key.harness.as_str(),"claude"|"codex"|"nanocodex"|"agy"){return Ok(None)}
     let mut lines=kept.lines;
     if lines.last().is_some_and(|line|!line.complete){lines.pop();}
     let Some(from)=lines.last().map(|line|line.end) else {return Ok(None)};
@@ -464,6 +464,13 @@ fn project(key:&Key,page:&mut Page,stop:&AtomicBool,attachments:&Path,ancestry:&
             Ok(parsed)
         }
         "codex"|"nanocodex"=>codex::read(key,page,stop),
+        "agy"=>{
+            let mut parsed=super::agy::transcript::read(page.lines.iter().map(|line|(line.start,line.bytes.as_slice())),stop)?;
+            parsed.value.key=key.harness.clone();
+            parsed.value.harness="Antigravity".into();
+            parsed.value.conversation=Some(key.session.clone());
+            Ok(parsed)
+        },
         "pi"=>pi::read(key,page,stop,attachments),
         _=>Err(io::Error::new(io::ErrorKind::Unsupported,"This native transcript parser is not available")),
     }

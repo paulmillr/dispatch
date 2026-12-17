@@ -3,9 +3,9 @@ import DispatchWire
 import Observation
 import os
 
-/// Agents whose hooks a login's consent covers (remembered per scope).
+/// Agents whose hooks a login's consent covers (remembered per scope). The raw values are the helper's launch keys.
 enum SSHHookAgent: String, Codable, CaseIterable, Sendable {
-    case codex, claude, pi
+    case codex, claude, pi, agy
 }
 
 @MainActor @Observable
@@ -17,7 +17,7 @@ final class SSHCoordinator {
     /// Auto-confirm uploads (Settings › Features › Remote helper) answers the consent sheet with this.
     static let fullFeatures = SSHIntegrationSelection(
         grant: .init(helperEnabled: true, features: SSHIntegrationDraft.defaultFeatures),
-        agents: [.codex: true, .claude: true, .pi: true])
+        agents: [.codex: true, .claude: true, .pi: true, .agy: true])
 
     /// First choice for a login: automatic with Auto-confirm uploads, otherwise the sheet.
     private func newHostSelection(_ scope: SSHIntegrationScope, window: NSWindow?) async -> SSHIntegrationSelection? {

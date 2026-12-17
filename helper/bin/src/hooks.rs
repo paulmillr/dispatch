@@ -232,7 +232,7 @@ impl Owner {
  let endpoint=PathBuf::from(std::ffi::OsString::from_vec(row.get("endpoint").and_then(View::bytes).ok_or_else(invalid)?.to_vec()));
  let capability=row.get("capability").and_then(View::bytes).filter(|cap|cap.len()==16).ok_or_else(invalid)?.to_vec();
  let session=text("session")?;let harness=text("harness")?;
- if !endpoint.is_absolute()||sources.is_empty()||!["codex","claude"].contains(&harness.as_str())||!crate::parts::chat::hooks::uuid(&session){return Err(invalid())}
+ if !endpoint.is_absolute()||sources.is_empty()||!["codex","claude","agy"].contains(&harness.as_str())||!crate::parts::chat::hooks::uuid(&session){return Err(invalid())}
  Ok(Scope{harness,agent,sources,session,pane,endpoint,capability})
  }).collect::<io::Result<Vec<_>>>()?;Ok(Self{helper,uid,bindings})
  }

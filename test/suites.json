@@ -116,6 +116,7 @@
     "DispatchTests/ChatDraftTests/testFailedDeliveryRestoresTheAttachments": "fast",
     "DispatchTests/ChatDraftTests/testAttachToADraftByIdentity": "fast",
     "DispatchTests/ChatDraftTests/testUntouchedDraftsExpire": "fast",
+    "DispatchTests/ChatEndToEndTests/testAntigravityChatSendsAndApprovesThroughTerminal": "full",
     "DispatchTests/ChatEndToEndTests/testOfflineDemoResumePublishesHistoryThroughInstalledCodexLauncher": "full",
     "DispatchTests/ChatEndToEndTests/testRealCodexLocalEndpointThroughShippingBridgeAndTerminalComposer": "full",
     "DispatchTests/ChatEndToEndTests/testRepeatedCodeModeApprovalsStayInChat": "full",

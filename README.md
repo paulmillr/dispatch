@@ -31,7 +31,7 @@ See [Checking access](docs/security.md#checking-access) for restricted SSH profi
 ## Main features
 
 - **tmux and herdr** sessions / spaces displayed as native spaces / tabs
-- **Chat mode:** transform CLI into UI. Including SSH agents! Consistent experience across Codex/Claude/Pi. Queue and steer, approvals (permission cards), agent questions as forms, side questions, attachments, a model and effort picker, goals, drafts kept per tab, tool cards with diffs.
+- **Chat mode:** transform CLI into UI. Including SSH agents! Consistent experience across Codex/Claude/Pi/Antigravity. Queue and steer, approvals (permission cards), agent questions as forms, side questions, attachments, a model and effort picker, goals, drafts kept per tab, tool cards with diffs.
 - **Files mode:** a file browser with previews, uploads/downloads by drag and drop, and a git Review/Commits view with a graph
 - **Review mode**: it's like GitHub Pull Requests, but for your agents! Comment on the lines of uncommitted changes and commits, then send the review to an agent
 - **Dictation and voice:** three **always-local** engines (Apple, Whisper, Parakeet), "Navigate by voice" with wake words, and "Read replies aloud"

@@ -53,6 +53,94 @@ final class ChatEndToEndTests: RecordedCase {
         passed = true
     }
 
+    func testAntigravityChatSendsAndApprovesThroughTerminal() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        let binary = TestSupport.tool("agy")
+        let script = System.checkout.appendingPathComponent("scripts/agy_fixture.py").path
+        let state = System.temporary.appendingPathComponent("agy-\(System.uuid().uuidString)")
+        let fixture = Process()
+        fixture.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        fixture.arguments = [script, "serve", "--state", state.path, "--delay", "0.01"]
+        fixture.standardOutput = FileHandle.nullDevice
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
+            try? await System.remove(state)
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
+
+        let runtime = TerminalRuntime.shared, previous = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true)
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(server: false)
+        defer { await AppReplay.retire { await app.close() } }
+        let id = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[id]?.surface != nil }
+        let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
+        let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary]
+        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        func diagnostic() -> String {
+            "\(session.status ?? "no status") / \(session.submissionFailure ?? "no failure")\n\(terminal.agentMenuScreen)"
+        }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.agentID == "agy" && terminal.agentMenuScreen.contains("? for shortcuts")
+        }
+        runtime.chat.chooseChat(true, session: session)
+        session.draft = "hello from Dispatch"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains {
+                $0.kind == .assistant && $0.text == "Antigravity fixture reply: hello from Dispatch"
+            }
+        }
+        session.draft = "tool please"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.approvals.contains { $0.pending }
+        }
+        let card = try XCTUnwrap(session.approvals.first { $0.pending })
+        XCTAssertTrue(card.operation.contains("echo fixture-tool-ran"))
+        card.resolve(.allow)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains {
+                $0.kind == .assistant && $0.text == "The tool finished."
+            }
+        }
+        XCTAssertTrue(session.showChat)
+
+        // /fork moves the presence lock before the new transcript exists.
+        let original = try XCTUnwrap(session.sessionID)
+        runtime.chat.chooseChat(false, session: session)
+        terminal.surface?.text("/fork")
+        try await TestSupport.eventually(diagnostic: diagnostic()) { terminal.agentMenuScreen.contains("/fork") }
+        key(36, "\r", terminal)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.sessionID.map { !$0.isEmpty && $0 != original } == true
+        }
+        runtime.chat.chooseChat(true, session: session)
+        session.draft = "after fork"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains { $0.text == "Antigravity fixture reply: after fork" }
+        }
+
+        // A second process can open the original history before sending anything.
+        app.workspace.newTab()
+        let resumedID = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[resumedID]?.surface != nil }
+        let second = try XCTUnwrap(runtime.views[resumedID])
+        let resumed = runtime.chat.session(for: resumedID)
+        TerminalTestSupport.send((command + ["--", "--resume", original]).map(HerdrLaunch.quote).joined(separator: " "), to: second)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: second.agentMenuScreen) {
+            resumed.active && resumed.sessionID == original
+        }
+        runtime.chat.chooseChat(true, session: resumed)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: second.agentMenuScreen) {
+            resumed.turns.flatMap(\.items).contains { $0.text == "Antigravity fixture reply: hello from Dispatch" }
+        }
+        XCTAssertFalse(resumed.turns.flatMap(\.items).contains { $0.text == "after fork" })
+    }
+
     func testRealCodexLocalEndpointThroughShippingBridgeAndTerminalComposer() async throws {
         try await shippingBridgeWalkthrough()
     }

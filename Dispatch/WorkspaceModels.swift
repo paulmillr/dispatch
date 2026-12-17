@@ -85,13 +85,14 @@ struct TerminalTab: Identifiable, Equatable, Codable {
         return folder ?? (title.isEmpty ? name : title)
     }
 
-    /// The agent the names around a bound process give (its executable, its pane's title, its window's): claude, codex
-    /// or pi, else "agent". The topology says an agent runs, not which; Chat's binding names it exactly.
+    /// The agent the names around a bound process give (its executable, its pane's title, its window's): claude, codex,
+    /// pi or agy (Antigravity), else "agent". The topology says an agent runs, not which; Chat's binding names it exactly.
     static func agent(named names: [String?]) -> String {
         for name in names.compactMap({ $0?.lowercased() }) {
             if name.contains("claude") { return "claude" }
             if name.contains("codex") { return "codex" }
             if name == "pi" || name.hasPrefix("pi ") || name.hasPrefix("pi-") { return "pi" }
+            if name.contains("antigravity") || name == "agy" || name.hasPrefix("agy ") || name.hasPrefix("agy-") { return "agy" }
         }
         return "agent"
     }

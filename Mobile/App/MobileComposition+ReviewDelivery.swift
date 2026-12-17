@@ -52,10 +52,10 @@ extension MobileComposition {
         return targets.filter(\.here) + targets.filter { !$0.here }
     }
 
-    /// An agent's name before its conversation said it: the bound process's executable ("claude", "codex", "pi").
+    /// An agent's name before its conversation said it: the bound process's executable ("claude", "codex", "pi", "agy").
     static func agentName(executable: String?) -> String {
         let name = executable.map { ($0 as NSString).lastPathComponent.lowercased() } ?? ""
-        return ["claude", "codex", "pi"].contains(name) ? name : "agent"
+        return ["claude", "codex", "pi", "agy"].contains(name) ? name : "agent"
     }
 
     #if DEBUG

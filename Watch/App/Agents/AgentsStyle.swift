@@ -48,11 +48,12 @@ enum AgentsDot: Equatable {
 /// terminal without one. The agent is not told apart by its mark; its name says it where it matters ("Claude Code ·
 /// opus-5.5", "Codex wants to run").
 enum AgentsGlyph {
-    /// The agent's key ("claude"), or a label naming one ("Claude Code", "Codex"): the thread page names its agent by
-    /// label.
+    /// The agent's key ("claude"), or a label naming one ("Claude Code", "Codex", "Antigravity"): the thread page names
+    /// its agent by label.
     static func key(_ agent: String?) -> String? {
         guard let agent = agent?.lowercased(), !agent.isEmpty else { return nil }
-        for known in ["claude", "codex", "pi"] where agent == known || agent.hasPrefix(known + " ") { return known }
+        for known in ["claude", "codex", "pi", "agy"] where agent == known || agent.hasPrefix(known + " ") { return known }
+        if agent == "antigravity" || agent.hasPrefix("antigravity ") { return "agy" }
         return agent
     }
 
@@ -61,12 +62,13 @@ enum AgentsGlyph {
         key(agent) == nil ? "apple.terminal" : "dispatch.chat"
     }
 
-    /// The agent's short name for "Codex wants to run": "Claude", "Codex", "Pi", else the label as it is.
+    /// The agent's short name for "Codex wants to run": "Claude", "Codex", "Pi", "Antigravity", else the label as it is.
     static func shortName(_ agent: String?) -> String? {
         switch key(agent) {
         case "claude"?: "Claude"
         case "codex"?: "Codex"
         case "pi"?: "Pi"
+        case "agy"?: "Antigravity"
         default: agent
         }
     }

@@ -242,10 +242,10 @@ def inspect_codex(vm):
     return inspect_binary(vm, CODEX)
 
 
-def sync_claude(vm):
-    """Copy the pinned native Claude Code (scripts/test-tools.lock.json), not whatever the host's PATH has."""
-    source = pinned_tool('claude').resolve()
-    destination = GUEST + '/test-tools/claude'
+def sync_native_agent(vm, name):
+    """Copy a single pinned native CLI and verify the guest can run that exact executable."""
+    source = pinned_tool(name).resolve()
+    destination = GUEST + '/test-tools/' + name
     digest = hashlib.sha256()
     with source.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
@@ -257,8 +257,8 @@ def sync_claude(vm):
     guest(vm, '/bin/mkdir', '-p', GUEST + '/test-tools')
     synchronize(vm, [str(source)], destination)
     checked = inspect_binary(vm, destination)
-    if len(checked) < 2 or checked[0] != digest.hexdigest() or 'Claude Code' not in checked[-1]:
-        raise RuntimeError('Guest Claude does not match the pinned native CLI')
+    if len(checked) < 2 or checked[0] != digest.hexdigest() or (name == 'claude' and 'Claude Code' not in checked[-1]):
+        raise RuntimeError(f'Guest {name} does not match the pinned native CLI')
     return checked[-1]
 
 
@@ -592,10 +592,11 @@ def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selectio
     try:
         version = prepare_test_inputs(vm, profile, needs_codex=not fast, prebuilt=not guest_build)
         profile.data['tool_versions'] = {} if fast else {'codex': version.strip()}
-        if not fast and (not selected or 'DispatchTests' in selected or any('Claude' in test for test in selected)):
-            with profile.stage('claude_sync'):
-                profile.data['tool_versions']['claude'] = sync_claude(vm)
-                print('Testing ' + profile.data['tool_versions']['claude'], flush=True)
+        for name, match in [('claude', 'Claude'), ('agy', 'Antigravity')]:
+            if not fast and (not selected or 'DispatchTests' in selected or any(match in test for test in selected)):
+                with profile.stage(name + '_sync'):
+                    profile.data['tool_versions'][name] = sync_native_agent(vm, name)
+                    print('Testing ' + name + ' ' + profile.data['tool_versions'][name], flush=True)
         if not fast and (not selected or 'DispatchTests' in selected or any('/Pi' in test or '/SSHPi' in test or '/SSHLinuxPi' in test for test in selected)):
             with profile.stage('pi_sync'):
                 profile.data['tool_versions']['pi'] = sync_pi(vm)

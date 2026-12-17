@@ -760,9 +760,10 @@ final class ChatTypingReveal {
         && System.environment("XCTestSessionIdentifier") == nil
     /// The agents whose replies stream in deltas (Codex's `item/agentMessage/delta`, Pi's `text_delta`).
     static let streamingAgents: Set<String> = ["codex", "pi"]
-    /// The agents that post whole messages (Claude Code): a short one types out as if it streamed in
-    /// (`ChatTypingReveal.postedRate`); a longer one shows as it comes.
-    static let postingAgents: Set<String> = ["claude"]
+    /// The agents that post whole messages (Claude Code; Antigravity, whose transcript gets a reply only once it is
+    /// complete): a short one types out as if it streamed in (`ChatTypingReveal.postedRate`); a longer one shows as it
+    /// comes.
+    static let postingAgents: Set<String> = ["claude", "agy"]
     /// Whether `agent` posts whole messages: nothing streams into one of its rows.
     static func posts(_ agent: String?) -> Bool { agent.map(postingAgents.contains) ?? false }
     /// The longest a posted message may take to type, in seconds; a longer one shows at once.

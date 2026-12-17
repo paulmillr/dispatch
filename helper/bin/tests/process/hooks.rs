@@ -821,13 +821,13 @@ fn a_remote_helper_in_the_runtime_folder_turns_no_agent_hooks_on() {
     app.call(0,commands::PermissionSet::PART,commands::PermissionSet::ID,api::PermissionGrant{capabilities:api::permission_capability_names::ALL.iter().map(|name|(*name).to_owned()).collect()}.encoded());app.result(0);
     app.call(1,commands::ChatSetup::PART,commands::ChatSetup::ID,api::ChatSetupParams{harness:"claude".into(),..Default::default()}.encoded());
     assert!(!commands::ChatSetup::read_result(&app.result(1)).unwrap().installed);
-    for (call,harness) in [(2,"claude"),(3,"codex"),(4,"pi")] {
+    for (call,harness) in [(2,"claude"),(3,"codex"),(4,"pi"),(5,"agy")] {
         app.call(call,commands::ChatSetup::PART,commands::ChatSetup::ID,api::ChatSetupParams{harness:harness.into(),enabled:Some(true),..Default::default()}.encoded());
         let Envelope::Result(answer)=app.take(|e|matches!(e,Envelope::Result(r) if r.call==call)) else {unreachable!()};
         let Outcome::Error(why)=answer.outcome else {panic!("{harness}: its integration was turned on")};
         assert_eq!(why,"Agent hooks are unavailable on this host: they run ~/.dispatch/bin/dispatch-helper, and its home folder cannot run programs.");
     }
-    for file in ["claude/settings.json","codex/hooks.json","pi/extensions"] {assert!(!app.root.join(file).exists(),"{file} was written");}
+    for file in ["claude/settings.json","codex/hooks.json","pi/extensions",".gemini/config/hooks.json"] {assert!(!app.root.join(file).exists(),"{file} was written");}
     app.end();
 }
 

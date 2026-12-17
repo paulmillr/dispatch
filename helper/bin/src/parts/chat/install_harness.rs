@@ -9,13 +9,15 @@ fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidData,"Invalid a
 
 pub(super) fn plan(effects:&worker::Effects,directory:&Path, command:&str, params:&api::ChatSetupParams, remote:bool) -> io::Result<(Vec<File>,api::ChatSetup)> {
     if params.harness=="pi" {return pi(effects,directory,params.enabled)}
-    let file=effects.read(directory.join(if params.harness=="codex" {"hooks.json"} else {"settings.json"}),false)?;
+    let file=effects.read(directory.join(if params.harness!="claude" {"hooks.json"} else {"settings.json"}),false)?;
     let (after,installed)=if params.harness=="codex" {
         let (after,opted)=match super::super::codex::install::plan(file.bytes.as_deref(),command) {
             Ok(plan)=>plan, Err(error) if params.enabled==Some(true)=>return Err(error), Err(_)=>return Ok((Vec::new(),api::ChatSetup {trust:Some("/hooks".into()),..Default::default()})),
         };
         let installed=after.is_none() || opted;
         (if params.enabled==Some(false) {None} else {after},installed)
+    } else if params.harness=="agy" {
+        agy(file.bytes.as_deref(),command,params.enabled)?
     } else {
         claude(file.bytes.as_deref(),command,params.enabled,remote)?
     };
@@ -37,6 +39,25 @@ fn unique(value:&Json)->bool {
         }
         Json::List(values)=>values.iter().all(unique), _=>true,
     }
+}
+
+fn agy(before:Option<&[u8]>,command:&str,enabled:Option<bool>)->io::Result<(Option<Vec<u8>>,bool)> {
+    let mut doc=Json::parse(std::str::from_utf8(before.unwrap_or(b"{}")).map_err(|_|invalid())?).map_err(|_|invalid())?;
+    if !unique(&doc) {return Err(invalid())}
+    let Json::Object(fields)=&mut doc else {return Err(invalid())};
+    let hook=Json::Object(["SessionStart","PreInvocation","Stop"].into_iter().map(|event| {
+        (event.into(),Json::List(vec![Json::Object(vec![
+            ("type".into(),Json::Text("command".into())),("command".into(),Json::Text(command.into())),("timeout".into(),Json::Number(5)),
+        ])]))
+    }).collect());
+    let current=fields.iter().find(|(name,_)|name=="dispatch");
+    let installed=current.is_some_and(|(_,value)|value.write_pretty(false)==hook.write_pretty(false));
+    if enabled.is_none()||enabled==Some(true)&&installed||enabled==Some(false)&&current.is_none() {
+        return Ok((None,installed))
+    }
+    fields.retain(|(name,_)|name!="dispatch");
+    if enabled==Some(true){fields.push(("dispatch".into(),hook));}
+    Ok((Some(doc.write_pretty(false).into_bytes()),enabled==Some(true)))
 }
 
 fn claude(before:Option<&[u8]>,command:&str,enabled:Option<bool>,remote:bool)->io::Result<(Option<Vec<u8>>,bool)> {
@@ -223,6 +244,27 @@ pub(crate) fn launched(harness:&str,outcome:api::Outcome)->api::Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn agy_hooks_preserve_other_entries_and_audit_without_writing() {
+        let before=br#"{"other":{"unrelated":true}}"#;
+        let (after,installed)=agy(Some(before),"fixture hook agy",Some(true)).unwrap();
+        assert!(installed);
+        let installed=after.unwrap();
+        for enabled in [None,Some(true)] {
+            assert_eq!(agy(Some(&installed),"fixture hook agy",enabled).unwrap(),(None,true));
+        }
+        let doc=Json::parse(std::str::from_utf8(&installed).unwrap()).unwrap();
+        for event in ["SessionStart","PreInvocation","Stop"] {
+            let handler=&doc.get("dispatch").unwrap().get(event).unwrap().list().unwrap()[0];
+            assert_eq!(handler.get("timeout").unwrap().number(),Some(5));
+        }
+        let (after,installed)=agy(Some(&installed),"fixture hook agy",Some(false)).unwrap();
+        assert!(!installed);
+        assert_eq!(Json::parse(std::str::from_utf8(&after.unwrap()).unwrap()).unwrap().write().as_bytes(),before);
+        assert_eq!(agy(None,"fixture hook agy",Some(false)).unwrap(),(None,false));
+        assert!(agy(Some(br#"{"other":1,"other":2}"#),"fixture",Some(true)).is_err());
+    }
+
     const SAM: u64 = 501;
     fn check(kind: &str, owner: u64, mode: u64) -> Option<String> { folder(Path::new("/home/sam/.pi"), SAM, kind, owner, mode) }
 

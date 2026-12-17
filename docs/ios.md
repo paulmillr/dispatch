@@ -376,12 +376,12 @@ they let the helper do on the host is in [security](security.md#dispatch-for-iph
   new binding. `chat.open` answers with a `chat.history` notification and `backends.open` with `backend.opened`, not a
   response frame.
 - **Re-enable integrations per connection.** `installation.install` state is in helper memory: every connection with
-  Chat on installs Claude Code's and Codex's hooks and Pi's extension (inert outside the terminals Dispatch can show:
+  Chat on installs Claude Code's, Codex's and Antigravity's hooks and Pi's extension (inert outside the terminals Dispatch can show:
   [security](security.md#agent-chat)); New chat installs a missing one before it starts. A per-host refusal given on the Mac stays on the Mac; the phone's consent is its Chat switch.
 - **Surface native trust steps.** Codex shows "Hooks need review" after the helper installs hooks; until the user picks
   "Trust all" in its terminal, approvals stay in Codex's TUI. While one waits there (the helper's `chat.state`
   `dialog` "approval") the thread and the watch say so and how to bring the next ones to the phone; otherwise nothing.
-- **Keep the outbox.** A Claude Code or Pi queue of a named conversation lives in the host's queue store and survives
+- **Keep the outbox.** A Claude Code, Pi or Antigravity queue of a named conversation lives in the host's queue store and survives
   the helper; after reconnecting the device matches its items by id, and an item the host no longer holds was sent
   or removed there. Only a queue of a conversation the agent has not named yet dies with its helper; the device
   re-adds those, and anything possibly in flight at the drop is paused for the user, never sent twice.

@@ -1,9 +1,11 @@
 //! Physical Chat ownership retained across client subscriptions.
-use super::{claude,codex,hooks};
+use super::{agy,claude,codex,hooks};
+#[path="agy/backend.rs"] mod agy_backend;
 use messages::api::{self,Outcome};
 use std::collections::{BTreeMap,BTreeSet,VecDeque};
 
 pub(super) struct Live {
+    agy:agy::screen::ActivePrompt,
     pub(super) binding: crate::chat::Binding,
     pub(super) value: api::ChatValue,
     pub(super) retired:bool,
@@ -146,6 +148,7 @@ pub(crate) struct Backend {
     pub(super) listed: bool,
     pub(super) launches:BTreeMap<(u16,String),(api::SshProcess,api::SshProcess)>,
     pub(super) codex: Option<codex::Codex>,
+    pub(super) agy: Option<agy::discovery::Discovery>,
     pub(super) claude: Option<claude::discovery::Discovery>,
     pub(super) pi:Option<super::pi::Pi>,
     pub(super) sides:claude::sides::Sides,
@@ -202,7 +205,7 @@ impl Live {
     fn clear_goal(&mut self){self.value.goal=None;self.cleared=Some(self.goal);}
 }
 impl Backend {
-    pub(crate) fn new() -> Self { Self { queues:None,queue_failure:None,now:0,preparation:None,preparing:BTreeMap::new(),pinned:BTreeMap::new(),installs:BTreeMap::new(), live: BTreeMap::new(), listed: false, launches:BTreeMap::new(), codex: None, claude:None,pi:None,sides:Default::default(),claude_revision:0,history:None,summaries:None,controls:BTreeMap::new(),queued:BTreeMap::new(),reads:BTreeMap::new(),hooked:Vec::new(),catalogs:BTreeMap::new(),closing:false,guards:BTreeMap::new(), serial: 0,source:0,sent:0,written:BTreeMap::new(),native:None,tape:Default::default(),policy:Default::default(),questions:BTreeMap::new(),expires:BTreeMap::new(),interactions:BTreeMap::new(),agents:BTreeMap::new(),answered:BTreeMap::new(),reductions:BTreeMap::new(),clients: BTreeMap::new(), requests: BTreeMap::new(), ending: BTreeSet::new(), claude_limits: BTreeMap::new(), storage: None, hook: None, dirty: BTreeSet::new(), stamps: 0, listing: Default::default() } }
+    pub(crate) fn new() -> Self { Self { queues:None,queue_failure:None,now:0,preparation:None,preparing:BTreeMap::new(),pinned:BTreeMap::new(),installs:BTreeMap::new(), live: BTreeMap::new(), listed: false, launches:BTreeMap::new(), codex: None, claude:None,agy:None,pi:None,sides:Default::default(),claude_revision:0,history:None,summaries:None,controls:BTreeMap::new(),queued:BTreeMap::new(),reads:BTreeMap::new(),hooked:Vec::new(),catalogs:BTreeMap::new(),closing:false,guards:BTreeMap::new(), serial: 0,source:0,sent:0,written:BTreeMap::new(),native:None,tape:Default::default(),policy:Default::default(),questions:BTreeMap::new(),expires:BTreeMap::new(),interactions:BTreeMap::new(),agents:BTreeMap::new(),answered:BTreeMap::new(),reductions:BTreeMap::new(),clients: BTreeMap::new(), requests: BTreeMap::new(), ending: BTreeSet::new(), claude_limits: BTreeMap::new(), storage: None, hook: None, dirty: BTreeSet::new(), stamps: 0, listing: Default::default() } }
 
     pub(crate) fn enabled(&self,harness:&str)->bool {
         !matches!(self.installs.get(harness),Some(Installed::Off|Installed::Disabled))
@@ -249,6 +252,7 @@ impl Backend {
         if self.storage.is_none(){self.storage=Some(helper.storage());}
         if self.queues.is_none(){self.queues=Some(super::queue::Queues::new(helper.storage(),helper.tape(),format!("chat/{}/queue",self.source)));}
         if self.preparation.is_none(){self.preparation=Some(super::attachments::Preparation::new(helper.io(),super::attachments::root(&helper.storage()),helper.tape(),format!("chat/{}/prepare/worker",self.source)));}
+        if helper.programs.contains("agy")&&self.agy.is_none(){self.agy=Some(agy::discovery::Discovery::new(&helper));}
         if self.claude.is_none(){self.claude=Some(claude::discovery::Discovery::new(&helper));}
         if self.pi.is_none(){self.pi=Some(super::pi::Pi::new(&helper));}
         if self.history.is_none(){self.history=Some(super::transcript::Manager::new(helper.io(),super::attachments::root(&helper.storage()),helper.tape(),format!("chat/{}/live/watch",self.source)));}
@@ -268,6 +272,7 @@ impl Backend {
         let generation=value.generation;
         (!self.active("claude")||self.claude.as_ref().is_none_or(|d|d.scanned(pane,owner,generation)))
             &&(!self.active("codex")||self.codex.as_ref().is_none_or(|d|d.scanned(pane,owner,generation)))
+            &&(!self.active("agy")||!value.programs.iter().any(agy::discovery::accepts)||self.agy.as_ref().is_none_or(|d|d.scanned.contains(pane,owner,generation)))
             &&(!self.active("pi")||self.pi.as_ref().is_none_or(|d|d.scanned(pane,owner,generation)))
     }
 
@@ -409,7 +414,7 @@ impl Backend {
             let prompt=if live.binding!=binding{live.prompt.take()}else{None};live.binding = binding.clone();live.retired=false;
             live.wanted.extend(wanted.iter().cloned());live.value = value.clone();
             if let Some(prompt)=prompt{live.value.interactions.retain(|form|form.id!=prompt.id);}
-        }).or_insert_with(|| Live { binding, value, retired:false,failed:false,standalone:Ok(false),cleared:None,goal:None,approval:false,surface:None,prompt:None, merge: Default::default(),
+        }).or_insert_with(|| Live { agy:Default::default(), binding, value, retired:false,failed:false,standalone:Ok(false),cleared:None,goal:None,approval:false,surface:None,prompt:None, merge: Default::default(),
             sender: Default::default(), frozen: Vec::new(),generation:None,started_ms:None,configured:None,chosen:None,wanted,rollout:Default::default(),walk:Default::default(),held:Vec::new(),read:None,launched:Vec::new(),row:Default::default(),stamp:0,base:None });
         if self.live[&chat].value.key!="codex" {
             let binding=self.live[&chat].binding.clone();let harness=self.live[&chat].value.key.clone();
@@ -550,17 +555,26 @@ impl Backend {
             api::command::Chat::Model(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="claude")=>self.model(id,params,now)?,
             api::command::Chat::Answer(params) if self.live.get(&params.chat).and_then(|live|live.prompt.as_ref()).is_some_and(|form|form.id==params.interaction)=>self.choose(id,params,now)?,
             api::command::Chat::Answer(params) if self.controls.contains_key(&params.chat)=>self.model_answer(id,params,now)?,
+            api::command::Chat::Get(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="agy")=>{
+                self.clients.entry(client).or_default().replies.push_back((call,Outcome::Ok(Vec::new())));return Ok(true)
+            }
+            api::command::Chat::Send(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="agy")=>{
+                let mut files=attachments;
+                for file in &mut files {file.image=false;}
+                let text=super::attachments::fallback(&params.text,&files);
+                self.navigate(id,params.chat,claude::menu::Goal::Send{text,mode:params.mode,command:false},now)?;
+            }
             api::command::Chat::Send(params) if params.attachments.is_empty()&&self.live.get(&params.chat).is_some_and(|live|live.value.key=="claude")=>self.navigate(id,params.chat,claude::menu::Goal::Send{text:params.text.clone(),mode:params.mode,command:false},now)?,
-            api::command::Chat::Stop(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="claude")=>self.navigate(id,params.chat,claude::menu::Goal::Stop,now)?,
+            api::command::Chat::Stop(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"))=>self.navigate(id,params.chat,claude::menu::Goal::Stop,now)?,
             api::command::Chat::Command(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="pi")=>{
                 if self.controls.contains_key(&params.chat)||self.written.values().any(|pending|pending.chat==params.chat){return Err(std::io::ErrorKind::WouldBlock.into())}
                 let mut words=params.text.split_whitespace();
                 if matches!(words.next(),Some("/settings"|"/new"|"/resume"|"/tree"|"/fork"|"/reload"|"/quit"))&&words.next().is_some(){return Err(std::io::Error::other("command_arguments: This command does not accept those arguments. Use its listed form."))}
                 let binding=self.live[&params.chat].binding.clone();self.owner(&binding,None)?;
                 if matches!(params.text.split_whitespace().next(),Some("/new"|"/reload"|"/quit")){self.input(id,params.chat,codex::native::menu::Input::Line(params.text.clone()),None,now)?;}
-                else{self.controls.insert(params.chat,Control::new(id,binding,Navigation{menu:Menu::Pi{text:params.text.clone(),command:Default::default()},walk:Default::default(),submitted:false,typed:false,identifying:false},now));}
+                else{self.controls.insert(params.chat,Control::new(id,binding,Navigation{agy:Default::default(),menu:Menu::Pi{text:params.text.clone(),command:Default::default()},walk:Default::default(),submitted:false,typed:false,identifying:false},now));}
             }
-            api::command::Chat::Command(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="claude")=>self.navigate(id,params.chat,claude::menu::Goal::Send{text:params.text.clone(),mode:api::ChatMode::PROMPT,command:true},now)?,
+            api::command::Chat::Command(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"))=>self.navigate(id,params.chat,claude::menu::Goal::Send{text:params.text.clone(),mode:api::ChatMode::PROMPT,command:true},now)?,
             api::command::Chat::Side(params)=>{
                 if !crate::parts::permission::permits(&self.policy,api::permission_capability_names::AGENT_SIDE){return Err(std::io::ErrorKind::PermissionDenied.into())}
                 let parent=&self.live[&params.chat];
@@ -725,6 +739,12 @@ impl Backend {
             if *standalone{self.codex.as_ref().ok_or(io::ErrorKind::NotConnected)?.verify(&pending.binding)?;}
         }
         let section=format!("chat/{}/{}",live.value.key,pending.chat);
+        if live.value.key=="agy" {
+            let session=self.tape.call(&section,"presence",pending.binding.process.encoded(),||agy::discovery::verify(&pending.binding))?;
+            if session!=pending.binding.session.as_deref().unwrap_or_default().as_bytes(){
+                return Err(io::Error::other("destination_changed: The Antigravity conversation changed."))
+            }
+        }
         let owner=self.owner(&pending.binding,pending.owner.as_ref())?;pending.owner=Some(owner);
         let mut native=self.native.as_ref().ok_or(io::ErrorKind::NotConnected)?.borrow_mut();
         let mut kind="native";let mut node=Some(pending.pane);
@@ -887,6 +907,7 @@ impl Backend {
             for deadline in self.guards.values_mut().filter(|deadline|deadline.is_some_and(|at|at<=now)){*deadline=None;}
             if let Some(claude)=&mut self.claude{claude.refresh()?;}
         }
+        self.discover_agy(now)?;
         let allowed=!self.closing&&self.active("claude")&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
         if !allowed{self.hooked.clear();}
         let discovered=self.claude.as_mut().map_or(Ok(None),|claude|claude.step(allowed,now))?;
@@ -950,7 +971,7 @@ impl Backend {
         let listed=self.clients.values().any(|client|client.listing);
         // 019 overview reads never page a live Claude/Codex chat. Pi's list read is its page; a channel-less Codex state
         // still reads its recent page, as upstream chat.state does. A real open chat continues its own history.
-        let keys:BTreeSet<_>=self.live.iter().filter(|(chat,live)|history_allowed&&(live.value.key!="pi"||pi_allowed)&&(self.shown(**chat)||listed&&(live.value.key=="pi"||live.value.key=="codex"&&live.standalone==Ok(true))))
+        let keys:BTreeSet<_>=self.live.iter().filter(|(chat,live)|history_allowed&&(live.value.key!="pi"||pi_allowed)&&(self.shown(**chat)||listed&&(matches!(live.value.key.as_str(),"pi"|"agy")||live.value.key=="codex"&&live.standalone==Ok(true))))
             .filter_map(|(_,live)|transcript_key(live)).collect();
         if let Some(history)=&mut self.history {
             if history_allowed&&history.resume()? {
@@ -1112,6 +1133,7 @@ impl Backend {
             }
         }
         for (call,result) in receipts {if !self.model_written(call,result.clone())&&let Some(codex)=&mut self.codex{codex.written(call,result);}}
+        self.observe_agy();
         self.menus(now)?;
         for (id,(binding,revision)) in std::mem::take(&mut self.reads) {
             if !self.requests.contains_key(&id)&&!self.queues.as_ref().is_some_and(|q|q.owns(id)){continue}
@@ -1166,6 +1188,10 @@ impl Backend {
         if let Some(native)=&self.native {
             let allowed=!self.closing&&!self.clients.is_empty()&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
             let mut grants=if allowed&&self.enabled("claude"){self.hooked.iter().filter(|binding|self.live.get(&binding.chat).is_some_and(|live|!live.retired&&live.binding==**binding)).map(|binding|crate::hooks::Grant{harness:"claude".into(),binding:binding.clone(),sources:vec![binding.process.clone()]}).collect::<Vec<_>>()}else{Vec::new()};
+            if allowed&&self.enabled("agy"){
+                grants.extend(self.live.values().filter(|live|!live.retired&&live.value.key=="agy"&&live.binding.session.is_some())
+                    .map(|live|crate::hooks::Grant{harness:"agy".into(),binding:live.binding.clone(),sources:vec![live.binding.process.clone()]}));
+            }
             if allowed&&self.enabled("codex"){grants.extend(self.owners());}
             let mut native=native.borrow_mut();grants.retain(|grant|native.panes.get(&grant.binding.terminal).is_some_and(|pane|!pane.eof&&pane.ended.is_none()));// What it cannot publish now (its record's directory, its identity) it publishes on a later pass; the
             // helper goes on without hooks meanwhile.
@@ -1217,6 +1243,16 @@ impl Backend {
 
     /// A transcript page's records and the state it names, applied to its chat.
     fn page(live:&mut Live,shells:bool,generation:&String,parsed:&crate::chat::Parsed) {
+        if live.value.key=="agy" {
+            // agy can append a rewind without truncating the file. The latest
+            // projection supersedes the old suffix, even in the same generation.
+            live.merge.reset();
+            live.value.title=parsed.value.title.clone();
+            if live.value.model.is_none(){live.value.model=parsed.value.model.clone();}
+            live.generation=Some(generation.clone());
+            live.merge.receive(&parsed.items.iter().map(|(_,item)|item.clone()).collect::<Vec<_>>(),true,false);
+            return
+        }
         live.configured=parsed.configuration.clone();
         if let Some((stamp,model,effort))=&live.chosen&&stamp==&live.configured {
             live.value.model=Some(model.clone());live.value.effort=effort.clone();
@@ -1254,6 +1290,7 @@ impl Backend {
                     self.serial=self.serial.checked_add(1).ok_or(std::io::ErrorKind::InvalidData)?;let id=self.serial;
                     self.queues.as_mut().unwrap().check(id,key,binding.clone());
                     let result=if self.live.get(&binding.chat).is_none_or(|live|live.retired||live.binding!=binding)||self.owner(&binding,None).is_err(){Err(std::io::Error::from(std::io::ErrorKind::NotFound))}
+                    else if self.live[&binding.chat].value.key=="agy"{self.receive(crate::chat::Event::Reply{call:id,outcome:Outcome::Ok(Vec::new())});Ok(())}
                     else if self.live[&binding.chat].value.key=="claude" {self.claude.as_mut().ok_or_else(||std::io::Error::from(std::io::ErrorKind::NotConnected)).and_then(|claude|claude.refresh()).map(|revision|{self.reads.insert(id,(binding.clone(),revision));})}
                     else {self.pi.as_mut().ok_or_else(||std::io::Error::from(std::io::ErrorKind::NotConnected)).and_then(|pi|pi.call(id,&api::command::Chat::Get(api::ChatRef{chat:binding.chat}),now).and_then(|accepted|if accepted{Ok(())}else{Err(std::io::ErrorKind::NotConnected.into())}))};
                     if let Err(error)=result{self.receive(crate::chat::Event::Reply{call:id,outcome:Outcome::Error(error.to_string())});}
@@ -1265,7 +1302,7 @@ impl Backend {
                     let result=(||{
                         if self.live.get(&binding.chat).is_none_or(|live|live.retired||live.binding!=binding){return Err(std::io::ErrorKind::NotFound.into())}
                         self.owner(&binding,None)?;
-                        if self.live[&binding.chat].value.key=="claude"{self.navigate(id,binding.chat,claude::menu::Goal::Send{text,mode:item.mode,command:item.command},now)}
+                        if matches!(self.live[&binding.chat].value.key.as_str(),"claude"|"agy"){self.navigate(id,binding.chat,claude::menu::Goal::Send{text,mode:item.mode,command:item.command},now)}
                         else if let Some(pi)=&mut self.pi{if pi.call(id,&api::command::Chat::Send(api::ChatSendParams{chat:binding.chat,text,mode:item.mode,attachments:Vec::new()}),now)?{Ok(())}else{Err(std::io::ErrorKind::NotConnected.into())}}
                         else{Err(std::io::ErrorKind::NotConnected.into())}
                     })();
@@ -1343,6 +1380,9 @@ impl Backend {
         if connections.iter().any(|id|self.questions.contains_key(id)||self.answered.contains_key(id))
             ||self.reductions[&owner].1.calls.iter().any(|id|self.requests.contains_key(id)){return Ok(false)}
         if side_withdrawn&&(!self.sides.finished()||!self.codex.as_mut().map_or(Ok(true),|codex|codex.sides_finished())?){return Ok(false)}
+        if matches!(phase,Phase::Release)&&withdrawn("chat.open")&&let Some(agy)=&mut self.agy {
+            if !agy.close()?{return Ok(false)}
+        }
         if matches!(phase,Phase::Release)&&withdrawn("chat.open")&&let Some(claude)=&mut self.claude {
             claude.close();if !claude.finished()?{return Ok(false)}
         }
@@ -1413,6 +1453,13 @@ impl Backend {
         let process=self.tape.call(&format!("chat/hook/{connection}"),"agent",args,
             ||hooks::process(source,owner,&params.harness,params.agent.as_ref(),&owners).map(|p|p.encoded()))?;
         let process=api::SshProcess::decode(&process).ok_or(io::ErrorKind::InvalidData)?;
+        if params.harness=="agy" {
+            if !matches!(&params.event,api::ChatHook::Observed(event) if matches!(event.kind,api::ChatHookKind::SessionStart|api::ChatHookKind::UserPromptSubmit|api::ChatHookKind::Stop)){
+                return Err(io::ErrorKind::InvalidInput.into())
+            }
+            let live=self.live.values().find(|live|!live.retired&&live.value.key=="agy"&&live.binding.terminal==pane&&live.binding.process==process&&live.binding.session==params.conversation).ok_or(io::ErrorKind::NotFound)?;
+            bindings.push(live.binding.clone());
+        }
         let chat=if let Some((&id,_))=self.live.iter().find(|(_,live)|live.binding.process==process&&live.binding.session==params.conversation){id}
             else{self.serial=self.serial.checked_add(1).ok_or(io::ErrorKind::InvalidData)?;u32::try_from(self.serial).map_err(|_|io::ErrorKind::InvalidData)?};
         let mut value=self.live.get(&chat).map(|live|live.value.clone()).unwrap_or_else(||api::ChatValue {
@@ -1545,7 +1592,7 @@ impl Backend {
     pub(super) fn list_ready(&self)->bool {
         self.listed&&self.live.values().filter(|live|!live.retired&&live.binding.terminal!=0).all(|live| {
             let Some(key)=transcript_key(live)else{return true};
-            let manager=if live.value.key=="pi"{self.history.as_ref()}else{self.summaries.as_ref()};
+            let manager=if matches!(live.value.key.as_str(),"pi"|"agy"){self.history.as_ref()}else{self.summaries.as_ref()};
             manager.is_none_or(|manager|manager.ready(&key))
         })
     }
@@ -1558,7 +1605,7 @@ impl Backend {
             let key=transcript_key(live);
             let summary=key.as_ref().and_then(|key|self.summaries.as_ref()?.row(key));
             let (preview,time_ms,reply)=match summary {Some(row)=>(row.preview.clone(),row.time_ms,row.reply_ms),None=>live.row.clone()};
-            let manager=if live.value.key=="pi"{self.history.as_ref()}else{self.summaries.as_ref()};
+            let manager=if matches!(live.value.key.as_str(),"pi"|"agy"){self.history.as_ref()}else{self.summaries.as_ref()};
             let history_error=key.as_ref().and_then(|key|manager?.error(key)).or_else(||(live.value.key=="claude"&&live.binding.transcript.is_none()).then(||"transcript: Claude has no transcript path".into()));
             api::ChatRow {
                 chat,terminal:Some(live.binding.terminal),harness:live.value.harness.clone(),
@@ -1577,7 +1624,7 @@ impl Backend {
 /// The newest page a live chat reads of its transcript, if it reads one.
 fn transcript_key(live: &Live) -> Option<super::transcript::Key> {
     use std::os::unix::ffi::OsStrExt;
-    if live.retired || !["claude","pi","codex"].contains(&live.value.key.as_str()) { return None }
+    if live.retired || !["claude","pi","codex","agy"].contains(&live.value.key.as_str()) { return None }
     Some(super::transcript::Key{harness:live.value.key.clone(),path:live.binding.transcript.as_ref()?.as_os_str().as_bytes().to_vec(),
         session:live.binding.session.clone()?,earlier:None,leaf:(live.value.key=="pi").then(||live.value.leaf.clone())})
 }
@@ -1638,7 +1685,7 @@ pub(super) fn fence(text:&str)->String {
 }
 
 enum Menu {Pi{text:String,command:super::pi::screen::Command},Reading{reading:codex::native::menu::Reading,session:Option<String>},Catalog(Option<String>),Select(api::ChatModelParams),Input(claude::menu::Goal),Choice{form:api::ChatInteraction,choice:Option<u32>,turn:Option<String>,entered:bool}}
-pub(super) struct Navigation {menu:Menu,walk:claude::menu::Walk,submitted:bool,typed:bool,identifying:bool}
+pub(super) struct Navigation {agy:agy::screen::Walk,menu:Menu,walk:claude::menu::Walk,submitted:bool,typed:bool,identifying:bool}
 fn selected(text:&str)->Vec<String> {
     claude::menu::read(text).map(|view|vec![view.selected,view.effort.unwrap_or_default()])
         .or_else(||claude::menu::confirmation(text).map(|view|vec![view.selected])).unwrap_or_default()
@@ -1652,7 +1699,7 @@ impl Backend {
         if self.controls.contains_key(&key.chat){return Err(std::io::ErrorKind::WouldBlock.into())}
         let binding=live.binding.clone();self.serial=self.serial.checked_add(1).ok_or(std::io::ErrorKind::InvalidData)?;
         let walk=std::mem::take(&mut self.live.get_mut(&key.chat).unwrap().walk);
-        self.controls.insert(key.chat,Control::new(self.serial,binding,Navigation{menu:Menu::Catalog(key.model.clone()),walk,submitted:false,typed:false,identifying:false},now));
+        self.controls.insert(key.chat,Control::new(self.serial,binding,Navigation{agy:Default::default(),menu:Menu::Catalog(key.model.clone()),walk,submitted:false,typed:false,identifying:false},now));
         self.catalogs.remove(&(key.chat,key.model.clone()));Ok(())
     }
     pub(super) fn catalog(&self,key:&api::ChatKeyCatalog)->Option<api::ChatCatalog> {
@@ -1663,7 +1710,7 @@ impl Backend {
         let live=self.live.get(&params.chat).filter(|live|!live.retired&&live.value.key=="claude").ok_or(std::io::ErrorKind::NotFound)?;
         if self.controls.contains_key(&params.chat){return Err(std::io::ErrorKind::WouldBlock.into())}
         let binding=live.binding.clone();let walk=std::mem::take(&mut self.live.get_mut(&params.chat).unwrap().walk);
-        self.controls.insert(params.chat,Control::new(call,binding,Navigation{menu:Menu::Select(params.clone()),walk,submitted:false,typed:false,identifying:false},now));Ok(())
+        self.controls.insert(params.chat,Control::new(call,binding,Navigation{agy:Default::default(),menu:Menu::Select(params.clone()),walk,submitted:false,typed:false,identifying:false},now));Ok(())
     }
     fn reading(&mut self,call:u64,chat:u32,reading:codex::native::menu::Reading,now:u64)->std::io::Result<()> {
         let live=self.live.get(&chat).filter(|live|!live.retired&&live.value.key=="codex"&&live.standalone.is_ok()).ok_or(std::io::ErrorKind::NotConnected)?;
@@ -1675,25 +1722,25 @@ impl Backend {
         // A TUI with no private server holds the parent's rollout beside the fork's: until /status shows where it is,
         // it stays the session it was bound to (0.1.9 harness.rs identify(): the confirmed session selects the rollout).
         if live.standalone==Ok(true)&&reading.replacement()&&binding.transcript.is_some()&&let Some(session)=session.clone()&&let Some(codex)=self.codex.as_mut(){codex.select(&binding.process,Some((session,true)));}
-        self.controls.insert(chat,Control::new(call,binding,Navigation{menu:Menu::Reading{reading,session},walk:Default::default(),submitted:false,typed:false,identifying:false},now));Ok(())
+        self.controls.insert(chat,Control::new(call,binding,Navigation{agy:Default::default(),menu:Menu::Reading{reading,session},walk:Default::default(),submitted:false,typed:false,identifying:false},now));Ok(())
     }
     fn navigate(&mut self,call:u64,chat:u32,goal:claude::menu::Goal,now:u64)->std::io::Result<()> {
-        let live=self.live.get(&chat).filter(|live|!live.retired&&live.value.key=="claude").ok_or(std::io::ErrorKind::NotFound)?;
-        if self.closing||!self.active("claude")||!crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.send")){return Err(std::io::ErrorKind::PermissionDenied.into())}
+        let live=self.live.get(&chat).filter(|live|!live.retired&&matches!(live.value.key.as_str(),"claude"|"agy")).ok_or(std::io::ErrorKind::NotFound)?;
+        if self.closing||!self.active(&live.value.key)||!crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.send")){return Err(std::io::ErrorKind::PermissionDenied.into())}
         if self.controls.contains_key(&chat)||self.written.values().any(|pending|pending.chat==chat){return Err(std::io::ErrorKind::WouldBlock.into())}
         let binding=live.binding.clone();let walk=std::mem::take(&mut self.live.get_mut(&chat).unwrap().walk);
-        self.controls.insert(chat,Control::new(call,binding,Navigation{menu:Menu::Input(goal),walk,submitted:false,typed:false,identifying:false},now));Ok(())
+        self.controls.insert(chat,Control::new(call,binding,Navigation{agy:Default::default(),menu:Menu::Input(goal),walk,submitted:false,typed:false,identifying:false},now));Ok(())
     }
     fn choose(&mut self,call:u64,params:&api::ChatAnswerParams,now:u64)->std::io::Result<()> {
         use std::io;
-        let live=self.live.get(&params.chat).filter(|live|!live.retired&&live.value.key=="codex").ok_or(io::ErrorKind::NotFound)?;
+        let live=self.live.get(&params.chat).filter(|live|!live.retired&&matches!(live.value.key.as_str(),"codex"|"agy")).ok_or(io::ErrorKind::NotFound)?;
         if self.controls.contains_key(&params.chat)||self.written.values().any(|pending|pending.chat==params.chat){return Err(io::ErrorKind::WouldBlock.into())}
         let form=live.prompt.as_ref().filter(|form|form.id==params.interaction).ok_or(io::ErrorKind::NotFound)?.clone();
         let [answer]=params.answers.as_slice()else{return Err(io::ErrorKind::InvalidInput.into())};
         if answer.question!="prompt"{return Err(io::ErrorKind::InvalidInput.into())}
         let choice=match &answer.reply {api::ChatReply::Options(value)=>{let [index]=value.indices.as_slice()else{return Err(io::ErrorKind::InvalidInput.into())};if usize::from(*index)>=form.questions[0].options.len(){return Err(io::ErrorKind::InvalidInput.into())}Some(u32::from(*index))},api::ChatReply::Skip=>None,_=>return Err(io::ErrorKind::InvalidInput.into())};
         let turn=live.merge.records().last().and_then(|item|item.record.turn.clone()).or_else(||live.rollout.records().last().and_then(|item|item.record.turn.clone()));
-        self.controls.insert(params.chat,Control::new(call,live.binding.clone(),Navigation{menu:Menu::Choice{form,choice,turn,entered:false},walk:Default::default(),submitted:false,typed:false,identifying:false},now));Ok(())
+        self.controls.insert(params.chat,Control::new(call,live.binding.clone(),Navigation{agy:Default::default(),menu:Menu::Choice{form,choice,turn,entered:false},walk:Default::default(),submitted:false,typed:false,identifying:false},now));Ok(())
     }
     fn model_answer(&mut self,call:u64,params:&api::ChatAnswerParams,now:u64)->std::io::Result<()> {
         let control=self.controls.get_mut(&params.chat).filter(|control|control.asked).ok_or(std::io::ErrorKind::NotFound)?;
@@ -1802,13 +1849,14 @@ impl Backend {
         use codex::native::menu::Step;
         for (chat,mut control) in std::mem::take(&mut self.controls) {
                 let capability=crate::parts::permission::required(match &control.state.menu{Menu::Catalog(_)=>"chat.models",Menu::Select(_)|Menu::Input(_)|Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..}=>"chat.send"});
+            let is_agy=self.live.get(&chat).is_some_and(|live|live.value.key=="agy");
             let pi=matches!(control.state.menu,Menu::Pi{..});let choice=matches!(control.state.menu,Menu::Choice{..});let reading=matches!(control.state.menu,Menu::Reading{..});
             if reading&&let Some(live)=self.live.get(&chat)&&let Menu::Reading{reading,..}=&control.state.menu&&reading.replaces()&&live.binding.process==control.binding.process&&live.binding.terminal==control.binding.terminal{control.binding=live.binding.clone();}
-            let valid=!self.closing&&self.active(if pi{"pi"}else if choice||reading{"codex"}else{"claude"})&&crate::parts::permission::permits(&self.policy,capability)
+            let valid=!self.closing&&self.active(if is_agy{"agy"}else if pi{"pi"}else if choice||reading{"codex"}else{"claude"})&&crate::parts::permission::permits(&self.policy,capability)
                 &&self.live.get(&chat).is_some_and(|live|!live.retired&&live.binding==control.binding)&&(!pi||self.enabled("pi")&&self.pi.as_ref().is_some_and(|pi|pi.owned(chat)));
             let input=matches!(control.state.menu,Menu::Input(_)|Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..});
             if input&&!valid&&self.written.values().any(|pending|pending.call==control.call){self.controls.insert(chat,control);continue}
-            let identified=pi||choice||reading||self.hooked.iter().any(|binding|binding.process==control.binding.process&&binding.session==control.binding.session&&binding.terminal==control.binding.terminal)
+            let identified=is_agy||pi||choice||reading||self.hooked.iter().any(|binding|binding.process==control.binding.process&&binding.session==control.binding.session&&binding.terminal==control.binding.terminal)
                 &&self.live.get(&chat).and_then(|live|live.value.activity.as_deref()).is_some_and(|status|status!="unknown");
             if valid&&!identified&&control.steps<64 {
                 if !control.state.identifying {if let Some(claude)=&mut self.claude{claude.refresh()?;}control.state.identifying=true;}
@@ -1821,10 +1869,31 @@ impl Backend {
             let step=match progress {
                 Ok(Progress::Wait)=>{self.controls.insert(chat,control);continue},
                 Ok(Progress::Input(input))=>{
+                    // A planned key is applied on the following reactor pass. A
+                    // changed selection needs a new decision before that write.
+                    if is_agy && let Menu::Choice{form,..}=&control.state.menu {
+                        if self.live[&chat].prompt.as_ref()!=Some(form) {
+                            self.model_finished(chat,control,Err(api::Outcome::Error("question: The native prompt changed.".into())));
+                            continue
+                        }
+                        if self.live[&chat].read.as_ref().map(|(screen,..)|screen.text.as_str())!=control.screen.as_deref() {
+                            control.waiting=false;
+                            control.state.submitted=false;
+                            self.controls.insert(chat,control);
+                            continue
+                        }
+                    }
                     match self.input(control.call,chat,input,Some(capability),now){Ok(())=>{self.controls.insert(chat,control);},Err(error)=>self.model_finished(chat,control,Err(api::Outcome::Error(error.to_string())))}continue
                 },
                 Ok(Progress::Screen(screen))=>{
-                    if let Menu::Pi{text,command}=&mut control.state.menu {command.step(text,&screen,screen.settled)}
+                    if is_agy {
+                        let shown=codex::native::menu::Screen{text:screen.text};
+                        match &control.state.menu {
+                            Menu::Input(goal)=>control.state.agy.next(goal,&shown,screen.settled),
+                            Menu::Choice{form,choice,..} if self.live[&chat].prompt.as_ref()==Some(form)=>control.state.agy.choose(form,*choice,&shown,screen.settled),
+                            _=>Step::Fail(std::io::Error::other("question: The native prompt changed.")),
+                        }
+                    } else if let Menu::Pi{text,command}=&mut control.state.menu {command.step(text,&screen,screen.settled)}
                     else if let Menu::Reading{reading,session}=&mut control.state.menu {
                         reading.step(&codex::native::menu::Binding{session:session.clone().unwrap_or_default()},&codex::native::menu::Screen{text:screen.text},self.live.get(&chat).and_then(|live|live.value.goal.as_ref()),None)
                     }else if let Menu::Choice{form,choice,turn,entered}=&mut control.state.menu {

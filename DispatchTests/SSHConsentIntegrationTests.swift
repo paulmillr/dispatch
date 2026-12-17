@@ -17,7 +17,8 @@ final class SSHConsentIntegrationTests: RecordedCase {
         content.layoutSubtreeIfNeeded()
         let views = descendants(content)
         let buttons = views.compactMap { $0 as? NSButton }
-        XCTAssertEqual(Array(buttons.prefix(7).map(\.title)), ["Upload the Dispatch helper", "Stats", "Files", "Copy files in", "Codex", "Claude", "Pi"])
+        XCTAssertEqual(Array(buttons.prefix(8).map(\.title)), ["Upload the Dispatch helper", "Stats", "Files", "Copy files in", "Codex", "Claude", "Pi",
+                                                        "Antigravity"])
         for button in buttons {
             XCTAssertTrue(content.bounds.contains(button.convert(button.bounds, to: content)))
         }
@@ -220,7 +221,7 @@ final class SSHConsentIntegrationTests: RecordedCase {
         defer { AppReplay.retire { choice.cancel() } }
         try await TestSupport.eventually { app.window.attachedSheet != nil }
         let choices = try controls(app.window)
-        for title in ["Stats", "Files", "Codex", "Claude", "Pi"] {
+        for title in ["Stats", "Files", "Codex", "Claude", "Pi", "Antigravity"] {
             let button = try XCTUnwrap(choices.first { $0.title == title })
             if button.state != .on { try click(title, in: app.window) }
         }
