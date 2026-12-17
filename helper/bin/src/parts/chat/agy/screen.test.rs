@@ -432,6 +432,22 @@ fn footer_model_reads_the_right_side() {
         footer_model(&plain),
         Some(("Fixture Model".to_owned(), None))
     );
+    // Parts before the model are not the model, and the model is never the effort.
+    for (side, expected) in [
+        ("Fixture part · Gemini 4 Neon · high", ("Gemini 4 Neon", Some("high"))),
+        ("one · two · Gemini 4 Neon · xhigh", ("Gemini 4 Neon", Some("xhigh"))),
+        ("Fixture part · Gemini 4 Carbon", ("Gemini 4 Carbon", None)),
+        ("Gemini 4 Neon · high", ("Gemini 4 Neon", Some("high"))),
+    ] {
+        let extra = Screen {
+            text: format!("---\n>\n---\n? for shortcuts{}{side}", " ".repeat(10)),
+        };
+        assert_eq!(
+            footer_model(&extra),
+            Some((expected.0.to_owned(), expected.1.map(str::to_owned))),
+            "{side}"
+        );
+    }
     // No footer: a shell, the bare left side, an indented conversation row.
     let shell = Screen {
         text: "fixture@host work % ls".into(),

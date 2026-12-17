@@ -344,7 +344,9 @@ impl ActivePrompt {
 }
 
 /// The model named in the footer's right side ('Gemini 3.1 Pro · low' -> ("Gemini 3.1 Pro", Some("low"))),
-/// right-aligned to the screen's widest row.
+/// right-aligned to the screen's widest row. The side is read from its end, since agy may put other parts before
+/// the model ('… · Gemini 4 Neon · high'): the effort is the last part when it is one lowercase word (a model's
+/// name is capitalized or has several), and the model is the part before it.
 pub fn footer_model(screen: &Screen) -> Option<(String, Option<String>)> {
     let all = lines(&screen.text)?;
     let row = all[last(&all)?];
@@ -353,9 +355,12 @@ pub fn footer_model(screen: &Screen) -> Option<(String, Option<String>)> {
     if row.chars().count() != width {
         return None;
     }
-    Some(match foot.model.split_once(" · ") {
-        Some((model, effort)) => (model.trim().into(), Some(effort.trim().into())),
-        None => (foot.model.into(), None),
+    let mut parts = foot.model.rsplit(" · ").map(str::trim);
+    let last = parts.next()?;
+    let effort = !last.is_empty() && !last.chars().any(|c| c.is_whitespace() || c.is_uppercase());
+    Some(match parts.next().filter(|model| effort && !model.is_empty()) {
+        Some(model) => (model.into(), Some(last.into())),
+        None => (last.into(), None),
     })
 }
 
