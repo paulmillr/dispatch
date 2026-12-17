@@ -13,6 +13,13 @@ targets:
       groups: [term]
       base:
         PRODUCT_BUNDLE_IDENTIFIER: yachts.dispatch.term
+      configs:
+        # Vendor/Term rarely changes during app work: enable Xcode's CAS compiler cache on Term/TermApple only
+        # (not Dispatch) so clean Debug builds skip recompiling 22k LOC of WMO -O without slowing app edits.
+        Debug:
+          COMPILATION_CACHE_ENABLE_CACHING: YES
+          SWIFT_ENABLE_EXPLICIT_MODULES: YES
+          CLANG_ENABLE_EXPLICIT_MODULES: YES
   TermApple:
     type: framework.static
     platform: macOS
@@ -27,6 +34,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: yachts.dispatch.termapple
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
+      configs:
+        Debug:
+          COMPILATION_CACHE_ENABLE_CACHING: YES
+          SWIFT_ENABLE_EXPLICIT_MODULES: YES
+          CLANG_ENABLE_EXPLICIT_MODULES: YES
   Dispatch:
     type: application
     platform: macOS

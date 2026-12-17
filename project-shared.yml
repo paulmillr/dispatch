@@ -38,6 +38,8 @@ settingGroups:
     SWIFT_OPTIMIZATION_LEVEL: -O
     SWIFT_COMPILATION_MODE: wholemodule
     ENABLE_TESTABILITY: NO
+    # Emit Term/TermApple .swiftmodule before LLVM -O codegen so downstream targets compile in parallel.
+    OTHER_SWIFT_FLAGS: ["$(inherited)", "-emit-module-separately-wmo"]
 packages:
   # The protocol's Swift side (helper/protocol/swift): the generated messages and the link to the helper.
   DispatchProtocol:

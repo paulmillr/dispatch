@@ -65,6 +65,11 @@ targets:
       base:
         PRODUCT_NAME: Term
         PRODUCT_BUNDLE_IDENTIFIER: yachts.dispatch.mobile.term
+      configs:
+        Debug:
+          COMPILATION_CACHE_ENABLE_CACHING: YES
+          SWIFT_ENABLE_EXPLICIT_MODULES: YES
+          CLANG_ENABLE_EXPLICIT_MODULES: YES
   # Process launching, the pty, the AppKit view and its display link stay on the Mac (docs/ios.md).
   TermAppleMobile:
     type: framework.static
@@ -81,6 +86,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: yachts.dispatch.mobile.termapple
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
+      configs:
+        Debug:
+          COMPILATION_CACHE_ENABLE_CACHING: YES
+          SWIFT_ENABLE_EXPLICIT_MODULES: YES
+          CLANG_ENABLE_EXPLICIT_MODULES: YES
   # Dispatch for iPhone (docs/ios.md). iOS-only sources live in Mobile/; the Foundation and SwiftUI sources it
   # shares with the Mac app are listed below by path and stay in Dispatch/.
   DispatchMobile:
