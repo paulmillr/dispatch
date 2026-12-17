@@ -63,6 +63,11 @@ pub(crate) struct Tmux {
     refusing:BTreeSet<u16>,
     pub revision:u64,pub events:VecDeque<(u64,api::PtyHappened)>,carriers:BTreeMap<u16,u64>,sources:BTreeMap<u64,Source>,partial:BTreeMap<u16,Vec<u8>>,claims:BTreeMap<u64,(bool,bool)>,program:Option<String>,native_window_labels:bool,availability:Option<super::herdr::availability::Availability>,version_program:Option<String>,initialized:bool,finished:Vec<(u64,u64,api::Outcome)>,tape:Option<crate::tape::Tape>,finding:VecDeque<Finding>,next:u64,closed:BTreeSet<u64>,factory:Option<u16>,defaults:VecDeque<default::Opening>,path:Option<std::ffi::OsString>}
 impl Source {
+    /// An SSH login may find tmux even when the helper cannot. Keep the executable scoped to this server.
+    fn program(&self,found:Option<&str>)->Result<String,String>{
+        self.endpoint.as_ref().map_or(found,|endpoint|endpoint.program(found))
+            .map(str::to_owned).ok_or_else(||"tmux is not installed".to_owned())
+    }
     fn new(backend:u16,default:String,carrier:Option<u16>)->Self{
         let mut adapter=mux::tmux::Tmux::new(true,backend);adapter.retain();
         Self{sessions_changed:false,carrier,adopting:carrier.is_some(),provisional:carrier.is_some(),identified:carrier.is_none(),identity:None,identifying:0,socket:None,expired:false,checked:None,ended:false,refused:None,lost:None,held:Vec::new(),recovering:0,recovered:None,started:false,restart:None,clipboard:BTreeMap::new(),copies:VecDeque::new(),control:VecDeque::new(),written:0,controller:None,backend,adapter,lines:mux::Lines::new(32*1024*1024),pending:VecDeque::new(),writes:Vec::new(),capture:Default::default(),default,known:BTreeSet::new(),sizes:BTreeMap::new(),available:BTreeMap::new(),sized:false,retained:Default::default(),active:true,trailer:None,probe:0,endpoint:None,channel:None,peer:None,verified:false,serial:0,opening:None}
@@ -146,7 +151,11 @@ impl Tmux {
         Ok(())
     }
     pub fn catalog_ready(&self)->bool{self.program.is_none()||self.availability.as_ref().is_some_and(|v|v.ready())}
-    pub fn advertised(&self)->Option<api::MuxMultiplexer>{self.program.as_ref().map(|program|api::MuxMultiplexer{kind:api::MuxKind::TMUX,external:true,version:self.availability.as_ref().and_then(|v|v.version()).map(str::to_owned),program:Some(program.clone()),..Default::default()})}
+    /// A typed attach can identify a server even without a launcher on PATH. The app needs the kind to
+    /// claim that client and open its backend by id. Only a discovered program can start a new server.
+    pub fn advertised(&self,known_server:bool)->Option<api::MuxMultiplexer>{
+        (known_server||self.program.is_some()).then(||api::MuxMultiplexer{kind:api::MuxKind::TMUX,external:true,version:self.availability.as_ref().and_then(|v|v.version()).map(str::to_owned),program:self.program.clone(),..Default::default()})
+    }
     pub fn claim(&mut self,owner:u64,enabled:bool,close:bool){self.claims.insert(owner,(enabled,close));}
     pub fn release(&mut self,owner:u64){self.claims.remove(&owner);self.closed.remove(&owner);}
     /// A cancelled call is its owner's to answer, at once (upstream client.rs cancel): a written command stays queued so
@@ -297,7 +306,8 @@ impl Tmux {
             source.sizes.retain(|id,_|model.node(*id).is_some());source.available.retain(|id,_|model.node(*id).is_some());
             if source.opening.as_ref().is_some_and(|o|!o.started&&o.error.is_none()){
                 let session=source.opening.as_ref().expect("opening source").session.clone();
-                let result=Self::restore(origin,source,tape,self.program.as_deref().ok_or("tmux is not installed")?,model,panes,&session);
+                let program=source.program(self.program.as_deref())?;
+                let result=Self::restore(origin,source,tape,&program,model,panes,&session);
                 let opening=source.opening.as_mut().expect("opening source");
                 match result{Ok(started)=>opening.started=started,Err(error)=>opening.error=Some(error)}
             }
@@ -376,7 +386,7 @@ impl Tmux {
                     if !source.expired&&pending.error.is_none()&&matches!(&pending.request,api::command::Mux::Detach(p) if !p.detached){
                         let session=pending.selection.as_ref().expect("admitted retained selection").session.clone();
                         source.pending.front_mut().expect("restore request").reopened=true;
-                        if let Err(error)=self.program.as_deref().ok_or_else(||"tmux is not installed".to_owned()).and_then(|program|Self::restore(origin,source,tape,program,model,panes,&session)){
+                        if let Err(error)=source.program(self.program.as_deref()).and_then(|program|Self::restore(origin,source,tape,&program,model,panes,&session)){
                             let pending=source.pending.pop_front().expect("restore request");answer(&mut self.finished,(pending.owner,pending.call,pending.cancelled),api::Outcome::Error(error));
                         }
                     }else if !source.expired&&!source.ended&&source.pending.front().is_some_and(|p|p.creation.is_some()&&p.line>0&&(source.channel.is_some()||source.written>p.start)&&!self.closed.contains(&p.owner)){

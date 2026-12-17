@@ -35,16 +35,25 @@ fn a_tmux_source_that_ended_gives_its_terminal_back() {
 #[test]
 fn a_tmux_restore_opens_a_session_no_client_shows() {
     if isolation::isolated() { return; }
-    let (mut tmux, pane) = Tmux::shell(1, None);
+    // As on an SSH exec channel, only the interactive login's profile puts tmux on PATH.
+    let (mut tmux, pane) = Tmux::launch(&[("PATH", "/nonexistent")]).serve(1);
+    assert!(!tmux.backends.as_ref().unwrap().multiplexers.iter().any(|m| m.kind == api::MuxKind::TMUX));
     let other = Tmux::command(&tmux.child.root, "tmux").args(["new-session", "-d", "-s", "other"]).output().unwrap();
     assert!(other.status.success());
     let backend = tmux.attach(8, pane, 5);
     tmux.until(&|t| t.trees.get(&5).is_some_and(|t| !t.sessions.is_empty() && t.key.is_some()));
+    tmux.until(&|t| t.backends.as_ref().unwrap().backends.iter().any(|b| b.id == backend && b.target.is_some()));
+    let catalog = tmux.backends.as_ref().unwrap();
+    let kind = catalog.multiplexers.iter().find(|m| m.kind == api::MuxKind::TMUX).expect("the login's tmux client");
+    assert!(kind.external && kind.program.is_none());
+    assert_eq!(tmux.trees[&5].sessions.len(), 1, "the typed attach shows only its own session");
     let key = tmux.trees[&5].key.clone().expect("the server key");
     tmux.send(10, commands::MuxFind::ID, api::MuxFindParams { kind: api::MuxKind::TMUX, key }.encoded());
     let sessions = |t: &Tmux| t.trees.get(&5).map_or(0, |t| t.sessions.iter().filter(|s| !s.detached).count());
-    tmux.until(&|t| t.results.contains_key(&10) && sessions(t) == 2);
-    assert_eq!((tmux.results.get(&10).cloned(), sessions(&tmux)), (Some(Outcome::Ok(api::MuxFound { id: backend }.encoded())), 2), "trees {:?}", tmux.trees.get(&5));
+    tmux.until(&|t| t.results.contains_key(&10));
+    assert_eq!(tmux.results.get(&10), Some(&Outcome::Ok(api::MuxFound { id: backend }.encoded())));
+    tmux.until(&|t| sessions(t) == 2);
+    assert_eq!(sessions(&tmux), 2, "trees {:?}", tmux.trees.get(&5));
 }
 
 /// Closing what holds a tmux server's last windows (mux.dismiss forced of its only session) ends the

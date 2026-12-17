@@ -34,7 +34,7 @@ impl Tmux {
                     if !finding.verified{return Ok(None)}
                 }
                 peer.begin_close().map_err(|e|e.to_string())?;if !peer.finished().map_err(|e|e.to_string())?{return Ok(None)}peer.end().map_err(|e|e.to_string())?;finding.peer=None;
-                let mut command=std::process::Command::new(finding.endpoint.program(self.program.as_deref().ok_or("tmux is not available")?));command.args(["-S",&finding.endpoint.path,"list-sessions","-F","#{session_id}"]).env_remove("TMUX").env_remove("TMUX_PANE");
+                let mut command=std::process::Command::new(finding.endpoint.program(self.program.as_deref()).ok_or("tmux is not available")?);command.args(["-S",&finding.endpoint.path,"list-sessions","-F","#{session_id}"]).env_remove("TMUX").env_remove("TMUX_PANE");
                 finding.query=Some(crate::channel::Channel::start(command,tape.clone(),format!("{section}/sessions")).map_err(|e|e.to_string())?);
             }
             if let Some(query)=&mut finding.query{
@@ -160,7 +160,7 @@ impl Tmux {
             endpoint.validate(tape,&section).map_err(|e|e.to_string())?;source.verified=true;
         }
         peer.begin_close().map_err(|e|e.to_string())?;if !peer.finished().map_err(|e|e.to_string())?{return Ok(false)}peer.end().map_err(|e|e.to_string())?;source.peer=None;source.verified=false;
-        let mut command=std::process::Command::new(endpoint.program(program));command.args(["-S",&endpoint.path,"-C","attach-session","-t",session]).env_remove("TMUX").env_remove("TMUX_PANE");
+        let mut command=std::process::Command::new(program);command.args(["-S",&endpoint.path,"-C","attach-session","-t",session]).env_remove("TMUX").env_remove("TMUX_PANE");
         source.channel=Some(crate::channel::Channel::start(command,tape.clone(),format!("{section}/{}/client",source.serial)).map_err(|e|e.to_string())?);
         source.lines=mux::Lines::new(32*1024*1024);source.capture=Default::default();source.trailer=None;source.control.clear();source.controller=None;source.available.clear();source.sized=false;source.active=true;source.ended=false;source.refused=None;source.lost=None;let mut out=Vec::new();source.adapter.start(model,&mut out);
         Self::write(origin,source,out,panes).map(|()|true)

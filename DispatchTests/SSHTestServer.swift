@@ -67,7 +67,7 @@ final class SSHTestServer {
     static let everything = SSHIntegrationGrant(helperEnabled: true, features: Set(SSHIntegrationFeature.allCases))
 
     init(grant: SSHIntegrationGrant = SSHTestServer.everything, transportOnly: Bool = false, accepting: [String] = [],
-         passwords: Bool = false) async throws {
+         passwords: Bool = false, systemPathOnly: Bool = false) async throws {
         self.transportOnly = transportOnly
         privileged = !transportOnly && System.environment("DISPATCH_UNPRIVILEGED_SSHD") != "1"
         struct Created: Codable { let root: URL; let port: UInt16; let options: [String] }
@@ -83,6 +83,7 @@ final class SSHTestServer {
         var input = ["privileged": String(privileged), "tools": TestSupport.tools, "environment": environment.joined(separator: "\n")]
         if !accepting.isEmpty { input["accept"] = accepting.joined(separator: " ") }
         if passwords { input["passwords"] = "true" }
+        if systemPathOnly { input["systemPathOnly"] = "true" }
         let created = try await AppReplay.call("fixture.ssh.start", input) {
             let root = URL(fileURLWithPath: "/tmp/hs-\(System.uuid().uuidString.prefix(8))")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
@@ -108,7 +109,8 @@ final class SSHTestServer {
             try TestSupport.testKey(to: key)
             let port = try Self.availablePort()
             let config = root.appendingPathComponent("sshd_config")
-            let path = "PATH=" + System.temporary.deletingLastPathComponent().appendingPathComponent("tools").path + ":" + TestSupport.tools + ":/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            let path = systemPathOnly ? "PATH=/usr/bin:/bin:/usr/sbin:/sbin"
+                : "PATH=" + System.temporary.deletingLastPathComponent().appendingPathComponent("tools").path + ":" + TestSupport.tools + ":/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
             let homes = [("CODEX_HOME", "codex"), ("CLAUDE_CONFIG_DIR", "claude"), ("PI_CODING_AGENT_DIR", "pi")].map { name, directory in
                 name + "=" + home.appendingPathComponent(".agents/" + directory).path
             }

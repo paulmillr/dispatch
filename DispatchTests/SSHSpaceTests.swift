@@ -241,6 +241,27 @@ final class SSHSpaceTests: RecordedCase {
         return result
     }
 
+    /// sshd starts the helper with the system PATH. Only the interactive shell adds the tmux installation.
+    func testSSHTmuxAttachWithTmuxOnlyOnTheShellPath() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(grant: .init(profile: .full), systemPathOnly: true)
+        defer { await AppReplay.retire { await server.stop() } }
+        let login = try XCTUnwrap(app.workspace.activeTab?.id)
+        _ = try await app.login(server, surface: login)
+        _ = try await app.server(["new-session", "-d", "-s", "other", "/bin/sh"])
+        let tools = (TestSupport.tool("tmux") as NSString).deletingLastPathComponent
+        try await app.attach(command: "export PATH=\(HerdrLaunch.quote(tools)):$PATH; tmux -L \(app.socket) -CC attach -t edge")
+        try await app.ready()
+        try await app.wait { !app.workspace.allTabIDs.contains(login) }
+        let space = try XCTUnwrap(app.workspace.current)
+        let helper = try XCTUnwrap(app.workspace.helper(space))
+        let tmux = try XCTUnwrap(helper.multiplexers.first { $0.kind == .tmux })
+        XCTAssertNil(tmux.program, "Only the interactive shell can find tmux")
+        let clients = try await app.server(["list-clients", "-F", "#{session_name}"])
+        XCTAssertEqual(clients.split(separator: "\n"), ["edge"])
+        XCTAssertEqual(app.workspace.spaces.count, 1)
+    }
+
     /// The SSH login running tmux -CC becomes the remote helper's hidden gateway while its own shell stays in this
     /// Mac's topology. A later local topology (a new local space) must not show that login again: neither while it
     /// carries tmux, nor after the last tmux space closes and the gateway ends.

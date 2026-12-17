@@ -10,9 +10,9 @@ impl Endpoint {
     /// another tmux version cannot talk to it ("server exited unexpectedly"), and the search path's tmux need not be the
     /// one that started it (a login PATH's pinned tmux beside the system's). Else, when that executable was replaced
     /// since (Linux names it "... (deleted)") or is unknown, the one found on the search path.
-    pub fn program<'a>(&'a self,found:&'a str)->&'a str{
+    pub fn program<'a>(&'a self,found:Option<&'a str>)->Option<&'a str>{
         let own=self.server.executable.as_str();
-        if own.starts_with('/')&&!own.ends_with(" (deleted)"){own}else{found}
+        if own.starts_with('/')&&!own.ends_with(" (deleted)"){Some(own)}else{found}
     }
     pub fn identity(&self)->String{format!("server:{}:{}:{}:{}:{}:{}",self.uid,self.server.pid,self.server.seconds,self.server.microseconds,self.identity[4],self.identity[5])}
     pub fn key(&self,namespace:&str)->String{
@@ -69,7 +69,8 @@ impl Endpoint {
 fn a_known_server_is_spoken_to_with_its_own_tmux() {
     let endpoint=|executable:&str|Endpoint{path:"/s".into(),server:SshProcess{pid:7,executable:executable.into(),..Default::default()},uid:1,identity:vec![0;6]};
     // A login PATH's pinned tmux started the server; the search path's is the system's, of another protocol version.
-    assert_eq!(endpoint("/home/u/.local/opt/tmux-3.8/tmux").program("/usr/bin/tmux"),"/home/u/.local/opt/tmux-3.8/tmux");
-    assert_eq!(endpoint("/opt/tmux (deleted)").program("/usr/bin/tmux"),"/usr/bin/tmux","replaced since: the one found");
-    assert_eq!(endpoint("").program("/usr/bin/tmux"),"/usr/bin/tmux","unknown: the one found");
+    assert_eq!(endpoint("/home/u/.local/opt/tmux-3.8/tmux").program(Some("/usr/bin/tmux")),Some("/home/u/.local/opt/tmux-3.8/tmux"));
+    assert_eq!(endpoint("/opt/tmux (deleted)").program(Some("/usr/bin/tmux")),Some("/usr/bin/tmux"),"replaced since: the one found");
+    assert_eq!(endpoint("/opt/tmux (deleted)").program(None),None);
+    assert_eq!(endpoint("").program(Some("/usr/bin/tmux")),Some("/usr/bin/tmux"),"unknown: the one found");
 }
