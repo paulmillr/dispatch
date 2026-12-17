@@ -269,11 +269,10 @@ extension FilesSession {
         }
     }
 
-    /// The detail beside the list shows something of its own: a file's preview, a change's diff, a commit.
+    /// The detail beside the list shows something of its own: a file's preview, a commit (or the uncommitted changes).
     var detailShowing: Bool {
         switch tab {
         case .files: preview != nil
-        case .changes: changesSelection != nil
         case .commits: selectedCommit != nil
         }
     }

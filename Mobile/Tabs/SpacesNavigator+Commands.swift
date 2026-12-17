@@ -61,11 +61,11 @@ extension SpacesNavigator {
             if segment == .terminal || (segment == .chat && tab.isChat) {
                 enabled.formUnion([.find, .findNext, .findPrevious])
             }
-            // The Files modes where the strip offers them (`PadMode.available`): Files where the host serves it, Review
-            // and Commits inside a repository.
+            // The Files modes where the strip offers them (`PadMode.available`): Files where the host serves it, Commits
+            // inside a repository.
             let modes = model.modes(tab, facts: gitFacts).available
             if modes.contains(.files) { enabled.insert(.switchFiles) }
-            if modes.contains(.review) { enabled.formUnion([.reviewChanges, .commits]) }
+            if modes.contains(.commits) { enabled.insert(.commits) }
             if tab.isShell {
                 enabled.insert(.closeTab)
             } else {

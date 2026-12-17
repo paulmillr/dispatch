@@ -32,8 +32,7 @@ See [Checking access](docs/security.md#checking-access) for restricted SSH profi
 
 - **tmux and herdr** sessions / spaces displayed as native spaces / tabs
 - **Chat mode:** transform CLI into UI. Including SSH agents! Consistent experience across Codex/Claude/Pi/Antigravity. Queue and steer, approvals (permission cards), agent questions as forms, side questions, attachments, a model and effort picker, goals, drafts kept per tab, tool cards with diffs.
-- **Files mode:** a file browser with previews, uploads/downloads by drag and drop, and a git Review/Commits view with a graph
-- **Review mode**: it's like GitHub Pull Requests, but for your agents! Comment on the lines of uncommitted changes and commits, then send the review to an agent
+- **Files mode:** a file browser with previews, uploads/downloads by drag and drop, and a git Commits view with a graph, whose first row shows the uncommitted changes like a commit
 - **Dictation and voice:** three **always-local** engines (Apple, Whisper, Parakeet), "Navigate by voice" with wake words, and "Read replies aloud"
 - **Per-host stats for SSH:** color-coded remote hosts, auto-reconnect with an overlay, and a slow-connection mode
 - Zero-dependency Swift port of libghostty. libghostty is great and fast engine, but on the Mac it requires 23 dependencies (14 C/C++, 9 Zig, plus the Zig compiler), and 10 more if we count non-Mac code. Our version has no third-party code dependencies.

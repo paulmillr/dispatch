@@ -58,8 +58,8 @@ final class MobileTabs {
     /// The pane's conversation is still held with its transcript (`ChatConversations.sessions`): after its agent
     /// exits, its thread stays readable on the Chat segment instead of giving way to "No agent".
     @ObservationIgnored var keepsTranscript: @MainActor (UUID, String) -> Bool = { _, _ in false }
-    /// A tab showing Files → what it shows as its name (`FilesTab.tabName`: the open file, the folder, Review or the
-    /// commit), as the Mac names it. The composition sets it from the Files screens' state.
+    /// A tab showing Files → what it shows as its name (`FilesTab.tabName`: the open file, the folder, the commit or
+    /// the uncommitted changes), as the Mac names it. The composition sets it from the Files screens' state.
     @ObservationIgnored var filesName: @MainActor (MobileTab, FilesMode) -> String? = { _, _ in nil }
     /// (host, terminal) → when an agent's conversation last moved (its newest record, the time Agents shows). Chat sets
     /// it; a chat tab's time is the later of this and the last change the phone saw in the tab.
@@ -437,7 +437,7 @@ final class MobileTabs {
     var segments: [TabRef: TabSegment] = [:] {
         didSet { modeChanged?() }
     }
-    /// The Files segment's mode (Files, Review, Commits) each tab showed last in this run.
+    /// The Files segment's mode (Files, Commits) each tab showed last in this run.
     var filesModes: [TabRef: FilesMode] = [:] {
         didSet { modeChanged?() }
     }
@@ -447,7 +447,7 @@ final class MobileTabs {
     /// split memory (`SpacesNavigator.rememberRepository`), so a launch's strip and mode are right from the first frame.
     /// Keyed by `repositoryKey`.
     @ObservationIgnored var knownRepositories: [String: Bool] = [:]
-    /// The iPad's Review and Commits panes (`PadListPane`): the change or commit each tab's list shows beside it.
+    /// The iPad's Commits pane (`PadListPane`): the commit (or the uncommitted changes) each tab's log shows beside it.
     var paneRoutes: [TabRef: [FilesMode: FilesRoute]] = [:]
     /// The segment shown before Files, for Files' "Not now" (S1, S2).
     @ObservationIgnored var segmentsBeforeFiles: [TabRef: TabSegment] = [:]

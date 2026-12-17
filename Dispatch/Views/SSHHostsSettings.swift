@@ -465,7 +465,7 @@ struct SSHHostsSettings: View {
                 // Everything in its support folder goes, the dictation models too, which can be large: named with sizes.
                 let models = DictationModel.all.filter { DictationModelStore.shared.state($0) == .installed }
                     .map { "\($0.name) (\($0.sizeLabel))" }
-                Toggle("Also delete Dispatch’s data: settings, saved spaces and terminal output, drafts, reviews and saved hosts"
+                Toggle("Also delete Dispatch’s data: settings, saved spaces and terminal output, drafts and saved hosts"
                        + (models.isEmpty ? "" : ", and the dictation models: " + models.formatted(.list(type: .and))),
                        isOn: Binding(get: { removal?.data ?? true }, set: { removal?.data = $0 }))
                     .toggleStyle(.checkbox).font(small).fixedSize(horizontal: false, vertical: true)

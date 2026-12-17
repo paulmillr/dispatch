@@ -131,8 +131,8 @@ the build that catches a Mac-only type leaking in. `Mobile/Shared/System.swift` 
   first bytes (`FileFormat`; every read bounds-checked). Preview byte/pixel limits stay with
   each client. Invalid trailing UTF-8 is rejected; only an incomplete valid scalar at a read boundary is trimmed.
 - Git models, parsers, graph lanes, command construction and commit reads (`GitCommitReads`); untracked content and
-  status enrichment; Review models, text and source policy. Staged content changed again in the working tree uses the
-  index diff for Source and comment placement. A missing file is distinct from a failed or offline read.
+  status enrichment; the source policy (`GitSourcePolicy`): a deletion, or staged content changed again in the working
+  tree, has no working-tree Source. A missing file is distinct from a failed or offline read.
 - Statistics wire decoding and history buckets, spoken Markdown, dictation model instances, signature explanations,
   syntax scanning with each client's language/token profile, and font identities/catalogs.
 - Theme parsing and linear-light classification (`TerminalTheme`, `ThemeColorMath`); a scheme with no definite side
@@ -152,7 +152,7 @@ Mac views built on the Mac chat stack are ported, not shared.
 | Chat | `Mobile/Chat`, `Mobile/Agents` | `MobileChatSession`, Agents list, thread, approvals, queue, side conversations, New chat |
 | Terminal | `Mobile/Terminal` | `TerminalHostView`, `TerminalFeed` (`PlainShellFeed` for plain SSH), `TerminalPresence`, key capsule, search |
 | Transport | `Mobile/Transport` | The linked helper's library; `Integration`: opening a host through the helper's `ssh.open` (credentials, host key, plain SSH as an ordinary route) |
-| Code, Files, Commits, Reviews | `Mobile/Code`, `Files`, `Commits`, `Reviews` | Diff viewer and code composer; Files listing and preview; the Commits log; Review comments and sending |
+| Code, Files, Commits | `Mobile/Code`, `Files`, `Commits` | Diff viewer and code composer; Files listing and preview; the Commits log, a commit, the uncommitted changes (`MobileWorkingTree`) |
 | Stats | `Mobile/Stats` | `HostStatistics` per `HostSession`, the host sheet and popover |
 | Resilience, Settings, Watch | `Mobile/Resilience`, `Settings`, `Watch` | Network watching, launch cache, background refresh, notifications; Settings; the phone's side of the watch link |
 
@@ -230,7 +230,7 @@ login, and a helper that cannot be installed, started or used leaves the connect
   interactive commands immediate; `HostSessions.frugalToHelper`, also at launch when frugal). The phone's own reads
   follow: the stats take the newest push every 30 s, viewed or not (the sheet's banner names the reason, "Low Data Mode
   · sampling every 30 s"); Agents' poll reads only on the minute's ticks (as always: every host's helper pushes its chat
-  list's changes); Review's and the branches' polls go every other tick (`HostTraffic.cadence`). `Frugal.active` and
+  list's changes); the uncommitted changes' and the branches' polls go every other tick (`HostTraffic.cadence`). `Frugal.active` and
   `Frugal.changed` (posted on the main queue) are the API for other senders. What is pre-warmed, kept or drawn does not
   change with it.
 - Lost link or helper: `reconnecting` at once (keepalive 15 s × 3), backoff 1 s up to 60 s, raced by `retryNow()`
@@ -424,8 +424,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   title centred, a hairline between two unselected ones, no lens on a lone tab), down to 120 points (the selected one
   150, its × kept), past which the track keeps the ones that fit, the selected one always, and an overflow menu of the
   rest (`PadPills.visible`). The mode button shows the shown mode's
-  glyph, with its title where the column is 640 points or wider, whose menu lists Terminal, Chat, Files, Review (its
-  comment count) and Commits, as the Mac's and the phone's do; the sidebar can hide (⌃⌘S) and comes back when no tab is
+  glyph, with its title where the column is 640 points or wider, whose menu lists Terminal, Chat, Files and Commits,
+  as the Mac's and the phone's do; the sidebar can hide (⌃⌘S) and comes back when no tab is
   left. The detail column splits into panes (iPad › Panes). An iPad remembers the shown tab, mode, sidebar state and
   panes across launches (`restoreSplit`, before the first body), keyed by topology key. The vertical bar of iOS 27.1 is off on windows wide enough for the split
   (`MobileVerticalBar`).
@@ -437,13 +437,13 @@ The policies below are the ones a change must keep; the screens themselves are d
   railInset`; the inset measured from the window with its size, `MobileWindowReader`): 52 where it keeps 62 (iPhone
   17, 18 Pro, Pro Max), 58 on the Air, whose island sits 6 points lower (68), 37 for the 17e's notch (47); the content
   runs into the other side's inset to 12 points from the
-  glass. The rail holds Back with the needs-you count and the menu disc, the five modes stood on end (`PadModeSwitch`),
+  glass. The rail holds Back with the needs-you count and the menu disc, the four modes stood on end (`PadModeSwitch`),
   and the mode's action at its foot: Terminal's keyboard button (a tap raises the keyboard with the key row riding it;
   held, Esc, Ctrl-C, Ctrl-D, Tab, Previous Command and Paste), Chat's Reply (the composer while empty and unfocused is
-  folded into it; Reply unfolds and focuses it), Review's Create review with the comment count (`FilesRailAction`); a mode without one (Files, Commits, Chat with
-  its composer open) keeps the foot's place empty and the rail spans the window's height, so the modes never move.
-  Above a docked keyboard the rail keeps only Back and the disc. Review and Commits list beside their panes (a
-  300-point list headed by the mode's row); Files lists under its row. The tab's title capsule (the upright header's, without its menu) shows for 2.5 s as
+  folded into it; Reply unfolds and focuses it); a mode without one (Files, Commits, Chat with its composer open)
+  keeps the foot's place empty and the rail spans the window's height, so the modes never move. Above a docked
+  keyboard the rail keeps only Back and the disc. Commits lists beside its pane (a 300-point list headed by the mode's
+  row; a commit or the uncommitted changes in the pane); Files lists under its row. The tab's title capsule (the upright header's, without its menu) shows for 2.5 s as
   the tab opens. The segment and Files mode chosen on its side are the ones upright shows. Mockups L12–L15. A file's
   preview pushed over it has no header either: its rail on the same side holds Back, "…" and ⓘ (whose popover has the
   name and the folder, size, age and kind a line each), and at its foot the content's action as a tab's rail holds its
@@ -522,13 +522,12 @@ The policies below are the ones a change must keep; the screens themselves are d
   `TabScreenHeader.distinct`), and VoiceOver reads the full path. The Mac's hover card leads with it too. The trailing control is the mode
   button (`TabModeButton`), as the Mac strip's: a system bar item, a menu (so the bar draws its glass; a button-style
   Toggle draws on as a pink prominent disc and takes no menu). A tap opens it on every segment, as the Mac's click
-  does: Terminal, Chat (dimmed without an agent), Files, and Review (with its comment count) and Commits inside a
-  repository, the shown one checked; VoiceOver reads it as Mode, the shown one its value. On Chat or Files it is on,
+  does: Terminal, Chat (dimmed without an agent), Files, and Commits inside a repository, the shown one checked; VoiceOver reads it as Mode, the shown one its value. On Chat or Files it is on,
   its symbol filled in the accent; in Terminal it is off, its outline in the label colour naming where the tab would
   go: Chat on a tab running an agent, else Files.
-  Conversation mode's waveform takes its place while on. No switch sits under the header, in Files neither: Files,
-  Review and Commits are the mode button's menu, its glyph the shown mode's (the folder, Review's clipboard, Commits'
-  clock), and the mode's accessory (Create review, offline) sits in a glass capsule at the bottom (`TabFilesSegment`). The
+  Conversation mode's waveform takes its place while on. No switch sits under the header, in Files neither: Files and
+  Commits are the mode button's menu, its glyph the shown mode's (the folder, Commits' clock), and the mode's accessory
+  (offline) sits in a glass capsule at the bottom (`TabFilesSegment`). The
   header never overflows into the bar's "…" menu (`TabsScreenHeader.leadingWidth`). The phone has no space switcher
   (Back returns to the space); the iPad strip's space capsule opens it. Beside the unfolded Duo's sidebar the header
   is the same without Back (its title capsule holds the conversation's items and the panes); the iPad strip has its
@@ -540,7 +539,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   a reconnect) happened at an unknown time and move nothing. The server's output times (`MuxPane.activity`, tmux's
   `#{window_activity}`) are not used: any resize redraws a window, and one control client sizing one window resizes
   its siblings, so every tab beside the one just opened read "now".
-- **Files, Review and Commits** read only, through `MobileFilesSource` and `ReviewGitReader` (never `file.write`),
+- **Files and Commits** read only, through `MobileFilesSource`, `CommitsQueries` and `WorkingTreeReader` (never
+  `file.write`),
   only with a connected helper and the host's Files & git switch on. Off revokes general reads and Git.
   Chat still has its own stored attachments.
   The exact commands, bounds and cadences are the ones
@@ -549,9 +549,17 @@ The policies below are the ones a change must keep; the screens themselves are d
   to A, Oldest or Newest first, Smallest or Largest first; another sort starts at its usual way, Finder's; folders
   first either way; one choice for every tab while the app runs) and "…" (Show hidden files, Refresh, Copy path). The
   repository and branch of a folder are `SpaceGitFacts`, once per folder and connection, the branch on the shared 15 s
-  ticks (Traffic) only while something shows it. A review is one per host and repository root
-  (`ReviewPlace`, `reviews.json`, the Mac's format); Send finds every comment's lines again first, goes through the composer's routing, and leaves the comments
-  in place until confirmed; Undo (60 s) withdraws a queued review and the watch mirrors only that Undo. Open in
+  ticks (Traffic) only while something shows it. Commits' first row, Uncommitted changes, opens the working tree's
+  changes as a commit opens (`UncommittedDetailScreen`; pushed, or in the pane beside the log on an iPad and on a
+  phone's side): "Uncommitted changes" with the branch beside it and the files and +/− totals under it, CHANGED FILES,
+  then the files, under Staged, Unstaged and Untracked only when more than one area has changes (a path changed in two
+  areas is a row in each). A file opens its diff as a commit's file does (`UncommittedFileScreen`: Diff / Source, pinch
+  to zoom); Source is the working tree's file, read only where `GitSourcePolicy` lets it stand for the change (not a
+  deletion, a staged change changed again, or a binary: Source is off). The status is one list per host and repository
+  root (`WorkingTreePlace`), read on appear, on the shared 15 s ticks while shown (`HostTraffic`), on foregrounding,
+  pull to refresh and when an agent's turn on that host ends; a failed read keeps the last list. There is no Review
+  mode: a tab an earlier build left on it comes back on Commits (`FilesMode(saved:)`, `PadMode(saved:)`), and that
+  build's `reviews.json` is deleted at launch. Open in
   Terminal types into the shell only while its program is a shell with no full-screen program up, never for a folder
   name with control characters, and only on tmux (herdr sends its own rendering of a pane, so the program's modes never
   reach the phone): it attaches the pane's terminal through the current connection (held output follows again), waits
@@ -969,7 +977,8 @@ The policies below are the ones a change must keep; the screens themselves are d
 `DISPATCH_MOBILE_CHAT_DEMO_ECHO=<seconds>` its peer answers what is sent, streamed after that long), `DISPATCH_MOBILE_AUTHORIZE_KEYS`,
 `DISPATCH_MOBILE_HOST_ENV`. Launch arguments open screens and pin state for tests and screenshots: `-DispatchTabsSample`
 and `-DispatchTabsShow …` (`SpacesRoot`), `-DispatchSpacesMockup`, `-DispatchTabsSegment`, `-DispatchTabsFilesMode`,
-`-DispatchFilesFolder`, `-DispatchFilesPreview`, `-DispatchTabsFilesRoute`, `-DispatchReviewDiff`, `-DispatchReviewSheet`,
+`-DispatchFilesFolder`, `-DispatchFilesPreview`, `-DispatchTabsFilesRoute` (`commits:<revision>[:<path>]`,
+`commits:uncommitted[:<path>]`),
 `-DispatchHostStats`, `-DispatchHostDetail`, `-DispatchSettingsShow G1…G5`, `-DispatchHardwareKeyboard YES|NO`,
 `-DispatchTerminalEcho keys`, `-DispatchLowPower YES`, `-DispatchSplitMemory YES`, `-DispatchTabsScript`.
 `grep -rn 'forKey: "Dispatch' Mobile` lists them with their parsers. The demo (`Mobile/Demo`: mba2, studio and ai through the scripted
@@ -1031,7 +1040,7 @@ SwiftUI `.commands`; one table (`MobileCommand`) feeds the menu bar, the ⌘-hol
 | Dispatch | Settings… ⌘, |
 | File | New Tab ⌘T, New Space… ⌘N, New Chat… ⌥⌘N, New Host…; Rename Tab…, Rename Space…; Close Tab ⌘W, Close Space… ⇧⌘W, Detach Space |
 | Edit | the system's items, then Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G (the terminal's search or the conversation's), Clear Screen ⌘K, Attach Files… ⇧⌘A |
-| View | Increase, Decrease, Reset Font Size ⌘+ ⌘- ⌘0; Toggle Sidebar ⌃⌘S, Split Right ⌘D, Split Down ⇧⌘D, Merge Panes, Single, Side by Side, Stacked, Two Above One, Grid, Switch Terminal / Chat ⇧⌘C, Switch Terminal / Files ⇧⌘F, Review Changes ⇧⌘U, Commits ⇧⌘L |
+| View | Increase, Decrease, Reset Font Size ⌘+ ⌘- ⌘0; Toggle Sidebar ⌃⌘S, Split Right ⌘D, Split Down ⇧⌘D, Merge Panes, Single, Side by Side, Stacked, Two Above One, Grid, Switch Terminal / Chat ⇧⌘C, Switch Terminal / Files ⇧⌘F, Commits ⇧⌘L |
 | Navigate | Spaces ⌘1, Agents ⌘2; Next and Previous Attention ⌘J ⇧⌘J; Previous and Next Tab ⌘[ ⌘]; Previous and Next Pane ⌥⌘[ ⌥⌘] |
 | Help | Keyboard Shortcuts ⌘/ |
 

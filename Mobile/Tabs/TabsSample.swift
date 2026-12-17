@@ -209,9 +209,6 @@ enum TabsSample {
             }
         }
     }
-
-    /// The review comments the sample's tabs carry (H0's Files badge, H2's Review badge).
-    static let reviewCount = 3
 }
 
 #Preview("M2a Tabs") {

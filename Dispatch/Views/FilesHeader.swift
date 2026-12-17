@@ -1,20 +1,18 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The 34 pt bar over the tab (F2a, F4a), laid out the same on every tab: the tab's name, where you are, then (on
-/// Review and Commits) Create Review with the comments' count; at the trailing end the search, on Commits the
-/// filter (`GitLogFilterButton`), and the Single view toggle (where two views fit: one view or both). The mode's label keeps its width drilled or not (`FilesBackButton.label`).
+/// The 34 pt bar over the tab (F2a, F4a), laid out the same on every tab: the tab's name, where you are; at the
+/// trailing end the search, on Commits the filter (`GitLogFilterButton`), and the Single view toggle (where two views
+/// fit: one view or both). The mode's label keeps its width drilled or not (`FilesBackButton.label`).
 /// Where you are is the path as crumbs on Files (a right click offering Finder's folder menu, the follow-the-shell link
-/// after it, the host first), and on Review and Commits the repository and its branch. The Files tab shows nothing of
-/// git. The files tabs are not here: the strip's mode button names the one shown and its menu switches (and ⌃⌘1–5).
+/// after it, the host first), and on Commits the repository and its branch. The Files tab shows nothing of git. The
+/// files tabs are not here: the strip's mode button names the one shown and its menu switches (and ⌃⌘1–4).
 /// On one column with a row's detail in the list's place (`FilesSession.drilled`) the name is a button back to the list,
-/// what is open follows it (the file; the change, a menu of the others; the commit's subject), and on the git tabs ↑ ↓
-/// step to the next change or commit.
+/// what is open follows it (the file; the commit's subject, or a commit's file), and on Commits ↑ ↓ step to the next
+/// commit or file.
 struct FilesHeader: View {
     @Bindable var session: FilesSession
     let root: String?
-    /// The tab's pane has the keyboard: ⇧⌘⏎ is Create review's.
-    var focused = true
     @Environment(\.appTypography) private var typography
     @Environment(\.chatTheme) private var theme
     /// Room for the floating mode switch over the header's trailing end.
@@ -22,8 +20,6 @@ struct FilesHeader: View {
     @FocusState private var filterFocused: Bool
     /// The search shows as its glyph until clicked or ⌘F, and folds back once it is empty and loses focus.
     @State private var searching = false
-    /// The one-column Review's list of changes is open under the change's name.
-    @State private var choosingChange = false
     private var glass: Bool { LiquidGlassStore.shared.active }
     /// The bar's height.
     static func height(_ typography: AppTypography) -> CGFloat { typography.expanded(34) }
@@ -50,10 +46,6 @@ struct FilesHeader: View {
             .clipped()
             .layoutPriority(0.5)
             if session.tab == .files, session.source?.readOnly == true { FilesReadOnlyTag() }
-            // One review for both git tabs: a commit's lines take comments too.
-            if session.tab != .files, session.gitUnavailable == nil {
-                ReviewHeaderButton(session: session, focused: focused).layoutPriority(1)
-            }
             // Why cd Here typed nothing: here, so it shows whichever pane is shown or hidden.
             if let notice = FilesTerminalNotices.shared.notice(for: session.id) {
                 Text(verbatim: notice)
@@ -110,7 +102,7 @@ struct FilesHeader: View {
             if text.isEmpty, !filterFocused { searching = false }
         }
         // Moving between Commits' rows keeps its search open.
-        .onChange(of: session.tab == .files ? 0 : session.showsLog ? 1 : 2) { _, _ in searching = false }
+        .onChange(of: session.tab) { _, _ in searching = false }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("files-header")
     }
@@ -119,7 +111,6 @@ struct FilesHeader: View {
     static func title(_ tab: FilesTab) -> String {
         switch tab {
         case .files: "Files"
-        case .changes: "Review"
         case .commits: "Commits"
         }
     }
@@ -141,8 +132,8 @@ struct FilesHeader: View {
         }
     }
 
-    /// What one column shows in the list's place: the file previewed, the change (its name a menu of the others, then
-    /// where it is among them), the commit's subject.
+    /// What one column shows in the list's place: the file previewed, the commit's subject (or a commit's file, then
+    /// where it is among the commit's files).
     @ViewBuilder private var opened: some View {
         let palette = Chrome.palette
         switch session.tab {
@@ -155,25 +146,14 @@ struct FilesHeader: View {
                 .truncationMode(.middle)
                 .help(path ?? "")
                 .accessibilityIdentifier("files-opened")
-        case .changes:
-            let changes = session.orderedChanges
-            if let index = changes.firstIndex(where: { $0.id == session.changesSelection }) {
-                let change = changes[index]
-                HStack(spacing: 8) {
-                    changesMenu(change, changes)
-                    if changes.count > 1 {
-                        Text(verbatim: "\(index + 1) of \(changes.count)")
-                            .font(typography, .caption)
-                            .foregroundStyle(palette.detail)
-                            .fixedSize()
-                            .accessibilityIdentifier("files-opened-position")
-                    }
-                }
-            }
         case .commits where session.drilledFile:
             // A commit's file: its name (the path in its tooltip), then where it is among the commit's files.
-            let files = session.commitDetail?.files ?? []
-            if let path = session.commitFile {
+            let files = session.showsUncommitted ? session.orderedChanges.map(\.path)
+                : (session.commitDetail?.files ?? []).map(\.path)
+            let index = session.showsUncommitted ? session.orderedChanges.firstIndex { $0.id == session.changesSelection }
+                : session.commitFile.flatMap { path in files.firstIndex(of: path) }
+            if let index, files.indices.contains(index) {
+                let path = files[index]
                 HStack(spacing: 8) {
                     Text(verbatim: FilesPath.name(path))
                         .font(typography, .label, weight: .semibold)
@@ -182,7 +162,7 @@ struct FilesHeader: View {
                         .truncationMode(.middle)
                         .help(path)
                         .accessibilityIdentifier("files-opened")
-                    if files.count > 1, let index = files.firstIndex(where: { $0.path == path }) {
+                    if files.count > 1 {
                         Text(verbatim: "\(index + 1) of \(files.count)")
                             .font(typography, .caption)
                             .foregroundStyle(palette.detail)
@@ -192,7 +172,13 @@ struct FilesHeader: View {
                 }
             }
         case .commits:
-            if let commit = GitCommitsText.selected(session) {
+            if session.showsUncommitted {
+                Text("Uncommitted changes")
+                    .font(typography, .label, weight: .semibold)
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("files-opened")
+            } else if let commit = GitCommitsText.selected(session) {
                 Text(verbatim: commit.subject)
                     .font(typography, .label, weight: .semibold)
                     .foregroundStyle(palette.ink)
@@ -203,36 +189,9 @@ struct FilesHeader: View {
         }
     }
 
-    /// The change shown; a click lists every change (by area, the shown one checked) to show another.
-    private func changesMenu(_ change: GitChange, _ changes: [GitChange]) -> some View {
-        let palette = Chrome.palette
-        return Button { choosingChange = true } label: {
-            HStack(spacing: 6) {
-                GitChangeBadge(kind: change.kind, side: 14, plain: true)
-                Text(verbatim: change.name)
-                    .font(typography, .label, weight: .semibold)
-                    .foregroundStyle(palette.ink)
-                    .truncationMode(.middle)
-                Image(systemName: "chevron.up.chevron.down").font(typography.symbol(.micro, weight: .semibold))
-            }
-            .lineLimit(1)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(change.path)
-        .accessibilityLabel(change.path)
-        .accessibilityIdentifier("files-opened")
-        .popover(isPresented: $choosingChange, arrowEdge: .bottom) {
-            FilesChangeChooser(changes: changes, selection: session.changesSelection) { id in
-                session.changesSelection = id
-                choosingChange = false
-            }
-        }
-    }
-
     /// ↑ or ↓ on one column: the previous or next change or commit, in the list's order.
     private func stepButton(_ delta: Int) -> some View {
-        let noun = session.drilledFile ? "file" : session.tab == .commits ? "commit" : "change"
+        let noun = session.drilledFile ? "file" : "commit"
         return Button { session.step(by: delta) } label: {
             Image(systemName: delta < 0 ? "chevron.up" : "chevron.down")
                 .font(typography.symbol(.body))
@@ -344,8 +303,8 @@ struct FilesHeader: View {
         .accessibilityIdentifier("files-follow-shell")
     }
 
-    /// "main · 2 ahead of origin/main · 4 files uncommitted · Commits ⌃⌘5".
-    /// Review's and Commits' place: the repository's name, its branch and how far it is from its upstream. No host and
+    /// "main · 2 ahead of origin/main · 4 files uncommitted · Commits ⌃⌘4".
+    /// Commits' place: the repository's name, its branch and how far it is from its upstream. No host and
     /// no path: on these tabs neither changes what they show, and the crumbs' clicks are the Files tab's.
     private var repositoryLine: some View {
         let palette = Chrome.palette
@@ -434,10 +393,9 @@ struct FilesHeader: View {
 
     // MARK: Search, sort
 
-    /// What the shown tab's search holds: the list's filter, the Review tab's or the log's.
+    /// What the shown tab's search holds: the list's filter or the log's.
     private var searchText: String {
-        if session.tab == .files { return session.filter }
-        return session.showsLog ? session.logFilter : session.changesFilter
+        session.tab == .files ? session.filter : session.logFilter
     }
 
     /// The same place and the same behaviour on every tab: the glyph, or the field while it is open or holds text.
@@ -446,10 +404,6 @@ struct FilesHeader: View {
             if session.tab == .files {
                 filterField($session.filter, prompt: "Filter", help: "Filter this folder’s list by name · ⌘F",
                             identifier: "files-filter")
-                    .layoutPriority(1)
-            } else if !session.showsLog {
-                filterField($session.changesFilter, prompt: "Search changes", help: "Search the changed files · ⌘F",
-                            identifier: "git-changes-filter")
                     .layoutPriority(1)
             } else {
                 GitCommitsFilterField(session: session, focusOnAppear: searching, fold: { searching = false })
@@ -518,7 +472,7 @@ struct FilesHeader: View {
 
 }
 
-/// ⌥⌘P: Single view, one view at a time, or the list with its detail (the preview, the change's diff, the commit's
+/// ⌥⌘P: Single view, one view at a time, or the list with its detail (the preview, the commit's
 /// detail) beside or under it. Arrows drawn in while one view shows (lit), drawn out while both do, on every tab. In the
 /// files header, and in a previewed file's bar when that takes the header's place, at the same trailing spot.
 struct FilesViewsToggle: View {
@@ -527,7 +481,7 @@ struct FilesViewsToggle: View {
 
     var body: some View {
         let single = session.splitNarrow
-        let pane = session.tab == .files ? "preview" : session.showsLog ? "details" : "diff"
+        let pane = session.tab == .files ? "preview" : "details"
         return Button {
             session.toggleViews()
         } label: {
@@ -545,7 +499,7 @@ struct FilesViewsToggle: View {
 }
 
 /// One column with a detail in the list's place: back to the list ("‹" and the tab's name on a pill), as esc. It leads
-/// the files header on Review and Commits, and the preview's own header on Files, which then stands for both.
+/// the files header on Commits, and the preview's own header on Files, which then stands for both.
 struct FilesBackButton: View {
     let session: FilesSession
     @Environment(\.appTypography) private var typography
@@ -584,57 +538,6 @@ struct FilesBackButton: View {
         .lineLimit(1)
         .padding(.horizontal, 9)
         .frame(height: typography.expanded(22))
-    }
-}
-
-/// The one-column Review's changes under the shown one's name, as the list groups them: each with its letter, name
-/// and folder, the shown one checked; a click shows it.
-private struct FilesChangeChooser: View {
-    let changes: [GitChange]
-    let selection: String?
-    let choose: (String) -> Void
-    @Environment(\.appTypography) private var typography
-
-    var body: some View {
-        let palette = Chrome.palette
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(GitChangeArea.allCases, id: \.self) { area in
-                    let inArea = changes.filter { $0.area == area }
-                    if !inArea.isEmpty {
-                        Text(GitChangesText.title(area))
-                            .font(typography, .caption, weight: .semibold)
-                            .foregroundStyle(palette.detail)
-                            .padding(.leading, 30).padding(.top, 6).padding(.bottom, 2)
-                        ForEach(inArea) { change in
-                            Button { choose(change.id) } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "checkmark").font(typography.symbol(.caption, weight: .semibold))
-                                        .opacity(change.id == selection ? 1 : 0)
-                                        .frame(width: 14)
-                                    GitChangeBadge(kind: change.kind, side: 14, plain: true)
-                                    Text(verbatim: change.name).foregroundStyle(palette.ink)
-                                    Text(verbatim: GitChangesText.folder(change)).foregroundStyle(palette.detail)
-                                        .truncationMode(.head)
-                                    Spacer(minLength: 0)
-                                }
-                                .font(typography, .body)
-                                .lineLimit(1)
-                                .padding(.horizontal, 8)
-                                .frame(height: typography.expanded(24))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("files-change-choice-\(change.id)")
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, 6)
-        }
-        .frame(width: typography.expanded(320))
-        .frame(maxHeight: typography.expanded(360))
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

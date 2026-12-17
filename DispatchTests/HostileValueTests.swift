@@ -225,7 +225,7 @@ final class HostileValueTests: XCTestCase {
         }
     }
 
-    // MARK: Git states (GitLink, both apps' Changes, Commits and Review)
+    // MARK: Git states (GitLink, both apps' Commits and uncommitted changes)
 
     func testGitStatesFromAHostBecomeModels() async throws {
         var values = HostileValues(seed: 0x5EED_0004)

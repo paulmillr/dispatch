@@ -170,12 +170,12 @@ final class TabsQueryTests: RecordedCase {
         let (model, _) = model()
         let claude = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "herdr:app:1")))
         let usual = model.label(of: claude, host: nil)
-        model.filesName = { _, mode in mode == .files ? "auth/token.ts" : "Review main" }
+        model.filesName = { _, mode in mode == .files ? "auth/token.ts" : "Commits main" }
         XCTAssertEqual(model.label(of: claude, host: nil), usual, "not on Files")
         model.segments[claude.ref] = .files
         XCTAssertEqual(model.label(of: claude, host: nil), "auth/token.ts")
-        model.filesModes[claude.ref] = .review
-        XCTAssertEqual(model.label(of: claude, host: nil), "Review main")
+        model.filesModes[claude.ref] = .commits
+        XCTAssertEqual(model.label(of: claude, host: nil), "Commits main")
         model.segments[claude.ref] = .chat
         XCTAssertEqual(model.label(of: claude, host: nil), usual)
     }

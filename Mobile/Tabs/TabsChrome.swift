@@ -441,7 +441,7 @@ extension EnvironmentValues {
     /// The iPad split's detail column: its tab's header carries the sidebar button (`TabsSidebarPill`).
     @Entry var tabsSidebarToggle: TabsSidebarToggle? = nil
     /// The iPad split's detail column: its tab has the strip above it (`PadStrip`) instead of the header and capsule,
-    /// the modes' context row under it, and Review and Commits beside their panes (`TabScreen`).
+    /// the modes' context row under it, and Commits beside its pane (`TabScreen`).
     @Entry var tabsPadStrip = false
     /// The iPad split's sidebar (`PadSidebar`): Spaces is the tree alone, a space's row shows its tab beside the sidebar
     /// (`tabsSelectSpace`), the host's glyph shows its stats in a popover.

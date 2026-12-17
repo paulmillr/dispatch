@@ -27,7 +27,6 @@ enum Screens {
         case "K6-host": HostScreen(offline: false)
         case "K6b-host-offline": HostScreen(offline: true)
         case "K7-complication": ComplicationNoteScreen()
-        case "K8-review": ReviewSentScreen()
         default: Text("screen \(id)").font(.title3)
         }
     }

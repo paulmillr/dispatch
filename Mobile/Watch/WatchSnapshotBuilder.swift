@@ -13,8 +13,6 @@ struct WatchSnapshotBuilder {
     var protectedDataAvailable = true
     /// The hosts' statistics (`WatchHost.stats`); nil: none sent.
     var stats: (any WatchStatsSource)? = nil
-    /// Reviews just sent, their Undo still open (`WatchSnapshot.reviews`).
-    var reviews: WatchReviewEvents? = nil
 
     func build(at now: Date = Date()) -> WatchSnapshot {
         let hosts = composition.hosts, conversations = composition.conversations
@@ -26,7 +24,7 @@ struct WatchSnapshotBuilder {
         return WatchSnapshot(generated: now, phone: phone,
                              hosts: sessions.map { host($0, sameMachine: sameMachine[$0.id]) },
                              conversations: conversations.conversations.map(conversation),
-                             spaces: spaces(), tabs: tabs(), reviews: reviews?.open(at: now) ?? [])
+                             spaces: spaces(), tabs: tabs())
     }
 
     // MARK: Hosts

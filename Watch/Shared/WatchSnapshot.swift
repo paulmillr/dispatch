@@ -23,12 +23,9 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var tabs: [WatchTab]
     /// The phone left rows out to fit `WatchLimits.snapshotBytes` (the oldest conversations and tabs go first).
     var truncated = false
-    /// Reviews the phone sent whose undo window is still open (`WatchReviewEvents`), newest last: the watch shows the
-    /// latest with Undo until its deadline.
-    var reviews: [WatchReviewSent] = []
 
     init(generated: Date, phone: WatchPhone, hosts: [WatchHost], conversations: [WatchConversation] = [],
-         spaces: [WatchSpace] = [], tabs: [WatchTab] = [], truncated: Bool = false, reviews: [WatchReviewSent] = []) {
+         spaces: [WatchSpace] = [], tabs: [WatchTab] = [], truncated: Bool = false) {
         self.generated = generated
         self.phone = phone
         self.hosts = hosts
@@ -36,11 +33,10 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         self.spaces = spaces
         self.tabs = tabs
         self.truncated = truncated
-        self.reviews = reviews
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, generated, phone, hosts, conversations, spaces, tabs, truncated, reviews
+        case version, generated, phone, hosts, conversations, spaces, tabs, truncated
     }
 
     /// Lists decode per entry: one row a newer phone wrote differently drops that row, not the snapshot.
@@ -54,7 +50,6 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         spaces = values.watchList(WatchSpace.self, forKey: .spaces)
         tabs = values.watchList(WatchTab.self, forKey: .tabs)
         truncated = (try? values.decodeIfPresent(Bool.self, forKey: .truncated)) ?? false
-        reviews = values.watchList(WatchReviewSent.self, forKey: .reviews)
     }
 }
 
@@ -452,43 +447,6 @@ struct WatchHostStats: Codable, Equatable, Sendable {
         try values.encodeIfPresent(sampled, forKey: .sampled)
         if stale { try values.encode(true, forKey: .stale) }
     }
-}
-
-/// A review the phone just sent to an agent (the Review tab's Send), mirrored on the wrist with Undo until `undoUntil`
-/// (`WatchReviewEvents` on the phone).
-struct WatchReviewSent: Codable, Equatable, Sendable, Identifiable {
-    /// The phone's event id: what `undoReview` names.
-    var id: String
-    var host: String
-    /// The conversation it went to (`WatchConversationKey.node`).
-    var node: String
-    /// "claude", "codex", "pi": the glyph and "then claude reads it".
-    var agent: String?
-    /// The conversation's name, as its Agents row says it.
-    var title: String
-    var comments: Int
-    var files: Int
-    var sent: Date
-    /// Until when Undo takes it back; after it the agent has it.
-    var undoUntil: Date
-
-    init(id: String, host: String, node: String, agent: String? = nil, title: String, comments: Int, files: Int, sent: Date,
-         undoUntil: Date) {
-        self.id = id
-        self.host = host
-        self.node = node
-        self.agent = agent
-        self.title = title
-        self.comments = comments
-        self.files = files
-        self.sent = sent
-        self.undoUntil = undoUntil
-    }
-
-    var key: WatchConversationKey { WatchConversationKey(host: host, node: node) }
-
-    /// Undo still takes it back at `date`.
-    func undoable(at date: Date) -> Bool { date < undoUntil }
 }
 
 extension KeyedDecodingContainer {

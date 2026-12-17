@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 /// The diff view's pure side: unified diffs as git prints them parsed into hunks and
-/// numbered lines, the fold rule, the Source fallback, and the Review tab's words. Fixtures are real `git diff` output.
+/// numbered lines, the fold rule, the Source fallback, and the uncommitted changes' words. Fixtures are real `git diff` output.
 @MainActor
 final class GitDiffTests: RecordedCase {
     private typealias Row = GitDiffPresentation.Row
@@ -83,14 +83,6 @@ final class GitDiffTests: RecordedCase {
             """)
         XCTAssertTrue(GitDiffView.hunkText(diff, 1).hasPrefix("@@ -6,8 +7,9 @@ export async function handleWebhook\n"))
         XCTAssertEqual(GitDiffView.hunkText(diff, 9), "")
-    }
-
-    /// Review with nothing uncommitted says where comments can still be written, or that some are still to send.
-    func testTheEmptyReviewTabPointsAtCommitsAndHeldComments() {
-        XCTAssertEqual(GitChangesText.empty(comments: 0),
-                       "No changes · the working tree matches HEAD\nComment on a commit’s lines in Commits (⌃⌘5)")
-        XCTAssertEqual(GitChangesText.empty(comments: 2),
-                       "No changes · the working tree matches HEAD\n2 comments still to send · Create Review")
     }
 
     func testDiffWithoutTrailingNewlineParsesTheSame() {

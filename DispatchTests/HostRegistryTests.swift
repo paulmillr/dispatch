@@ -69,13 +69,12 @@ final class HostRegistryTests: RecordedCase {
         XCTAssertEqual(login.machine, login, "Only verified ids carry a uid")
     }
 
-    func testTheFirstLoginTakesOverAMachinesSavedRecordAndEveryLoginKeepsItsReviewKey() throws {
+    func testTheFirstLoginTakesOverAMachinesSavedRecord() throws {
         let suite = "HostRegistryTests-\(System.uuid())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let machine = HostID.authenticated("machine"), key = System.uuid(), color = try XCTUnwrap(HostColor.allCases.first)
+        let machine = HostID.authenticated("machine"), color = try XCTUnwrap(HostColor.allCases.first)
         let saved = HostRecord(id: machine, name: "build", destinations: ["alice@build", "root@build"], order: 0, colorName: color.rawValue)
         defaults.set(try JSONEncoder().encode([saved]), forKey: "HostRegistry.v1")
-        defaults.set([machine.rawValue: key.uuidString], forKey: "HostRegistry.keys.v1")
 
         let hosts = HostRegistry(defaults: defaults), first = System.uuid(), second = System.uuid(), a = System.uuid(), b = System.uuid()
         hosts.begin(first, generation: a, destination: "alice@build")
@@ -85,13 +84,11 @@ final class HostRegistryTests: RecordedCase {
         XCTAssertEqual(hosts.record(alice).name, "build")
         XCTAssertEqual(hosts.record(alice).destinations, ["alice@build"], "The other account's destination is not this login's")
         XCTAssertEqual(hosts.record(alice).color, color)
-        XCTAssertEqual(hosts.key(for: alice), key)
 
         hosts.begin(second, generation: b, destination: "root@build")
         hosts.update(second, generation: b, destination: "root@build", greeting: greeting("machine", uid: 0), state: .connected)
         let root = HostID.authenticated("machine", uid: 0)
         XCTAssertEqual(hosts.record(root).color, color)
-        XCTAssertEqual(hosts.key(for: root), key, "Reviews made while the logins were one host stay with both")
         XCTAssertEqual(hosts.record(alice).name, "alice@build")
     }
 

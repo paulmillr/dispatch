@@ -687,7 +687,6 @@ extension TestSupport {
         let colors = HostColorStore.shared
         let choices = colors.choices, automatic = colors.automatic, enabled = colors.enabled, vision = colors.vision
         let persist = colors.persist
-        let review = ReviewRepository.shared
         let open = NotificationRoute.shared.open
         restoreCase = {
             MobileAttachmentThumbnails.shared.removeAll()
@@ -696,7 +695,6 @@ extension TestSupport {
                 if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
             }
             colors.choices = choices; colors.automatic = automatic; colors.enabled = enabled; colors.vision = vision; colors.persist = persist
-            ReviewRepository.use(review)
             NotificationRoute.shared.open = { _ in }
             NotificationRoute.shared.open = open
         }
@@ -704,7 +702,6 @@ extension TestSupport {
         UIPasteboard.general.items = []
         for key in keys { UserDefaults.standard.removeObject(forKey: key) }
         colors.choices = [:]; colors.automatic = [:]; colors.enabled = true; colors.vision = .typical; colors.persist = { _ in }
-        ReviewRepository.use(ReviewRepository(store: ReviewMemoryStore()))
         NotificationRoute.shared.open = { _ in }
         NotificationRoute.shared.open = nil
     }
@@ -712,9 +709,9 @@ extension TestSupport {
     private static var restoreCase: (() -> Void)?
 
     /// The helper still reads real Git/files; only its cache belongs to this fixture.
-    static func reviewReader(_ route: UInt64, memory: ReviewGitMemory = ReviewGitMemory()) -> ReviewGitReader {
-        let git = ReviewHelperGit(source: HelperMobileFilesSource(route: route, host: "the host"), memory: memory)
-        return ReviewGitReader(status: { try await git.status($0) }, diff: { try await git.diff($0, $1) },
+    static func workingTreeReader(_ route: UInt64, memory: WorkingTreeMemory = WorkingTreeMemory()) -> WorkingTreeReader {
+        let git = WorkingTreeHelperGit(source: HelperMobileFilesSource(route: route, host: "the host"), memory: memory)
+        return WorkingTreeReader(status: { try await git.status($0) }, diff: { try await git.diff($0, $1) },
                                text: { try await git.text($0) }, forget: { git.memory.forget(git.key($0)) })
     }
 

@@ -37,11 +37,6 @@ struct WatchRoot: View {
             .navigationDestination(for: WatchSpaceRoute.self) { SpaceScreen(model: model, route: $0) }
             .navigationDestination(for: WatchTabRoute.self) { TabDetailScreen(model: model, route: $0) }
         }
-        // A review the phone just sent (K8), over whatever shows, while its Undo is open; after a thread's own sheet closes.
-        .sheet(item: Binding(get: { router.childSheet ? nil : model.review },
-                             set: { if $0 == nil, !router.childSheet { model.dismissReview() } })) { review in
-            ReviewSentScreen(model: model, review: review)
-        }
         // A complication's tap (`WatchComplicationEntry.url`).
         .onOpenURL { router.open(url: $0) }
         .onAppear(perform: route)

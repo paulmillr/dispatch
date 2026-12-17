@@ -300,16 +300,15 @@ extension MobileComposition {
         }
         var message: String {
             switch self {
-            case .everything: "Removes every host, the keys and passwords in the Keychain, trusted host keys, decision history, read markers, cached lists, drafts, review comments, queued messages and remembered models from this \(MobileDevice.name). Nothing changes on your hosts."
-            case .keepingKeys: "Removes every host, their passwords, trusted host keys, decision history, read markers, cached lists, drafts, review comments, queued messages and remembered models from this \(MobileDevice.name). Your SSH keys and their passphrases stay, for new hosts. Nothing changes on your hosts."
+            case .everything: "Removes every host, the keys and passwords in the Keychain, trusted host keys, decision history, read markers, cached lists, drafts, queued messages and remembered models from this \(MobileDevice.name). Nothing changes on your hosts."
+            case .keepingKeys: "Removes every host, their passwords, trusted host keys, decision history, read markers, cached lists, drafts, queued messages and remembered models from this \(MobileDevice.name). Your SSH keys and their passphrases stay, for new hosts. Nothing changes on your hosts."
             }
         }
     }
 
     /// Settings' Remove all data: every host (its session ends, its password goes), every key and Keychain secret, the
     /// trusted host keys, the seen markers and mutes, the cache, drafts and the outbox, the transcripts kept in memory and saved (`chat-history`),
-    /// the review comments
-    /// (`reviews.json`), the remembered agents and models (`chat-models.json`) and Spaces' per-host values (recent space, collapsed hosts, space order: `spaces.json`, and
+    /// the remembered agents and models (`chat-models.json`) and Spaces' per-host values (recent space, collapsed hosts, space order: `spaces.json`, and
     /// any left in UserDefaults by an older build); background refresh turns off and its notifications and the badge
     /// go. Appearance, the theme, the fonts and font sizes, the notification switches and Spaces' menu stay. `keepingKeys`: the SSH keys, their Keychain items (private keys and
     /// passphrases) stay too; host passwords still go.
@@ -338,7 +337,6 @@ extension MobileComposition {
         conversations.drafts.flush()
         cache.removeAll()
         modelMemory.removeAll()
-        review.removeAll()
         tabs.removeDeviceState()
         SafetyHistory.shared.erase()
         MobileFiles.removeUnreadable()

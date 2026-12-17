@@ -532,7 +532,7 @@ struct FilesLoadingView: View {
 }
 
 /// A file's preview pushed from its row zooms out of the row and, on the way back, into it, as Photos opens a photo;
-/// pushed from anywhere else (Review's and Commits' changes, a folder's breadcrumb) it slides in as every push does.
+/// pushed from anywhere else (Commits' changes, a folder's breadcrumb) it slides in as every push does.
 /// One per navigation stack (`filesZoomScope`), around it, so the rows and the screens it pushes share the namespace.
 struct FilesZoom {
     let namespace: Namespace.ID
@@ -577,7 +577,7 @@ private struct FilesZoomSource: ViewModifier {
 
 /// A pushed Files screen (`TabsDestination`): it zooms when its path is the row just tapped (`FilesZoomTap`). The
 /// choice is kept from the first draw, so a redraw mid-way or on the way back never changes the transition, and the
-/// tap is forgotten once the screen shows: a later push of the same path from Review slides in.
+/// tap is forgotten once the screen shows: a later push of the same path from elsewhere slides in.
 struct FilesZoomed<Content: View>: View {
     let path: String?
     @ViewBuilder var content: Content

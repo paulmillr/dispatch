@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Variant D: Terminal / Chat / Files as the top capsule (glyph + title); inside Files, the system bottom tab bar
-/// carries Files / Review / Commits with the badge and the accessory slot. Terminal and Chat keep their bottoms.
+/// carries Files / Commits and the accessory slot. Terminal and Chat keep their bottoms.
 struct SegmentCapsule: View {
     let items: [(String, String)] = [("Terminal", "apple.terminal"), ("Chat", "dispatch.chat"), ("Files", "folder")]
     var selected = 2
@@ -29,15 +29,15 @@ struct SegmentCapsule: View {
 }
 
 enum FilesTabMode: Int, CaseIterable, Identifiable {
-    case files, review, commits
+    case files, commits
     var id: Int { rawValue }
-    var title: String { switch self { case .files: "Files"; case .review: "Review"; case .commits: "Commits" } }
-    var symbol: String { switch self { case .files: "folder"; case .review: "pencil.and.list.clipboard"; case .commits: "clock.arrow.circlepath" } }
+    var title: String { switch self { case .files: "Files"; case .commits: "Commits" } }
+    var symbol: String { switch self { case .files: "folder"; case .commits: "clock.arrow.circlepath" } }
 }
 
 /// A tab in Files, as the app ships it (`TabFilesSegment`): the shipped header (Back, the title capsule, the mode button
-/// lit on the mode's glyph: the folder, Review's clipboard, Commits' clock; Files' modes are in its menu), under it the
-/// mode's own row (its place and its buttons); the mode's accessory (Create review) a glass capsule at the bottom.
+/// lit on the mode's glyph: the folder, Commits' clock; Files' modes are in its menu), under it the mode's own row (its
+/// place and its buttons); the mode's accessory (offline) a glass capsule at the bottom.
 struct HybridShell<Content: View, Context: View, Trailing: View, Accessory: View>: View {
     let mode: FilesTabMode
     var hasAccessory = false
@@ -87,48 +87,6 @@ struct HybridFilesScreen: View {
                         FileRow(file: file, last: index == MockFiles.src.count - 1)
                     }
                     Text("9 items").font(.footnote).foregroundStyle(.tertiary).padding(.top, 14)
-                }
-            }
-        }
-    }
-}
-
-struct HybridReviewScreen: View {
-    var body: some View {
-        HybridShell(mode: .review, hasAccessory: true) {
-            HStack(spacing: 4) {
-                Text(MockGit.branch).font(.subheadline.weight(.semibold))
-                Text("· 8 files").font(.subheadline).foregroundStyle(.secondary)
-                Counts(add: MockGit.additions, del: MockGit.deletions, font: .system(.subheadline, design: .monospaced))
-            }
-            .lineLimit(1)
-        } trailing: {
-            BarButton(symbol: "magnifyingglass")
-        } accessory: {
-            HStack(spacing: 10) {
-                Image(systemName: "paperplane.fill")
-                Text("Create review").font(.body.weight(.semibold))
-                Text("3 comments on 2 files").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            .foregroundStyle(Color.dispatchPink)
-            .padding(.horizontal, 16)
-        } content: {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach([MockChange.Area.staged, .unstaged, .untracked], id: \.rawValue) { area in
-                        let rows = MockGit.changes.filter { $0.area == area }
-                        SectionHeader(title: area.rawValue, count: rows.count)
-                        VStack(spacing: 0) {
-                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, change in
-                                ChangeRow(change: change, last: index == rows.count - 1)
-                            }
-                        }
-                        .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12))
-                        .padding(.horizontal, 12)
-                    }
-                    Color.clear.frame(height: 40)
                 }
             }
         }

@@ -8,15 +8,13 @@ final class HelperFilesSource: FilesSource, Sendable {
     let endpoint: FilesEndpoint
     let home: String?
     let hostLabel: String?
-    let hostIdentity: String?
     /// The connection's grant has Files without Copy files in: copies into this host are refused before they start.
     let readOnly: Bool
 
-    init(endpoint: FilesEndpoint, home: String?, hostLabel: String?, readOnly: Bool = false, hostIdentity: String? = nil) {
+    init(endpoint: FilesEndpoint, home: String?, hostLabel: String?, readOnly: Bool = false) {
         self.endpoint = endpoint
         self.home = home
         self.hostLabel = hostLabel
-        self.hostIdentity = hostIdentity
         self.readOnly = readOnly
     }
 

@@ -24,8 +24,6 @@ final class ScriptedWatchLink: WatchLink {
         case mockup
         /// The mockups' data with mba2 offline since 2:02 PM (K6b).
         case mockupOffline = "mockup-offline"
-        /// The mockups' data with a review just sent from the phone (K8).
-        case mockupReview = "mockup-review"
     }
 
     private(set) var snapshot: WatchSnapshot?
@@ -45,8 +43,6 @@ final class ScriptedWatchLink: WatchLink {
     private(set) var opened: [WatchConversationKey] = []
     /// What `open` answers; nil: shown in the foreground, else notified.
     var openOutcome: WatchOpenOutcome?
-    /// Reviews taken back by Undo, in order.
-    private(set) var undone: [String] = []
     private let now: () -> Date
     private var counter = 0
 
@@ -60,8 +56,8 @@ final class ScriptedWatchLink: WatchLink {
         case .empty:
             snapshot = WatchSnapshot(generated: base, phone: WatchPhone(foreground: true), hosts: [])
             threads = [:]
-        case .mockup, .mockupOffline, .mockupReview:
-            snapshot = WatchFixtures.mockup(now: base, offline: scenario == .mockupOffline, review: scenario == .mockupReview)
+        case .mockup, .mockupOffline:
+            snapshot = WatchFixtures.mockup(now: base, offline: scenario == .mockupOffline)
             threads = WatchFixtures.mockupThreads(now: base)
         case .demo, .unreachable, .locked:
             var demo = WatchFixtures.demo(now: base)
@@ -101,7 +97,7 @@ final class ScriptedWatchLink: WatchLink {
         if let id = action.conversation?.host, let host = snapshot?.hosts.first(where: { $0.id == id }), host.blocked != nil {
             switch action {
             case .answer, .stop, .resume, .sendQueuedNow: return .failure(.openPhone(host: host.name))
-            case .hello, .refresh, .thread, .send, .removeQueued, .markSeen, .openOnPhone, .undoReview, .unknown: break
+            case .hello, .refresh, .thread, .send, .removeQueued, .markSeen, .openOnPhone, .unknown: break
             }
         }
         switch action {
@@ -124,17 +120,6 @@ final class ScriptedWatchLink: WatchLink {
             guard threads[key] != nil || snapshot?.conversations.contains(where: { $0.key == key }) == true else { return missing(key) }
             opened.append(key)
             return .opened(openOutcome ?? (snapshot?.phone.foreground == true ? .shown : .notified))
-        case .undoReview(let id):
-            guard var next = snapshot, let event = next.reviews.first(where: { $0.id == id }) else {
-                return .failure(WatchFailure(.requestEnded, "This review is no longer waiting."))
-            }
-            guard event.undoable(at: now()) else { return .failure(WatchFailure(.requestEnded, WatchModel.tooLate(event))) }
-            next.reviews.removeAll { $0.id == id }
-            next.generated = now()
-            snapshot = next
-            undone.append(id)
-            changed?()
-            return .done
         case .thread(let key, let limit):
             guard var thread = threads[key] else { return missing(key) }
             thread.generated = now()
@@ -428,11 +413,10 @@ enum WatchFixtures {
     static let limiter = WatchConversationKey(host: mba2, node: "term_2")
     static let docs = WatchConversationKey(host: mba2, node: "term_3")
 
-    /// The mockups' phone (K1 to K8): mba2 with its statistics, the conversations "Sidebar theme toggle" (Claude,
+    /// The mockups' phone (K1 to K7): mba2 with its statistics, the conversations "Sidebar theme toggle" (Claude,
     /// working), "Rate limiter for the API" (Codex, an approval) and "Docs site migration" (Claude, done), in the "app"
-    /// space; `offline`: mba2 offline since 2:02 PM today; `review`: a review the phone just sent, its eight-second Undo
-    /// window held open a little before it starts, so a screenshot finds it.
-    static func mockup(now: Date, offline: Bool = false, review: Bool = false) -> WatchSnapshot {
+    /// space; `offline`: mba2 offline since 2:02 PM today.
+    static func mockup(now: Date, offline: Bool = false) -> WatchSnapshot {
         func ago(_ seconds: Double) -> Date { now.addingTimeInterval(-seconds) }
         let since = Calendar.current.date(bySettingHour: 14, minute: 2, second: 0, of: now) ?? ago(3600)
         let host = WatchHost(id: mba2, name: "mba2", order: 0, state: offline ? .offline : .connected, tint: "#7EA6C9", system: "macos",
@@ -467,13 +451,8 @@ enum WatchFixtures {
             WatchTab(host: mba2, space: "ws_1", key: "tab_4", name: "zsh", program: "zsh", folder: "~/src/app", activity: ago(600)),
             WatchTab(host: mba2, space: "ws_2", key: "tab_5", name: "vite", program: "node", folder: "~/src/site", activity: ago(7200)),
         ]
-        var reviews: [WatchReviewSent] = []
-        if review {
-            reviews.append(WatchReviewSent(id: "review-1", host: mba2, node: sidebar.node, agent: "claude", title: "Sidebar theme toggle",
-                                           comments: 3, files: 2, sent: now.addingTimeInterval(112), undoUntil: now.addingTimeInterval(120)))
-        }
         return WatchSnapshot(generated: now, phone: WatchPhone(foreground: true, needsYou: 1), hosts: [host],
-                             conversations: conversations, spaces: spaces, tabs: tabs, reviews: reviews)
+                             conversations: conversations, spaces: spaces, tabs: tabs)
     }
 
     static func mockupThreads(now: Date) -> [WatchConversationKey: WatchThread] {

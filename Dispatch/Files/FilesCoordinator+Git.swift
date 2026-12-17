@@ -303,7 +303,7 @@ extension FilesCoordinator {
                 return
             case .failure(.source):
                 // Offline, past the deadline, a busy or broken helper: no answer. What shows stays (on a tab never
-                // resolved that is `.loading`, so ⇧⌘U's Changes waits instead of falling back to Files for good) and
+                // resolved that is `.loading`, so ⇧⌘L's Commits waits instead of falling back to Files for good) and
                 // the next tick asks again.
                 watch.failed = key
                 return
@@ -377,7 +377,8 @@ extension FilesCoordinator {
     // MARK: Status and marks
 
     /// Every tab reads the status on the tick, after a prompt and when Commits is entered or left: the header counts its
-    /// files, Review lists them, Commits shows them as its uncommitted row, and the branch's ahead and behind.
+    /// files, Commits shows them as its uncommitted row and lists them when that row is selected, and the branch's ahead
+    /// and behind.
     private func status(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
         let due = watch.statusDue || watch.statusAttempt != repository
         guard due else { return }
@@ -430,10 +431,10 @@ extension FilesCoordinator {
     }
 
     /// The uncommitted selection under a new status (`GitChangesText.reconciled`): the same change, else its path in the
-    /// area it moved to (`git add`), else the change now where it was, else the first. Nothing selected stays so off the
-    /// Review tab; on it, the first change is picked, as its list shows it selected.
+    /// area it moved to (`git add`), else the change now where it was, else the first. Nothing selected stays so unless
+    /// Commits shows the uncommitted changes; then the first change is picked, as their files show it picked.
     private func reconcileSelection(_ session: FilesSession, previous: [GitChange]) {
-        guard let status = session.status, session.changesSelection != nil || session.tab == .changes else { return }
+        guard let status = session.status, session.changesSelection != nil || session.showsUncommitted else { return }
         let selection = GitChangesText.reconciled(session.changesSelection, previous: previous,
                                                   current: GitChangesText.ordered(status))
         if selection != session.changesSelection { session.changesSelection = selection }
@@ -665,12 +666,30 @@ extension FilesCoordinator {
 
     // MARK: Selections
 
-    /// The selected uncommitted change: git's diff for staged and unstaged changes, the file itself for an untracked
-    /// one. Read again when the status shows the change differently (its counts moved) or after a prompt.
+    /// The uncommitted change picked while Commits shows the uncommitted changes: git's diff for staged and unstaged
+    /// changes, the file itself for an untracked one. Read again when the status shows the change differently (its
+    /// counts moved) or after a prompt. Once the row goes, its selection moves: to HEAD's commit once the log holds it
+    /// (the commit just made, or the one the changes were undone back to), and over another branch's history or the
+    /// tagged commits, which the row does not top, to the first.
     private func changesDiff(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
-        guard session.tab == .changes else { return }
+        if session.selectedCommit == FilesSession.uncommitted, let status = session.status, session.logUncommitted == 0 {
+            let commits = session.log?.commits ?? []
+            if let head = status.head, let commit = commits.first(where: { $0.hash.hasPrefix(head) }) {
+                session.selectedCommit = commit.hash
+            } else if session.logRef != nil || session.logTagged || status.head == nil {
+                session.selectedCommit = commits.first?.hash
+            }
+        }
+        guard session.showsUncommitted else {
+            // Nothing left to pick (all committed): the last diff goes too; a pick left behind keeps its diff.
+            if session.changesSelection == nil, session.changesDiff != nil {
+                cancel(&watch.changes)
+                session.changesDiff = nil
+            }
+            return
+        }
         if let status = session.status, session.changesSelection.map({ id in !status.changes.contains { $0.id == id } }) ?? true {
-            // Coming to the tab with nothing selected, or with a selection the status does not list.
+            // Coming to the row with nothing picked, or with a pick the status does not list.
             reconcileSelection(session, previous: GitChangesText.ordered(status))
         }
         guard let id = session.changesSelection else {
@@ -695,7 +714,7 @@ extension FilesCoordinator {
     /// The selected commit's signature, checked once it is known to carry one (the log says so), beside its detail:
     /// gpg can take a moment, so the files and diff never wait for it. Kept by hash; a failed source asks on the tick.
     private func signature(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
-        guard session.tab == .commits, let hash = session.selectedCommit,
+        guard session.tab == .commits, let hash = session.selectedCommit, hash != FilesSession.uncommitted,
               session.log?.commits.first(where: { $0.hash == hash })?.signature != nil,
               session.signatureChecks[hash] == nil else { return }
         if let job = watch.signature, job.key == hash, job.input != nil { return }
@@ -719,7 +738,7 @@ extension FilesCoordinator {
 
     private func detail(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
         guard session.tab == .commits else { return }
-        guard let hash = session.selectedCommit else {
+        guard let hash = session.selectedCommit, hash != FilesSession.uncommitted else {
             cancel(&watch.detail)
             if session.commitDetail != nil { session.commitDetail = nil }
             if session.commitDetailError != nil { session.commitDetailError = nil }
@@ -761,7 +780,7 @@ extension FilesCoordinator {
     /// The file picked in the commit's detail; waits for that detail, which says whether it was renamed.
     private func commitDiff(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
         guard session.tab == .commits else { return }
-        guard let hash = session.selectedCommit, let path = session.commitFile else {
+        guard let hash = session.selectedCommit, hash != FilesSession.uncommitted, let path = session.commitFile else {
             cancel(&watch.commit)
             if session.commitDiff != nil { session.commitDiff = nil }
             return

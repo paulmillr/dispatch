@@ -3,11 +3,12 @@ import UIKit
 import XCTest
 @testable import DispatchMobile
 
-/// Review's changes list (docs/ios.md, Review): the helper reader's git commands (the Mac's `GitQueries`), the status
-/// with its counts folded in, untracked diffs and errors; `ReviewChanges`' one read at a time, kept status and cadence;
-/// H2's rows, bar and accessory (S4).
+/// The uncommitted changes, Commits' first row opened as a commit (docs/ios.md, Files, Commits): the helper reader's git
+/// commands (the Mac's `GitQueries`), the status with its counts folded in, untracked diffs and errors;
+/// `WorkingTreeChanges`' one read at a time, kept status and cadence; the detail's grouping and words, a file's diff and
+/// Source, and the views.
 @MainActor
-final class ReviewChangesTests: RecordedCase {
+final class UncommittedChangesTests: RecordedCase {
     nonisolated private static let root = "/Users/alex/src/app"
     nonisolated private static let hash = String(repeating: "a", count: 40)
 
@@ -34,19 +35,19 @@ final class ReviewChangesTests: RecordedCase {
 
     // MARK: The helper reader
 
-    /// Review's errors in the Mac's words, from real refusals (upstream testErrorsAreWordedAsTheMacs): a folder in no
+    /// The reads' errors in the Mac's words, from real refusals (upstream testErrorsAreWordedAsTheMacs): a folder in no
     /// repository, git's own failure, a grant without git. A git that outlives its deadline is the helper's to run
     /// again (helper/plugins/git `Read::Again`), and a host without git is the git part's (its tests): neither reaches
     /// the app as a failure.
     func testErrorsAreWordedAsTheMacs() async throws {
         let work = try await TestSupport.work()
-        func failure(_ folder: String, capabilities: [String] = HelperGrant.capabilities) async throws -> ReviewGitError? {
-            let reader = TestSupport.reviewReader(try await TestSupport.open(capabilities: capabilities).route)
+        func failure(_ folder: String, capabilities: [String] = HelperGrant.capabilities) async throws -> WorkingTreeGitError? {
+            let reader = TestSupport.workingTreeReader(try await TestSupport.open(capabilities: capabilities).route)
             do {
                 _ = try await reader.status(work + "/files/" + folder)
                 return nil
             } catch {
-                return error as? ReviewGitError
+                return error as? WorkingTreeGitError
             }
         }
         let outside = try await failure("status-outside")
@@ -66,7 +67,7 @@ final class ReviewChangesTests: RecordedCase {
     func testTheHelperReaderFoldsTheMacsStatusCommands() async throws {
         let root = try await TestSupport.work() + "/files/status"
         let route = try await TestSupport.open().route
-        let reader = TestSupport.reviewReader(route)
+        let reader = TestSupport.workingTreeReader(route)
         func asked(_ match: (Api.Command) -> Bool) -> Int { AppHelper.asked.withLock { $0 }.filter { $0.route == route && match($0.command) }.count }
         let reads = { asked { if case .files(.read) = $0 { true } else { false } } }
         let sizes = { asked { if case .git(.open(let params)) = $0, case .change = params.key.item { true } else { false } } }
@@ -108,38 +109,34 @@ final class ReviewChangesTests: RecordedCase {
         XCTAssertEqual(reads(), 4)
         XCTAssertEqual(sizes(), 2)
 
-        // The rows' grammar for a rename and a binary.
-        XCTAssertEqual(ReviewChangeRow.lead(renamed), "src/frame.ts → src/")
-        XCTAssertEqual(ReviewChangeRow.binary(binary), "binary · 49 KB → 52 KB")
-        XCTAssertEqual(ReviewChangeRow.letter(.conflicted), "U")
-        XCTAssertEqual(ReviewChangeRow.letter(.untracked), "?")
-        XCTAssertEqual(ReviewChangeRow.accessibilityLabel(renamed, comments: 1),
-                       "src/layout.ts, Renamed, renamed from src/frame.ts, 2 added, 1 deleted, 1 comment")
+        // The rows' grammar for a rename and a conflict, as a commit's rows say them.
+        XCTAssertEqual(UncommittedFiles.path(renamed), "src/frame.ts → src/layout.ts")
+        XCTAssertEqual(UncommittedFiles.letter(.conflicted), "U")
+        XCTAssertEqual(UncommittedFiles.letter(.untracked), "?")
+        XCTAssertEqual(UncommittedFiles.letter(renamed.kind), "R")
     }
 
-    // MARK: ReviewChanges
+    // MARK: WorkingTreeChanges
 
-    private static let place = ReviewPlace(host: UUID(uuidString: "00000000-0000-0000-0000-00000000A001")!, root: root)
+    private static let place = WorkingTreePlace(host: UUID(uuidString: "00000000-0000-0000-0000-00000000A001")!, root: root)
 
     private func status() async throws -> ScriptedStatus {
         let root = try await TestSupport.work() + "/files/review"
-        _ = try await AppReplay.call("test.review.files", root) {
-            for change in ReviewSample.changes {
+        _ = try await AppReplay.call("test.working-tree.files", root) {
+            for change in WorkingTreeSample.changes {
                 let url = URL(fileURLWithPath: root + "/" + change.path)
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try ReviewSample.text(change.path)!.write(to: url, atomically: true, encoding: .utf8)
+                try WorkingTreeSample.text(change.path)!.write(to: url, atomically: true, encoding: .utf8)
             }
             return AppReplay.Nothing()
         }
         for name in ["src", "docs", "tests"] { TestSupport.temporary(root + "/" + name) }
-        let source = TestSupport.reviewReader(try await TestSupport.open().route)
+        let source = TestSupport.workingTreeReader(try await TestSupport.open().route)
         return ScriptedStatus(source: source, root: root)
     }
 
-    private func review(_ script: ScriptedStatus?) -> MobileReview {
-        let review = MobileReview(repository: ReviewRepository(store: ReviewMemoryStore()), clock: { Date(timeIntervalSince1970: 0) })
-        review.reader = { _ in script?.reader }
-        return review
+    private func store(_ script: ScriptedStatus?) -> MobileWorkingTree {
+        MobileWorkingTree(reader: { _ in script?.reader })
     }
 
     /// One read at a time: refreshes asked during a read make one more read after it; an explicit refresh forgets the
@@ -149,8 +146,8 @@ final class ReviewChangesTests: RecordedCase {
         // List each of the eight actual files, rather than Git's three untracked directory rows.
         try await TestSupport.ask("review-index", text: "intent")
         addTeardownBlock { try? await TestSupport.ask("review-index", text: "reset") }
-        let review = review(script)
-        let changes = review.changes(Self.place)
+        let store = store(script)
+        let changes = store.changes(Self.place)
         script.hold = true
         let first = Task { await changes.refresh() }
         try await TestSupport.eventually { script.pending == 1 }
@@ -170,15 +167,15 @@ final class ReviewChangesTests: RecordedCase {
         await third.value
         XCTAssertEqual(script.reads, 2)
         XCTAssertFalse(changes.loading)
-        XCTAssertEqual(changes.status?.changes.count, ReviewSample.changes.count)
+        XCTAssertEqual(changes.status?.changes.count, WorkingTreeSample.changes.count)
     }
 
     /// A failed read keeps the last status and says why; the next answer clears it. Without a reader (offline, no
     /// grant) nothing is read.
     func testAFailedReadKeepsTheLastStatus() async throws {
         let script = try await status()
-        let review = review(script)
-        let changes = review.changes(Self.place)
+        let store = store(script)
+        let changes = store.changes(Self.place)
         await changes.refresh()
         let shown = try XCTUnwrap(changes.status)
         XCTAssertNil(changes.failure)
@@ -191,22 +188,22 @@ final class ReviewChangesTests: RecordedCase {
         XCTAssertNil(changes.failure)
         XCTAssertEqual(changes.status, shown, "the same status is not written again")
 
-        let none = self.review(nil)
+        let none = self.store(nil)
         let offline = none.changes(Self.place)
         await offline.refresh()
         XCTAssertNil(offline.status)
         XCTAssertFalse(offline.loading)
     }
 
-    /// The watch reads on appear and after every interval; `MobileReview.changed(host:)` refreshes the host's shown
+    /// The watch reads on appear and after every interval; `MobileWorkingTree.changed(host:)` refreshes the host's shown
     /// lists (recounting) and no others; an ended watch reads no more.
     func testTheWatchCadence() async throws {
         let script = try await status()
-        let review = review(script)
-        let changes = review.changes(Self.place)
+        let store = store(script)
+        let changes = store.changes(Self.place)
         let steps = Steps()
         changes.sleep = { _ in await steps.sleep() }
-        let other = review.changes(ReviewPlace(host: UUID(), root: Self.root))
+        let other = store.changes(WorkingTreePlace(host: UUID(), root: Self.root))
 
         let watch = Task { await changes.watch() }
         try await TestSupport.eventually { script.reads == 1 && steps.pending == 1 }
@@ -216,10 +213,10 @@ final class ReviewChangesTests: RecordedCase {
         steps.step()
         try await TestSupport.eventually { script.reads == 3 && steps.pending == 1 }
 
-        review.changed(host: Self.place.host)
+        store.changed(host: Self.place.host)
         try await TestSupport.eventually { script.reads == 4 }
         XCTAssertEqual(script.forgot, 1, "an agent's turn recounts")
-        review.changed(host: other.place.host)
+        store.changed(host: other.place.host)
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(script.reads, 4, "a list not shown reads when it shows")
         XCTAssertNil(other.status)
@@ -227,7 +224,7 @@ final class ReviewChangesTests: RecordedCase {
         watch.cancel()
         steps.step()
         try await TestSupport.eventually { changes.shown == 0 }
-        review.changed(host: Self.place.host)
+        store.changed(host: Self.place.host)
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(script.reads, 4)
     }
@@ -236,8 +233,8 @@ final class ReviewChangesTests: RecordedCase {
     /// every other tick under frugal mode.
     func testTheWatchWaitsForTheSharedClock() async throws {
         let script = ScriptedStatus()
-        let review = review(script)
-        let changes = review.changes(Self.place)
+        let store = store(script)
+        let changes = store.changes(Self.place)
         let sleeper = SteppedSleeper()
         changes.sleep = { try await sleeper.sleep($0) }
         // 5 s past a tick of the shared clock.
@@ -255,28 +252,97 @@ final class ReviewChangesTests: RecordedCase {
 
     private var frugal = false
 
-    // MARK: Views
+    // MARK: The detail
 
-    private func context(_ review: MobileReview, offline: Bool = false, pushed: @escaping (FilesRoute) -> Void = { _ in }) -> ReviewContext {
-        ReviewContext(review: review, place: Self.place, tab: TabRef(host: Self.place.host, key: "herdr:app:1"), host: "mba2",
-                      branch: "dark-mode", offline: offline, push: pushed)
+    private func context(_ store: MobileWorkingTree, offline: Bool = false) -> UncommittedContext {
+        UncommittedContext(store: store, place: Self.place, tab: TabRef(host: Self.place.host, key: "herdr:app:1"), host: "mba2",
+                           branch: "dark-mode", offline: offline)
     }
 
-    private func sampleReview(comments: Bool = true) -> MobileReview {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let store = ReviewMemoryStore(comments ? [Self.place.scope: Review(comments: ReviewSample.comments(now: now), modified: now)] : [:])
-        let review = MobileReview(repository: ReviewRepository(store: store), clock: { now })
-        review.reader = { _ in ReviewSample.reader }
-        return review
+    private func sample() -> MobileWorkingTree { MobileWorkingTree(reader: { _ in WorkingTreeSample.reader }) }
+
+    /// The files as a commit lists them: Staged, Unstaged and Untracked headings only when more than one area has
+    /// changes, a path changed in two areas a row in each (counted once), ignored files never; the header's words.
+    func testTheFilesAreGroupedOnlyWhenTheyAreInMoreThanOneArea() {
+        let status = WorkingTreeSample.status(now: Date(timeIntervalSince1970: 0))
+        let groups = UncommittedFiles.groups(status)
+        XCTAssertEqual(groups.map(\.area), [.staged, .unstaged, .untracked])
+        XCTAssertEqual(groups.map(\.changes.count), [2, 4, 2])
+        XCTAssertEqual(UncommittedFiles.files(status), 8)
+        XCTAssertEqual(UncommittedFiles.summary(status), "8 files · +190 −18")
+
+        func make(_ changes: [GitChange]) -> GitStatus {
+            GitStatus(branch: "main", head: "3f2c1a0", upstream: nil, changes: changes, loadedAt: Date(timeIntervalSince1970: 0))
+        }
+        let one = make([GitChange(path: "a.ts", kind: .modified, area: .unstaged, additions: 1, deletions: 0),
+                          GitChange(path: "b.ts", kind: .modified, area: .unstaged, additions: 0, deletions: 2),
+                          GitChange(path: "build/", kind: .ignored, area: .untracked)])
+        XCTAssertEqual(UncommittedFiles.groups(one), [UncommittedFiles.Group(area: nil, changes: Array(one.changes.prefix(2)))],
+                       "one area: no heading, nothing ignored")
+        XCTAssertEqual(UncommittedFiles.summary(one), "2 files · +1 −2")
+        let both = make([GitChange(path: "a.ts", kind: .modified, area: .staged, additions: 1, deletions: 0),
+                           GitChange(path: "a.ts", kind: .modified, area: .unstaged, additions: 3, deletions: 1)])
+        XCTAssertEqual(UncommittedFiles.groups(both).map(\.area), [.staged, .unstaged])
+        XCTAssertEqual(UncommittedFiles.groups(both).map { $0.changes.map(\.path) }, [["a.ts"], ["a.ts"]], "a row in each area")
+        XCTAssertEqual(UncommittedFiles.summary(both), "1 file · +4 −1")
+        XCTAssertEqual(UncommittedFiles.groups(make([])), [])
+        XCTAssertEqual(UncommittedFiles.change(path: "a.ts", area: .unstaged, in: both)?.additions, 3)
+        XCTAssertEqual(UncommittedFiles.change(path: "a.ts", area: nil, in: both)?.area, .staged, "the path's first")
     }
 
-    /// H2: the sample's sections and rows, each row one element with its status, counts and comments in this area; a
-    /// tap pushes the change's diff.
-    func testTheListShowsTheSectionsRowsAndBadges() async throws {
+    /// A file's diff, and Source as the working tree has it with the change marked; Source is off where the working
+    /// tree does not show the change (a deletion, a staged change changed again, a binary), and then reads no file.
+    func testAFileReadsItsDiffAndSourceOnlyWhereTheWorkingTreeShowsIt() async throws {
+        final class Reads: @unchecked Sendable { var texts: [String] = [] }
+        let reads = Reads()
+        let sidebar = "src/components/Sidebar.tsx"
+        var changes = WorkingTreeSample.changes
+        changes.append(GitChange(path: "src/theme.ts", kind: .modified, area: .unstaged, additions: 2, deletions: 1))
+        changes.append(GitChange(path: "src/old.ts", kind: .deleted, area: .unstaged, additions: 0, deletions: 4))
+        let status = GitStatus(branch: "dark-mode", head: "3f2c1a0", upstream: nil, changes: changes, loadedAt: Date(timeIntervalSince1970: 0))
+        let store = MobileWorkingTree(reader: { _ in
+            WorkingTreeReader(status: { _ in status }, diff: { _, change in WorkingTreeSample.diff(change) },
+                              text: { path in reads.texts.append(path); return WorkingTreeSample.text(path) })
+        })
+        let context = context(store)
+
+        let model = UncommittedFileModel(path: sidebar, area: .unstaged)
+        await model.reload(context, source: false)
+        XCTAssertEqual(model.change.additions, 14, "the change as the status lists it")
+        XCTAssertTrue(model.sourceAvailable)
+        XCTAssertTrue(reads.texts.isEmpty, "Diff reads no file")
+        let diff = try XCTUnwrap(model.rows(source: false))
+        XCTAssertTrue(diff.contains { if case .hunk(let text) = $0 { text.contains("+41,17") } else { false } }, "\(diff)")
+        XCTAssertNil(model.rows(source: true), "Source not read yet")
+        await model.reload(context, source: true)
+        XCTAssertEqual(reads.texts, [Self.root + "/" + sidebar])
+        let source = try XCTUnwrap(model.rows(source: true))
+        XCTAssertGreaterThanOrEqual(source.count, WorkingTreeSample.sidebar.count, "the whole file, the change marked in it")
+        XCTAssertTrue(source.contains { if case .line(.added, 3?, _) = $0 { true } else { false } }, "line 3 is added")
+
+        // Staged and changed again: the working tree is not what was staged, so Source is off.
+        let staged = UncommittedFileModel(path: "src/theme.ts", area: .staged)
+        await staged.reload(context, source: true)
+        XCTAssertFalse(staged.sourceAvailable)
+        XCTAssertNotNil(staged.rows(source: true), "the diff, not a file")
+        let deleted = UncommittedFileModel(path: "src/old.ts", area: .unstaged)
+        await deleted.reload(context, source: true)
+        XCTAssertFalse(deleted.sourceAvailable)
+        XCTAssertEqual(reads.texts.count, 1, "neither read the working tree")
+
+        // No reader (offline, no grant): the screen says so.
+        let offline = UncommittedFileModel(path: sidebar, area: .unstaged)
+        await offline.reload(self.context(MobileWorkingTree()), source: false)
+        XCTAssertEqual(offline.load, .failed("mba2 can’t be read now."))
+    }
+
+    /// The detail drawn: the CHANGED FILES header with the count and totals, the areas' headings, a row per change with
+    /// its letter and counts, each opening its file's diff.
+    func testTheDetailListsTheFilesAsACommitDoes() async throws {
         AccessibilityLabelTests.enableAccessibility()
-        let review = sampleReview()
-        var pushed: [FilesRoute] = []
-        let (window, host) = try show(ReviewChangesScreen(context: context(review, pushed: { pushed.append($0) })))
+        let store = sample()
+        let view = NavigationStack { UncommittedDetailBody(context: context(store)) }
+        let (window, host) = try show(view)
         defer { AppReplay.retire { window.isHidden = true } }
         var labels: [String] = []
         try await TestSupport.eventually {
@@ -284,80 +350,16 @@ final class ReviewChangesTests: RecordedCase {
             return labels.contains { $0.hasPrefix("docs/theming.md") }
         }
         for row in ["src/theme.ts, Added, 31 added",
-                    "src/components/ThemeToggle.tsx, Added, 48 added, 1 comment",
-                    "src/components/Sidebar.tsx, Modified, 14 added, 6 deleted, 2 comments",
-                    "src/main.tsx, Modified, 3 added, 1 deleted",
+                    "src/components/Sidebar.tsx, Modified, 14 added, 6 deleted",
                     "tests/theme.test.ts, Untracked, 27 added",
                     "docs/theming.md, Untracked, 40 added"] {
             XCTAssertTrue(labels.contains(row), "\(row) in \(labels)")
         }
+        XCTAssertTrue(labels.contains { $0.lowercased().hasPrefix("changed files") && $0.contains("8") }, "\(labels)")
         for header in ["Staged", "Unstaged", "Untracked"] {
             XCTAssertTrue(labels.contains { $0.lowercased().hasPrefix(header.lowercased()) }, "\(header) in \(labels)")
         }
-        let sidebar = try XCTUnwrap(AccessibilityLabelTests.elements(in: host.view).first { $0.accessibilityLabel?.hasPrefix("src/components/Sidebar.tsx") == true })
-        XCTAssertTrue(sidebar.accessibilityActivate())
-        try await TestSupport.eventually { !pushed.isEmpty }
-        XCTAssertEqual(pushed.first, .review(GitChange(path: "src/components/Sidebar.tsx", kind: .modified, area: .unstaged)))
-    }
-
-    /// The bar: branch, files and counts, and search, which filters the list by path.
-    func testTheBarSearchesByPath() async throws {
-        AccessibilityLabelTests.enableAccessibility()
-        let review = sampleReview()
-        let changes = review.changes(Self.place)
-        await changes.refresh()
-        let (window, host) = try show(ReviewBar(context: context(review)).padding(.horizontal, 16), height: 80)
-        defer { AppReplay.retire { window.isHidden = true } }
-        var elements: [NSObject] = []
-        try await TestSupport.eventually {
-            elements = AccessibilityLabelTests.elements(in: host.view)
-            return elements.contains { $0.accessibilityLabel == "Search changes" }
-        }
-        let summary = elements.compactMap(\.accessibilityLabel).first { $0.contains("dark-mode") } ?? ""
-        XCTAssertTrue(summary.contains("8 files"), summary)
-        XCTAssertTrue(summary.contains("190 added, 18 deleted"), summary)
-        XCTAssertTrue(try XCTUnwrap(elements.first { $0.accessibilityLabel == "Search changes" }).accessibilityActivate())
-        try await TestSupport.eventually { changes.searching }
-        changes.query = "theme"
-        let matched = try XCTUnwrap(changes.status).matching(changes.query).changes.map(\.path)
-        XCTAssertEqual(matched, ["src/theme.ts", "src/components/ThemeToggle.tsx", "tests/theme.test.ts"])
-        try await TestSupport.eventually {
-            AccessibilityLabelTests.elements(in: host.view).contains { $0.accessibilityLabel == "Close search" }
-        }
-    }
-
-    /// The accessory: Create review with the comments and files (opens the sheet for the tab); after Send, "Sent to
-    /// claude · 3 comments · Undo" (S4), or "Copied" when the review went to the clipboard.
-    func testTheAccessoryCreatesAndShowsTheSentReview() async throws {
-        AccessibilityLabelTests.enableAccessibility()
-        let review = sampleReview()
-        let context = context(review)
-        XCTAssertTrue(ReviewAccessory.shows(context))
-        XCTAssertFalse(ReviewAccessory.shows(self.context(sampleReview(comments: false))))
-        var (window, host) = try show(ReviewAccessory(context: context), height: 60)
-        var elements: [NSObject] = []
-        try await TestSupport.eventually {
-            elements = AccessibilityLabelTests.elements(in: host.view)
-            return elements.contains { $0.accessibilityLabel == "Create review" }
-        }
-        let create = try XCTUnwrap(elements.first { $0.accessibilityLabel == "Create review" })
-        XCTAssertEqual(create.accessibilityValue, "3 comments on 2 files")
-        XCTAssertTrue(create.accessibilityActivate())
-        try await TestSupport.eventually { review.sheet == context.tab }
-        window.isHidden = true
-
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        for agent in ["claude", nil] as [String?] {
-            review.sent[Self.place] = ReviewSent(id: UUID(), place: Self.place, agent: agent, comments: 3, files: 2, sent: now,
-                                                 until: now.addingTimeInterval(60))
-            (window, host) = try show(ReviewAccessory(context: context), height: 60)
-            let title = agent.map { "Sent to \($0)" } ?? "Copied"
-            try await TestSupport.eventually {
-                let labels = AccessibilityLabelTests.elements(in: host.view).compactMap(\.accessibilityLabel)
-                return labels.contains(title) && labels.contains("3 comments") && labels.contains("Undo")
-            }
-            window.isHidden = true
-        }
+        XCTAssertEqual(UncommittedDetailBody.title(.unavailable("no git")), "Git isn’t available")
     }
 
     private func show(_ view: some View, height: CGFloat = 900) throws -> (UIWindow, UIViewController) {
@@ -373,9 +375,9 @@ final class ReviewChangesTests: RecordedCase {
 
 /// A status reader whose reads can be held, failed, and counted.
 private final class ScriptedStatus: @unchecked Sendable {
-    private let source: ReviewGitReader?
+    private let source: WorkingTreeReader?
     private let root: String
-    init(source: ReviewGitReader? = nil, root: String = "") {
+    init(source: WorkingTreeReader? = nil, root: String = "") {
         self.source = source
         self.root = root
     }
@@ -384,7 +386,7 @@ private final class ScriptedStatus: @unchecked Sendable {
     private var count = 0
     private var forgets = 0
     private var held = false
-    private var failure: ReviewGitError?
+    private var failure: WorkingTreeGitError?
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
     var reads: Int { lock.withLock { count } }
@@ -394,13 +396,13 @@ private final class ScriptedStatus: @unchecked Sendable {
         get { lock.withLock { held } }
         set { lock.withLock { held = newValue } }
     }
-    var fail: ReviewGitError? {
+    var fail: WorkingTreeGitError? {
         get { lock.withLock { failure } }
         set { lock.withLock { failure = newValue } }
     }
 
-    var reader: ReviewGitReader {
-        ReviewGitReader(status: { _ in try await self.read() }, diff: { _, change in try await self.source?.diff(self.root, change) ?? ReviewSample.diff(change) },
+    var reader: WorkingTreeReader {
+        WorkingTreeReader(status: { _ in try await self.read() }, diff: { _, change in try await self.source?.diff(self.root, change) ?? WorkingTreeSample.diff(change) },
                         text: { try await self.source?.text($0) }, forget: { _ in
                             self.lock.withLock { self.forgets += 1 }
                             self.source?.forget(self.root)
@@ -419,7 +421,7 @@ private final class ScriptedStatus: @unchecked Sendable {
         let hold = lock.withLock { count += 1; return held }
         if hold { await withCheckedContinuation { continuation in lock.withLock { waiting.append(continuation) } } }
         if let failure = fail { throw failure }
-        return try await source?.status(root) ?? ReviewSample.status(now: Date(timeIntervalSince1970: 0))
+        return try await source?.status(root) ?? WorkingTreeSample.status(now: Date(timeIntervalSince1970: 0))
     }
 }
 
@@ -445,11 +447,11 @@ private final class Steps: @unchecked Sendable {
 
 import DispatchWire
 
-extension ReviewChangesTests {
+extension UncommittedChangesTests {
     func testDiffsAndText() async throws {
         let root = try await TestSupport.work() + "/files/reader"
         let route = try await TestSupport.open().route
-        let reader = TestSupport.reviewReader(route)
+        let reader = TestSupport.workingTreeReader(route)
         let start = AppHelper.asked.withLock { $0.count }
         func git() -> [Api.GitOpenParams] {
             AppHelper.asked.withLock { Array($0.dropFirst(start)) }.compactMap {
@@ -496,11 +498,11 @@ extension ReviewChangesTests {
     }
 }
 
-extension ReviewChangesTests {
-    func testWholeFileFailuresKeepGoneDistinctFromUnknownThroughTheHelper() async throws {
-        let root = try await TestSupport.work() + "/review-failures-" + System.uuid().uuidString
+extension UncommittedChangesTests {
+    func testWholeFileFailuresKeepGoneDistinctFromUnreadableThroughTheHelper() async throws {
+        let root = try await TestSupport.work() + "/working-tree-failures-" + System.uuid().uuidString
         TestSupport.temporary(root)
-        _ = try await AppReplay.call("test.review.failure-files", root) {
+        _ = try await AppReplay.call("test.working-tree.failure-files", root) {
             try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
             try Data("a file, not a directory".utf8).write(to: URL(fileURLWithPath: root + "/not-directory"))
             try Data("private".utf8).write(to: URL(fileURLWithPath: root + "/denied"))
@@ -509,32 +511,32 @@ extension ReviewChangesTests {
             return AppReplay.Nothing()
         }
         let route = try await TestSupport.open().route
-        let reader = TestSupport.reviewReader(route)
-        for (code, path) in [("not_found", "missing/a.swift"), ("not_directory", "not-directory/a.swift"),
-                             ("permission_denied", "denied"), ("unsupported", "binary")] {
-            let file = await MobileReview.read(path, root: root, reader: reader)
-            XCTAssertEqual(file, code == "not_found" || code == "not_directory" ? .gone : .unknown, code)
-            if code == "not_found" || code == "not_directory" {
-                var message: String?
-                do {
-                    _ = try await MobileParts.text(root + "/" + path, route: route)
-                    XCTFail("a missing file answered")
-                } catch let failure as HelperFailure {
-                    XCTAssertEqual(failure.code, code)
-                    message = failure.message
-                }
-                let reason = try XCTUnwrap(message)
-                do {
-                    _ = try await reader.text(root + "/" + path)
-                    XCTFail("a missing file answered")
-                } catch let failure as ReviewGitError {
-                    XCTAssertEqual(failure, code == "not_found" ? .notFound(reason) : .notDirectory(reason))
-                }
+        let reader = TestSupport.workingTreeReader(route)
+        for (code, path) in [("not_found", "missing/a.swift"), ("not_directory", "not-directory/a.swift")] {
+            var message: String?
+            do {
+                _ = try await MobileParts.text(root + "/" + path, route: route)
+                XCTFail("a missing file answered")
+            } catch let failure as HelperFailure {
+                XCTAssertEqual(failure.code, code)
+                message = failure.message
+            }
+            let reason = try XCTUnwrap(message)
+            do {
+                _ = try await reader.text(root + "/" + path)
+                XCTFail("a missing file answered")
+            } catch let failure as WorkingTreeGitError {
+                XCTAssertEqual(failure, code == "not_found" ? .notFound(reason) : .notDirectory(reason))
+                XCTAssertFalse(failure.transient)
             }
         }
-        _ = try await AppHelper.call(Api.Commands.PermissionSet.self,
-                                     .init(capabilities: HelperGrant.capabilities(chat: true, files: false)), route: route)
-        let unavailable = await MobileReview.read("denied", root: root, reader: reader)
-        XCTAssertEqual(unavailable, .unknown, "an unavailable files grant never says the path is gone")
+        let binary = try await reader.text(root + "/binary")
+        XCTAssertNil(binary, "binary: nothing to show")
+        do {
+            _ = try await reader.text(root + "/denied")
+            XCTFail("an unreadable file answered")
+        } catch let failure as WorkingTreeGitError {
+            XCTAssertTrue(failure.transient, "unreadable, not gone")
+        }
     }
 }

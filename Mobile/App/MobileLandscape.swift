@@ -3,8 +3,8 @@ import UIKit
 
 /// An iPhone on its side (mockups L12–L15): 874 × 402 points on an iPhone 17, 956 × 440 on a Pro Max. Every point of
 /// the window goes to the tab's content: no navigation bar, no capsule row, no composer row, no key capsule at rest.
-/// The chrome stands in one rail on the Dynamic Island's side (`TabRail`): Back and the menu disc, the five modes, the
-/// mode's action at its foot (Reply, the keyboard, Create review). iOS insets both sides for the island (62 points on
+/// The chrome stands in one rail on the Dynamic Island's side (`TabRail`): Back and the menu disc, the four modes, the
+/// mode's action at its foot (Reply, the keyboard). iOS insets both sides for the island (62 points on
 /// an iPhone 17 or 18 Pro, 68 on the Air, whose island sits lower; 47 for the 17e's notch), which is on one side only;
 /// the rail stands just clear of it and the content runs into the other side's inset, to the glass's rounded corners. As pure rules, so tests check every size and orientation on any simulator.
 enum MobileLandscape {
@@ -39,13 +39,13 @@ enum MobileLandscape {
     /// The content's outer edge on the side without the island: clear of the rounded corners at mid height.
     static let contentInset: CGFloat = 12
 
-    /// Review's and Commits' list beside its pane: a portrait row less its margins, leaving the pane the rest (the iPad's
-    /// 360 would leave a diff about half of the window).
+    /// Commits' list beside its pane: a portrait row less its margins, leaving the pane the rest (the iPad's 360 would
+    /// leave a commit about half of the window).
     static let listWidth: CGFloat = 300
 
     /// The rail's width: a 44-point control and its glass.
     static let railWidth: CGFloat = 52
-    /// The rail's margin above and below, and the least gap between its groups: the tallest rail (Back, the disc, five
+    /// The rail's margin above and below, and the least gap between its groups: the tallest rail (Back, the disc, four
     /// modes, the action) fits the shortest phone on its side (375 points).
     static let railMargin: CGFloat = 8
     static let railGap: CGFloat = 6
@@ -54,7 +54,7 @@ enum MobileLandscape {
     static let railAction: CGFloat = 50
     /// The rail's height with everything in it: Back and the disc 8 apart, the modes, the action.
     static var railHeight: CGFloat {
-        2 * railMargin + 44 + 8 + 44 + railGap + PadModeSwitch.length(5, axis: .vertical) + railGap + railAction
+        2 * railMargin + 44 + 8 + 44 + railGap + PadModeSwitch.length(PadMode.allCases.count, axis: .vertical) + railGap + railAction
     }
 
     /// The terminal's key capsule shows only riding a docked keyboard; at rest the rail's keyboard button raises it

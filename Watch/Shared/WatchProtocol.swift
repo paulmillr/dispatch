@@ -13,7 +13,8 @@ import Foundation
 /// later `terminal.screen` request (a text snapshot of a tab's screen, answered by a `screen` reply) is such an addition.
 enum WatchProtocol {
     /// The protocol both sides speak. 1: snapshot, thread, answer, send, queue, stop/resume, seen; later additions
-    /// (no new version): `open`, `review.undo`, and the snapshot's rows, hosts' stats and review events.
+    /// (no new version): `open`, and the snapshot's rows and hosts' stats. An older build's `review.undo` (a sent
+    /// review's Undo, gone with Review) is any unknown kind now: answered `unsupported`.
     static let version = 1
 }
 
@@ -90,9 +91,6 @@ enum WatchAction: Equatable, Sendable {
     /// "Open on iPhone": the phone shows the conversation (its thread) when it is in the foreground, else posts a
     /// local notification that opens it. Answered `opened` with what it did.
     case openOnPhone(WatchConversationKey)
-    /// Undo of a review the phone just sent (`WatchReviewSent.id`), before its deadline. Answered `done`, or
-    /// `requestEnded` once the agent has it.
-    case undoReview(id: String)
     /// A kind this build does not know (a newer peer's). The phone answers `unsupported`.
     case unknown(String)
 
@@ -109,7 +107,6 @@ enum WatchAction: Equatable, Sendable {
         case .sendQueuedNow: "queue.sendNow"
         case .markSeen: "seen"
         case .openOnPhone: "open"
-        case .undoReview: "review.undo"
         case .unknown(let kind): kind
         }
     }
@@ -119,14 +116,14 @@ enum WatchAction: Equatable, Sendable {
         switch self {
         case .thread(let key, _), .answer(let key, _, _), .send(let key, _, _), .stop(let key), .resume(let key),
              .removeQueued(let key, _), .sendQueuedNow(let key, _), .markSeen(let key, _), .openOnPhone(let key): key
-        case .hello, .refresh, .undoReview, .unknown: nil
+        case .hello, .refresh, .unknown: nil
         }
     }
 }
 
 extension WatchAction: Codable {
     /// Every action's fields in one flat object: no nesting to version, and unknown fields are ignored.
-    private enum CodingKeys: String, CodingKey { case kind, host, node, limit, request, answer, text, steer, item, through, review }
+    private enum CodingKeys: String, CodingKey { case kind, host, node, limit, request, answer, text, steer, item, through }
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -150,7 +147,6 @@ extension WatchAction: Codable {
         case "queue.sendNow": self = .sendQueuedNow(try key(), item: try values.decode(String.self, forKey: .item))
         case "seen": self = .markSeen(try key(), through: try values.decode(Date.self, forKey: .through))
         case "open": self = .openOnPhone(try key())
-        case "review.undo": self = .undoReview(id: try values.decode(String.self, forKey: .review))
         default: self = .unknown(kind)
         }
     }
@@ -173,7 +169,6 @@ extension WatchAction: Codable {
             if steer { try values.encode(true, forKey: .steer) }
         case .removeQueued(_, let item), .sendQueuedNow(_, let item): try values.encode(item, forKey: .item)
         case .markSeen(_, let through): try values.encode(through, forKey: .through)
-        case .undoReview(let id): try values.encode(id, forKey: .review)
         case .hello, .stop, .resume, .openOnPhone, .unknown: break
         }
     }
@@ -215,7 +210,7 @@ enum WatchResult: Equatable, Sendable {
     case snapshot(WatchSnapshot)
     /// `thread` and every conversation action: the page after the phone applied the action.
     case thread(WatchThread)
-    /// Done, nothing to show (`markSeen`, `review.undo`).
+    /// Done, nothing to show (`markSeen`).
     case done
     /// `open`: what the phone did.
     case opened(WatchOpenOutcome)

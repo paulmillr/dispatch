@@ -413,7 +413,7 @@ struct SettingsView: View {
             }
             // Last: the one destructive action here.
             row("Reset Dispatch", detail: "deletes Dispatch’s data on this Mac and starts again from the setup sheet",
-                info: "Dispatch quits, removes its agent hooks, Pi extension and ~/.dispatch from this Mac, deletes its settings, saved spaces and terminal output, drafts, reviews, saved hosts and SSH choices and its diagnostics, then opens again as on a fresh install. Your color schemes (~/.config/dispatch/themes) and the dictation models are kept. Nothing changes on your SSH hosts.") {
+                info: "Dispatch quits, removes its agent hooks, Pi extension and ~/.dispatch from this Mac, deletes its settings, saved spaces and terminal output, drafts, saved hosts and SSH choices and its diagnostics, then opens again as on a fresh install. Your color schemes (~/.config/dispatch/themes) and the dictation models are kept. Nothing changes on your SSH hosts.") {
                 Button("Reset…") { confirmingReset = true }
                     .accessibilityIdentifier("settings-reset-dispatch")
             }
@@ -729,14 +729,14 @@ struct SettingsView: View {
                     .font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 7)
             }
-            // Git (review mode, the commit log and the sidebar's branch names) is one of Files' options.
-            integrationCard("Files", detail: "list, preview, drag · git with review mode · ⇧⌘F",
+            // Git (the commit log with the uncommitted changes, and the sidebar's branch names) is one of Files' options.
+            integrationCard("Files", detail: "list, preview, drag · git commits · ⇧⌘F",
                             enabled: $draft.filesEnabled,
                             fold: Fold(title: "Options",
                                        changed: changed { [$0.gitEnabled, $0.filesDragAndDrop, $0.filesShowHidden, $0.filesPreviews,
                                                            $0.filesLineNumbers, $0.filesWrapLines, $0.filesRenderMarkdown] },
                                        isExpanded: $filesOptionsExpanded)) {
-                cardOption("Git", detail: "review mode, commit log and the sidebar's branch names", detailBelow: true) {
+                cardOption("Git", detail: "commit log, uncommitted changes and the sidebar's branch names", detailBelow: true) {
                     settingToggle("Git", isOn: $draft.gitEnabled)
                         .accessibilityIdentifier("settings-git")
                 }
@@ -1272,7 +1272,7 @@ struct SettingsView: View {
                         Text(runtime.chat.enabled ? "Chat integration on" : "Chat integration off")
                         Text(draft.secureKeyboardEntry ? "Secure keyboard entry on" : "Secure keyboard entry only at detected password prompts")
                         Text(draft.restoreTerminalOutput ? "Terminal output saved for relaunch" : "Terminal output saving off")
-                        Text("Spaces, drafts, reviews and login choices can remain on disk. Remote sessions and queued work can outlive a tab.")
+                        Text("Spaces, drafts and login choices can remain on disk. Remote sessions and queued work can outlive a tab.")
                         Text(draft.attentionTextContent ? "Notification previews on" : "Notification previews off")
                         Text(draft.allowClipboardWrites ? "Program clipboard writes on" : "Program clipboard writes off")
                         Text(draft.autoApproveUnsafePastes ? "Unsafe pastes approved automatically" : "Unsafe pastes ask first")
@@ -1488,8 +1488,8 @@ struct SettingsView: View {
             .init(title: "Open agents in", tab: .features, place: "Chat mode", open: chat),
             .init(title: "Tool steps", tab: .features, place: "Chat mode", open: chat),
             .init(title: "Tmux & herdr", tab: .features, place: "Features", words: "multiplexer sessions spaces", open: muxes),
-            .init(title: "Files", tab: .features, place: "Features", words: "browser preview git review"),
-            .init(title: "Git", tab: .features, place: "Files", words: "review commits", open: files),
+            .init(title: "Files", tab: .features, place: "Features", words: "browser preview git commits"),
+            .init(title: "Git", tab: .features, place: "Files", words: "commits uncommitted changes diff", open: files),
             .init(title: "Drag and drop", tab: .features, place: "Files", open: files),
             .init(title: "Show hidden files", tab: .features, place: "Files", words: "dotfiles", open: files),
             .init(title: "Disable file previews", tab: .features, place: "Files", open: files),

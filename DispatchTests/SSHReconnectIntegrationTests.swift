@@ -1425,8 +1425,9 @@ final class SSHReconnectIntegrationTests: RecordedCase {
     }
 
     /// Files views come back after a quit and relaunch: a local tab's (Files on Commits, a commit open) at once, a
-    /// remote tmux tab's (Files on Review, a change open) once its host reconnected; offline it shows its terminal.
-    func testFilesViewsComeBackAfterRelaunch() async throws {
+    /// remote tmux tab's (Files on Commits' uncommitted changes, a change open) once its host reconnected; offline it shows
+    /// its terminal.
+    func testFilesViewsComeBackAfterRelaunchWithTheUncommittedChanges() async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let server = try await SSHTestServer(); defer { await server.stop() }
         let repo = server.root.appendingPathComponent("api")
@@ -1438,7 +1439,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let files = app.runtime.files
         files.switchMode(remote, to: .files)
         var review = files.session(for: remote)
-        review.pinnedRoot = repo.path; review.tab = .changes
+        review.pinnedRoot = repo.path; review.tab = .commits; review.selectedCommit = FilesSession.uncommitted
         try await TestSupport.eventually(timeout: .seconds(20)) { review.status?.changes.isEmpty == false }
         let change = try XCTUnwrap(review.status?.changes.first?.id)
         review.changesSelection = change
@@ -1475,14 +1476,15 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         }
         review = files.session(for: remote)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "mode=\(files.mode(for: remote)) tab=\(review.tab) change=\(review.changesSelection ?? "nil")") {
-            files.mode(for: remote) == .files && review.tab == .changes && review.changesSelection == change && review.changesDiff != nil
+            files.mode(for: remote) == .files && review.tab == .commits && review.selectedCommit == FilesSession.uncommitted
+                && review.changesSelection == change && review.changesDiff != nil
         }
     }
 
-    /// Remote tmux tabs showing Files on Commits (a commit open) and on Review (a change open) keep those views across
-    /// a dropped connection and its reconnect: the strip goes above them, they stay shown, and they load again from the
-    /// new helper with the same commit and change selected. No space or tab is added.
-    func testFilesCommitsAndReviewViewsSurviveReconnect() async throws {
+    /// Remote tmux tabs showing Files on Commits, one with a commit open and one with the uncommitted changes (a change
+    /// open), keep those views across a dropped connection and its reconnect: the strip goes above them, they stay shown,
+    /// and they load again from the new helper with the same commit and change selected. No space or tab is added.
+    func testFilesCommitsAndUncommittedViewsSurviveReconnect() async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let server = try await SSHTestServer(); defer { await server.stop() }
         let repo = server.root.appendingPathComponent("api")
@@ -1495,11 +1497,12 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         try await app.wait { app.runtime.helpers.values.allSatisfy { $0.operations == 0 } }
         let tabs = try XCTUnwrap(app.workspace.current).tabs.map(\.id)
         let files = app.runtime.files
-        for (id, tab) in zip(tabs, [FilesTab.commits, .changes]) {
+        for (index, id) in tabs.enumerated() {
             files.switchMode(id, to: .files)
             let session = files.session(for: id)
             session.pinnedRoot = repo.path
-            session.tab = tab
+            session.tab = .commits
+            if index == 1 { session.selectedCommit = FilesSession.uncommitted }
         }
         let commits = files.session(for: tabs[0]), review = files.session(for: tabs[1])
         func describe(_ session: FilesSession) -> String {
@@ -1539,10 +1542,11 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         XCTAssertEqual(files.mode(for: tabs[0]), .files)
         XCTAssertEqual(files.mode(for: tabs[1]), .files)
         XCTAssertEqual(commits.tab, .commits)
-        XCTAssertEqual(review.tab, .changes)
+        XCTAssertEqual(review.tab, .commits)
+        XCTAssertEqual(review.selectedCommit, FilesSession.uncommitted)
         XCTAssertEqual(commits.selectedCommit, commit)
         XCTAssertEqual(review.changesSelection, change)
-        // The new helper answers: Review reads the repository again over the new connection, and Commits its commit.
+        // The new helper answers: the uncommitted changes are read again over the new connection, and the commit.
         try write("notes.md", "follow-up\n")
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: describe(review)) {
             review.status?.changes.contains { $0.path == "notes.md" } == true

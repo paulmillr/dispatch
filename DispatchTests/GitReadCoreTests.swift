@@ -162,23 +162,11 @@ final class GitReadCoreTests: XCTestCase, @unchecked Sendable {
     func testWorkingTreeSourceExcludesStagedFilesChangedAgainAndDeletions() {
         let staged = GitChange(path: "same", kind: .modified, area: .staged)
         let unstaged = GitChange(path: "same", kind: .modified, area: .unstaged)
-        XCTAssertFalse(ReviewSourcePolicy.readsWorkingTree(staged, changes: [staged, unstaged]))
-        XCTAssertTrue(ReviewSourcePolicy.readsWorkingTree(unstaged, changes: [staged, unstaged]))
-        XCTAssertTrue(ReviewSourcePolicy.readsWorkingTree(staged, changes: [staged]))
-        XCTAssertTrue(ReviewSourcePolicy.readsWorkingTree(staged, changes: [staged, .init(path: "other", kind: .modified, area: .unstaged)]))
-        XCTAssertFalse(ReviewSourcePolicy.readsWorkingTree(.init(path: "gone", kind: .deleted, area: .unstaged), areas: []))
-    }
-
-    func testCommentAnchorsKeepRemovedAndNewSidesDistinct() {
-        let removed = ReviewPlacement.anchor(.init(kind: .removed, old: 7, new: nil, text: "old"))
-        XCTAssertEqual(removed?.line, ReviewLine(side: .old, number: 7))
-        XCTAssertEqual(removed?.quote, ReviewQuote(kind: .removed, text: "old"))
-        let added = ReviewPlacement.anchor(.init(kind: .added, old: nil, new: 8, text: "new"))
-        XCTAssertEqual(added?.line, ReviewLine(side: .new, number: 8))
-        let context = ReviewPlacement.anchor(.init(kind: .context, old: 7, new: 8, text: "same"))
-        XCTAssertEqual(context?.line, ReviewLine(side: .new, number: 8))
-        XCTAssertEqual(context?.quote.kind, .context)
-        XCTAssertNil(ReviewPlacement.anchor(.init(kind: .added, old: nil, new: nil, text: "partial")))
+        XCTAssertFalse(GitSourcePolicy.readsWorkingTree(staged, changes: [staged, unstaged]))
+        XCTAssertTrue(GitSourcePolicy.readsWorkingTree(unstaged, changes: [staged, unstaged]))
+        XCTAssertTrue(GitSourcePolicy.readsWorkingTree(staged, changes: [staged]))
+        XCTAssertTrue(GitSourcePolicy.readsWorkingTree(staged, changes: [staged, .init(path: "other", kind: .modified, area: .unstaged)]))
+        XCTAssertFalse(GitSourcePolicy.readsWorkingTree(.init(path: "gone", kind: .deleted, area: .unstaged), areas: []))
     }
 
 }

@@ -359,8 +359,8 @@ final class FilesListTests: RecordedCase {
         let src = try row("src", in: rows)
         XCTAssertTrue(session.paneShown, "Files starts with the pane, as the git tabs do")
         XCTAssertNil(session.oneView, "the layout decides until the tab chooses")
-        session.tab = .changes
-        XCTAssertTrue(session.paneShown, "the git tabs' diffs show from the start")
+        session.tab = .commits
+        XCTAssertTrue(session.paneShown, "Commits' detail shows from the start")
         session.tab = .files
         XCTAssertNil(session.previewWidth)
 
@@ -410,13 +410,12 @@ final class FilesListTests: RecordedCase {
         XCTAssertFalse(session.narrowDetail)
         XCTAssertFalse(session.previewFocused)
         XCTAssertNotEqual(session.focusRequest, request)
-        // The git tabs alike: a change's diff, a commit.
-        session.tab = .changes
-        session.changesSelection = "src/app.ts"
+        // Commits alike: a commit, or the uncommitted changes.
+        session.tab = .commits
+        session.selectedCommit = FilesSession.uncommitted
         session.splitNarrow = false; session.narrowDetail = false
         session.toggleViews()
-        XCTAssertTrue(session.narrowDetail, "the diff being read")
-        session.tab = .commits
+        XCTAssertTrue(session.narrowDetail, "the uncommitted changes being read")
         session.selectedCommit = nil
         session.splitNarrow = false; session.narrowDetail = false
         session.toggleViews()
@@ -780,16 +779,14 @@ final class FilesListTests: RecordedCase {
     func testHeaderNamesTheTabAndTheRepository() {
         let session = FilesSession(id: System.uuid())
         // The header leads with the tab's name; the strip's mode button and its menu switch the tabs.
-        XCTAssertEqual([FilesTab.files, .changes, .commits].map(FilesHeader.title), ["Files", "Review", "Commits"])
+        XCTAssertEqual(FilesTab.allCases.map(FilesHeader.title), ["Files", "Commits"])
         session.git = .none
         XCTAssertFalse(session.showsGitTabs, "outside a repository: Files alone")
-        XCTAssertFalse(session.canShow(.changes))
+        XCTAssertFalse(session.canShow(.commits))
 
         session.git = .repository(GitRepository(root: root))
         XCTAssertTrue(session.showsGitTabs)
-        XCTAssertNil(session.reviewCommentCount, "no count until the status is in")
         session.status = mockupStatus()
-        XCTAssertNil(session.reviewCommentCount, "no comments, no count: the changed files are not counted")
         // The branch and its distance from the upstream are where you are, not a tab.
         XCTAssertEqual(FilesHeader.repositoryLabel(name: "api", status: session.status), "api · main · up to date with origin/main")
         session.status?.ahead = 2
@@ -803,62 +800,51 @@ final class FilesListTests: RecordedCase {
         // Still resolving: Files alone on the Files tab; a git tab asked for stays while it waits.
         session.git = .loading
         XCTAssertFalse(session.showsGitTabs)
-        session.select(.changes)
-        XCTAssertEqual(session.tab, .changes)
+        session.select(.commits)
+        XCTAssertEqual(session.tab, .commits)
         XCTAssertTrue(session.showsGitTabs)
     }
 
-    /// Create review counts the repository's review comments (the header has no Review segment to), and only while it
-    /// holds any.
-    func testReviewCommentCountIsTheReviewsComments() throws {
-        let repository = ReviewRepository(store: MemoryReviewStore())
-        ReviewRepository.use(repository)
-        defer { AppReplay.retire { ReviewRepository.use(nil) } }
-        let source = FakeFilesSource.mockupAPI()
-        let session = FilesSession(id: System.uuid())
-        session.availability = .available(source)
-        session.git = .repository(GitRepository(root: root))
-        session.status = mockupStatus()
-        XCTAssertNil(session.reviewCommentCount)
-        let scope = try XCTUnwrap(session.reviewScope)
-        let comment = ReviewComment(id: System.uuid(), path: "src/lib/db.ts", start: nil, end: nil, quote: [], text: "x",
-                                    created: Date(timeIntervalSince1970: 1_760_700_000))
-        repository.add(comment, to: scope)
-        repository.add(ReviewComment(id: System.uuid(), path: "README.md", start: nil, end: nil, quote: [], text: "y",
-                                     created: comment.created), to: scope)
-        XCTAssertEqual(session.reviewCommentCount, 2, "every comment of the review, on changed files or not")
-        repository.take(scope)
-        XCTAssertNil(session.reviewCommentCount, "Create review took them")
-    }
-
-    /// On one column the header's ↑↓ step through the changes in the list's order (as its search leaves them) and the
-    /// log's commits, stopping at either end; the Files tab has nothing to step.
-    func testOneColumnStepsThroughTheChangesAndCommits() {
+    /// On one column the header's ↑↓ step through the log's rows, the uncommitted changes' first, and through the
+    /// files of the one opened (the uncommitted changes' in the list's order), stopping at either end; the Files tab
+    /// has nothing to step.
+    func testOneColumnStepsThroughTheRowsAndTheUncommittedFiles() {
         let session = FilesSession(id: System.uuid())
         session.git = .repository(GitRepository(root: root))
         session.status = mockupStatus()
-        session.tab = .changes
-        let ordered = session.orderedChanges.map(\.id)
-        XCTAssertGreaterThan(ordered.count, 2)
-        session.changesSelection = ordered[0]
-        XCTAssertFalse(session.step(by: -1), "nothing before the first")
-        XCTAssertTrue(session.step(by: 1))
-        XCTAssertEqual(session.changesSelection, ordered[1])
-        session.changesSelection = ordered.last
-        XCTAssertFalse(session.step(by: 1), "nothing after the last")
-        session.changesFilter = "db.ts"
-        XCTAssertEqual(session.orderedChanges.map(\.path), ["src/lib/db.ts"], "the search narrows what the steps reach")
-
         session.tab = .commits
         let first = GitCommit(hash: "a1", parents: ["b2"], subject: "One", body: "", author: "Alex Rivera",
                               email: "alex@example.com", date: now, refs: [])
         let second = GitCommit(hash: "b2", parents: [], subject: "Two", body: "", author: "Alex Rivera",
                                email: "alex@example.com", date: now, refs: [])
         session.log = GitLog(commits: [first, second], exhausted: true, scope: .branch, filter: "", loadedAt: now)
-        session.selectedCommit = "a1"
+        XCTAssertEqual(session.logRows, [FilesSession.uncommitted, "a1", "b2"])
+        session.selectedCommit = FilesSession.uncommitted
+        XCTAssertFalse(session.step(by: -1), "nothing above the uncommitted row")
+        XCTAssertTrue(session.step(by: 1))
+        XCTAssertEqual(session.selectedCommit, "a1")
         XCTAssertTrue(session.step(by: 1))
         XCTAssertEqual(session.selectedCommit, "b2")
         XCTAssertFalse(session.step(by: 1))
+        XCTAssertTrue(session.step(by: -2))
+        XCTAssertEqual(session.selectedCommit, FilesSession.uncommitted)
+
+        // Its files once one is opened on one column.
+        let ordered = session.orderedChanges.map(\.id)
+        XCTAssertGreaterThan(ordered.count, 2)
+        session.splitNarrow = true; session.narrowDetail = true; session.narrowFile = true
+        session.changesSelection = ordered[0]
+        XCTAssertTrue(session.drilledFile)
+        XCTAssertFalse(session.step(by: -1), "nothing before the first")
+        XCTAssertTrue(session.step(by: 1))
+        XCTAssertEqual(session.changesSelection, ordered[1])
+        session.changesSelection = ordered.last
+        XCTAssertFalse(session.step(by: 1), "nothing after the last")
+        XCTAssertEqual(session.selectedCommit, FilesSession.uncommitted, "stepping files stays on the row")
+
+        // Nothing uncommitted: the log's commits alone.
+        session.status = GitStatus(branch: "main", head: "a1", changes: [], loadedAt: now)
+        XCTAssertEqual(session.logRows, ["a1", "b2"])
         session.tab = .files
         XCTAssertFalse(session.step(by: 1))
     }

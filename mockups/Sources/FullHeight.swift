@@ -3,8 +3,8 @@ import SwiftUI
 // iPhone on its side, every point of height to the content (L12–L15, as the app ships it). No header row, no composer
 // row, no tab bar: the chrome stands in one rail beside the content, just inside the safe area (the Dynamic Island
 // sits mid-height in the side margin the phone turns it to, so nothing goes in the margins). The rail is the tab's:
-// Back with the needs-you count and the menu disc at the top, the five modes stacked in the middle, the mode's action
-// at its foot (Chat's Reply, Review's Create review, Terminal's keyboard). What the header said (the title, host ·
+// Back with the needs-you count and the menu disc at the top, the four modes stacked in the middle, the mode's action
+// at its foot (Chat's Reply, Terminal's keyboard). What the header said (the title, host ·
 // folder) moves into the content: the thread's first lines or the list's header.
 
 enum FullHeight {
@@ -34,13 +34,6 @@ struct TabRail: View {
                         .foregroundStyle(on ? Color.dispatchPink : .primary)
                         .frame(width: FullHeight.control - 4, height: 35)
                         .background { if on { Capsule().fill(Color.lens) } }
-                        .overlay(alignment: .topTrailing) {
-                            if m == .review {
-                                Text("3").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                                    .padding(.horizontal, 4).frame(height: 14).background(Color.stateUnread, in: Capsule())
-                                    .offset(x: 3, y: 0)
-                            }
-                        }
                 }
             }
             .padding(3)
@@ -193,59 +186,6 @@ struct OneRailChatTypingScreen: View {
             LandscapeKeyboard().ignoresSafeArea()
         }
         .ignoresSafeArea(.container, edges: .bottom)
-    }
-}
-
-/// L13: Review on one rail: Create review is the rail's foot with the comment count; search heads the list, Comment
-/// the diff's pane.
-struct OneRailReviewScreen: View {
-    var body: some View {
-        FullHeightShell(mode: .review, primary: AnyView(PrimaryRailButton(symbol: "paperplane.fill", count: 3))) {
-            HStack(spacing: 0) {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                InlineTitle(centered: false)
-                                HStack(spacing: 4) {
-                                    Text(MockGit.branch).font(.subheadline.weight(.semibold))
-                                    Counts(add: MockGit.additions, del: MockGit.deletions, font: .system(.caption, design: .monospaced))
-                                }
-                            }
-                            Spacer(minLength: 4)
-                            BarButton(symbol: "magnifyingglass")
-                        }
-                        .padding(.leading, 12).padding(.trailing, 4).padding(.top, 14)
-                        ForEach([MockChange.Area.staged, .unstaged, .untracked], id: \.rawValue) { area in
-                            let rows = MockGit.changes.filter { $0.area == area }
-                            SectionHeader(title: area.rawValue, count: rows.count).padding(.leading, -4)
-                            VStack(spacing: 0) {
-                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, change in
-                                    ChangeRow(change: change, last: index == rows.count - 1, selected: change.name == "Sidebar.tsx")
-                                }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        Color.clear.frame(height: 20)
-                    }
-                }
-                .scrollEdgeEffectStyle(.soft, for: .all)
-                .frame(width: 290)
-                Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5)
-                VStack(spacing: 0) {
-                    HStack(spacing: 6) {
-                        Text("Sidebar.tsx").font(.headline)
-                        Text("M").font(.system(.caption, design: .monospaced).weight(.bold)).foregroundStyle(Color.caution)
-                        Counts(add: 14, del: 6, font: .system(.caption, design: .monospaced))
-                        Spacer()
-                        BarButton(symbol: "plus.bubble", tinted: true)
-                    }
-                    .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 2)
-                    GlassDiffScreen(mode: .comments).pane(bottomBar: false, cardWidth: 420)
-                }
-            }
-        }
     }
 }
 

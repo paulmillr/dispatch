@@ -75,7 +75,7 @@ final class IPadUITests: XCTestCase {
     /// The strip's mode button (`PadModeButton`): its value names the shown mode ("Chat selected").
     private func modeButton(_ app: XCUIApplication) -> XCUIElement { app.buttons["tab-mode-button"] }
 
-    /// Shows `title` (Terminal, Chat, Files, Review, Commits) from the mode button's menu.
+    /// Shows `title` (Terminal, Chat, Files, Commits) from the mode button's menu.
     private func choose(_ app: XCUIApplication, _ title: String) {
         modeButton(app).tap()
         let item = app.buttons[title].firstMatch

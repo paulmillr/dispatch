@@ -93,7 +93,7 @@ struct ShortcutRow: Identifiable {
     @MainActor static var windowGroups: [[ShortcutRow]] { windowGroups(KeyGroupsStore.shared.current) }
     @MainActor static func windowRows(_ keys: KeyGroups) -> [ShortcutRow] { Array(windowGroups(keys).joined()) }
 
-    /// Under More, in groups: getting around; the modes and Review; the terminal; the window and app. ⌃⌘1…5 are the tab's
+    /// Under More, in groups: getting around; the modes; the terminal; the window and app. ⌃⌘1…4 are the tab's
     /// modes unless a Settings › Keyboard group takes ⌃⌘ digits (AppDelegate.modeModifiers). Worded as the menus are.
     @MainActor static func windowGroups(_ keys: KeyGroups) -> [[ShortcutRow]] { [
         [
@@ -104,12 +104,10 @@ struct ShortcutRow: Identifiable {
             .init("⇧⌘J", "previous attention"),
         ],
         [
-            .init("⌃⌘1…5", "terminal / chat / files / review / commits"),
-            .init("⇧⌘U / ⇧⌘L", "files on Review / Commits"),
+            .init("⌃⌘1…4", "terminal / chat / files / commits"),
+            .init("⇧⌘L", "files on Commits"),
             .init("⌥⌘P", "show or hide the files preview"),
-            .init("⌥↓ / ⌥↑", "next / previous review comment"),
-            .init("⇧⌘⏎", "create the review"),
-        ].filter { $0.key != "⌃⌘1…5" || AppDelegate.modeModifiers(keys) != nil },
+        ].filter { $0.key != "⌃⌘1…4" || AppDelegate.modeModifiers(keys) != nil },
         [
             .init("⌘F", "find"),
             .init("⌘G", "next match"),

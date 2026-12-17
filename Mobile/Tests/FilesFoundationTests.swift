@@ -176,8 +176,11 @@ final class FilesFoundationTests: RecordedCase {
                        "a tab without an agent keeps Chat")
         XCTAssertEqual(TabSegment.chat.symbol, "dispatch.chat")
         XCTAssertEqual(TabSegment.files.symbol, "folder")
-        XCTAssertEqual(FilesMode.allCases.map(\.symbol), ["folder", "pencil.and.list.clipboard", "clock.arrow.circlepath"])
-        XCTAssertEqual(FilesMode.available(repository: true), [.files, .review, .commits])
+        XCTAssertEqual(FilesMode.allCases.map(\.symbol), ["folder", "clock.arrow.circlepath"])
+        XCTAssertEqual(FilesMode.available(repository: true), [.files, .commits])
+        XCTAssertEqual(FilesMode(saved: "review"), .commits, "an earlier build's Review comes back as Commits")
+        XCTAssertEqual(FilesMode(saved: "files"), .files)
+        XCTAssertNil(FilesMode(saved: "changes"))
         XCTAssertEqual(FilesMode.available(repository: false), [.files], "outside a repository only Files")
     }
 
@@ -286,8 +289,8 @@ final class FilesFoundationTests: RecordedCase {
         XCTAssertEqual(GitStatusBadge.spoken("?"), "Untracked")
         XCTAssertEqual(MobileChangeRow.split("src/components/Sidebar.tsx").folder, "src/components/")
         XCTAssertEqual(MobileChangeRow.split("README.md").folder, "")
-        XCTAssertEqual(MobileChangeRow.accessibilityLabel(status: "M", path: "src/main.tsx", added: 3, deleted: 1, comments: 2),
-                       "src/main.tsx, Modified, 3 added, 1 deleted, 2 comments")
+        XCTAssertEqual(MobileChangeRow.accessibilityLabel(status: "M", path: "src/main.tsx", added: 3, deleted: 1),
+                       "src/main.tsx, Modified, 3 added, 1 deleted")
         XCTAssertEqual(MobileCounts.spoken(added: 0, deleted: 4), "4 deleted")
     }
 

@@ -348,14 +348,13 @@ final class CommitsTests: RecordedCase {
 
     // MARK: Views
 
-    private func context(select: @escaping (FilesMode) -> Void = { _ in }, push: @escaping (FilesRoute) -> Void = { _ in })
-        throws -> FilesModeContext {
+    private func context(push: @escaping (FilesRoute) -> Void = { _ in }) throws -> FilesModeContext {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app().topology)
         let tab = try XCTUnwrap(workspace.tab("herdr:app:1"))
         return FilesModeContext(tab: tab, host: workspace.host, mode: .commits, directory: "/Users/alex/src/web",
                                 git: SpaceGitFacts.Facts(directory: "/Users/alex/src/web", root: "/Users/alex/src/web", branch: "dark-mode"),
-                                availability: .available, push: push, select: select)
+                                availability: .available, push: push)
     }
 
 
@@ -602,8 +601,8 @@ extension CommitsTests {
         AccessibilityLabelTests.enableAccessibility()
         let queries = try await queries("web")
         let log = CommitsLog()
-        var selected: [FilesMode] = [], pushed: [FilesRoute] = []
-        let context = try context(select: { selected.append($0) }, push: { pushed.append($0) })
+        var pushed: [FilesRoute] = []
+        let context = try context(push: { pushed.append($0) })
         let view = VStack(spacing: 0) {
             CommitsBar(log: log, context: context)
             CommitsListView(log: log, context: context, queries: queries)
@@ -626,10 +625,10 @@ extension CommitsTests {
         XCTAssertTrue(labels.contains("Search commits"))
         XCTAssertTrue(labels.contains("Filter commits"))
         try tap("Uncommitted changes", in: host.view)
-        XCTAssertEqual(selected, [.review])
+        XCTAssertEqual(pushed, [.uncommitted], "the working tree's changes, opened as a commit is")
         let row = try XCTUnwrap(accessibilityElements(host.view).first { $0.accessibilityLabel?.hasPrefix("Upgrade react-router to v7") == true })
         XCTAssertTrue(row.accessibilityActivate())
-        XCTAssertEqual(pushed, [FilesRoute(mode: .commits, revision: try find(log, "Upgrade react-router to v7"))])
+        XCTAssertEqual(pushed, [.uncommitted, FilesRoute(mode: .commits, revision: try find(log, "Upgrade react-router to v7"))])
     }
 
     func testTheDetailReadsItsCommit() async throws {

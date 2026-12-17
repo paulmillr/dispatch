@@ -1,12 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// The iPad's five modes of a tab (I1–I8), the Mac's: Terminal, Chat, Files, Review and Commits, as glyphs in the
-/// strip's switch. They are the phone's segment and Files mode in one (`MobileTabs.segments`, `filesModes`), so a
-/// window that narrows to the phone's stack shows the same view and back.
+/// The iPad's four modes of a tab (I1–I8), the Mac's: Terminal, Chat, Files and Commits, as glyphs in the strip's
+/// switch. They are the phone's segment and Files mode in one (`MobileTabs.segments`, `filesModes`), so a window that
+/// narrows to the phone's stack shows the same view and back.
 enum PadMode: String, CaseIterable, Identifiable, Hashable {
-    case terminal, chat, files, review, commits
+    case terminal, chat, files, commits
     var id: Self { self }
+
+    /// A mode as an earlier launch kept it (`SpacesNavigator.rememberSplit`): its Review (gone) comes back as Commits,
+    /// where the uncommitted changes are.
+    init?(saved: String) {
+        if saved == "review" { self = .commits } else { self.init(rawValue: saved) }
+    }
 
     init(segment: TabSegment, files: FilesMode) {
         switch segment {
@@ -15,7 +21,6 @@ enum PadMode: String, CaseIterable, Identifiable, Hashable {
         case .files:
             switch files {
             case .files: self = .files
-            case .review: self = .review
             case .commits: self = .commits
             }
         }
@@ -26,7 +31,6 @@ enum PadMode: String, CaseIterable, Identifiable, Hashable {
         case .terminal: TabSegment.terminal.title
         case .chat: TabSegment.chat.title
         case .files: FilesMode.files.title
-        case .review: FilesMode.review.title
         case .commits: FilesMode.commits.title
         }
     }
@@ -36,7 +40,6 @@ enum PadMode: String, CaseIterable, Identifiable, Hashable {
         case .terminal: TabSegment.terminal.symbol
         case .chat: TabSegment.chat.symbol
         case .files: FilesMode.files.symbol
-        case .review: FilesMode.review.symbol
         case .commits: FilesMode.commits.symbol
         }
     }
@@ -45,7 +48,7 @@ enum PadMode: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .terminal: .terminal
         case .chat: .chat
-        case .files, .review, .commits: .files
+        case .files, .commits: .files
         }
     }
 
@@ -54,23 +57,20 @@ enum PadMode: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .terminal, .chat: nil
         case .files: .files
-        case .review: .review
         case .commits: .commits
         }
     }
 
     /// The modes a tab offers: Terminal; Chat unless it is a plain SSH shell; Files where the host can serve it
-    /// (`MobileFilesAvailability.showsModes`: not over plain SSH or without the Files & git grant); Review and Commits
-    /// inside a git repository (`SpaceGitFacts`). While the repository is not known yet (`repository` nil) a tab that
-    /// shows Review or Commits keeps them, so a launch never draws Files for a frame first.
+    /// (`MobileFilesAvailability.showsModes`: not over plain SSH or without the Files & git grant); Commits inside a git
+    /// repository (`SpaceGitFacts`). While the repository is not known yet (`repository` nil) a tab that shows Commits
+    /// keeps it, so a launch never draws Files for a frame first.
     @MainActor static func available(tab: MobileTab, host: TabsHost, repository: Bool?, keeping shown: PadMode? = nil) -> [PadMode] {
         var modes: [PadMode] = [.terminal]
         if TabSegment.available(for: tab).contains(.chat) { modes.append(.chat) }
         guard MobileFilesAvailability(host).showsModes else { return modes }
         modes.append(.files)
-        if repository == true || (repository == nil && (shown == .review || shown == .commits)) {
-            modes += [.review, .commits]
-        }
+        if repository == true || (repository == nil && shown == .commits) { modes.append(.commits) }
         return modes
     }
 }
@@ -90,7 +90,7 @@ extension MobileTabs {
         return .terminal
     }
 
-    /// Shows `mode` in the tab: its segment, and for Files, Review and Commits the Files mode (Files' "Not now" returns
+    /// Shows `mode` in the tab: its segment, and for Files and Commits the Files mode (Files' "Not now" returns
     /// to the segment shown before Files).
     func setMode(_ mode: PadMode, for ref: TabRef) {
         if mode.segment == .files, segments[ref] != .files, let tab = tab(ref) {
@@ -125,14 +125,14 @@ extension MobileTabs {
     static func repositoryKey(_ ref: TabRef) -> String { ref.host.uuidString + "|" + ref.key }
 
     /// The modes the tab offers now (`PadMode.available`), the one it shows, and the switch's slots: while the
-    /// repository is not known the git two hold their places, disabled, so the switch never changes its width when the
-    /// answer comes (only when it is no).
+    /// repository is not known Commits holds its place, disabled, so the switch never changes its width when the answer
+    /// comes (only when it is no).
     func modes(_ tab: MobileTab, facts: SpaceGitFacts?) -> (available: [PadMode], shown: PadMode, slots: [PadMode]) {
         guard let host = workspace(tab.ref.host)?.host else { return ([.terminal], .terminal, [.terminal]) }
         let repository = repository(tab, facts: facts)
         let available = PadMode.available(tab: tab, host: host, repository: repository, keeping: chosenMode(tab))
         let slots = repository == nil && available.contains(.files)
-            ? PadMode.allCases.filter { available.contains($0) || $0 == .review || $0 == .commits } : available
+            ? PadMode.allCases.filter { available.contains($0) || $0 == .commits } : available
         return (available, shownMode(tab, available: available), slots)
     }
 }
@@ -221,7 +221,6 @@ struct PadStrip: View {
                 let layouts = layoutButton && navigator.panesApply && (navigator.panes.isSplit || model.strip(for: ref).count > 1)
                 HStack(spacing: 0) {
                     PadModeButton(modes: modes.slots, enabled: Set(modes.available), selected: modes.shown,
-                                  review: modes.available.contains(.review) ? content.files.reviewCount(ref) : 0,
                                   splits: splits) { mode in
                         model.setMode(mode, for: ref)
                     }
@@ -665,8 +664,7 @@ struct PadNewTabButton: View {
     }
 }
 
-/// The mode switch (I1): the modes as glyphs in one glass capsule, the shown one pink on the lens, Review with its
-/// comment count. Each is a button labelled with its title inside the `tab-segments` container, as the phone's capsule
+/// The mode switch (I1): the modes as glyphs in one glass capsule, the shown one pink on the lens. Each is a button labelled with its title inside the `tab-segments` container, as the phone's capsule
 /// is, so the UI tests find them the same way.
 struct PadModeSwitch: View {
     /// A mode's slot (40 points), the gap between slots, the capsule's inset.
@@ -683,12 +681,10 @@ struct PadModeSwitch: View {
     let modes: [PadMode]
     /// Vertical in a phone's landscape rail (`TabRail`): the modes stacked, each slot as tall as wide is here.
     var axis: Axis = .horizontal
-    /// The modes that can be chosen now; the others hold their places, greyed (Review and Commits until the
-    /// repository is known).
+    /// The modes that can be chosen now; the others hold their places, greyed (Commits until the repository is
+    /// known).
     var enabled: Set<PadMode>? = nil
     let selected: PadMode
-    /// Review's comment count; zero draws none.
-    let review: Int
     /// The pane's Split Right, Split Down and Merge Panes, under the modes; nil lists none.
     var splits: PadPaneActions? = nil
     let choose: (PadMode) -> Void
@@ -705,18 +701,6 @@ struct PadModeSwitch: View {
                         .foregroundStyle(on ? Color.dispatchPink : usable ? Color.primary : Color.secondary.opacity(0.5))
                         .frame(width: Self.slot, height: axis == .vertical ? Self.railSlot : 32)
                         .background { if on { Capsule().fill(Color.lens) } }
-                        .overlay(alignment: .topTrailing) {
-                            if mode == .review, review > 0 {
-                                Text("\(review)")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 4)
-                                    .frame(minWidth: 14, minHeight: 14)
-                                    .background(Color.stateUnread, in: Capsule())
-                                    .offset(x: 2, y: -2)
-                            }
-                        }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -724,7 +708,6 @@ struct PadModeSwitch: View {
                 .contentShape(.hoverEffect, Capsule())
                 .hoverEffect(.highlight)
                 .accessibilityLabel(mode.title)
-                .accessibilityValue(mode == .review && review > 0 ? ReviewText.count(review) : "")
                 .accessibilityAddTraits(on ? .isSelected : [])
                 .accessibilityShowsLargeContentViewer { Label(mode.title, symbol: mode.symbol) }
             }
@@ -742,17 +725,14 @@ struct PadModeSwitch: View {
 
 /// The iPad strip's mode button (I1–I8), the Mac strip's and the phone header's (`TabModeButton`): one glass capsule
 /// naming the shown mode, its glyph (filled in the accent away from Terminal) and, where the column has room
-/// (`titledColumn`), its title. A tap opens the tab's modes, Terminal, Chat, then Files, Review with its comment count
-/// and Commits, the shown one checked; a mode the tab cannot show yet (Review and Commits until the repository is
-/// known) dimmed. Review's comment count is beside Review in the menu, as the phone's button has it.
+/// (`titledColumn`), its title. A tap opens the tab's modes, Terminal, Chat, then Files and Commits, the shown one
+/// checked; a mode the tab cannot show yet (Commits until the repository is known) dimmed.
 struct PadModeButton: View {
     /// The modes listed (`MobileTabs.modes`' slots).
     let modes: [PadMode]
     /// The modes that can be chosen now.
     var enabled: Set<PadMode>? = nil
     let selected: PadMode
-    /// Review's comment count; zero draws none.
-    let review: Int
     /// The pane's Split Right, Split Down and Merge Panes, under the modes; nil lists none.
     var splits: PadPaneActions? = nil
     let choose: (PadMode) -> Void
@@ -822,7 +802,6 @@ struct PadModeButton: View {
     private func item(_ mode: PadMode) -> some View {
         Toggle(isOn: Binding(get: { mode == selected }, set: { _ in choose(mode) })) {
             Text(mode.title)
-            if mode == .review, review > 0 { Text(TabModeButton.comments(review)) }
             Image(symbol: mode.symbol)
         }
         .disabled(!(enabled?.contains(mode) ?? true))
@@ -928,8 +907,8 @@ struct PadPillMenu {
     let open: @MainActor (PadPanes.Axis) -> Void
 }
 
-/// Under the iPad's context row: the line a mode's accessory is on the phone (Review sent with Undo, offline with
-/// Reconnect), in a rounded row across the column.
+/// Under the iPad's context row: the line a mode's accessory is on the phone (offline with Reconnect), in a rounded
+/// row across the column.
 struct PadBanner<Content: View>: View {
     @ViewBuilder var content: Content
 
@@ -940,8 +919,8 @@ struct PadBanner<Content: View>: View {
     }
 }
 
-/// Review's and Commits' list beside its pane (I2, I3): the list at 360 points (300 on a phone on its side,
-/// `MobileLandscape.listWidth`), a hairline, the pane; before a row is chosen the pane says how to fill it (I2b, I3b).
+/// Commits' list beside its pane (I3): the list at 360 points (300 on a phone on its side, `MobileLandscape.listWidth`),
+/// a hairline, the pane; before a row is chosen the pane says how to fill it (I3b).
 struct PadListPane<List: View, Pane: View>: View {
     /// Nil: the iPad's `listWidth`.
     var listWidth: CGFloat? = nil
@@ -960,22 +939,21 @@ struct PadListPane<List: View, Pane: View>: View {
 }
 
 extension FilesRoute {
-    /// Whether the screen opens in the iPad's pane beside its mode's list rather than over the tab: a change's diff
-    /// (Review) and a commit (Commits); a file or a commit's file is pushed.
+    /// Whether the screen opens in the iPad's pane beside its mode's list rather than over the tab: a commit or the
+    /// uncommitted changes (Commits); a file, a commit's file or an uncommitted file is pushed.
     var opensInPane: Bool {
         switch mode {
-        case .review: path != nil
-        case .commits: revision != nil && path == nil
+        case .commits: path == nil
         case .files: false
         }
     }
 }
 
-/// The pane before a row is chosen (I2b, I3b): the mode's glyph and a line.
+/// The pane before a row is chosen (I3b): the mode's glyph and a line.
 struct PadPaneEmpty: View {
     let mode: FilesMode
 
-    var text: String { mode == .commits ? "Select a commit" : "Select a change to see its diff" }
+    var text: String { mode == .commits ? "Select a commit" : "Select a file" }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -1014,7 +992,7 @@ struct PadPaneHeader<Subtitle: View, Trailing: View>: View {
 }
 
 extension EnvironmentValues {
-    /// The iPad's Review and Commits panes: the route the pane shows, so its list marks the row (`PadListPane`).
+    /// The iPad's Commits pane: the route the pane shows, so its list marks the row (`PadListPane`).
     @Entry var filesPaneSelection: FilesRoute? = nil
 }
 

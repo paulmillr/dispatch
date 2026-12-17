@@ -30,7 +30,6 @@ struct RetainedTabView: Codable {
         /// The eye's choice for Markdown (`FilesSession.previewRendered`); nil follows Settings, as older saves do.
         var previewRendered: Bool? = nil
         var changesSelection: String?
-        var changesFilter: String
         var diffMode: GitDiffMode
         var diffWrap: Bool?
         var logScope: GitLogScope
@@ -46,7 +45,7 @@ struct RetainedTabView: Codable {
             anchor = session.anchor; filter = session.filter; showHidden = session.showHidden; sort = session.sort
             sortDescending = session.sortDescending; previewHidden = session.oneView == true; oneView = session.oneView
             previewWidth = session.previewWidth; previewRendered = session.previewRendered
-            changesSelection = session.changesSelection; changesFilter = session.changesFilter; diffMode = session.diffMode
+            changesSelection = session.changesSelection; diffMode = session.diffMode
             diffWrap = session.diffWrap; logScope = session.logScope; logFilter = session.logFilter
             logRef = session.logRef; logTagged = session.logTagged
             selectedCommit = session.selectedCommit; commitFile = session.commitFile
@@ -57,7 +56,7 @@ struct RetainedTabView: Codable {
             session.anchor = anchor; session.filter = filter; session.showHidden = showHidden; session.sort = sort
             session.sortDescending = sortDescending; session.oneView = oneView ?? (previewHidden ? true : nil)
             session.previewWidth = previewWidth; session.previewRendered = previewRendered
-            session.changesSelection = changesSelection; session.changesFilter = changesFilter; session.diffMode = diffMode
+            session.changesSelection = changesSelection; session.diffMode = diffMode
             session.diffWrap = diffWrap; session.logScope = logScope; session.logFilter = logFilter
             session.logRef = logScope == .branch ? logRef : nil; session.logTagged = logTagged ?? false
             session.selectedCommit = selectedCommit; session.commitFile = commitFile
@@ -69,7 +68,15 @@ struct RetainedTabView: Codable {
 }
 
 extension TabMode: Codable {}
-extension FilesTab: Codable {}
+extension FilesTab: Codable {
+    init(from decoder: any Decoder) throws {
+        let saved = try decoder.singleValueContainer().decode(String.self)
+        guard let tab = FilesTab(saved: saved) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No files tab \(saved)"))
+        }
+        self = tab
+    }
+}
 extension FilesSort: Codable {}
 extension GitDiffMode: Codable {}
 extension GitLogScope: Codable {}

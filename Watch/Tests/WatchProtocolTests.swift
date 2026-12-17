@@ -16,7 +16,7 @@ final class WatchProtocolTests: XCTestCase {
             .answer(key, request: "interaction-12", .skipped),
             .send(key, text: "Run it again", steer: false), .send(key, text: "Stop after this file", steer: true),
             .stop(key), .resume(key), .removeQueued(key, item: "helper:q-1"), .sendQueuedNow(key, item: "B2C1D7E0-0000-4000-8000-000000000001"),
-            .markSeen(key, through: now), .openOnPhone(key), .undoReview(id: "review-1"),
+            .markSeen(key, through: now), .openOnPhone(key),
         ]
         for action in actions {
             let request = WatchRequest(action, id: "r-1")
@@ -30,7 +30,7 @@ final class WatchProtocolTests: XCTestCase {
         let thread = try XCTUnwrap(WatchFixtures.threads(now: now)[WatchFixtures.question])
         let results: [WatchResult] = [
             .snapshot(WatchFixtures.demo(now: now)), .thread(thread), .done, .failure(.phoneLocked),
-            .snapshot(WatchFixtures.mockup(now: now, review: true)), .thread(WatchFixtures.mockupThreads(now: now)[WatchFixtures.limiter]!),
+            .snapshot(WatchFixtures.mockup(now: now)), .thread(WatchFixtures.mockupThreads(now: now)[WatchFixtures.limiter]!),
             .opened(.shown), .opened(.notified), .opened(.unavailable),
             .failure(WatchFailure.openPhone(host: "pi")),
         ]
@@ -41,9 +41,9 @@ final class WatchProtocolTests: XCTestCase {
     }
 
     /// The redesign's fields (rows' step, time and question, hosts' latency and statistics with gaps in their CPU line,
-    /// review events, turn summaries, approval verbs) travel and come back as they were.
+    /// turn summaries, approval verbs) travel and come back as they were.
     func testTheRedesignsFieldsRoundTrip() throws {
-        let snapshot = WatchFixtures.mockup(now: now, review: true)
+        let snapshot = WatchFixtures.mockup(now: now)
         let decoded = try WatchCodec.decode(WatchSnapshot.self, from: WatchCodec.encode(snapshot))
         XCTAssertEqual(decoded, snapshot)
         let host = try XCTUnwrap(decoded.hosts.first)
@@ -62,7 +62,6 @@ final class WatchProtocolTests: XCTestCase {
         older.conversations[0].step = "Editing Sidebar.tsx"
         XCTAssertEqual(try WatchCodec.decode(WatchSnapshot.self, from: WatchCodec.encode(older)).conversations[0].step, "Editing Sidebar.tsx")
         XCTAssertEqual(decoded.conversations[1].waitingText, "Allow cargo test --workspace?")
-        XCTAssertEqual(decoded.reviews.map(\.comments), [3])
         let thread = try XCTUnwrap(WatchFixtures.mockupThreads(now: now)[WatchFixtures.sidebar])
         let page = try WatchCodec.decode(WatchThread.self, from: WatchCodec.encode(thread))
         XCTAssertEqual(page.items.last?.summary, WatchTurnSummary(steps: 5, seconds: 86, files: 4, additions: 61, deletions: 9))
@@ -73,7 +72,7 @@ final class WatchProtocolTests: XCTestCase {
     /// An older phone's snapshot (none of the redesign's fields) reads with them empty; a newer one's unknown warning or
     /// verb reads as unknown; statistics that do not decode leave the host without them, not the host out.
     func testOlderAndNewerPeersReadTheRedesignsFields() throws {
-        let data = try WatchCodec.encode(WatchFixtures.mockup(now: now, review: true))
+        let data = try WatchCodec.encode(WatchFixtures.mockup(now: now))
         var object = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
         var hosts = try XCTUnwrap(object["hosts"] as? [[String: Any]])
         var stats = try XCTUnwrap(hosts[0]["stats"] as? [String: Any])
@@ -88,14 +87,14 @@ final class WatchProtocolTests: XCTestCase {
 
         for host in hosts.indices { hosts[host]["stats"] = nil; hosts[host]["latency"] = nil; hosts[host]["offlineSince"] = nil }
         object["hosts"] = hosts
-        object["reviews"] = nil
+        // An older phone's sent reviews (Review is gone): a field this build ignores.
+        object["reviews"] = [["id": "review-1", "comments": 3]]
         var rows = try XCTUnwrap(object["conversations"] as? [[String: Any]])
         for row in rows.indices { for field in ["title", "step", "workingSince", "waitingText"] { rows[row][field] = nil } }
         object["conversations"] = rows
         newer = try WatchCodec.decode(WatchSnapshot.self, from: PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0))
         XCTAssertEqual(newer.hosts.count, 1)
         XCTAssertNil(newer.hosts[0].stats)
-        XCTAssertEqual(newer.reviews, [])
         XCTAssertNil(newer.conversations[0].step)
         XCTAssertEqual(newer.conversations.count, 3)
 

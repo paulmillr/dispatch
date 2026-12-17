@@ -1003,7 +1003,7 @@ import Observation
     }
 
     /// A finished or cancelled row goes `dismissDelay` after it ends, if its Files list shows then; one that ended while
-    /// the user was elsewhere (the terminal, Review, another tab) stays until a tab of it shows its Files list again,
+    /// the user was elsewhere (the terminal, Commits, another tab) stays until a tab of it shows its Files list again,
     /// then for `dismissDelay` more, so the user learns how the copy ended (`holdsUnseenRows`).
     private func scheduleDismissal(_ run: Run) {
         guard !FilesWork.closing else { return }

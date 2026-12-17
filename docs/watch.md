@@ -60,7 +60,7 @@ required-reason API; `test/ios-release.py` checks the embedded executable agains
 | --- | --- | --- |
 | Both | `Watch/Shared` (Foundation only) | `WatchProtocol` (version, requests, replies, failures, `WatchLimits`), `WatchSnapshot`, `WatchThread` (a thread page), `WatchCodec` (encoding, `fit`, `WatchText`) |
 | Watch | `Watch/App/Model` | `WatchLink` (`SessionWatchLink` over `WCSession`, `ScriptedWatchLink` for previews and tests), `WatchModel` (`@Observable`: lists, notices, thread cache, actions) |
-| Phone | `Mobile/Watch` | `WatchBridge` (the `WCSessionDelegate`), `WatchSnapshotBuilder`, `WatchRequestServer`, `WatchThreadBuilder`, `WatchHostStatsFeed`, `WatchReviewEvents` |
+| Phone | `Mobile/Watch` | `WatchBridge` (the `WCSessionDelegate`), `WatchSnapshotBuilder`, `WatchRequestServer`, `WatchThreadBuilder`, `WatchHostStatsFeed` |
 
 **Wire.** Every WatchConnectivity dictionary has one key, `dispatch.watch`, holding a binary property list (it stores
 the snapshot's repeated keys once: about half of JSON). The phone pushes `WatchSnapshot` with
@@ -112,7 +112,6 @@ request and hold is logged under subsystem `yachts.dispatch.mobile`, category `W
 | `stop`, `resume`, `queue.remove`, `queue.sendNow` | the session's own actions, with the phone's own permission checks; `queue.sendNow` on a paused or uncertain device row is the queue card's Send (`resendQueued`) | `thread` |
 | `seen` | `ChatConversations.markSeen` through the item's time; no host needed | `done` |
 | `open` | foreground: the thread opens at once; background: a local notification when allowed, else `unavailable` | `opened` |
-| `review.undo` | `WatchReviewEvents.undo` while the review's window is open | `done` |
 
 Failures (`WatchFailure`): `noConversation`, `openPhone` (the host is `blocked`), `hostOffline`, `timedOut`, `failed`
 (the paused reason), `requestEnded` (no longer pending), `invalid`, `notSent` (the outbox refused or Send now is not
@@ -121,16 +120,13 @@ another device: a seen mark moves the phone's marker, a sent message takes the p
 
 ### Seams
 
-Two inputs are protocols the phone's features fill:
+One input is a protocol the phone's features fill:
 
 - `WatchStatsSource` (`stats(for:) -> WatchHostStats?`): `WatchHostStatsFeed` reads each host's `HostStatistics`
   (`summary(at:)`: values, the strip's red flags, 60 CPU bars of 15 s, the sample time, `stale`) and publishes a change
   of numbers at most every 15 s (one bar), appearance, disappearance and staleness at once. Where a host has no
   reading it answers nil, except in Debug's scripted modes, where `WatchSampleStats` derives numbers from the host's
   id (the demo's hosts sample their own).
-- `WatchReviewEvents`: the Review tab posts a sent review with its undo window and closure, and `finished` when the
-  window closed or the phone's own Undo took it; the snapshot carries the open ones (at most eight). A review an idle
-  agent got at once is posted without a window, so the watch offers no Undo.
 
 ### Background
 
@@ -242,10 +238,6 @@ naming its mockup) follow it.
 - **Seen.** Opening a thread whose row shows an unseen result sends `seen` through its newest item's time; the phone's
   marker moves there and never back. A needs-you row stays blue until answered. Background refresh still never marks
   anything.
-- **Review sent.** A snapshot carrying a review the phone just sent, with its Undo still open, is presented once over
-  whatever shows, with Undo until the deadline; one that arrives after its window never shows; one the phone's own
-  Undo took back says so and closes. It waits while a thread's own sheet is up (one sheet cannot present over
-  another).
 - **Complications.** Two widgets. "Needs you" (`NeedsYouWidget`), in the rectangular, corner, circular and inline
   families; pink only while something needs you. The entry (`WatchComplicationEntry`: the count, the newest needs-you
   row, the snapshot's time) is a JSON file in the App Group container (`WatchComplicationStore`, data protection class
@@ -277,10 +269,11 @@ naming its mockup) follow it.
   forwarded notification and its tap (a simulator cannot forward); the route itself is tested.
 - **Not on the watch.** Hosts, keys, trust and login sheets, Settings, New chat, New space, New tab, the terminal, the
   diff viewer, message details, the model and effort picker, mute and close, editing queued messages, the phone's
-  drafts, the review itself (only a sent review's Undo is mirrored).
+  drafts. There is no review: an older watch's `review.undo` (Review is gone from the phone) is an unknown kind,
+  answered `unsupported`, and an older phone's snapshot field for sent reviews is ignored.
 
 **Debug hooks** (compiled out of Release): `DISPATCH_WATCH_SCRIPTED=1|empty|unreachable|locked|waiting|mockup|
-mockup-offline|mockup-review` (via `SIMCTL_CHILD_`), or the launch argument `-DispatchWatchScripted <value>` (so
+mockup-offline` (via `SIMCTL_CHILD_`), or the launch argument `-DispatchWatchScripted <value>` (so
 `xcrun simctl launch <udid> <bundle id> -DispatchWatchScripted locked` works without a paired phone): `ScriptedWatchLink`'s
 phone, defined in `WatchModel` and `WatchFixtures`. `-DispatchWatchShow spaces|spaces:<host>|space:<host>/<key>|
 tab:<host>/<key>|host:<host>` opens a screen, `-DispatchWatchSheet question[:<option>]|reply:<text>|stop|quick` a thread's sheet (`quick`: Reply's quick replies) (the reply confirm screen shows
@@ -351,4 +344,4 @@ the thread's route: Queue and Steer now on a working one; `stop` is Stop's confi
   snapshot at activation and on every change, pushed also as a message; every request kind, including a background
   wake that held a host and answered within its task; the live actions against the fixture (a question answered, an
   approval asked for from the watch and allowed, a message sent, Stop on a held turn); the redesign's fields and Open
-  on iPhone. Not run: a review sent from the phone with the watch attached, a face with the complication, a device.
+  on iPhone. Not run: a face with the complication, a device.

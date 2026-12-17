@@ -619,34 +619,12 @@ final class WatchRequestServerTests: RecordedCase {
         XCTAssertTrue(holds.isEmpty, "the foreground connects the live session")
     }
 
-    func testUndoTakesAReviewBackOnlyInItsWindow() async throws {
-        var now = Date(timeIntervalSince1970: 1_800_000_000)
-        let reviews = WatchReviewEvents(clock: { now })
-        let chatKey = ChatConversationKey(host: record.id, node: node)
+    /// An older watch's Undo of a sent review (`review.undo`, gone with Review) is a kind this phone does not know.
+    func testAnOlderWatchsReviewUndoIsUnsupported() async throws {
         let composition = ResilienceFixture.composition(ResilienceFixture.sessions([], active: false))
-        server = WatchRequestServer(composition: composition, hold: { _ in }, reviews: reviews)
-        var undone = 0
-        let id = reviews.post(key: chatKey, agent: "claude", title: "Docs", comments: 3, files: 2, window: 8) { undone += 1; return true }
-        XCTAssertEqual(reviews.open(at: now).map(\.id), [id])
-        let undo = await serve(.undoReview(id: id))
-        XCTAssertEqual(undo.result, .done)
-        XCTAssertEqual(undone, 1)
-        XCTAssertTrue(reviews.open(at: now).isEmpty)
-        let again = await serve(.undoReview(id: id))
-        XCTAssertEqual(failure(again)?.code, .requestEnded, "gone after its undo")
-
-        let late = reviews.post(key: chatKey, agent: "claude", title: "Docs", comments: 1, files: 1, window: 8) { undone += 1; return true }
-        now = now.addingTimeInterval(9)
-        XCTAssertTrue(reviews.open(at: now).isEmpty, "the snapshot leaves it out once its window closed")
-        let tooLate = await serve(.undoReview(id: late))
-        XCTAssertEqual(failure(tooLate), WatchRequestServer.reviewRead)
-        XCTAssertEqual(undone, 1)
-
-        let refused = reviews.post(key: chatKey, agent: "claude", title: "Docs", comments: 1, files: 1, window: 8) { false }
-        let refusal = await serve(.undoReview(id: refused))
-        XCTAssertEqual(failure(refusal)?.code, .requestEnded, "the agent had it already")
-        reviews.finished(refused)
-        XCTAssertFalse(reviews.events.contains { $0.id == refused })
+        server = WatchRequestServer(composition: composition, hold: { _ in })
+        let reply = await serve(.unknown("review.undo"))
+        XCTAssertEqual(failure(reply), .unsupported)
     }
 
 }

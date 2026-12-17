@@ -210,10 +210,9 @@ struct StatusBadge: View {
     }
 }
 
-/// A changed file's row (Review, a commit's files).
+/// A changed file's row (a commit's files, the uncommitted ones).
 struct ChangeRow: View {
     let change: MockChange
-    var showComments = true
     var last = false
     /// The row open beside the list (iPad).
     var selected = false
@@ -227,14 +226,6 @@ struct ChangeRow: View {
                 }
                 .font(.subheadline)
                 Spacer(minLength: 8)
-                if showComments, change.comments > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "text.bubble").font(.caption2)
-                        Text("\(change.comments)").font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(.white).padding(.horizontal, 6).frame(height: 18)
-                    .background(Color.stateUnread, in: Capsule())
-                }
                 Counts(add: change.add, del: change.del, font: .system(.caption, design: .monospaced))
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }

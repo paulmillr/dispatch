@@ -88,7 +88,7 @@ struct CommitFileScreen: View {
         .accessibilityLabel("More")
     }
 
-    /// Diff / Source, as Review's diff bar has them; a file the commit deleted has no source.
+    /// Diff / Source; a file the commit deleted has no source.
     private var bottomBar: some View {
         HStack {
             Picker("Show", selection: $source) {
@@ -188,7 +188,7 @@ enum CommitFileRows {
 }
 
 /// The code rows: numbers, sign, the line in the palette on its tint; hunk headers and notes between them.
-private struct CommitCodeList: View {
+struct CommitCodeList: View {
     let rows: [CommitFileRows.Row]
     let metrics: DiffMetrics
 

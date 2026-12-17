@@ -119,8 +119,8 @@ enum DispatchRemoval {
     /// The support folder's entries Reset keeps: the dictation models, large downloads that hold nothing personal.
     static let resetKeeps: Set<String> = ["Whisper", "Parakeet"]
 
-    /// What Reset deletes: the support folder (settings, the setup sheet's record, spaces, terminal output, drafts,
-    /// reviews) but `resetKeeps`, and the diagnostics logs. Your color schemes (`CustomThemes.directory`) are yours, as
+    /// What Reset deletes: the support folder (settings, the setup sheet's record, spaces, terminal output, drafts) but
+    /// `resetKeeps`, and the diagnostics logs. Your color schemes (`CustomThemes.directory`) are yours, as
     /// the models are: Reset keeps them, as Remove Dispatch does.
     static func resetTargets(support: URL = Home.support, home: URL = System.home) async -> [URL] {
         let entries = ((try? await System.list(support)) ?? []).filter { !resetKeeps.contains($0) }.sorted()

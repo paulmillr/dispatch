@@ -367,7 +367,7 @@ struct Preferences: Codable, Equatable {
     /// Each tab's ⇧⌘. overrides this for that tab only (FilesSession.showHidden).
     var filesShowHidden = true
     /// The Files tab's preview. Off, no file's contents are read to show it: the list spans the view and ⌥⌘P does
-    /// nothing there (Review's and Commits' diffs still show).
+    /// nothing there (Commits' diffs still show).
     var filesPreviews = true
     /// The file preview's line numbers.
     var filesLineNumbers = true
@@ -376,7 +376,7 @@ struct Preferences: Codable, Equatable {
     /// The file preview shows Markdown rendered rather than as its source; each tab's eye button overrides it for that
     /// tab (FilesSession.previewRendered).
     var filesRenderMarkdown = true
-    /// Git in files mode (the Review and Commits tabs) and the sidebar's branch names. Off, Dispatch reads nothing of any repository.
+    /// Git in files mode (the Commits tab) and the sidebar's branch names. Off, Dispatch reads nothing of any repository.
     var gitEnabled = true
     /// Chat's Return while the agent works: queue the message (⌥⌘⏎ steers) or steer it into the turn (⌥⌘⏎ queues).
     var chatSendWhileWorking = ChatSendWhileWorking.queue

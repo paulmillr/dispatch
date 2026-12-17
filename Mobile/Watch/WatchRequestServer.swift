@@ -17,8 +17,6 @@ final class WatchRequestServer {
     /// "Open on iPhone": shows the conversation (the bridge's: its thread in the foreground, else a local notification
     /// that opens it) and says what it did.
     private let show: @MainActor (ChatConversationKey) async -> WatchOpenOutcome
-    /// Reviews the watch may undo.
-    var reviews: WatchReviewEvents?
 
     /// How long one request may wait for a host and its conversation: under the bridge's `WatchLimits.phoneBudget`, so
     /// the phone answers with what it has rather than the bridge timing out.
@@ -34,12 +32,10 @@ final class WatchRequestServer {
     private var waiting: [String: [CheckedContinuation<WatchReply, Never>]] = [:]
 
     init(composition: MobileComposition, hold: @escaping @MainActor (UUID) async -> Void,
-         show: @escaping @MainActor (ChatConversationKey) async -> WatchOpenOutcome = { _ in .unavailable },
-         reviews: WatchReviewEvents? = nil) {
+         show: @escaping @MainActor (ChatConversationKey) async -> WatchOpenOutcome = { _ in .unavailable }) {
         self.composition = composition
         self.hold = hold
         self.show = show
-        self.reviews = reviews
     }
 
     /// Serves one request within `WatchLimits.phoneBudget` (the bridge races it with a timeout). `snapshot` builds the
@@ -145,12 +141,6 @@ final class WatchRequestServer {
                 return .failure(Self.noConversation)
             }
             return .opened(await show(chat))
-        case .undoReview(let id):
-            switch await reviews?.undo(id) ?? .failure(.unknown) {
-            case .success: return .done
-            case .failure(.tooLate): return .failure(Self.reviewRead)
-            case .failure(.unknown): return .failure(Self.reviewGone)
-            }
         case .unknown:
             return .failure(.unsupported)
         }
@@ -403,8 +393,6 @@ final class WatchRequestServer {
     }
 
     static let noConversation = WatchFailure(.noConversation, "This conversation isn't on your iPhone any more.")
-    static let reviewRead = WatchFailure(.requestEnded, "Too late to undo: the agent has the review.")
-    static let reviewGone = WatchFailure(.requestEnded, "This review can't be undone from here any more.")
     static let requestEnded = WatchFailure(.requestEnded, "This was already answered or is no longer waiting.")
     static let unanswerable = WatchFailure(.invalid, "That answer doesn't fit the question. Answer it on your iPhone.")
     /// What a request that lost to the budget returns (the watch already has `timedOut`; never cached, so a retry runs).

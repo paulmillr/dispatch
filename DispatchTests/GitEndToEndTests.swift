@@ -324,11 +324,11 @@ final class GitEndToEndTests: RecordedCase {
         XCTAssertEqual(subjects().first, "Draft the invoices page")
     }
 
-    /// The three tabs end to end on this Mac's helper: a visible, presented session's loader fills the Files listing,
-    /// the Review tab's status, counts and diffs, and the Commits tab's log, refs, a commit's files with their
-    /// letters and a file's diff, as the tab switches.
+    /// The tabs end to end on this Mac's helper: a visible, presented session's loader fills the Files listing, then on
+    /// Commits the uncommitted row's status, counts and diffs, and the log, refs, a commit's files with their letters
+    /// and a file's diff, as the tab and the row switch.
     @MainActor
-    func testTheThreeTabsShowARealRepository() async throws {
+    func testFilesAndCommitsShowARealRepository() async throws {
         try makeBranchedRepository()
         let coordinator = FilesCoordinator { nil }
         let session = coordinator.session(for: System.uuid())
@@ -350,11 +350,11 @@ final class GitEndToEndTests: RecordedCase {
         }
         XCTAssertTrue(session.showsGitTabs)
         try await TestSupport.eventually(timeout: .seconds(20)) { session.changedCount == 5 }
-        XCTAssertNil(session.reviewCommentCount, "Review counts its comments, not the changed files")
 
-        // Changes: the status with every file's counts, then a text diff and a binary one.
-        session.select(.changes)
-        XCTAssertEqual(session.tab, .changes)
+        // The uncommitted row: the status with every file's counts, then a text diff and a binary one.
+        session.select(.commits)
+        session.selectedCommit = FilesSession.uncommitted
+        XCTAssertEqual(session.tab, .commits)
         let status = try XCTUnwrap(session.status)
         XCTAssertEqual(status.branch, "main")
         XCTAssertEqual(Set(status.changes.map { "\($0.area.rawValue) \($0.kind.rawValue) \($0.path)" }), [
@@ -390,9 +390,7 @@ final class GitEndToEndTests: RecordedCase {
         XCTAssertEqual(binary.oldSize, 6)
         XCTAssertEqual(binary.newSize, 11)
 
-        // Commits: this branch's log, then every branch's with the refs on its commits.
-        session.select(.commits)
-        XCTAssertEqual(session.tab, .commits)
+        // The log: this branch's, then every branch's with the refs on its commits.
         try await TestSupport.eventually(timeout: .seconds(20)) { session.log?.commits.count == 2 }
         XCTAssertEqual(session.log?.commits.map(\.subject), ["Keep the retry queue bounded", "Initial billing route"])
         session.logScope = .all

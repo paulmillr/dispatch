@@ -157,18 +157,6 @@ final class WatchShellTests: XCTestCase {
         XCTAssertNil(WatchRouter.Show(argument: "tab:nothing"))
     }
 
-    /// A review waits while a thread's own sheet is up (one sheet cannot present over another), then shows.
-    func testTheReviewWaitsForAThreadsSheet() {
-        let now = now
-        let model = WatchModel(link: ScriptedWatchLink(scenario: .mockupReview, now: { now }), now: { now })
-        let router = WatchRouter()
-        router.childSheet = true
-        XCTAssertNotNil(ImageRenderer(content: WatchRoot(model: model, router: router).frame(width: 205, height: 251)).cgImage)
-        XCTAssertNotNil(model.review, "kept for when the sheet closes")
-        router.childSheet = false
-        XCTAssertNotNil(model.review)
-    }
-
     /// `-DispatchWatchSheet`: the question form (with an option chosen) or the reply confirm screen, taken once.
     func testDebugSheetArgumentsOpenAThreadsSheet() {
         XCTAssertEqual(WatchRouter.Sheet(argument: "question"), .question(choose: nil))

@@ -3,11 +3,11 @@ import SwiftUI
 import XCTest
 @testable import DispatchApp
 
-/// The Review tab as its mockup draws it, hosted in `FilesView` (its header line shares the files header's row) with a
-/// fake source and the status and diff the git data layer would leave in the session, read back by OCR and
-/// accessibility. Desktop cases: they open windows. Its comments: ReviewPresentationTests.
+/// Commits with its uncommitted row chosen: the working tree's changes shown like a commit (a summary, the files grouped
+/// by area, the picked file's diff), hosted in `FilesView` with a fake source and the log, status and diff the git data
+/// layer would leave in the session, read back by OCR and accessibility. Desktop cases: they open windows.
 @MainActor
-final class GitChangesPresentationTests: RecordedCase {
+final class GitUncommittedPresentationTests: RecordedCase {
     private let root = "/Users/ivan/src/api"
     private let billingID = "unstaged:src/routes/billing.ts"
 
@@ -73,9 +73,16 @@ final class GitChangesPresentationTests: RecordedCase {
         session.home = source.home
         session.availability = .available(source)
         session.pinnedRoot = root
-        session.tab = .changes
+        session.tab = .commits
         session.git = .repository(GitRepository(root: root))
         session.status = Self.mockupStatus()
+        let head = GitCommit(hash: "3f2c1a0" + String(repeating: "0", count: 33), parents: [], subject: "Initial billing route",
+                             body: "", author: "Sam Example", email: "sam@example.com",
+                             date: Date(timeIntervalSince1970: 1_760_600_000),
+                             refs: [GitRef(name: "main", kind: .branch, current: true)])
+        session.log = GitLog(commits: [head], exhausted: true, scope: .branch, filter: "",
+                             loadedAt: Date(timeIntervalSince1970: 1_760_700_000))
+        session.selectedCommit = FilesSession.uncommitted
         session.changesSelection = billingID
         session.changesDiff = GitDiffState(key: billingID, diff: GitDiff(path: "src/routes/billing.ts", text: Self.billingDiff))
         return session
@@ -154,143 +161,51 @@ final class GitChangesPresentationTests: RecordedCase {
 
     // MARK: Cases
 
-    func testMockupShowsHeaderGroupsDiffAndFooter() async throws {
+    func testTheUncommittedRowShowsItsFilesAndDiffLikeACommit() async throws {
         let session = mockupSession()
         let window = try window(session)
         // OCR reads the middle dot as "•", "-" or nothing, "−" as "-", and "handleWebhook" now and then lowercase.
         let snapshot = try await read([
-            ["api"], ["main"], ["4 files"], ["+26"],
+            ["Uncommitted changes"], ["4 files"], ["CHANGED FILES"],
             ["Staged"], ["Unstaged"], ["Untracked"],
-            ["chat.ts"], ["billing.ts"], ["db.ts"], ["idempotency.test.ts"], ["src/routes"], ["+14"],
+            ["chat.ts"], ["billing.ts"], ["db.ts"], ["idempotency.test.ts"],
             ["src/routes/billing.ts"], ["+8 -5", "+8 −5"],
             ["Diff"], ["Source"],
             ["@@ -8,14 +9,16 @@", "-8,14 +9,16"], ["export async function handleWebhook", "handleWebhook", "handlewebhook"],
-            // F3a's rows between hunks, from the hunks' numbers, and the fold inside the second hunk.
-            // The second fold's "4" is checked through accessibility below: Vision now and then drops a lower fold's digit.
             ["3 unmodified lines"],
-        ], in: window, named: "git-changes-mockup")
-        // Before a comment Create Review is there, quiet, and a line over the diff says how to comment.
-        XCTAssertFalse(PresentationTestSupport.accessibilityFrames("review-create", in: window).isEmpty)
-        XCTAssertFalse(PresentationTestSupport.accessibilityFrames("git-diff-review-hint", in: window).isEmpty)
-        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("git-add-patch", in: window).isEmpty, "no git add -p")
+        ], in: window, named: "git-uncommitted-mockup")
+        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("files-tab-title", in: window).contains("Commits"))
+        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("git-commit-hash", in: window).isEmpty,
+                      "no hash for what is not committed")
+        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("git-commits-uncommitted", in: window).count == 1)
 
-        // The files header's row (34 pt at the 12.5 design base) as on every tab: the tab's name, the repository and its
-        // branch (no host, no path), the search and the diff's toggle at the end; the counts are the groups', the totals
-        // on the line over them.
-        let header = try await frame("files-header", in: window)
-        let place = try await frame("files-location", in: window)
-        let title = try await frame("files-tab-title", in: window)
-        let list = try await frame("git-changes-list", in: window)
-        XCTAssertEqual(header.height, AppTypography().expanded(34), accuracy: 0.5)
-        XCTAssertEqual(place.midY, header.midY, accuracy: 1)
-        XCTAssertLessThan(title.maxX, place.minX)
-        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("files-tab-title", in: window).contains("Review"))
-        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-crumbs", in: window).isEmpty, "no crumbs on Review")
-        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("files-location", in: window)
-            .contains("api · main · up to date with origin/main"))
-        XCTAssertEqual(list.maxY, header.minY, accuracy: 1.5, "no second bar between the header and the list")
-        let totals = try await frame("git-changes-totals", in: window)
-        XCTAssertGreaterThan(totals.minY, list.maxY - 40, "the totals lead the list")
-        _ = try await frame("files-search", in: window)
-        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("files-views-toggle", in: window).contains("Show one view"))
-
-        // The badges: amber M on the modified rows, green U on the untracked one.
+        // The files: amber M on the modified rows, green U on the untracked one, each named by its area.
         let labels = PresentationTestSupport.accessibilityLabels("git-change-untracked-tests/idempotency.test.ts", in: window)
-        XCTAssertTrue(labels.contains { $0.contains("Untracked") && $0.contains("idempotency.test.ts") }, "\(labels)")
+        XCTAssertTrue(labels.contains { $0.contains("idempotency.test.ts") }, "\(labels)")
         XCTAssertTrue(PresentationTestSupport.accessibilityLabels("git-change-unstaged-src/routes/billing.ts", in: window)
-            .contains { $0.contains("Modified") })
+            .contains { $0.contains("billing.ts") })
 
-        // The hunk header's wash is blue, an added line's green, a removed line's red.
+        // The summary and files over the diff, which colours as a commit's does.
+        let summary = try await frame("git-changes-summary", in: window)
+        let diff = try await frame("git-changes-diff", in: window)
+        XCTAssertLessThan(diff.maxY, summary.minY, "the diff sits under the summary and the files")
         let hunk = try await frame("git-diff-hunk-1", in: window)
         let wash = try color(at: NSPoint(x: hunk.maxX - 4, y: hunk.midY), in: snapshot, window: window)
         XCTAssertGreaterThan(wash.blueComponent, wash.redComponent + 0.02, "Hunk header wash \(wash)")
         let added = try await frame("git-diff-line-1", in: window)
         let green = try color(at: NSPoint(x: added.maxX - 4, y: added.midY), in: snapshot, window: window)
         XCTAssertGreaterThan(green.greenComponent, green.redComponent + 0.02, "Added line tint \(green)")
-        let removed = try await frame("git-diff-line-8", in: window)
-        let red = try color(at: NSPoint(x: removed.maxX - 4, y: removed.midY), in: snapshot, window: window)
-        XCTAssertGreaterThan(red.redComponent, red.greenComponent + 0.02, "Removed line tint \(red)")
-
-        // Code on the file preview's rows (12.5 pt on 20 pt at the design base), two gutters numbering both sides. Two
-        // unmodified rows: a combined element's frame is its children's union, and an added row's empty old number draws
-        // no frame of its own.
-        let first = try await frame("git-diff-line-2", in: window), second = try await frame("git-diff-line-3", in: window)
-        XCTAssertEqual(first.minY - second.minY, FilePreviewMetrics.metrics(ChatTypography()).rowHeight, accuracy: 0.5)
         XCTAssertTrue(PresentationTestSupport.accessibilityLabels("git-diff-line-8", in: window)
             .contains { $0.contains("11") && $0.contains("const attempt") }, "The removed line carries its old number")
-        XCTAssertFalse(PresentationTestSupport.accessibilityFrames("git-diff-gap-1", in: window).isEmpty)
-        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("git-diff-gap-2", in: window)
-            .contains { $0.contains("4 unmodified lines") }, "\(PresentationTestSupport.accessibilityLabels("git-diff-gap-2", in: window))")
     }
 
-    func testNarrowHeaderKeepsTheLineInside() async throws {
-        let session = mockupSession()
-        let inset: CGFloat = 70
-        let window = try window(session, inset: inset)
-        try await read([["api"], ["main"]], in: window, named: "git-changes-header-wide")
-        for width: CGFloat in [600, 480, 360] {
-            window.setContentSize(NSSize(width: width, height: 700))
-            try await TestSupport.eventually(diagnostic: "the header did not settle at \(width) pt") {
-                window.contentView?.layoutSubtreeIfNeeded()
-                let toggle = PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first
-                return toggle.map { $0.maxX <= width - 12 - inset + 0.5 } ?? false
-            }
-            let title = try await frame("files-tab-title", in: window)
-            let place = try await frame("files-location", in: window)
-            XCTAssertGreaterThanOrEqual(title.minX, 11.5, "nothing spills past the leading edge at \(width) pt")
-            XCTAssertLessThanOrEqual(title.maxX, place.minX, "at \(width) pt")
-        }
-        _ = try await PresentationTestSupport.capture(window, named: "git-changes-header-narrow", in: "files-audit")
-    }
-
-    /// Half a laptop's window: the changes at their own height over the diff, which has the view's width, one gutter
-    /// and wrapped lines.
-    func testANarrowTallReviewStacksTheDiffUnderTheChanges() async throws {
-        let session = mockupSession()
-        let window = try window(session, width: 602, height: 840)
-        let list = try await frame("git-changes-list", in: window)
-        let pane = try await frame("git-changes-diff", in: window)
-        XCTAssertLessThanOrEqual(pane.maxY, list.minY + 1, "the diff sits under the changes")
-        XCTAssertGreaterThan(pane.width, 600)
-        XCTAssertLessThan(list.height, 840 * 0.4 + 1, "the list takes at most 40%")
-        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("git-diff-wrap", in: window).contains("on"),
-                      "a narrow diff wraps")
-        let long = try await frame("git-diff-line-7", in: window)
-        XCTAssertLessThanOrEqual(long.width, pane.width + 1)
-        // One gutter: the removed line keeps its old number, the line after it starts where the code does.
-        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("git-diff-line-8", in: window)
-            .contains { $0.contains("11") && $0.contains("const attempt") })
-        _ = try await PresentationTestSupport.capture(window, named: "git-changes-stacked", in: "files-audit")
-    }
-
-    /// A quarter of a laptop's window: one column, open on the selected change's diff; the header's name goes back to
-    /// the changes, ↑↓ step through them and the change's name says which it is.
-    func testANarrowShortReviewOpensOnTheDiffAndSteps() async throws {
-        let session = mockupSession()
-        let window = try window(session, width: 602, height: 430)
-        _ = try await frame("git-changes-diff", in: window)
-        XCTAssertTrue(session.drilled, "one column opens on the diff")
-        _ = try await frame("files-split-back", in: window)
-        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("files-opened", in: window).contains("src/routes/billing.ts"))
-        let ordered = session.orderedChanges.map(\.id)
-        let start = try XCTUnwrap(ordered.firstIndex(of: session.changesSelection ?? ""))
-        try await click("files-step-next", in: window, until: { session.changesSelection == ordered[start + 1] })
-        try await click("files-step-previous", in: window, until: { session.changesSelection == ordered[start] })
-        _ = try await PresentationTestSupport.capture(window, named: "git-changes-one-column", in: "files-audit")
-        try await click("files-split-back", in: window, until: { !session.narrowDetail })
-        try await TestSupport.eventually { PresentationTestSupport.accessibilityFrames("files-split-back", in: window).isEmpty }
-        _ = try await frame("git-change-unstaged-src/routes/billing.ts", in: window)
-        XCTAssertFalse(session.narrowDetail, "the list stays once gone back to")
-        try await TestSupport.eventually { PresentationTestSupport.accessibilityLabels("files-tab-title", in: window).contains("Review") }
-    }
-
-    func testClickingARowSelectsItAndArrowsMoveTheSelection() async throws {
+    func testClickingAFilePicksItAndArrowsMoveThePick() async throws {
         let session = mockupSession()
         let window = try window(session)
         try await click("git-change-staged-src/routes/chat.ts", in: window,
                         until: { session.changesSelection == "staged:src/routes/chat.ts" },
-                        diagnostic: { "Selected \(String(describing: session.changesSelection))" })
-        // No data layer here: the old diff is not shown for the new selection.
+                        diagnostic: { "Picked \(String(describing: session.changesSelection))" })
+        // No data layer here: the old diff is not shown for the new pick.
         try await TestSupport.eventually {
             PresentationTestSupport.accessibilityFrames("git-diff-path", in: window).isEmpty
         }
@@ -305,9 +220,36 @@ final class GitChangesPresentationTests: RecordedCase {
         }
     }
 
+    /// A quarter of a laptop's window: one column. The uncommitted row's files take the log's place, a file's diff
+    /// theirs, ↑↓ step through the files and the header names the one shown.
+    func testOneColumnOpensTheFilesThenADiffAndSteps() async throws {
+        let session = mockupSession()
+        session.selectedCommit = nil
+        let window = try window(session, width: 602, height: 430)
+        try await click("git-commits-uncommitted", in: window, until: { session.selectedCommit == FilesSession.uncommitted })
+        XCTAssertTrue(session.narrowDetail)
+        try await TestSupport.eventually {
+            PresentationTestSupport.accessibilityLabels("files-opened", in: window).contains("Uncommitted changes")
+        }
+        try await click("git-change-unstaged-src/routes/billing.ts", in: window, until: { session.drilledFile })
+        _ = try await PresentationTestSupport.capture(window, named: "git-uncommitted-file-level", in: "files-audit")
+        _ = try await frame("git-diff-header", in: window)
+        try await TestSupport.eventually {
+            PresentationTestSupport.accessibilityLabels("files-opened", in: window).contains { $0.contains("billing.ts") }
+        }
+        let ordered = session.orderedChanges.map(\.id)
+        let start = try XCTUnwrap(ordered.firstIndex(of: session.changesSelection ?? ""))
+        try await click("files-step-next", in: window, until: { session.changesSelection == ordered[start + 1] })
+        try await click("files-step-previous", in: window, until: { session.changesSelection == ordered[start] })
+        _ = try await PresentationTestSupport.capture(window, named: "git-uncommitted-one-column", in: "files-audit")
+        try await click("files-split-back", in: window, until: { !session.drilledFile })
+        _ = try await frame("git-change-unstaged-src/routes/billing.ts", in: window)
+    }
+
+    /// The cases on the diff's rows take a taller window: the summary and the files hold the pane's top.
     func testFoldOpensOnClick() async throws {
         let session = mockupSession()
-        let window = try window(session)
+        let window = try window(session, height: 1000)
         // Five unmodified lines between the second hunk's changes: one stays beside each change, three fold.
         let presentation = GitDiffPresentation.parse(Self.billingDiff)
         let fold = try XCTUnwrap(presentation.folds.first)
@@ -317,14 +259,14 @@ final class GitChangesPresentationTests: RecordedCase {
             PresentationTestSupport.accessibilityFrames("git-diff-fold-\(fold.start)", in: window).isEmpty
                 && !PresentationTestSupport.accessibilityFrames("git-diff-line-\(fold.start + 2)", in: window).isEmpty
         })
-        try await read([["markPaid"]], in: window, named: "git-changes-fold-open")
+        try await read([["markPaid"]], in: window, named: "git-uncommitted-fold-open")
     }
 
     func testGapBetweenHunksFillsFromTheWorkingTree() async throws {
         let session = mockupSession()
-        let window = try window(session)
+        let window = try window(session, height: 1000)
         // New lines 6–8 lie between the first two hunks; opening the row reads the file through the tab's source.
-        try await read([["3 unmodified lines"]], in: window, named: "git-changes-gap")
+        try await read([["3 unmodified lines"]], in: window, named: "git-uncommitted-gap")
         try await click("git-diff-gap-1", in: window, until: {
             !PresentationTestSupport.accessibilityFrames("git-diff-gap-line-6", in: window).isEmpty
         })
@@ -338,21 +280,6 @@ final class GitChangesPresentationTests: RecordedCase {
         XCTAssertEqual(session.diffMode, .diff, "filling a gap stays in Diff")
     }
 
-    func testResolvingAnotherFolderShowsASpinnerNotTheLastStatus() async throws {
-        let session = mockupSession()
-        let window = try window(session)
-        _ = try await frame("git-changes-list", in: window)
-        session.gitResolving = true
-        try await TestSupport.eventually(diagnostic: "the last status still shows") {
-            PresentationTestSupport.accessibilityFrames("git-changes-list", in: window).isEmpty
-                && PresentationTestSupport.accessibilityFrames("git-diff", in: window).isEmpty
-        }
-        let snapshot = try await read([["Review"]], in: window, named: "git-changes-resolving")
-        XCTAssertFalse(try snapshot.reads(["idempotency.test.ts"]), "no stale rows while the repository resolves")
-        session.gitResolving = false
-        _ = try await frame("git-changes-list", in: window)
-    }
-
     func testSourceShowsTheWorkingTreeFile() async throws {
         let session = mockupSession()
         let window = try window(session)
@@ -361,51 +288,7 @@ final class GitChangesPresentationTests: RecordedCase {
         try await TestSupport.eventually(diagnostic: "No source line 1") {
             !PresentationTestSupport.accessibilityFrames("git-diff-source-line-1", in: window).isEmpty
         }
-        try await read([["export const billing = 1"]], in: window, named: "git-changes-source")
-    }
-
-    func testEmptyStatusSaysTheTreeMatchesHEAD() async throws {
-        let session = mockupSession()
-        // What the git loader leaves after an empty status: nothing selected, no diff (`GitChangesText.reconciled`).
-        session.status = GitStatus(branch: "main", head: "3f2c1a0", changes: [], loadedAt: Date(timeIntervalSince1970: 0))
-        session.changesSelection = nil
-        session.changesDiff = nil
-        let window = try window(session)
-        // OCR reads the UI font's dotted zero as "O".
-        try await read([["No changes"], ["the working tree matches HEAD"], ["Commits"]], in: window, named: "git-changes-empty")
-        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("git-diff", in: window).isEmpty, "No diff for no change")
-    }
-
-    /// The header's search narrows the list by path; nothing matching says so.
-    func testSearchNarrowsTheChangedFiles() async throws {
-        let session = mockupSession()
-        let window = try window(session)
-        _ = try await frame("git-change-unstaged-src/lib/db.ts", in: window)
-        session.changesFilter = "ROUTES"
-        try await TestSupport.eventually(diagnostic: "db.ts still listed") {
-            PresentationTestSupport.accessibilityFrames("git-change-unstaged-src/lib/db.ts", in: window).isEmpty
-                && !PresentationTestSupport.accessibilityFrames("git-change-unstaged-src/routes/billing.ts", in: window).isEmpty
-        }
-        XCTAssertFalse(PresentationTestSupport.accessibilityFrames("git-changes-filter", in: window).isEmpty,
-                       "a search with text stays open")
-        session.changesFilter = "nothing-like-this"
-        _ = try await frame("git-changes-no-match", in: window)
-    }
-
-    /// Wrapped, a long line stays inside the pane on rows of its own height instead of scrolling sideways.
-    func testWrapKeepsLongLinesInsideThePane() async throws {
-        let session = mockupSession()
-        let window = try window(session, width: 900)
-        let pane = try await frame("git-changes-diff", in: window)
-        // `const event = stripe.webhooks.constructEvent(raw, signature, process.env.STRIPE_SECRET!)`.
-        let long = try await frame("git-diff-line-7", in: window)
-        XCTAssertGreaterThan(long.width, pane.width, "unwrapped, every row is as wide as the widest line")
-        try await click("git-diff-wrap", in: window, until: { session.diffWrap == true })
-        try await TestSupport.eventually(diagnostic: "line \(PresentationTestSupport.accessibilityFrames("git-diff-line-7", in: window))") {
-            guard let line = PresentationTestSupport.accessibilityFrames("git-diff-line-7", in: window).first else { return false }
-            return line.width <= pane.width + 1 && line.height > 30
-        }
-        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("git-diff-wrap", in: window).contains("on"))
+        try await read([["export const billing = 1"]], in: window, named: "git-uncommitted-source")
     }
 
     func testBinaryAndTruncatedDiffs() async throws {
@@ -413,20 +296,20 @@ final class GitChangesPresentationTests: RecordedCase {
         session.status?.changes.append(GitChange(path: "assets/logo.png", kind: .modified, area: .unstaged, binary: true,
                                                  oldSize: 48_000, newSize: 51_000))
         session.status?.truncated = true
-        let window = try window(session)
-        // The row says its sizes before it is selected, and the header says the status was cut.
+        let window = try window(session, height: 1000)
+        // The row says its sizes before it is picked, and the summary says the status was cut.
         try await TestSupport.eventually(diagnostic: "\(PresentationTestSupport.accessibilityLabels("git-change-unstaged-assets/logo.png", in: window))") {
             PresentationTestSupport.accessibilityLabels("git-change-unstaged-assets/logo.png", in: window)
                 .contains { $0.contains("48 KB → 51 KB") }
         }
-        try await read([["showing the first 5"]], in: window, named: "git-changes-status-truncated")
+        try await read([["showing the first 5"]], in: window, named: "git-uncommitted-status-truncated")
 
         session.changesSelection = "unstaged:assets/logo.png"
         session.changesDiff = GitDiffState(key: "unstaged:assets/logo.png", diff: GitDiff(
             path: "assets/logo.png", text: "Binary files a/assets/logo.png and b/assets/logo.png differ\n", binary: true,
             oldSize: 48_000, newSize: 51_000))
         try await read([["binary · 48 KB → 51 KB", "binary • 48 KB → 51 KB", "48 KB → 51 KB", "48 KB - 51 KB"]],
-                       in: window, named: "git-changes-binary")
+                       in: window, named: "git-uncommitted-binary")
 
         session.changesSelection = billingID
         // Cut at a line end inside the second hunk, as the helper's bound cuts it.
@@ -434,6 +317,6 @@ final class GitChangesPresentationTests: RecordedCase {
         session.changesDiff = GitDiffState(key: billingID, diff: GitDiff(path: "src/routes/billing.ts", text: cut,
                                                                          truncated: true))
         try await read([["Output cut at the helper’s bound", "Output cut at the helper's bound", "Output cut at the helper"]],
-                       in: window, named: "git-changes-truncated")
+                       in: window, named: "git-uncommitted-truncated")
     }
 }

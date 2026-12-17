@@ -30,8 +30,6 @@ final class FakeFilesSource: FilesSource, @unchecked Sendable {
     let endpoint: FilesEndpoint
     var home: String?
     var hostLabel: String?
-    /// The host's stable identity (`FilesSource.hostIdentity`); a remote source without one keeps no review.
-    var hostIdentity: String?
     /// A host whose grant has Files without Copy files in.
     var readOnly = false
     /// Waited before every call through `System.sleep`, so tests that replay stay deterministic.

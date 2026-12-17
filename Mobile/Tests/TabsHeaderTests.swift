@@ -165,7 +165,6 @@ extension TabsHeaderTests {
         XCTAssertEqual(TabModeButton.symbol(shown: .terminal, agent: true), "dispatch.chat")
         XCTAssertEqual(TabModeButton.symbol(shown: .terminal, agent: false), "folder")
         XCTAssertEqual(TabModeButton.symbol(shown: .files, agent: true), "folder")
-        XCTAssertEqual(TabModeButton.symbol(shown: .files, agent: true, filesMode: .review), "pencil.and.list.clipboard")
         XCTAssertEqual(TabModeButton.symbol(shown: .files, agent: false, filesMode: .commits), "clock.arrow.circlepath")
         XCTAssertEqual(TabModeButton.filled("dispatch.chat"), "dispatch.chat.fill")
         XCTAssertEqual(TabModeButton.filled("folder"), "folder.fill")

@@ -3,7 +3,7 @@
 
     python3 mockups/shoot.py build [phone|ipad|duo|landscape|watch]   # XcodeGen, xcodebuild, simctl install
     python3 mockups/shoot.py rotate [ipad|landscape]       # once per simulator boot: landscape (the iPad, or an iPhone)
-    python3 mockups/shoot.py H2-review [dark|light]        # one screen; both schemes by default
+    python3 mockups/shoot.py H3-commits [dark|light]        # one screen; both schemes by default
     python3 mockups/shoot.py all [phone|ipad|duo|watch]    # every screen of the platform, then its sheets
     python3 mockups/shoot.py sheets [phone|ipad|duo|watch] # contact sheets from existing shots
     python3 mockups/shoot.py list                          # the screen ids by group
@@ -27,10 +27,8 @@ REPO = ROOT.parent
 # Screen ids by contact-sheet group; the platform decides the simulator and the sheet layout.
 GROUPS = {
     'phone': {
-        'tab': ['H0-terminal', 'H1-files', 'H2-review', 'H3-commits', 'B8c-title-capsule-menu', 'B8d-title-capsule-long'],
-        'review': ['R2-diff-comments', 'R3-diff-select', 'R4-diff-compose', 'R5-review-sheet', 'R5b-review-sheet-swipe',
-                   'R5c-review-sheet-noagent'],
-        'pushed': ['F2-file', 'C2-commit'],
+        'tab': ['H0-terminal', 'H1-files', 'H3-commits', 'B8c-title-capsule-menu', 'B8d-title-capsule-long'],
+        'pushed': ['F2-file', 'C2-commit', 'C2b-uncommitted'],
         'spaces': ['P1-spaces', 'P1b-spaces-needs-you', 'P2-space', 'P2b-space-swipe', 'P2c-space-menu', 'P2d-space-edit',
                    'P2e-space-new-tab', 'P3-space-switcher'],
         'agents': ['A1-agents', 'A1b-agents-needs-you', 'A1c-agents-menu', 'A1d-agents-scrolled', 'A1e-agents-by-host',
@@ -38,7 +36,7 @@ GROUPS = {
         'host': ['W0-spaces-tree', 'W0b-offline-collapsed', 'W0c-offline-menu', 'W1a-host-small', 'W1b-host-dragging',
                  'W1c-host-small-offline', 'W1-host-cpu', 'W2-host-mem', 'W3-host-scrub', 'W5-host-stale',
                  'W6-host-plain', 'W7-host-lowpower'],
-        'states': ['S1-no-helper', 'S2-no-grant', 'S3-offline', 'S4-review-sent', 'S5-diff-fold-outdated'],
+        'states': ['S1-no-helper', 'S2-no-grant', 'S3-offline'],
         'settings': ['G1-settings', 'G2-terminal-font', 'G3-chat-font', 'G5-notifications'],
         'terminal': ['T1-terminal-search', 'T2-terminal-menu'],
         'chat': ['C1-chat-search', 'C2-chat-slash', 'C3-chat-side', 'C4-chat-goal', 'C4b-chat-goal-sheet',
@@ -50,12 +48,11 @@ GROUPS = {
         'message': ['M1-message-info', 'M1b-message-info-unfolded', 'M1c-message-info-short', 'M1d-message-info-stopped'],
     },
     'ipad': {
-        'ipad': ['I1-split-files', 'I2-split-review', 'I2b-split-review-empty', 'I3-split-commits', 'I3b-split-commits-empty',
-                 'I4-split-chat', 'I5-host-popover', 'I7-full-width-terminal', 'I8-sidebar-hidden', 'I9-grid-agents'],
+        'ipad': ['I1-split-files', 'I3-split-commits', 'I3b-split-commits-empty', 'I4-split-chat', 'I5-host-popover', 'I7-full-width-terminal', 'I8-sidebar-hidden', 'I9-grid-agents'],
         'ipad-half': ['I6-half-width', 'I6b-half-width-spaces'],
     },
     'landscape': {
-        'onerail': ['L12-one-rail-chat', 'L12b-one-rail-chat-typing', 'L12c-one-rail-chat-draft', 'L13-one-rail-review',
+        'onerail': ['L12-one-rail-chat', 'L12b-one-rail-chat-typing', 'L12c-one-rail-chat-draft',
                     'L14-one-rail-terminal', 'L14b-one-rail-terminal-typing', 'L14c-one-rail-terminal-keys',
                     'L15-edge-terminal', 'L15b-edge-chat'],
         'host-landscape': ['L19a-host-rail', 'L19b-host-rail-opening', 'L19c-host-rail-facts'],
@@ -66,7 +63,7 @@ GROUPS = {
     },
     'watch': {
         'watch': ['K1-list', 'K1b-list-scrolled', 'K2-thread', 'K3-approval', 'K4-question', 'K5-reply', 'K6-host',
-                  'K6b-host-offline', 'K7-complication', 'K8-review'],
+                  'K6b-host-offline', 'K7-complication'],
     },
 }
 PLATFORMS = {

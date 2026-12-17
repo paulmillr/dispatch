@@ -5,7 +5,7 @@ so the chrome (Liquid Glass, bars, sheets) is the real thing. Every screen is fi
 of it ships, and nothing here is compiled into Dispatch. The screenshots are not tracked (`.gitignore`): render them.
 
     python3 mockups/shoot.py build phone        # XcodeGen, xcodebuild, install (phone | ipad | duo | watch)
-    python3 mockups/shoot.py H2-review          # one screen, dark and light → mockups/shots/
+    python3 mockups/shoot.py H3-commits         # one screen, dark and light → mockups/shots/
     python3 mockups/shoot.py all ipad           # every screen of a platform, then its contact sheets → mockups/sheets/
     python3 mockups/shoot.py list               # the screen ids by group
 
@@ -71,11 +71,19 @@ screens: the kit draws what shipped.
 
 **The app's captures** to check against come from its presentation tests, run in the test VM (no host focus taken):
 `python3 test/vm.py --vm NAME test MainMockupPresentationTests ChatToolGroupingTests ChatPresentationTests
-FilesPresentationTests GitChangesPresentationTests GitCommitsPresentationTests` (more in `DispatchTests/*Presentation*`);
+FilesPresentationTests GitCommitsPresentationTests` (more in `DispatchTests/*Presentation*`);
 the PNGs land in the run's `build/vm-tests/<run>/build/` (`ui-audit`, `chat-group-validation`, `chat-footer-validation`,
 `files-audit`, …). Check a capture's date against the app's commits before trusting it.
 
-The landing page (dispatch.yachts, the `gh-pages` branch) uses K3, the `files` group (J1, J2b, J3) and the `landing`
+The `files` group (`Screens/FilesModes.swift`) is Files mode's two tabs as they ship, the mode button's folder and
+clock (no Review: its tab, comments and Create Review are gone from the app): J1 Files, the tree with columns, a
+file's preview and a transfer; J1g the Files bars on Liquid Glass, today's beside a proposal; J3 Commits, the graph
+with a commit selected, its summary, files and diff; J3b the hollow Uncommitted changes row selected, shown like a
+commit: "Uncommitted changes" with the branch in green and the file count, CHANGED FILES with both totals, the working
+tree's files under Staged, Unstaged and Untracked (headers only while more than one area has files) as commit file
+rows, then the picked file's diff with its status letter in the header.
+
+The landing page (dispatch.yachts, the `gh-pages` branch) uses K3, the `files` group (J1, J3) and the `landing`
 group: L1 the terminal with the sidebar hidden, rendered once per scheme for the theme picker; L2 herdr in a plain
 terminal and L3 the same session in Dispatch (branches shown, Settings › Show git branches on); L4 Claude Code in the
 terminal and L5 the same session in Chat, its steps opened; L6 the theme creator, the app's own `ThemeMakerView` linked
@@ -121,20 +129,20 @@ see it: dispatch-black is near the glass's own tone.
 **iPhone** (`Sources/`). A tab's header is the app's (`Sources/TitleCapsule.swift`): Back alone in its circle with the needs-you count,
 beside it one capsule with the host's glyph on a disc of its colour, the title and host · folder under it (one line
 each), which opens the tab's menu, and the mode button alone on the right (its glyph filled in the accent away from
-Terminal). Every tab screen draws it: no switch sits under it, in Files neither: Files, Review and Commits are the
-mode button's menu, its glyph the shown mode's (the folder, Review's clipboard, Commits' clock), the mode's own row
-under the header, Create review a glass capsule at the bottom; there is no system tab bar. Branch names stand alone, without a glyph. Pushed screens
-(a file, a commit, a side conversation) keep the back pill naming where it returns.
+Terminal). Every tab screen draws it: no switch sits under it, in Files neither: Files and Commits are the mode
+button's menu, its glyph the shown mode's (the folder, Commits' clock), the mode's own row under the header, its
+accessory (offline) a glass capsule at the bottom; there is no system tab bar. Branch names stand alone, without a
+glyph. Pushed screens (a file, a commit, the uncommitted changes, a side conversation) keep the back pill naming where
+it returns.
 
 | Group | Screens |
 |---|---|
-| tab | H0 terminal (the program in the subtitle, the key bar), H1 files, H2 review, H3 commits: the shipped header, the mode button naming the Files mode; B8c the title capsule tapped: the tab's menu, Model (the model and effort under it), Search, Stats, Side Conversation, then the tab's: Rename…, Move to, Close Tab; B8d a long title, one line cut, host · folder kept |
-| review | R2 diff with glass comment cards, R3 line selection with handles, R4 glass composer, R5 Create review sheet (R5b swipe to delete, R5c no agent in the tab) |
-| pushed | F2 file preview, C2 commit detail |
+| tab | H0 terminal (the program in the subtitle, the key bar), H1 files, H3 commits (its first row the uncommitted changes): the shipped header, the mode button naming the Files mode; B8c the title capsule tapped: the tab's menu, Model (the model and effort under it), Search, Stats, Side Conversation, then the tab's: Rename…, Move to, Close Tab; B8d a long title, one line cut, host · folder kept |
+| pushed | F2 file preview, C2 commit detail, C2b the uncommitted changes opened as a commit (the files and totals in the header, CHANGED FILES under their areas) |
 | spaces | P1 Spaces tree with the filter row All · Needs you · Agents (P1b Needs you), Detached row per host, no branch beside a space's name (Settings › Hosts › Show git branches is off by default); P2 a space's tabs, titled as the Mac strip titles them with a line that follows the agent's state (P2b swipe to Close, which ends the tab, P2c menu: New tab, Edit, Detach, Terminate, P2d Edit renaming the space and its tabs, with reorder, P2e New tab held: Shell, Claude, Codex, Pi); P3 the switcher sheet from a tab's host disc |
 | agents | A1 the Agents tab (`Sources/AgentsScreens.swift`, as `AgentsScreen` draws it): rows of three lines (the host under the time), the Group icon by the title, chips All · Needs you · Unread, the freshness line, Needs you, Working, Recent and Offline (dimmed rows, the host's problem in the footer), the tab item badged; A1b Needs you; A1c a row's menu; A1d scrolled to Offline and its footer; A1e grouped by host (Group); A2 no host reached (Try Again), A2b no agent running (New Chat) |
 | host | W0 Spaces tree with the host glyph as the stats button and the Offline group (W0b folded, W0c the filter menu); W1a the small stats sheet (stat strip and sparkline), W1b dragging up, W1c small and offline; W1 the large sheet by CPU, W2 by memory, W3 scrubbing; W5 disconnected, W6 plain SSH, W7 Low Power Mode |
-| states | S1 no helper, S2 no grant, S3 offline, S4 review sent with Undo, S5 diff fold and outdated comment |
+| states | S1 no helper, S2 no grant, S3 offline (Commits dimmed, Reconnect in the accessory) |
 | settings | G1 Settings as the app's (Appearance with Color scheme and Colorblind-friendly, no app theme; Terminal; Chat; Notifications; Hosts; Remove all data); G2 terminal font; G3 chat font; G5 notifications |
 | terminal | T1 search; T2 the key bar's menu with Clear screen |
 | chat | C1 search, its scope over the bar (All, Mine: the user's messages alone); C2 slash commands; C3 side conversation; C4 goal strip (C4b Manage goal); C5 conversation mode; C7 Jump to latest as the app ships it (`Sources/JumpToEnd.swift`, `ChatJumpButton`): a glass arrow at the trailing edge above the composer whenever the thread is scrolled up, C7a with nothing new, C7b with two new rows as a badge |
@@ -147,13 +155,13 @@ under the header, Create review a glass capsule at the bottom; there is no syste
 **iPad** (`Sources/IPad.swift`, `PadStrip.swift`; the same target, landscape). The Mac's layout: a 320-point sidebar
 holding the Spaces tree alone (sidebar toggle, title, filter menu and Edit on its bar row, New space in its footer),
 and a detail column that opens with the space's tab strip (tab pills with state dot, glyph and title; "+"; the mode
-button, the shown mode's glyph and title, whose menu lists Terminal, Chat, Files, Review and Commits, the git two
-only inside a repository). Review and
-Commits are a 360-point list beside a pane; the stats widget is a popover on the host glyph.
+button, the shown mode's glyph and title, whose menu lists Terminal, Chat, Files and Commits, Commits only inside a
+repository). Commits is a 360-point list beside a pane (a commit, or the uncommitted changes); the stats widget is a
+popover on the host glyph.
 
 | Group | Screens |
 |---|---|
-| ipad | I1 files, I2 review (I2b before a selection), I3 commits (I3b before a selection), I4 chat, I5 host popover, I7 terminal, I8 sidebar hidden, I9 four agents in the Grid layout (docs/ios.md, iPad › Panes): a strip per pane, the focused one's at full strength and the others dimmed with their empty composers folded (a Reply circle while idle), the layout button in the top right pane's strip |
+| ipad | I1 files, I3 commits (I3b before a selection), I4 chat, I5 host popover, I7 terminal, I8 sidebar hidden, I9 four agents in the Grid layout (docs/ios.md, iPad › Panes): a strip per pane, the focused one's at full strength and the others dimmed with their empty composers folded (a Reply circle while idle), the layout button in the top right pane's strip |
 | ipad-half | I6 Split View at 507 points, which is the phone stack: files, and I6b spaces |
 
 **iPhone on its side** (`Sources/FullHeight.swift`, `Landscape.swift`; an iPhone simulator turned by
@@ -164,7 +172,7 @@ header's capsule, over the content's top for a moment as the tab opens (the Chat
 
 | Group | Screens |
 |---|---|
-| onerail | Back with its count and the menu disc at the rail's top, the five modes stacked, the mode's action at its foot. L12 Chat: Reply is the pink button (attach and send options in the menu disc, dictation on the keyboard's mic), the thread right of the rail; L12b writing: the field alone, text and Send; L12c a draft kept: Reply marked. L13 Review: Create review at the foot with its count, search heading the list, Comment in the diff's header. L14 Terminal: every column right of the rail, the keyboard the rail's foot; L14b typing: the key row (Ctrl, Esc, Tab, Alt, arrows) rides the keyboard; L14c the keyboard button held: Esc, Ctrl-C, Ctrl-D, Tab, Previous command, Paste (Esc without the keyboard is two taps) |
+| onerail | Back with its count and the menu disc at the rail's top, the four modes stacked, the mode's action at its foot. L12 Chat: Reply is the pink button (attach and send options in the menu disc, dictation on the keyboard's mic), the thread right of the rail; L12b writing: the field alone, text and Send; L12c a draft kept: Reply marked. L14 Terminal: every column right of the rail, the keyboard the rail's foot; L14b typing: the key row (Ctrl, Esc, Tab, Alt, arrows) rides the keyboard; L14c the keyboard button held: Esc, Ctrl-C, Ctrl-D, Tab, Previous command, Paste (Esc without the keyboard is two taps) |
 | onerail (edge) | L15 Terminal and L15b Chat to the window's edge: iOS insets both sides 62 points for the Dynamic Island, which is on one side only; the rail stands on the island's side (50 points in, clear of it) and the content runs into the other side's inset to 12 points from the glass, Chat without its 600-point measure. Turned the other way, the rail moves to the right edge with the island |
 | host-landscape | The host sheet on its side as the app ships it (`Sources/HostStatsLandscape.swift`, `HostStatsLandscape`): a chart screen in the landscape tabs' chrome (L12–L15). No header row: a rail on the Dynamic Island's side 2 points clear of it with Close and the host's disc (a tab menu disc's ⋯ badge) on top and Edit at its foot, the content to 12 points from the glass on the other side; CPU, Memory and Disk in a row, then CPU and memory in one chart on one 0–100% axis, the gridlines' values inside it. L19a at rest, L19b opening (the host's name as the tabs' title capsule for 2.5 s, under the row), L19c the disc open: the upright sheet's facts and its action |
 
@@ -186,19 +194,18 @@ as display 3, the cover as the primary display.
 
 | Group | Screens |
 |---|---|
-| watch | K1 Agents list (K1b scrolled), K2 thread, K3 approval, K4 question, K5 dictation reply, K6 host stats (K6b offline), K7 complication layouts as a note, K8 review sent with Undo |
+| watch | K1 Agents list (K1b scrolled), K2 thread, K3 approval, K4 question, K5 dictation reply, K6 host stats (K6b offline), K7 complication layouts as a note |
 
 ## Decisions these screens carry
 
 - Glyphs: Chat the app's own capsule, `dispatch.chat` (and `.fill` lit; a symbol in the shared asset catalog, drawn
-  with `Image(symbol:)`), Review `pencil.and.list.clipboard`, Commits `clock.arrow.circlepath`. Every agent's tab
+  with `Image(symbol:)`), Commits `clock.arrow.circlepath`. Every agent's tab
   carries the Chat capsule in secondary (`AgentMark`), a shell the terminal glyph; the agent is not told apart by its
   mark. The mode button is the app's bar item: the glyph filled in the accent while Chat or Files shows.
 - Agent tabs are titled by the conversation's title; the line under it is the current step and elapsed time while
   working, the question while waiting, the last message when done.
-- Commits list after a History panel: one line per commit, a continuous two-colour graph, the merged span indented.
-- Review comments are glass cards over an unbroken diff, with selection handles and a bottom glass composer; the
-  review sheet has a To row, quoted lines, pinned actions, Preview, and Copy-only when the tab has no agent.
+- Commits list after a History panel: one line per commit, a continuous two-colour graph, the merged span indented;
+  the hollow first row, the uncommitted changes, opens as a commit does (there is no Review mode).
 - Host stats are a Stocks-style strip (CPU %, memory GB, disk GB free) over one 15-minute sparkline; the small
   sheet offline shows the connection facts and Connect instead.
 - Offline hosts gather under an Offline group as header rows only; the group folds and the filter menu can hide it.
@@ -209,7 +216,7 @@ as display 3, the cover as the primary display.
   the working row tells the work.
 
 Not drawn: markdown, image, folder and binary previews; listing empty and error states; transfers; renames, binary
-rows and the no-newline marker in diffs; Source mode; editing a comment; lane folding and signature verdicts in
+rows and the no-newline marker in diffs; Source mode; an uncommitted file's diff; lane folding and signature verdicts in
 Commits; iPad keyboard shortcuts.
 
 ## Layout of this folder

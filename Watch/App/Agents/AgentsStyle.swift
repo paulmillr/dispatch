@@ -19,7 +19,7 @@ enum AgentsColor {
     static let destructive = Color(red: 0xE0 / 255, green: 0x7B / 255, blue: 0x7B / 255)
     /// `Added` (`StateFinished`) in dark: a step that finished, a turn's added lines.
     static let added = WatchDots.connected
-    /// `GroupedRow` in dark: the host card, the review card.
+    /// `GroupedRow` in dark: the host card.
     static let groupedRow = Color(red: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255)
 }
 

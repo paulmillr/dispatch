@@ -15,7 +15,7 @@ import Foundation
     @ObservationIgnored private var presenters: Set<UUID> = []
     /// Which files tab the tab last showed (F1a: each tab remembers).
     var tab: FilesTab = .files {
-        // A narrow detail belongs to its list: another tab opens on its own list (Review then on its diff, `FilesSplit`).
+        // A narrow detail belongs to its list: another tab opens on its own list.
         didSet { if tab != oldValue { narrowDetail = false } }
     }
 
@@ -91,7 +91,7 @@ import Foundation
     /// A view too narrow for two columns and too short to stack them has room for one (`splitNarrow`, as `FilesSplit`
     /// last laid it out, `FilesSplitShape.single`): a row chosen there (a git row's click or ⏎, a file's ⏎ or double
     /// click) shows its detail or preview in the list's place, the header's tab name turned into a button back to the
-    /// list (or esc). Review opens on its diff there. Kept while the view is wide.
+    /// list (or esc). Kept while the view is wide.
     var narrowDetail = false { didSet { if !narrowDetail { narrowFile = false } } }
     var splitNarrow = false
     /// One column shows a row's detail in the list's place: the header goes back from it and steps through the rows.
@@ -99,7 +99,7 @@ import Foundation
     /// One column, drilled into a commit: the picked file's diff takes the commit's place, all of the pane's height
     /// (`GitCommitDetailPane`); Back and esc return to the commit's files, ↑ ↓ step through them.
     var narrowFile = false
-    var drilledFile: Bool { drilled && tab == .commits && narrowFile && commitFile != nil }
+    var drilledFile: Bool { drilled && tab == .commits && narrowFile && pickedFile != nil }
 
     /// Back one level on one column: from a commit's file to the commit, else from a detail to the list.
     func goBack() {
@@ -111,37 +111,23 @@ import Foundation
     // Transfers under the list (F2b, F2c).
     var transfers: [FileTransfer] = []
 
-    // Git (F3a, F4a). The repository enclosing the root, resolved by the loader; the Review and Commits tabs
-    // read everything else from here and the git data layer writes it.
+    // Git (F3a, F4a). The repository enclosing the root, resolved by the loader; the Commits tab reads everything else
+    // from here and the git data layer writes it.
     var git: GitState = .loading {
-        // The Review and Commits tabs exist only inside a repository: once the root is known to be outside one, the
-        // tab falls back to Files in the same turn, so no frame shows a git tab over a folder that has none.
+        // The Commits tab exists only inside a repository: once the root is known to be outside one, the tab falls back
+        // to Files in the same turn, so no frame shows a git tab over a folder that has none.
         didSet { if !canShow(tab) { tab = .files } }
     }
     /// The loader is resolving the repository of a new root while `git` still holds the last answer: the git tabs show
     /// a spinner rather than that repository's status and log as if they were this folder's.
     var gitResolving = false
     var status: GitStatus?
-    /// Why the last status read failed (git's words, or the helper's), until one succeeds: Review shows it in place of
-    /// its spinner, with Try again.
+    /// Why the last status read failed (git's words, or the helper's), until one succeeds: the uncommitted changes'
+    /// files say so in place of their list, with Try again.
     var statusError: String?
-    /// The `GitChange.id` selected among the uncommitted changes, and its diff.
+    /// The `GitChange.id` picked among the uncommitted changes' files, and its diff.
     var changesSelection: String?
     var changesDiff: GitDiffState?
-    /// The Review tab's search: the list shows the changes whose path holds it (any case).
-    var changesFilter = ""
-    /// The Review tab's comment being written, or the saved one being edited. The comments themselves are the
-    /// repository's (`ReviewRepository`, by `reviewScope`); the draft stays with the tab and is never written to disk.
-    var reviewDraft: ReviewDraft?
-    /// The draft's text: typing updates it without re-rendering the diff.
-    @ObservationIgnored var reviewDraftText = ""
-    /// New comments not saved that were set aside when a comment was started on another file: Create Review lists
-    /// them, to keep or discard; never sent unless kept, never written to disk.
-    var reviewSetAside: [ReviewSetAside] = []
-    /// A comment the diff is to scroll to; the diff clears it once shown.
-    var reviewReveal: ReviewReveal?
-    /// The comment ⌥↓ / ⌥↑ last went to, where they go on from.
-    @ObservationIgnored var reviewPosition: UUID?
     var diffMode: GitDiffMode = .diff
     /// The diffs' long lines wrap to the pane instead of scrolling sideways (the header's wrap button); nil wraps in a
     /// view narrower than `FilesView.columnsWidth` and scrolls in a wider one (`wraps(compact:)`).
@@ -175,16 +161,14 @@ import Foundation
     /// The log shows something other than the checked-out branch's whole history.
     var logFiltered: Bool { logScope != .branch || logRef != nil || logTagged }
 
-    /// The hash selected in the Commits list, its detail, the file picked there and that file's diff.
-    /// Another commit leaves the file a one-column view had open (`narrowFile`) for that commit's files.
+    /// The hash selected in the Commits list (`uncommitted` for the uncommitted changes' row), its detail, the file
+    /// picked there and that file's diff. Another commit leaves the file a one-column view had open (`narrowFile`) for
+    /// that commit's files.
     var selectedCommit: String? { didSet { if selectedCommit != oldValue { narrowFile = false } } }
     var commitDetail: GitCommitDetail?
     /// Why the selected commit's detail did not load; the loader tries again on its tick and on ⌘R.
     var commitDetailError: String?
     var commitFile: String?
-    /// The file to pick once the selected commit's files arrive (a review comment on it was asked for), in place of the
-    /// first.
-    var commitFileRequest: String?
     var commitDiff: GitDiffState?
     /// Bumped by ⏎ or → in a commit's files: the file's diff takes the keyboard (`commitDiffFocusPending` while it is
     /// still to appear).
@@ -259,8 +243,8 @@ import Foundation
     /// Whether dot-names show, from the tab's override or the setting.
     func showsHidden(default setting: Bool) -> Bool { showHidden ?? setting }
 
-    /// Files always shows; Review and Commits inside a repository, and while it is still being resolved: the loader
-    /// resolves only once files shows, so ⇧⌘U on a tab that never showed files waits for the answer (and falls back
+    /// Files always shows; Commits inside a repository, and while it is still being resolved: the loader resolves only
+    /// once files shows, so ⇧⌘L on a tab that never showed files waits for the answer (and falls back
     /// to Files if there is no repository) rather than refusing. Where git cannot run (not installed on the host, left
     /// out of its grant, or refusing the folder, as for dubious ownership) they show too, to say why.
     func canShow(_ tab: FilesTab) -> Bool {
@@ -276,7 +260,7 @@ import Foundation
         return nil
     }
 
-    /// The mode button's menu, ⌃⌘3–5 or ⇧⌘U / ⇧⌘L: the tab shows `tab` if it can, and the new tab's view takes the keyboard
+    /// The mode button's menu, ⌃⌘3–4 or ⇧⌘L: the tab shows `tab` if it can, and the new tab's view takes the keyboard
     /// (the one that had it is gone).
     func select(_ tab: FilesTab) {
         guard canShow(tab), tab != self.tab else { return }
@@ -287,29 +271,38 @@ import Foundation
     /// Commits shows (its log and refs are read).
     var showsLog: Bool { tab == .commits }
 
+    /// `selectedCommit` for the uncommitted changes' row: never a hash, which is hexadecimal.
+    static let uncommitted = "uncommitted"
+    /// Commits shows the uncommitted changes as its selected commit: their files are the status's, the picked one is
+    /// `changesSelection` and its diff `changesDiff`.
+    var showsUncommitted: Bool { tab == .commits && selectedCommit == Self.uncommitted }
+    /// The file picked in the selected commit: a path, or for the uncommitted changes a `GitChange.id`.
+    var pickedFile: String? { selectedCommit == Self.uncommitted ? changesSelection : commitFile }
+
     /// Whether the diffs wrap in a view that is `compact` (narrower than `FilesView.columnsWidth`).
     func wraps(compact: Bool) -> Bool { diffWrap ?? compact }
 
-    /// The Review list's changes in its order, as the header's search leaves them.
+    /// The uncommitted changes' files in their order (staged, unstaged, untracked).
     var orderedChanges: [GitChange] {
         guard let status else { return [] }
-        return GitChangesText.ordered(status.matching(changesFilter))
+        return GitChangesText.ordered(status)
     }
 
     /// The header's ↑↓ on one column: the change or commit `delta` rows on from the shown one. False when there is none.
     @discardableResult func step(by delta: Int) -> Bool {
         switch tab {
-        case .changes:
-            guard let next = GitChangesText.moved(changesSelection, by: delta, in: orderedChanges),
-                  next != changesSelection else { return false }
-            changesSelection = next
+        case .commits where drilledFile && showsUncommitted:
+            let files = orderedChanges.map(\.id)
+            guard let current = changesSelection.flatMap({ files.firstIndex(of: $0) }),
+                  files.indices.contains(current + delta) else { return false }
+            changesSelection = files[current + delta]
         case .commits where drilledFile:
             let files = (commitDetail?.files ?? []).map(\.path)
             guard let current = commitFile.flatMap({ files.firstIndex(of: $0) }),
                   files.indices.contains(current + delta) else { return false }
             commitFile = files[current + delta]
         case .commits:
-            let hashes = (log?.commits ?? []).map(\.hash)
+            let hashes = logRows
             guard let current = selectedCommit.flatMap({ hash in hashes.firstIndex(of: hash) }),
                   hashes.indices.contains(current + delta) else { return false }
             selectedCommit = hashes[current + delta]
@@ -319,25 +312,14 @@ import Foundation
         return true
     }
 
-    /// Whose comments the Review tab shows: the repository's working tree on this tab's host, a remote host by its
-    /// stable identity (`ReviewScope`). Nil until both are known.
-    var reviewScope: String? {
-        guard let repository = git.repository, let source else { return nil }
-        if source.endpoint.isLocal { return ReviewRepository.scope(local: true, host: nil, root: repository.root) }
-        guard let host = source.hostIdentity else { return nil }
-        return ReviewRepository.scope(local: false, host: host, root: repository.root)
+    /// The Commits list's rows in order: the uncommitted changes' row while it shows, then the loaded commits' hashes.
+    var logRows: [String] {
+        (logUncommitted > 0 ? [Self.uncommitted] : []) + (log?.commits ?? []).map(\.hash)
     }
 
-    /// The git tabs can be reached: inside a repository, or while a git tab waits for the repository to resolve
-    /// (outside one the tab has already fallen back to Files).
+    /// The Commits tab can be reached: inside a repository, or while it waits for the repository to resolve (outside one
+    /// the tab has already fallen back to Files).
     var showsGitTabs: Bool { git.repository != nil || tab != .files }
-
-    /// The review comments Create review counts: nil while there are none (or no repository).
-    var reviewCommentCount: Int? {
-        guard let scope = reviewScope else { return nil }
-        let count = ReviewRepository.shared.review(scope).comments.count
-        return count > 0 ? count : nil
-    }
 
     /// The uncommitted files: nil until the status is loaded inside a repository.
     var changedCount: Int? {

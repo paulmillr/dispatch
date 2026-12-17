@@ -115,7 +115,7 @@ enum TabMode: String, Hashable, Sendable {
         chat.toggle(id)
     }
 
-    /// ⌃⌘3–5, ⇧⌘U, ⇧⌘L and the mode button's menu: files on one of its tabs, from any mode. Changes and Commits need a
+    /// ⌃⌘3–4, ⇧⌘L and the mode button's menu: files on one of its tabs, from any mode. Commits needs a
     /// repository (or one still resolving: the tab falls back to Files if there is none); outside one nothing changes.
     func showFiles(_ id: UUID, tab: FilesTab) {
         guard isShowing(id) || canShowFiles(id) else { return }
@@ -153,7 +153,7 @@ enum TabMode: String, Hashable, Sendable {
     /// Settings › Features › Files.
     var enabled: Bool { TerminalRuntime.shared.preferences.filesEnabled }
 
-    /// Double ⌃D anywhere in files mode (the list, Review, Commits, a preview), as chat's: an idle agent that can quit
+    /// Double ⌃D anywhere in files mode (the list, Commits, a preview), as chat's: an idle agent that can quit
     /// closes the tab and quits; anything else shows the terminal.
     func exitFromFiles(_ id: UUID) {
         if let chat, let agent = chat.sessions[id], chat.quitCommand(agent) != nil { return chat.quitFromChat(agent) }

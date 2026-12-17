@@ -9,7 +9,7 @@ import UIKit
 enum MobileCommand: String, CaseIterable, Identifiable {
     case newTab, newSpace, newChat, newHost
     case renameTab, renameSpace, closeTab, closeSpace, detachSpace
-    case find, findNext, findPrevious, clearScreen, attach, toggleSidebar, switchSegment, switchFiles, reviewChanges, commits
+    case find, findNext, findPrevious, clearScreen, attach, toggleSidebar, switchSegment, switchFiles, commits
     case splitRight, splitDown, mergePanes
     case layoutSingle, layoutColumns, layoutRows, layoutTwoAbove, layoutGrid
     case increaseFontSize, decreaseFontSize, resetFontSize
@@ -36,7 +36,7 @@ enum MobileCommand: String, CaseIterable, Identifiable {
         switch self {
         case .newTab, .newSpace, .newChat, .newHost, .renameTab, .renameSpace, .closeTab, .closeSpace, .detachSpace: .file
         case .find, .findNext, .findPrevious, .clearScreen, .attach: .edit
-        case .toggleSidebar, .switchSegment, .switchFiles, .reviewChanges, .commits, .increaseFontSize, .decreaseFontSize,
+        case .toggleSidebar, .switchSegment, .switchFiles, .commits, .increaseFontSize, .decreaseFontSize,
              .resetFontSize, .splitRight, .splitDown, .mergePanes, .layoutSingle, .layoutColumns, .layoutRows, .layoutTwoAbove,
              .layoutGrid: .view
         case .spaces, .agents, .previousTab, .nextTab, .nextAttention, .previousAttention, .previousPane, .nextPane: .navigate
@@ -65,7 +65,6 @@ enum MobileCommand: String, CaseIterable, Identifiable {
         case .toggleSidebar: "Toggle Sidebar"
         case .switchSegment: "Switch Terminal / Chat"
         case .switchFiles: "Switch Terminal / Files"
-        case .reviewChanges: "Review Changes"
         case .commits: "Commits"
         case .splitRight: "Split Right"
         case .splitDown: "Split Down"
@@ -105,7 +104,6 @@ enum MobileCommand: String, CaseIterable, Identifiable {
         case .toggleSidebar: "sidebar.leading"
         case .switchSegment: "arrow.left.arrow.right"
         case .switchFiles: FilesMode.files.symbol
-        case .reviewChanges: FilesMode.review.symbol
         case .commits: FilesMode.commits.symbol
         case .splitRight: "rectangle.split.2x1"
         case .splitDown: "rectangle.split.1x2"
@@ -146,7 +144,6 @@ enum MobileCommand: String, CaseIterable, Identifiable {
         case .toggleSidebar: KeyboardShortcut("s", modifiers: [.command, .control])
         case .switchSegment: KeyboardShortcut("c", modifiers: [.command, .shift])
         case .switchFiles: KeyboardShortcut("f", modifiers: [.command, .shift])
-        case .reviewChanges: KeyboardShortcut("u", modifiers: [.command, .shift])
         case .commits: KeyboardShortcut("l", modifiers: [.command, .shift])
         case .increaseFontSize: KeyboardShortcut("+")
         case .decreaseFontSize: KeyboardShortcut("-")
@@ -210,7 +207,7 @@ enum MobileCommand: String, CaseIterable, Identifiable {
         case .edit: [[.find, .findNext, .findPrevious], [.clearScreen], [.attach]]
         case .view: [[.increaseFontSize, .decreaseFontSize, .resetFontSize],
                      [.toggleSidebar, .splitRight, .splitDown, .mergePanes, .layoutSingle, .layoutColumns, .layoutRows,
-                      .layoutTwoAbove, .layoutGrid, .switchSegment, .switchFiles, .reviewChanges, .commits]]
+                      .layoutTwoAbove, .layoutGrid, .switchSegment, .switchFiles, .commits]]
         case .navigate: [[.spaces, .agents], [.nextAttention, .previousAttention], [.previousTab, .nextTab],
                          [.previousPane, .nextPane]]
         case .help: [[.shortcuts]]
@@ -359,7 +356,7 @@ private struct MobileCommandHost: ViewModifier {
         case .detachSpace: if let space = navigator.shownSpace { navigator.actions.close(.space(space), .detach) }
         case .toggleSidebar: navigator.toggleSidebar()
         case .switchSegment: if let tab = navigator.shownTab { TabSegment.requestSwitch(tab) }
-        // The Mac's View menu: Files toggles with Terminal; Review and Commits show their mode.
+        // The Mac's View menu: Files toggles with Terminal; Commits shows its mode.
         case .switchFiles:
             if let ref = navigator.shownTab, let tab = navigator.model.tab(ref) {
                 if navigator.shownSegment(tab) == .files {
@@ -368,7 +365,6 @@ private struct MobileCommandHost: ViewModifier {
                     TabSegment.requestSwitch(ref, to: FilesMode.files)
                 }
             }
-        case .reviewChanges: if let tab = navigator.shownTab { TabSegment.requestSwitch(tab, to: FilesMode.review) }
         case .commits: if let tab = navigator.shownTab { TabSegment.requestSwitch(tab, to: FilesMode.commits) }
         // The chat composer on screen opens its file picker (when its helper takes attachments).
         case .attach: NotificationCenter.default.post(name: CodeComposer.attachRequested, object: nil)

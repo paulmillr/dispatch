@@ -73,7 +73,7 @@ extension SpacesNavigator {
         let panes = memory?.data(forKey: Self.panesKey)
         let tab = memory?.data(forKey: Self.shownTabKey).flatMap { try? JSONDecoder().decode(TabRef.self, from: $0) }
         let hidden = memory?.bool(forKey: Self.sidebarHiddenKey) ?? false
-        let mode = memory?.string(forKey: Self.shownModeKey).flatMap(PadMode.init(rawValue:))
+        let mode = memory?.string(forKey: Self.shownModeKey).flatMap(PadMode.init(saved:))
         if let kept = memory?.dictionary(forKey: Self.repositoriesKey) as? [String: Bool] {
             model.knownRepositories.merge(kept) { current, _ in current }
         }
@@ -81,11 +81,10 @@ extension SpacesNavigator {
         split = splits
         // A window that stacks (Slide Over, a third) opens on the tab bar, as the phone does.
         guard splits, path.isEmpty, let tab, model.tab(tab) != nil else { return }
-        // Review and Commits only where the tab's folder was a repository last time: else Files, never a frame of a
-        // mode the strip cannot offer.
+        // Commits only where the tab's folder was a repository last time: else Files, never a frame of a mode the
+        // strip cannot offer.
         if let mode {
-            let git = mode == .review || mode == .commits
-            model.setMode(git && model.knownRepositories[MobileTabs.repositoryKey(tab)] != true ? .files : mode, for: tab)
+            model.setMode(mode == .commits && model.knownRepositories[MobileTabs.repositoryKey(tab)] != true ? .files : mode, for: tab)
         }
         path = [.tab(tab)]
         restorePanes(panes, showing: tab)

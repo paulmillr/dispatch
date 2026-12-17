@@ -31,8 +31,8 @@ final class MobileComposition {
     var watch: WatchBridge?
     /// The tabs' repositories and branches, read through helpers with the Files & git grant.
     let gitFacts = SpaceGitFacts()
-    /// Review's comments, changes and sending (the Files segment's Review mode, `installReviewMode`).
-    let review: MobileReview
+    /// The tabs' uncommitted changes (Commits' first row, `installCommitsMode`).
+    let workingTree = MobileWorkingTree()
     /// Each tab's Files listing (`installFilesMode`).
     let filesBrowsers = FilesBrowsers()
     /// Each tab's Commits mode: its log, filters and the commits opened (`MobileComposition+CommitsMode.swift`).
@@ -56,7 +56,7 @@ final class MobileComposition {
     init(hosts: HostSessions, tabs: MobileTabs = MobileTabs(), presences: TerminalPresences = .shared,
          markers: ChatMarkers = .shared, outbox: ChatOutbox = .shared, drafts: ChatDraftRepository = .shared,
          cache: HostCache = HostCache(url: nil), settings: MobileSettings = MobileSettings(), modelMemory: ChatModelMemory = .shared,
-         feedsTabs: Bool = true, splitMemory: UserDefaults? = nil, review: MobileReview? = nil) {
+         feedsTabs: Bool = true, splitMemory: UserDefaults? = nil) {
         self.hosts = hosts
         self.tabs = tabs
         self.presences = presences
@@ -64,12 +64,6 @@ final class MobileComposition {
         self.settings = settings
         self.modelMemory = modelMemory
         self.feedsTabs = feedsTabs
-        #if DEBUG
-        self.review = review ?? (feedsTabs ? MobileReview() : MobileReview.sample())
-        #else
-        self.review = review ?? MobileReview()
-        #endif
-        if review == nil, feedsTabs { self.review.file = ReviewFileStore().url }
         conversations = ChatConversations(presence: TerminalChatPresence(presences: presences), markers: markers,
                                           outbox: outbox, drafts: drafts)
         conversations.foreground = hosts.active
@@ -82,11 +76,6 @@ final class MobileComposition {
             guard let session = hosts?.session(id), session.host.files, !session.plainSSH, session.link.isConnected else { return nil }
             return session.route
         }
-        if feedsTabs {
-            let gitFacts = gitFacts
-            self.review.reader = { id in gitFacts.route(id).map(ReviewGitReader.helper) }
-        }
-        installReviewDelivery()
         restore()
         wire()
         wireCommits(sample: !feedsTabs)
@@ -195,8 +184,14 @@ final class MobileComposition {
                 if pushed.detail == FilesRoute.directory { folder = absolute(path) } else { file = absolute(path) }
             }
             // The iPad shows Commits' commit beside its list rather than pushing it.
-            let revision = pushed?.revision ?? tabs?.paneRoutes[ref]?[mode]?.revision
-            let commit = mode == .commits ? revision.flatMap { commits.existing(ref)?.commit($0)?.subject } : nil
+            let route = pushed ?? tabs?.paneRoutes[ref]?[mode]
+            let commit: String? = if mode != .commits {
+                nil
+            } else if route?.isUncommitted == true {
+                UncommittedDetailScreen.title
+            } else {
+                route?.revision.flatMap { commits.existing(ref)?.commit($0)?.subject }
+            }
             return mode.tab.tabName(file: file, folder: folder, home: home, branch: facts?.branch, commit: commit)
         }
         tabs.conversationTitle = { host, terminal in
@@ -348,8 +343,8 @@ final class MobileComposition {
     /// A live conversation changed while the app is open: `AgentAlerts` decides on a banner. A host whose Chat went off
     /// lost its agents' rows, which is no agent stopping.
     private func arrived(_ previous: ChatConversation, _ current: ChatConversation?) {
-        // An agent's turn ended (or the agent left): what it changed shows in Review at once.
-        if previous.summary.busy, current?.summary.busy != true { review.changed(host: previous.key.host) }
+        // An agent's turn ended (or the agent left): what it changed shows in the uncommitted changes at once.
+        if previous.summary.busy, current?.summary.busy != true { workingTree.changed(host: previous.key.host) }
         guard let alerts, hosts.session(previous.key.host)?.host.chat == true else { return }
         let row = current ?? previous
         Task {
@@ -417,6 +412,8 @@ final class MobileComposition {
                                             cache: HostCache(url: saving ? HostCache.file : nil),
                                             splitMemory: saving ? .standard : nil)
         if saving {
+            // Review's comments (an earlier build's) have no screen any more: their file goes.
+            try? FileManager.default.removeItem(at: Home.support.appendingPathComponent("reviews.json"))
             let archive = ChatHistoryArchive()
             let settings = composition.settings
             archive.enabled = { settings.chatKeepHistory }
@@ -461,7 +458,6 @@ final class MobileComposition {
             #endif
             // Each host's own stats store, at most one change every 15 s (WatchHostStatsFeed).
             watch.stats = WatchHostStatsFeed(hosts: hosts, fallback: fallback)
-            composition.review.watch = watch.reviews
         }
         return composition
     }
@@ -481,8 +477,6 @@ final class MobileComposition {
             // What the open threads show, saved for reading offline: finished in the background time iOS gives.
             let task = UIApplication.shared.beginBackgroundTask(withName: "chat-history")
             conversations.saveHistory { UIApplication.shared.endBackgroundTask(task) }
-            // The overall comment is written 300 ms after typing stops: going away writes it now.
-            review.repository.flush()
             refresh?.schedule()
         }
     }
@@ -748,14 +742,13 @@ final class MobileComposition {
     }
 
     /// The Files segment's modes: the host actions here, each mode's slot from its area's own file
-    /// (`installFilesMode`, `installReviewMode`, `installCommitsMode`).
+    /// (`installFilesMode`, `installCommitsMode`).
     var filesContent: FilesModeContent {
         let hosts = hosts
         var content = FilesModeContent()
         content.installHelper = { hosts.useHelper(host: $0) }
         content.reconnect = { hosts.session($0)?.retryNow() }
         installFilesMode(&content.files)
-        installReviewMode(&content.review)
         installCommitsMode(&content.commits)
         return content
     }

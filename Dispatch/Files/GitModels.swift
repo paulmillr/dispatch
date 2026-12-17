@@ -22,7 +22,7 @@ struct GitRepository: Hashable, Sendable {
 enum GitState: Hashable, Sendable {
     case loading
     case repository(GitRepository)
-    /// Not a repository: the Review and Commits tabs cannot show.
+    /// Not a repository: the Commits tab cannot show.
     case none
     /// git is missing on the host, or the connection's grant lacks git.
     case unavailable(String)
@@ -95,7 +95,7 @@ struct GitStatus: Hashable, Sendable {
     var loadedAt: Date
     /// The status was cut at the helper's bound: `changes` holds the first of them only.
     var truncated = false
-    /// Folders the status leaves out, relative to the top (`GitQueries.unscanned`): Review says so.
+    /// Folders the status leaves out, relative to the top (`GitQueries.unscanned`): the uncommitted changes say so.
     var unscanned: [String] = []
 
     func changes(in area: GitChangeArea) -> [GitChange] { changes.filter { $0.area == area } }

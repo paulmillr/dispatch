@@ -178,10 +178,7 @@ struct ReviewScope: Hashable, Sendable {
     /// (`HostRegistry.key(for:)`). The phone wrote its host's UUID.
     static func legacyHosts(_ name: String) -> Set<String> {
         #if canImport(AppKit)
-        guard let hosts = TerminalRuntime.shared.workspace?.hosts else { return [] }
-        return Set(Self.hosts(named: name, in: Array(hosts.records.values)).compactMap {
-            hosts.key(for: HostID(rawValue: $0))?.uuidString
-        })
+        return []  // Being removed with the Review tab.
         #else
         UUID(uuidString: name).map { Set([$0.uuidString]) } ?? []
         #endif

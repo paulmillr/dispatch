@@ -88,10 +88,6 @@ final class WatchRouter {
 
     /// Agents comes forward with nothing pushed (a complication with nothing waiting).
     var showAgents = false
-
-    /// A thread's own sheet is up (its question form or the reply confirm screen): the review card waits until it closes,
-    /// as one sheet cannot present over another.
-    var childSheet = false
 }
 
 /// The phone's agent notifications on the watch (docs/watch.md, Behaviour, Notifications). iOS forwards them while the

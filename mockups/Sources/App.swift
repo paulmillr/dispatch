@@ -24,23 +24,15 @@ enum Screens {
         // Tab screen: Terminal / Chat / Files capsule on top; inside Files the system bottom tab bar.
         case "H0-terminal": HybridTerminalScreen()
         case "H1-files": HybridFilesScreen()
-        case "H2-review": HybridReviewScreen()
         case "H3-commits": HybridCommitsScreen()
         // Pushed from them.
         case "F2-file": FilePreviewScreen()
-        case "R2-diff-comments": GlassDiffScreen(mode: .comments)
-        case "R3-diff-select": GlassDiffScreen(mode: .selecting)
-        case "R4-diff-compose": GlassDiffScreen(mode: .composing)
-        case "R5-review-sheet": ReviewSheetHost()
-        case "R5b-review-sheet-swipe": ReviewSheetHost(swiped: true)
-        case "R5c-review-sheet-noagent": ReviewSheetHost(agent: false)
         case "C2-commit": CommitDetailScreen()
+        case "C2b-uncommitted": UncommittedDetailScreen()
         // States the Mac has.
         case "S1-no-helper": FilesUnavailableScreen(reason: .noHelper)
         case "S2-no-grant": FilesUnavailableScreen(reason: .noGrant)
         case "S3-offline": FilesUnavailableScreen(reason: .offline)
-        case "S4-review-sent": ReviewSentScreen()
-        case "S5-diff-fold-outdated": DiffFoldOutdatedScreen()
         // Spaces reworked.
         case "P1-spaces": SpacesTabBar { SpacesRootScreen() }
         case "P1b-spaces-needs-you": SpacesTabBar { SpacesRootScreen(filter: 1) }
@@ -117,8 +109,6 @@ enum Screens {
         case "W7-host-lowpower": HostSheetHost(mode: .cpu, state: .lowPower)
         // iPad.
         case "I1-split-files": PadStripScreen(detail: .files)
-        case "I2-split-review": PadStripScreen(detail: .review)
-        case "I2b-split-review-empty": PadStripScreen(detail: .review, empty: true)
         case "I3-split-commits": PadStripScreen(detail: .commits)
         case "I3b-split-commits-empty": PadStripScreen(detail: .commits, empty: true)
         case "I4-split-chat": PadStripScreen(detail: .chat)
@@ -141,7 +131,6 @@ enum Screens {
         case "L12-one-rail-chat": OneRailChatScreen()
         case "L12b-one-rail-chat-typing": OneRailChatTypingScreen()
         case "L12c-one-rail-chat-draft": OneRailChatScreen(draft: true)
-        case "L13-one-rail-review": OneRailReviewScreen()
         case "L14-one-rail-terminal": OneRailTerminalScreen()
         case "L14b-one-rail-terminal-typing": OneRailTerminalTypingScreen()
         case "L14c-one-rail-terminal-keys": OneRailTerminalScreen(menu: true)

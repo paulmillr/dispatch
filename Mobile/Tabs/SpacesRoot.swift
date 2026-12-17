@@ -16,7 +16,7 @@ enum TabsRoute: Hashable {
     var isSpace: Bool { if case .space = self { true } else { false } }
 }
 
-/// What a tab's segments show: the Terminal and Chat areas build them for a tab's pane, the Files, Review and Commits
+/// What a tab's segments show: the Terminal and Chat areas build them for a tab's pane, the Files and Commits
 /// areas fill the Files segment's modes (the shell's composition root wires them).
 struct TabsContent {
     var terminal: @MainActor (MobileTab, MobilePane) -> AnyView
@@ -82,7 +82,8 @@ final class SpacesNavigator {
     }
     /// The detail column's size (`PadSplitDetail`), for which splits fit; zero before it lays out.
     var paneRoom = CGSize.zero
-    /// The phone is on its side (`MobileLandscape`, set by `MobileRoot`): Review and Commits open beside their lists.
+    /// The phone is on its side (`MobileLandscape`, set by `MobileRoot`): a commit and the uncommitted changes open
+    /// beside Commits' list.
     var landscape = false
     /// The iPad split's sidebar is hidden and the tab takes the window (`MobileRoot`, `toggleSidebar`). Only while a tab
     /// is shown: without one the sidebar is all there is.
@@ -110,8 +111,8 @@ final class SpacesNavigator {
     var switcher: TabRef?
     /// What the switcher asked for once it is gone (Rename's and Terminate's dialogs show over the stack, not the sheet).
     @ObservationIgnored var afterSwitcher: (() -> Void)?
-    /// The tabs' repositories and branches (the tree's and P2's branch chips; the View menu's Review and Commits apply
-    /// inside one); nil reads none.
+    /// The tabs' repositories and branches (the tree's and P2's branch chips; the View menu's Commits applies inside
+    /// one); nil reads none.
     @ObservationIgnored var gitFacts: SpaceGitFacts?
     /// The agents New tab's menu offers (P2e), set by the composition; nil offers the shell and another space only.
     @ObservationIgnored var agentLauncher: SpacesAgentLauncher?
@@ -441,20 +442,21 @@ final class SpacesNavigator {
         case ("tab", let key?):
             if let id = host(key) {
                 let ref = TabRef(host: id, key: key)
-                // `-DispatchTabsSegment files` and `-DispatchTabsFilesMode review`: the tab opens on that segment and mode.
+                // `-DispatchTabsSegment files` and `-DispatchTabsFilesMode commits`: the tab opens on that segment and mode.
                 if let segment = defaults.string(forKey: "DispatchTabsSegment").flatMap(TabSegment.init(rawValue:)) {
                     model.segments[ref] = segment
                 }
-                if let mode = defaults.string(forKey: "DispatchTabsFilesMode").flatMap(FilesMode.init(rawValue:)) {
+                if let mode = defaults.string(forKey: "DispatchTabsFilesMode").flatMap(FilesMode.init(saved:)) {
                     model.filesModes[ref] = mode
                 }
                 path = [.tab(ref)]
-                // `-DispatchTabsFilesRoute commits:<revision>[:<path>]`: a Files mode's screen pushed over the tab (C2).
+                // `-DispatchTabsFilesRoute commits:<revision>[:<path>]`: a Files mode's screen pushed over the tab (C2);
+                // `commits:uncommitted[:<path>]` the uncommitted changes, or one of their files.
                 if let route = defaults.string(forKey: "DispatchTabsFilesRoute") {
                     let parts = route.split(separator: ":", maxSplits: 2).map(String.init)
                     if let mode = parts.first.flatMap(FilesMode.init(rawValue:)) {
-                        let route = FilesRoute(mode: mode, path: parts.count > 2 ? parts[2] : nil,
-                                               revision: parts.count > 1 ? parts[1] : nil)
+                        let revision = parts.count > 1 && parts[1] != "uncommitted" ? parts[1] : nil
+                        let route = FilesRoute(mode: mode, path: parts.count > 2 ? parts[2] : nil, revision: revision)
                         // The iPad's strip opens a commit in the pane beside the log (I3).
                         if (sidebarHides && split) || landscape, route.opensInPane {
                             model.paneRoutes[ref, default: [:]][mode] = route

@@ -147,7 +147,7 @@ final class FilesPresentationTests: RecordedCase {
         repository(session)
         let window = window(session)
         _ = try await outlineView(in: window)
-        for tab in [FilesTab.files, .changes, .commits] {
+        for tab in FilesTab.allCases {
             session.tab = tab
             try await TestSupport.eventually(diagnostic: "the glass header did not settle on \(tab)") {
                 let title = PresentationTestSupport.accessibilityFrames("files-tab-title", in: window).first
@@ -238,7 +238,7 @@ final class FilesPresentationTests: RecordedCase {
         XCTAssertLessThan(follow.maxX, crumbs.maxX + 40, "the link sits beside the path")
         XCTAssertLessThan(follow.maxX, search.minX, "the link is not among the trailing controls")
         // The same place on every tab: the name first, the search and the toggle at the trailing end.
-        for (tab, name) in [(FilesTab.files, "Files"), (.changes, "Review"), (.commits, "Commits")] {
+        for (tab, name) in [(FilesTab.files, "Files"), (.commits, "Commits")] {
             session.tab = tab
             try await says(name, "files-tab-title", in: window)
             try await TestSupport.eventually(diagnostic: "the header did not settle on \(tab)") {
@@ -434,40 +434,38 @@ final class FilesPresentationTests: RecordedCase {
             window.contentView.map { !PresentationTestSupport.views(of: FilesOutlineView.self, in: $0).isEmpty } ?? false
         }
 
-        // ⌃⌘4: Review, the list and its footer gone with the Files tab.
+        // ⌃⌘4: Commits, the list and its footer gone with the Files tab.
         XCTAssertTrue(press(21, "4", [.control, .command]))
-        XCTAssertEqual(session.tab, .changes)
+        XCTAssertEqual(session.tab, .commits)
         try await TestSupport.eventually(diagnostic: "the Files tab's list stayed") {
             !outlineShows() && PresentationTestSupport.accessibilityFrames("files-footer", in: window).isEmpty
         }
-        // Where you are on Review: the repository and its branch, no host, no path.
+        // Where you are on Commits: the repository and its branch, no host, no path.
         try await says("api · main · up to date with origin/main", "files-location", in: window)
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-follow-shell", in: window).isEmpty,
                       "following the shell is the Files tab's")
         XCTAssertFalse(PresentationTestSupport.accessibilityFrames("files-search", in: window).isEmpty,
                        "every tab searches from the same place")
-        _ = try await PresentationTestSupport.capture(window, named: "files-tab-changes", in: "files-audit")
-        // ⌃⌘5: Commits; ⌃⌘3: Files again, the list back.
-        XCTAssertTrue(press(23, "5", [.control, .command]))
+        _ = try await PresentationTestSupport.capture(window, named: "files-tab-commits", in: "files-audit")
+        // ⌃⌘5 is no mode any more; ⌃⌘3: Files again, the list back.
+        XCTAssertFalse(press(23, "5", [.control, .command]))
         XCTAssertEqual(session.tab, .commits)
         XCTAssertTrue(press(20, "3", [.control, .command]))
         XCTAssertEqual(session.tab, .files)
         try await TestSupport.eventually(diagnostic: "the list did not come back") { outlineShows() }
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-branch", in: window).isEmpty, "no git on Files")
 
-        // ⌃⌘1: the terminal; ⌃⌘4 from there opens files on Review, as ⇧⌘U does.
+        // ⌃⌘1: the terminal; ⌃⌘4 from there opens files on Commits, as ⇧⌘L does.
         XCTAssertTrue(press(18, "1", [.control, .command]))
         XCTAssertEqual(runtime.files.mode(for: tab.id), .terminal)
         XCTAssertTrue(press(21, "4", [.control, .command]))
         XCTAssertEqual(runtime.files.mode(for: tab.id), .files)
-        XCTAssertEqual(session.tab, .changes)
+        XCTAssertEqual(session.tab, .commits)
 
-        // ⇧⌘U and ⇧⌘L open files on their tab from the terminal.
+        // ⇧⌘L opens files on Commits from the terminal; ⇧⌘U is nothing any more.
         runtime.files.switchMode(tab.id, to: .terminal)
-        XCTAssertTrue(press(32, "U", [.command, .shift]))
-        XCTAssertEqual(runtime.files.mode(for: tab.id), .files)
-        XCTAssertEqual(session.tab, .changes)
-        runtime.files.switchMode(tab.id, to: .terminal)
+        XCTAssertFalse(press(32, "U", [.command, .shift]))
+        XCTAssertEqual(runtime.files.mode(for: tab.id), .terminal)
         XCTAssertTrue(press(37, "L", [.command, .shift]))
         XCTAssertEqual(runtime.files.mode(for: tab.id), .files)
         XCTAssertEqual(session.tab, .commits)
@@ -475,7 +473,7 @@ final class FilesPresentationTests: RecordedCase {
         // The shell left the repository: back on Files, and the git keys do nothing.
         session.git = .none
         XCTAssertEqual(session.tab, .files)
-        _ = press(21, "4", [.control, .command]); _ = press(32, "U", [.command, .shift])
+        _ = press(21, "4", [.control, .command]); _ = press(37, "L", [.command, .shift])
         XCTAssertEqual(session.tab, .files)
         try await TestSupport.eventually(diagnostic: "the list did not come back") { outlineShows() }
     }

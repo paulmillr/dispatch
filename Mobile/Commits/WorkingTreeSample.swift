@@ -1,9 +1,10 @@
+#if DEBUG
 import Foundation
 
-/// The mockup's repository (`mockups/Sources/Data.swift`, MockGit): `dark-mode` with eight changes, Sidebar.tsx's two
-/// hunks and the three comments, for the Spaces sample's screenshots (`-DispatchTabsSample`), previews and view tests.
+/// The mockup's working tree (`mockups/Sources/Data.swift`, MockGit): `dark-mode` with eight uncommitted changes and
+/// Sidebar.tsx's two hunks, for the Spaces sample's uncommitted detail (`-DispatchTabsSample`), previews and view tests.
 /// Fictional code only.
-enum ReviewSample {
+enum WorkingTreeSample {
     static let branch = "dark-mode"
 
     /// The changes as `git status` and `--numstat` give them, in the mockup's order.
@@ -244,7 +245,7 @@ enum ReviewSample {
         if change.path == "src/components/Sidebar.tsx", change.area == .unstaged {
             return GitDiff(path: change.path, text: sidebarDiff)
         }
-        let lines = text(change.path).map { ReviewRefresh.lines($0) } ?? []
+        let lines = text(change.path).map(Self.lines) ?? []
         if change.kind == .added || change.area == .untracked {
             var text = "diff --git a/\(change.path) b/\(change.path)\nnew file mode 100644\n--- /dev/null\n+++ b/\(change.path)\n"
             text += "@@ -0,0 +1,\(lines.count) @@\n" + lines.map { "+" + $0 + "\n" }.joined()
@@ -259,40 +260,16 @@ enum ReviewSample {
         return GitDiff(path: change.path, text: text)
     }
 
-    // MARK: Comments
-
-    /// The mockup's three comments (MockGit.comments), written minutes before `now`.
-    static func comments(now: Date = Date()) -> [ReviewComment] {
-        func line(_ number: Int) -> ReviewLine { ReviewLine(side: .new, number: number) }
-        let sidebarPath = "src/components/Sidebar.tsx"
-        return [
-            ReviewComment(id: UUID(uuidString: "00000000-0000-0000-0000-0000000C0001")!, path: sidebarPath,
-                          start: line(42), end: line(42), quote: [ReviewQuote(kind: .added, text: sidebar[41])],
-                          text: "Use a data-theme attribute instead of a class per theme, the CSS tokens key off it already.",
-                          created: now.addingTimeInterval(-120), area: .unstaged),
-            ReviewComment(id: UUID(uuidString: "00000000-0000-0000-0000-0000000C0002")!, path: sidebarPath,
-                          start: line(45), end: line(48), quote: sidebar[44...47].map { ReviewQuote(kind: .added, text: $0) },
-                          text: "Keep the old markup. The unread class belongs on the link, not the item, and `end` breaks nested routes.",
-                          created: now.addingTimeInterval(-90), area: .unstaged),
-            ReviewComment(id: UUID(uuidString: "00000000-0000-0000-0000-0000000C0003")!, path: "src/components/ThemeToggle.tsx",
-                          start: line(12), end: line(12), quote: [ReviewQuote(kind: .added, text: themeToggle[11])],
-                          text: "The system option should be first.", created: now.addingTimeInterval(-60), area: .staged),
-        ]
-    }
-
-    /// S5's comment whose lines left the file: written on Sidebar.tsx's lines 12–14 before they changed.
-    static func outdated(now: Date = Date()) -> ReviewComment {
-        ReviewComment(id: UUID(uuidString: "00000000-0000-0000-0000-0000000C0004")!, path: "src/components/Sidebar.tsx",
-                      start: ReviewLine(side: .new, number: 12), end: ReviewLine(side: .new, number: 14),
-                      quote: [ReviewQuote(kind: .added, text: "  const media = window.matchMedia(\"(prefers-color-scheme: dark)\");"),
-                              ReviewQuote(kind: .added, text: "  const [dark, setDark] = useState(media.matches);"),
-                              ReviewQuote(kind: .added, text: "  useEffect(() => setDark(media.matches), [media]);")],
-                      text: "Listen for the media change too; the toggle shows stale state after a system switch.",
-                      created: now.addingTimeInterval(-600), area: .unstaged)
+    /// A text's lines, without the last line's newline.
+    static func lines(_ text: String) -> [String] {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if lines.last == "" { lines.removeLast() }
+        return lines
     }
 
     /// A reader answering with this repository, whatever the host and root.
-    static var reader: ReviewGitReader {
-        ReviewGitReader(status: { _ in status() }, diff: { _, change in diff(change) }, text: { text($0) })
+    static var reader: WorkingTreeReader {
+        WorkingTreeReader(status: { _ in status() }, diff: { _, change in diff(change) }, text: { text($0) })
     }
 }
+#endif

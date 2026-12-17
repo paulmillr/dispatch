@@ -233,6 +233,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             await LocalAgentsConsent.start(over: window, chat: runtime.chat, settings: settings)
             updater.setAutomaticUpdates(settings.values.automaticUpdates == true)
         }
+        // The removed Review tab's comments, which quoted the user's code: nothing reads them any more.
+        Task { try? await System.remove(Home.support.appendingPathComponent("reviews.json")) }
     }
 
     /// What the voice key shortcut dictates into: the main window's active pane's chat while it shows, else
@@ -356,7 +358,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         attention.stop()
         HostStats.shared.stop()
         TerminalRuntime.shared.stop(final: true)
-        if !resetOnQuit { ReviewRepository.flushShared() }
         ChatAttachmentPreview.shared.removeAll()
         FilesClipboardFolder.removeAll()
     }
@@ -726,8 +727,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
               let files = TerminalRuntime.shared.files.existing(id), files.visible else { return }
         files.toggleViews()
     }
-    /// ⌃⌘1…5 from any mode: the terminal, chat (where an agent runs or ran), then files on its Files, Review or Commits
-    /// tab (`modeTab`).
+    /// ⌃⌘1…4 from any mode: the terminal, chat (where an agent runs or ran), then files on its Files or Commits tab
+    /// (`modeTab`).
     @objc func showMode(_ sender: NSMenuItem) {
         guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID else { return }
         let files = TerminalRuntime.shared.files
@@ -737,15 +738,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         default: if let tab = Self.modeTab(sender.tag) { files.showFiles(id, tab: tab) }
         }
     }
-    /// ⇧⌘U and ⇧⌘L: files on the Review or Commits tab, from any mode.
+    /// ⇧⌘L: files on the Commits tab, from any mode.
     @objc func openFilesTab(_ sender: NSMenuItem) {
         guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID, let tab = Self.filesTab(sender.tag) else { return }
         TerminalRuntime.shared.files.showFiles(id, tab: tab)
     }
-    /// The files tab of ⌃⌘3…5 (`showMode`'s tags 2…4).
+    /// The files tab of ⌃⌘3…4 (`showMode`'s tags 2…3).
     static func modeTab(_ tag: Int) -> FilesTab? { tag >= 2 ? filesTab(tag - 2) : nil }
     static func filesTab(_ tag: Int) -> FilesTab? { FilesTab.allCases.indices.contains(tag) ? FilesTab.allCases[tag] : nil }
-    /// ⇧⌘U / ⇧⌘L and ⌃⌘4 / ⌃⌘5, from any mode: a tab that can show files, on a folder not known to be outside a
+    /// ⇧⌘L and ⌃⌘4, from any mode: a tab that can show files, on a folder not known to be outside a
     /// repository (one never shown in files has not been resolved, and falls back to Files if it is).
     func filesTabMenuEnabled(_ tab: TerminalTab?, _ filesTab: FilesTab) -> Bool {
         guard let id = tab?.focusedSurfaceID else { return false }

@@ -327,7 +327,7 @@ struct GitDiffPresentation: Equatable, Sendable {
     }
 }
 
-/// The words of the Review tab and the diff header (F3a), kept apart from the views so they are tested as text.
+/// The words of the uncommitted changes and the diff header (F3a), kept apart from the views so they are tested as text.
 enum GitChangesText {
     /// "main", or "detached at 3f2c1a0" on a detached HEAD: the Changes and Commits headers and the Files footer all
     /// name the checkout this way.

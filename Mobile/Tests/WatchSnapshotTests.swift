@@ -127,18 +127,15 @@ final class WatchSnapshotTests: RecordedCase {
 
     /// The redesign's fields (upstream testRowsTitlesHostStatisticsAndReviews, on the real fixture): a row's name, the
     /// hosts' statistics from the stats source (an override for studio, the sample's for lab), the latency of a
-    /// connected host and since when one is offline, the reviews whose Undo is open.
-    func testRowsTitlesHostStatisticsAndReviews() async throws {
+    /// connected host and since when one is offline.
+    func testRowsTitlesAndHostStatistics() async throws {
         let (app, studio, lab) = try await Self.fixture(self)
         let now = Date(timeIntervalSince1970: 1_800_001_000)
         let stats = WatchSampleStats(now: { now })
         let studioStats = WatchHostStats(cpu: 34, memoryUsed: 11 << 30, diskFree: 48 << 30, warnings: [.disk],
                                          history: [20, nil, 34], sampled: now)
         stats.overrides[studio.id] = studioStats
-        let reviews = WatchReviewEvents(clock: { now })
-        let reviewed = try XCTUnwrap(app.conversations.conversations.first).key
-        reviews.post(key: reviewed, agent: "claude", title: "Billing migration", comments: 3, files: 2, window: 8) { true }
-        let snapshot = WatchSnapshotBuilder(composition: app, stats: stats, reviews: reviews).build(at: now)
+        let snapshot = WatchSnapshotBuilder(composition: app, stats: stats).build(at: now)
 
         XCTAssertTrue(snapshot.conversations.allSatisfy { $0.title == nil }, "not sent: the watch titles a row by its name, as the phone")
         XCTAssertTrue(snapshot.conversations.allSatisfy { $0.step == nil }, "not working")
@@ -162,10 +159,6 @@ final class WatchSnapshotTests: RecordedCase {
         XCTAssertEqual(WatchSnapshotBuilder(composition: app).build(at: now).hosts[0].offlineSince, dropped)
         XCTAssertNil(WatchSnapshotBuilder(composition: app).build(at: now).hosts[0].stats, "no source: none sent")
 
-        XCTAssertEqual(snapshot.reviews.count, 1)
-        XCTAssertEqual(snapshot.reviews[0].node, reviewed.node)
-        XCTAssertEqual(snapshot.reviews[0].undoUntil, now.addingTimeInterval(8))
-        XCTAssertTrue(WatchSnapshotBuilder(composition: app, reviews: reviews).build(at: now.addingTimeInterval(9)).reviews.isEmpty)
         XCTAssertEqual(WatchSnapshotBuilder.milliseconds(.milliseconds(18)), 18, accuracy: 0.001)
     }
 

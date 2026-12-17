@@ -1,11 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// The Commits tab: the log as a graph under the uncommitted-changes row (which opens the Review tab), with the
-/// selected commit beside it, read-only (F4a). `FilesHeader` carries its branch, search and filter, the list's footer
-/// the filter again by name (`GitLogFilterMenu`). The git data layer fills `log`, `commitDetail`, `commitDiff`, `status`
-/// and `gitRefs`; this view asks through `logWanted`, `logScope`, `logRef`, `logTagged`, `logFilter`, `selectedCommit`
-/// and `commitFile`.
+/// The Commits tab: the log as a graph under the uncommitted-changes row, with the selected commit (or the uncommitted
+/// changes, shown like one: `GitUncommittedSummary`) beside it, read-only (F4a). `FilesHeader` carries its branch,
+/// search and filter, the list's footer the filter again by name (`GitLogFilterMenu`). The git data layer fills `log`,
+/// `commitDetail`, `commitDiff`, `status`, `changesDiff` and `gitRefs`; this view asks through `logWanted`, `logScope`,
+/// `logRef`, `logTagged`, `logFilter`, `selectedCommit`, `commitFile` and `changesSelection`.
 struct GitCommitsView: View {
     @Bindable var session: FilesSession
     let focused: Bool
@@ -24,7 +24,7 @@ struct GitCommitsView: View {
                 GitFailureNote(title: "Git can’t run here", message: reason, identifier: "git-unavailable",
                                retry: { TerminalRuntime.shared.files.refresh(session.id) })
             } else {
-                // The Files tab's split: the same divider, widths and ⌥⌘P as its preview and the Review tab's diff.
+                // The Files tab's split: the same divider, widths and ⌥⌘P as its preview.
                 FilesSplit(session: session,
                            list: GitCommitsList(session: session, graph: graph, focus: $focus, detailShown: detailShown),
                            detail: GitCommitDetailPane(session: session, focus: $focus)
@@ -33,7 +33,9 @@ struct GitCommitsView: View {
             }
         }
         // ⌘C while the list or the commit's files have the keyboard: the selected commit's hash.
-        .gitCopyShortcut(active: focus != nil) { session.selectedCommit }
+        .gitCopyShortcut(active: focus != nil) {
+            session.selectedCommit == FilesSession.uncommitted ? nil : session.selectedCommit
+        }
         .onAppear {
             pickFirstFile()
             if focused { focus = .list }
@@ -53,14 +55,6 @@ struct GitCommitsView: View {
     /// The mockup opens the selected commit on its first file's diff; a file already picked in it stays.
     private func pickFirstFile() {
         guard let detail = session.commitDetail, detail.commit.hash == session.selectedCommit else { return }
-        // A review comment asked for this commit's file (Create Review's list).
-        if let wanted = session.commitFileRequest {
-            session.commitFileRequest = nil
-            if detail.files.contains(where: { $0.path == wanted }) {
-                session.commitFile = wanted
-                return
-            }
-        }
         if let file = session.commitFile, detail.files.contains(where: { $0.path == file }) { return }
         session.commitFile = detail.files.first?.path
     }
@@ -334,13 +328,23 @@ private struct GitCommitsList: View {
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 0) {
                         if uncommitted > 0 {
-                            GitUncommittedButton(session: session, files: uncommitted, row: layout.top, lanes: layout.lanes,
-                                                 graphWidth: graphWidth, height: rowHeight)
-                                .id(Self.uncommittedID)
+                            // Selected like a commit: its files and their diffs show beside the list.
+                            Button { select(FilesSession.uncommitted) } label: {
+                                GitUncommittedRow(files: uncommitted, row: layout.top, lanes: layout.lanes,
+                                                  selected: session.tab == .commits
+                                                      && session.selectedCommit == FilesSession.uncommitted,
+                                                  graphWidth: graphWidth, height: rowHeight)
+                            }
+                            .buttonStyle(.plain)
+                            .help("The uncommitted changes")
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(session.selectedCommit == FilesSession.uncommitted ? .isSelected : [])
+                            .accessibilityIdentifier("git-commits-uncommitted")
+                            .id(FilesSession.uncommitted)
                         }
                         ForEach(Array(commits.enumerated()), id: \.element.hash) { index, commit in
                             // A button, not a tap gesture: in the focusable scroll view a tap gesture never saw the
-                            // click (as in the Review list).
+                            // click.
                             Button { select(commit.hash) } label: {
                                 GitCommitRow(commit: commit, check: session.signatureChecks[commit.hash],
                                              row: index < layout.rows.count ? layout.rows[index] : nil, lanes: layout.lanes,
@@ -382,14 +386,13 @@ private struct GitCommitsList: View {
                 .focusable()
                 .focusEffectDisabled()
                 .focused(focus, equals: .list)
-                // The uncommitted row opens the Review tab: it is another tab, not a row the arrows reach.
                 .onKeyPress(.upArrow) { move(-1, proxy: proxy) }
                 .onKeyPress(.downArrow) { move(1, proxy: proxy) }
                 // A page at a time, and to either end of what is loaded, as the Files list does.
                 .onKeyPress(.pageUp) { move(-page, proxy: proxy) }
                 .onKeyPress(.pageDown) { move(page, proxy: proxy) }
-                .onKeyPress(.home) { move(-commits.count, proxy: proxy) }
-                .onKeyPress(.end) { move(commits.count, proxy: proxy) }
+                .onKeyPress(.home) { move(-commits.count - 1, proxy: proxy) }
+                .onKeyPress(.end) { move(commits.count + 1, proxy: proxy) }
                 .onKeyPress(.return) {
                     // Without the detail pane (hidden by ⌥⌘P) the list keeps the keyboard; one column shows the detail.
                     guard session.selectedCommit != nil, detailShown || narrow else { return .ignored }
@@ -403,9 +406,6 @@ private struct GitCommitsList: View {
             GitCommitsFooter(session: session)
         }
     }
-
-    /// The uncommitted row's scroll identity, beside the commits' hashes.
-    static let uncommittedID = "uncommitted"
 
     private func select(_ hash: String) {
         if session.selectedCommit != hash { session.selectedCommit = hash }
@@ -421,9 +421,9 @@ private struct GitCommitsList: View {
         session.logWanted += GitLink.page
     }
 
-    /// ↑↓ through the commits.
+    /// ↑↓ through the uncommitted row and the commits.
     private func move(_ step: Int, proxy: ScrollViewProxy) -> KeyPress.Result {
-        let rows = (session.log?.commits ?? []).map(\.hash)
+        let rows = session.logRows
         guard !rows.isEmpty else { return .ignored }
         let current = session.selectedCommit.flatMap { hash in rows.firstIndex { $0 == hash } }
         let next = current.map { min(max($0 + step, 0), rows.count - 1) } ?? (step > 0 ? 0 : rows.count - 1)
@@ -445,7 +445,7 @@ private struct GitCommitsList: View {
     }
 }
 
-/// The hollow dot on top: the working tree's changes, which the Review tab shows.
+/// The hollow dot on top: the working tree's changes.
 private struct GitUncommittedRow: View {
     let files: Int
     let row: GitGraph.Row?
@@ -476,29 +476,6 @@ private struct GitUncommittedRow: View {
         .background(selected ? palette.ink.opacity(0.08) : hovering ? palette.hover : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-    }
-}
-
-/// The uncommitted row as a button: a click opens the Review tab.
-private struct GitUncommittedButton: View {
-    let session: FilesSession
-    let files: Int
-    let row: GitGraph.Row?
-    let lanes: Int
-    let graphWidth: CGFloat
-    let height: CGFloat
-
-    var body: some View {
-        Button {
-            session.select(.changes)
-        } label: {
-            GitUncommittedRow(files: files, row: row, lanes: lanes, selected: false, graphWidth: graphWidth,
-                              height: height)
-        }
-        .buttonStyle(.plain)
-        .help("Review the uncommitted changes · ⌃⌘4")
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("git-commits-uncommitted")
     }
 }
 
@@ -1022,12 +999,12 @@ struct GitLogFilterButton: View {
 // MARK: Detail
 
 /// The selected commit (F4a's right pane): subject, hash, author, date, refs, body, its files, and under them the
-/// picked file's diff. On one column, which leaves too little height for both, the commit and its files take the whole
-/// pane, and a picked file's diff takes it in their place (`FilesSession.drilledFile`), a level deeper.
+/// picked file's diff; for the uncommitted row, the uncommitted changes the same way (`GitUncommittedSummary`). On one
+/// column, which leaves too little height for both, the commit and its files take the whole pane, and a picked file's
+/// diff takes it in their place (`FilesSession.drilledFile`), a level deeper.
 private struct GitCommitDetailPane: View {
     @Bindable var session: FilesSession
     var focus: FocusState<GitCommitsFocus?>.Binding
-    @Environment(\.filesSplitNarrow) private var narrow
 
     @MotionReduced private var reduceMotion
 
@@ -1036,48 +1013,87 @@ private struct GitCommitDetailPane: View {
         ZStack {
             detail
         }
-        .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: 0.12), value: GitCommitsText.selected(session)?.hash)
+        .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: 0.12), value: shown)
+    }
+
+    /// What the pane shows: the uncommitted row, the selected commit, or nothing.
+    private var shown: String? {
+        session.showsUncommitted ? FilesSession.uncommitted : GitCommitsText.selected(session)?.hash
     }
 
     @ViewBuilder private var detail: some View {
-        if let commit = GitCommitsText.selected(session) {
-            let summary = ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    VStack(spacing: 0) {
-                        GitCommitSummary(session: session, commit: commit)
-                        GitCommitFiles(session: session, commit: commit, focus: focus, proxy: proxy)
-                    }
+        if session.showsUncommitted {
+            if let status = session.status {
+                GitDetailLayout(session: session, focus: focus) { proxy in
+                    GitUncommittedSummary(session: session, status: status)
+                    GitUncommittedFiles(session: session, status: status, focus: focus, proxy: proxy)
+                } diff: { framed, leave in
+                    GitUncommittedDiff(session: session, status: status, framed: framed, leave: leave)
                 }
-                .scrollBounceBehavior(.basedOnSize)
+                .id(FilesSession.uncommitted)
+                .transition(.opacity)
+            } else if let error = session.statusError {
+                GitFailureNote(title: "The changes could not be read", message: error, identifier: "git-changes-error",
+                               retry: { TerminalRuntime.shared.files.refresh(session.id) })
+            } else {
+                GitDelayedSpinner().accessibilityIdentifier("git-changes-loading")
             }
-            Group {
-                if !narrow {
-                    GitCommitDetailStack {
-                        summary
-                        GitCommitDiff(session: session) { focus.wrappedValue = .files }
-                    }
-                } else if session.drilledFile {
-                    GitCommitDiff(session: session, framed: false) {
-                        session.goBack()
-                        focus.wrappedValue = .files
-                    }
-                        // Esc the diff did not take itself goes back to the commit's files.
-                        .onExitCommand { session.goBack() }
-                        .transition(.opacity)
-                } else {
-                    summary.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .transition(.opacity)
-                }
+        } else if let commit = GitCommitsText.selected(session) {
+            GitDetailLayout(session: session, focus: focus) { proxy in
+                GitCommitSummary(session: session, commit: commit)
+                GitCommitFiles(session: session, commit: commit, focus: focus, proxy: proxy)
+            } diff: { framed, leave in
+                GitCommitDiff(session: session, framed: framed, leave: leave)
             }
-            .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: 0.12), value: session.drilledFile)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("git-commit-detail")
             .id(commit.hash)
             .transition(.opacity)
         } else {
             GitCentredNote(text: "Select a commit to see its files", identifier: "git-commit-detail-empty")
                 .transition(.opacity)
         }
+    }
+}
+
+/// A commit's (or the uncommitted changes') summary and files over the picked file's diff; on one column the summary
+/// and files alone, or the diff alone once a file is opened (`FilesSession.drilledFile`).
+private struct GitDetailLayout<Summary: View, Diff: View>: View {
+    @Bindable var session: FilesSession
+    var focus: FocusState<GitCommitsFocus?>.Binding
+    @ViewBuilder let summary: (ScrollViewProxy) -> Summary
+    /// The diff, framed (under the files) or not (alone), and what esc in it does.
+    @ViewBuilder let diff: (_ framed: Bool, _ leave: @escaping () -> Void) -> Diff
+    @Environment(\.filesSplitNarrow) private var narrow
+    @MotionReduced private var reduceMotion
+
+    var body: some View {
+        let scroll = ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack(spacing: 0) { summary(proxy) }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        Group {
+            if !narrow {
+                GitCommitDetailStack {
+                    scroll
+                    diff(true) { focus.wrappedValue = .files }
+                }
+            } else if session.drilledFile {
+                diff(false) {
+                    session.goBack()
+                    focus.wrappedValue = .files
+                }
+                    // Esc the diff did not take itself goes back to the files.
+                    .onExitCommand { session.goBack() }
+                    .transition(.opacity)
+            } else {
+                scroll.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .transition(.opacity)
+            }
+        }
+        .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: 0.12), value: session.drilledFile)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("git-commit-detail")
     }
 }
 
@@ -1475,13 +1491,6 @@ private struct GitCommitDiff: View {
         }
     }
 
-    /// The commit's lines take comments into the repository's one review, as the Review tab's do.
-    private func review(_ diff: GitDiff) -> GitDiffReview? {
-        guard let scope = session.reviewScope, let hash = session.selectedCommit,
-              session.commitDetail?.commit.hash == hash else { return nil }
-        return GitDiffReview(session: session, scope: scope, path: diff.path, commit: hash)
-    }
-
     var body: some View {
         let palette = Chrome.palette
         let state = Self.shown(session)
@@ -1494,7 +1503,7 @@ private struct GitCommitDiff: View {
             } else if let state, let diff = state.diff {
                 GitDiffView(diff: diff, parsed: state.parsed, mode: $session.diffMode, wrap: $session.diffWrap,
                             source: reader(diff), focusRequest: session.commitDiffFocus, onEscape: leave,
-                            review: review(diff), session: session, focusOnAppear: session.commitDiffFocusPending)
+                            session: session, focusOnAppear: session.commitDiffFocusPending)
                     // Each commit's file gets its own folds, scroll and cursor.
                     .id(state.key)
                     .onChange(of: session.diffFocused) { _, focused in if focused { session.commitDiffFocusPending = false } }

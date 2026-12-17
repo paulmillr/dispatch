@@ -115,8 +115,8 @@ final class FilesModePresentationTests: RecordedCase {
         XCTAssertLessThan(distance(idle, left), 0.005, "and goes back as it leaves")
     }
 
-    /// The menu a hold (or a right-click) opens lists the modes and the three files tabs, the shown one checked; Changes
-    /// and Commits are enabled only where the View menu's ⇧⌘U and ⇧⌘L are (F1a).
+    /// The menu a hold (or a right-click) opens lists the modes and the two files tabs, the shown one checked; Commits is
+    /// enabled only where the View menu's ⇧⌘L is (F1a).
     func testModeMenuListsTheFilesTabsInsideARepository() async throws {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
@@ -147,7 +147,7 @@ final class FilesModePresentationTests: RecordedCase {
         XCTAssertTrue(tracker.modesMenu().items.allSatisfy { $0.image != nil })
         func checked() -> [String] { menu().filter(\.on).map(\.title) }
         func enabled() -> [String] { menu().filter(\.enabled).map(\.title) }
-        let all = ["Terminal", "Chat", "Files", "Review", "Commits"]
+        let all = ["Terminal", "Chat", "Files", "Commits"]
         // The tracker's menu reads the switch's state as SwiftUI last drew it, so a change shows after the next update.
         func expect(_ on: [String], enabled expected: [String] = all, file: StaticString = #filePath,
                     line: UInt = #line) async throws {
@@ -168,11 +168,11 @@ final class FilesModePresentationTests: RecordedCase {
 
         session.git = .repository(GitRepository(root: "/Users/ivan/src/api"))
         try await expect(["Terminal"])
-        // Choosing from the menu: Review opens files on its tab from the terminal; the button lights.
-        try choose("Review")
+        // Choosing from the menu: Commits opens files on its tab from the terminal; the button lights.
+        try choose("Commits")
         XCTAssertEqual(files.mode(for: agent.id), .files)
-        XCTAssertEqual(session.tab, .changes)
-        try await expect(["Review"])
+        XCTAssertEqual(session.tab, .commits)
+        try await expect(["Commits"])
         try await TestSupport.eventually(diagnostic: "the switch does not offer the terminal") {
             !PresentationTestSupport.accessibilityFrames("chat-mode-switch", label: "Show Terminal", in: window).isEmpty
         }

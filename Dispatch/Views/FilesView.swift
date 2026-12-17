@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// A tab in files mode: under the strip a 34 pt header, then the files tab it shows. The
-/// Files tab is the outline with the transfer rows and footer under it and the preview on the right; Review (F3a's
-/// Changes, with comments) and Commits (F4a) are views of their own. Header, outline, transfer rows, footer and preview are separate views.
+/// Files tab is the outline with the transfer rows and footer under it and the preview on the right; Commits (F4a) is a
+/// view of its own. Header, outline, transfer rows, footer and preview are separate views.
 struct FilesView: View {
     let session: FilesSession
     /// The tab's pane has the focus (as for `ChatView`): the list takes the keyboard only then.
@@ -48,7 +48,7 @@ struct FilesView: View {
             // One column with a file previewed in the list's place: the preview's header is the only row (the way back,
             // the file and its controls); search and the pane's toggle have nothing to act on there.
             if !(session.drilled && session.tab == .files) {
-                FilesHeader(session: session, root: root, focused: focused)
+                FilesHeader(session: session, root: root)
             }
             if let offline { FilesOfflineBar(session: session, host: offline.host, since: offline.since) }
             // The tabs change as the modes do: the old body fades down and out, the new one in. The animation is this
@@ -64,8 +64,6 @@ struct FilesView: View {
                                detail: FilePreviewPane(session: session, root: root))
                         .overlay { FilesWriteRefusal(session: session) }
                         .transition(tabTransition)
-                case .changes:
-                    GitChangesView(session: session, focused: focused).transition(tabTransition)
                 case .commits:
                     GitCommitsView(session: session, focused: focused).transition(tabTransition)
                 }
@@ -74,7 +72,7 @@ struct FilesView: View {
             .clipped()
             .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: InterfaceMotion.modeSwitchDuration),
                        value: session.tab)
-            // Review, Commits and the preview leave files on double ⌃D as the list does (its outline takes the pair
+            // Commits and the preview leave files on double ⌃D as the list does (its outline takes the pair
             // itself); a text field or editor with the keyboard keeps ⌃D for itself.
             .filesExitPair(session)
         }
@@ -119,7 +117,7 @@ struct FilesView: View {
         width >= minimumList + minimumPreview || height >= minimumStack
     }
 
-    /// A space with this many panes or more (2 × 2, 3 × 2, 4 × 2) shows Files, Review and Commits one view at a time.
+    /// A space with this many panes or more (2 × 2, 3 × 2, 4 × 2) shows Files and Commits one view at a time.
     static let oneAtATimePanes = 4
     /// The narrowest view that shows the preview beside the list: half a MacBook's window (about 600 pt) gives a diff
     /// too little room beside a 320 pt list.
@@ -169,10 +167,8 @@ struct FilesSplit<List: View, Detail: View>: View {
     let session: FilesSession
     let list: List
     let detail: Detail
-    /// The list's own height, which a stacked split gives it and no more (Review's few changes); nil: 40% of the view.
+    /// The list's own height, which a stacked split gives it and no more; nil: 40% of the view.
     var listIdeal: CGFloat?
-    /// One column opens on the detail rather than the list (Review, on the selected change's diff).
-    var opensOnDetail = false
     /// The space has many panes: one column whatever the size (`FilesView.shape`).
     @Environment(\.filesOneAtATime) private var oneAtATime
 
@@ -218,7 +214,6 @@ struct FilesSplit<List: View, Detail: View>: View {
             }
             .onChange(of: single, initial: true) { _, single in
                 if session.splitNarrow != single { session.splitNarrow = single }
-                if single, opensOnDetail, !session.narrowDetail { session.narrowDetail = true }
             }
             .overlay(alignment: .leading) {
                 if case .columns(let columns) = shape, let preview = columns.preview {

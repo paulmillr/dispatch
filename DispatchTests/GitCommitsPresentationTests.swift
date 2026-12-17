@@ -264,7 +264,7 @@ final class GitCommitsPresentationTests: RecordedCase {
         }
     }
 
-    func testClickingARowSelectsItAndTheUncommittedRowOpensChanges() async throws {
+    func testClickingARowSelectsItAndTheUncommittedRowShowsItsFiles() async throws {
         let session = mockupSession()
         let window = try window(session)
         let bump = mockupCommits[4]
@@ -278,9 +278,15 @@ final class GitCommitsPresentationTests: RecordedCase {
         ])
         try await TestSupport.eventually { session.commitFile == "package.json" }
 
-        // The uncommitted row opens the Review tab; the commit stays picked for when Commits shows again.
-        try await click("git-commits-uncommitted", in: window) { session.tab == .changes }
-        XCTAssertEqual(session.selectedCommit, bump.hash)
+        // The uncommitted row is chosen like a commit: Commits stays, its files show beside the log.
+        try await click("git-commits-uncommitted", in: window) { session.selectedCommit == FilesSession.uncommitted }
+        XCTAssertEqual(session.tab, .commits)
+        try await says("Uncommitted changes", "git-commit-subject", in: window)
+        _ = try await frame("git-change-unstaged-src/routes/billing.ts", in: window)
+        // The commit's detail fades out: no hash for what is not committed once it has.
+        try await TestSupport.eventually(diagnostic: "the commit's hash stayed") {
+            PresentationTestSupport.accessibilityFrames("git-commit-hash", in: window).isEmpty
+        }
     }
 
     /// Narrow and short, there is one column: a chosen commit's detail takes the log's place, the header's name turned

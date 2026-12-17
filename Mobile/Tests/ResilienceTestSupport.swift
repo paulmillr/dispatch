@@ -38,9 +38,9 @@ enum ResilienceFixture {
         let composition = MobileComposition(hosts: hosts, tabs: tabs ?? MobileTabs(activity: TabActivityStore(url: nil), defaults: defaults),
                                  presences: TerminalPresences(), markers: markers, outbox: outbox, drafts: drafts,
                                  cache: cache, settings: settings ?? MobileSettings(defaults: defaults), modelMemory: modelMemory)
-        let memory = ReviewGitMemory()
-        composition.review.reader = { [weak composition] host in
-            composition?.gitFacts.route(host).map { TestSupport.reviewReader($0, memory: memory) }
+        let memory = WorkingTreeMemory()
+        composition.workingTree.reader = { [weak composition] host in
+            composition?.gitFacts.route(host).map { TestSupport.workingTreeReader($0, memory: memory) }
         }
         return composition
     }

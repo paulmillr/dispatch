@@ -1163,7 +1163,7 @@ final class MobileChatSession: Identifiable {
     /// Why `sendConfirmed` sent nothing, in the words the composer would show.
     struct SendRefusal: Error, Equatable { let message: String }
 
-    /// `send(text:steer:false)` waiting for the outcome (Create review, docs/ios.md Review): a prompt once `chat.send`
+    /// `send(text:steer:false)` waiting for the outcome: a prompt once `chat.send`
     /// confirmed it, a queued message once the device saved it, a command once it went. A prompt that failed (the
     /// terminal went, the link dropped) is a refusal with `failure`'s words: the agent may not have it, and nothing
     /// sends it again.
@@ -1662,43 +1662,6 @@ final class MobileChatSession: Identifiable {
             let session = conversation
             changeQueue { try await $0.edit(native.id, revision: native.revision, text: text, session: session) }
         }
-    }
-
-    /// Takes back a message this device queued, waiting for the answer (Create review's Undo): one still on the device
-    /// goes at once; one in the helper's queue goes when `queue.remove` succeeds (asked once more if another queue change
-    /// was running). False when the agent has it or is getting it: no longer queued, being added or uncertain, the
-    /// helper refusing (`busy`: it is being typed), or the helper holding it not connected.
-    func withdraw(_ id: UUID) async -> Bool {
-        for attempt in 0..<2 {
-            guard let item = queueItems.first(where: { $0.id == id }) else { return false }
-            switch item.state {
-            case .waiting, .paused:
-                outbox.remove(id)
-                // What waited behind it (a shell command, Stop's paused items) may go now.
-                if phase == .verified { Task { await self.drainQueue() } }
-                return true
-            case .adding, .uncertain:
-                return false
-            case .queued(let helperID, let revision, _):
-                guard phase == .verified else { return false }
-                if queueBusy || inFlight.contains(id) {
-                    guard attempt == 0 else { return false }
-                    try? await Task.sleep(for: .milliseconds(300))
-                    continue
-                }
-                let session = conversation
-                queueBusy = true; inFlight.insert(id)
-                defer { queueBusy = false; inFlight.remove(id) }
-                do {
-                    try await linked(generation).edit(helperID, revision: revision, text: nil, session: session)
-                    outbox.remove(id)
-                    return true
-                } catch {
-                    return false
-                }
-            }
-        }
-        return false
     }
 
     /// Remove: the row goes at once; one the helper's queue holds comes back if `queue.remove` is refused.

@@ -155,9 +155,6 @@ protocol FilesSource: GitSource {
     var home: String? { get }
     /// The host's short name ("homelab"; the crumbs add the colon); nil on this Mac.
     var hostLabel: String? { get }
-    /// The app's own UUID for the host (`HostRegistry.key(for:)`), which a rename or another host with the same name
-    /// never changes: what keeps its review comments (`ReviewScope`). Nil on this Mac, or without a host record.
-    var hostIdentity: String? { get }
     /// Nothing may be copied in: the host's grant has Files without Copy files in. This Mac's files never are.
     var readOnly: Bool { get }
 
@@ -195,7 +192,6 @@ protocol FilesSource: GitSource {
 
 extension FilesSource {
     var readOnly: Bool { false }
-    var hostIdentity: String? { nil }
 }
 
 #if canImport(AppKit)
@@ -220,16 +216,20 @@ enum FilesAvailability {
 }
 #endif
 
-/// The three tabs of files mode: Files, Review (`changes`: the uncommitted changes, which take comments for an agent)
-/// and Commits.
+/// The two tabs of files mode: Files and Commits (whose first row is the uncommitted changes).
 enum FilesTab: String, Hashable, Sendable, CaseIterable {
-    case files, changes, commits
+    case files, commits
+
+    /// A saved tab's name: the Review tab, which showed the uncommitted changes, comes back as Commits.
+    init?(saved: String) {
+        if saved == "changes" { self = .commits } else { self.init(rawValue: saved) }
+    }
 
     /// The tab's automatic name while files shows, on the Mac and the phone alike (it stands where the agent's
     /// conversation title would; a name the user gave still wins). Files: the open file with its folder
-    /// (`auth/token.ts`, `~/notes.md`, `/etc`'s `/hosts`), else the folder browsed (`api`, `~`, `/`). Review: "Review"
-    /// and the branch. Commits: the open commit's subject, shortened, else "Commits" and the branch. Nil when there is
-    /// nothing to say yet (no folder known): the tab keeps its usual name.
+    /// (`auth/token.ts`, `~/notes.md`, `/etc`'s `/hosts`), else the folder browsed (`api`, `~`, `/`). Commits: the open
+    /// commit's subject, shortened, else "Commits" and the branch. Nil when there is nothing to say yet (no folder known):
+    /// the tab keeps its usual name.
     func tabName(file: String?, folder: String?, home: String?, branch: String?, commit: String?) -> String? {
         func named(_ path: String) -> String {
             if path == "/" { return "/" }
@@ -245,8 +245,6 @@ enum FilesTab: String, Hashable, Sendable, CaseIterable {
                 return parent == "/" ? "/" + name : named(parent) + "/" + name
             }
             return folder.flatMap { $0.isEmpty ? nil : named($0) }
-        case .changes:
-            return titled("Review")
         case .commits:
             let subject = commit?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !subject.isEmpty else { return titled("Commits") }

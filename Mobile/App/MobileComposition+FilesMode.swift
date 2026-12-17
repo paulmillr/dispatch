@@ -40,7 +40,7 @@ extension MobileComposition {
     }
 
     /// F2 for a file, a folder's listing for a folder (`detail` "directory", or a path that turns out to be one). A
-    /// relative path is the repository's (Review's and Commits' changes).
+    /// relative path is the repository's (Commits' changes).
     private func filesDestination(_ ref: TabRef, _ route: FilesRoute) -> AnyView {
         guard let raw = route.path, let workspace = tabs.workspace(ref.host) else { return AnyView(FilesModePlaceholder(mode: .files)) }
         let host = workspace.host
@@ -156,7 +156,7 @@ extension TabSegment {
         (note.userInfo?["segment"] as? String).flatMap(TabSegment.init(rawValue:))
     }
 
-    /// Shows Files on `mode` in `tab` (the View menu's Review Changes, Commits, Switch Terminal / Files).
+    /// Shows Files on `mode` in `tab` (the View menu's Commits, Switch Terminal / Files).
     @MainActor static func requestSwitch(_ tab: TabRef, to mode: FilesMode) {
         NotificationCenter.default.post(name: switchRequested, object: nil,
                                         userInfo: ["tab": tab, "segment": TabSegment.files.rawValue, "mode": mode.rawValue])
@@ -270,7 +270,7 @@ enum FilesDebug {
 }
 #endif
 
-/// A folder pushed over the tab (a route to a folder: Review's, a deep link's, a path that turned out to be one): its
+/// A folder pushed over the tab (a route to a folder: a deep link's, a path that turned out to be one): its
 /// breadcrumb row and listing, the back pill naming the screen before it.
 struct FilesFolderScreen: View {
     @State private var browser: FilesBrowser

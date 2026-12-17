@@ -1,9 +1,9 @@
 import XCTest
 
 /// An iPhone on its side (docs/ios.md, Landscape; `MobileLandscape`): no navigation bar, the chrome in one rail on the
-/// Dynamic Island's side (Back, the menu disc, the five modes, the mode's action) and the content the window's height
+/// Dynamic Island's side (Back, the menu disc, the four modes, the mode's action) and the content the window's height
 /// and the rest of its width; the terminal's keys only on the keyboard, raised by the rail; Chat's empty composer
-/// folded into Reply; Create review at the rail's foot; the mode kept across a turn. The Spaces sample; screenshots
+/// folded into Reply; the uncommitted changes beside Commits' log; the mode kept across a turn. The Spaces sample; screenshots
 /// attached to the result bundle. iPhone only: an iPad's window splits instead.
 @MainActor
 final class PhoneLandscapeUITests: XCTestCase {
@@ -12,7 +12,7 @@ final class PhoneLandscapeUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone only") }
-        // On its side before the launch, so a launch's route opens as it would there (Review's diff in its pane).
+        // On its side before the launch, so a launch's route opens as it would there (a commit in its pane).
         XCUIDevice.shared.orientation = .landscapeLeft
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
     }
@@ -40,13 +40,13 @@ final class PhoneLandscapeUITests: XCTestCase {
         add(shot)
     }
 
-    /// The rail at one side edge holding Back and the five modes stacked; no navigation bar; `content` from the
+    /// The rail at one side edge holding Back and the four modes stacked; no navigation bar; `content` from the
     /// window's top to its bottom, across the rest of its width.
     private func assertRail(content: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let side = rail.frame
         XCTAssertTrue(side.minX < 70 || side.maxX > window.maxX - 70, "the rail at an edge: \(side)", file: file, line: line)
         XCTAssertTrue(side.contains(back.frame), "Back in the rail", file: file, line: line)
-        for mode in ["Terminal", "Chat", "Files", "Review", "Commits"] {
+        for mode in ["Terminal", "Chat", "Files", "Commits"] {
             XCTAssertTrue(modes.buttons[mode].exists, "\(mode) in the rail", file: file, line: line)
         }
         let first = modes.buttons["Terminal"].frame, second = modes.buttons["Chat"].frame
@@ -159,34 +159,28 @@ final class PhoneLandscapeUITests: XCTestCase {
         attach("Replying on its side")
     }
 
-    /// L13: Review lists the changes with the diff beside them, both the window's height; Create review is the rail's
-    /// foot with the comment count and opens the review.
-    func testReviewBesideItsDiffAndCreateReviewOnTheRail() {
-        launch(["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "review",
-                "-DispatchReviewDiff", "Sidebar.tsx"])
-        XCTAssertTrue(modes.buttons["Review"].isSelected)
-        let title = app.staticTexts["Sidebar.tsx"].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 10), "the diff's pane")
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'theme.ts'")).firstMatch
-        XCTAssertTrue(row.exists, "the change list")
-        XCTAssertTrue(title.frame.minX > row.frame.maxX - 1 || title.frame.maxX < row.frame.minX + 1, "the pane beside the list")
-        let create = app.buttons["Create review"]
-        XCTAssertTrue(create.exists, "Create review on the rail")
-        XCTAssertTrue(rail.frame.contains(create.frame))
-        XCTAssertEqual(create.value as? String, "3")
-        attach("Review on its side")
-        create.tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Send to'")).firstMatch
-            .waitForExistence(timeout: 5), "the review's sheet")
+    /// Commits' first row on its side: the uncommitted changes open beside the log, as a commit does, both the window's
+    /// height; the rail's foot stays empty.
+    func testTheUncommittedChangesBesideTheLog() {
+        launch(["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "commits",
+                "-DispatchTabsFilesRoute", "commits:uncommitted"])
+        XCTAssertTrue(modes.buttons["Commits"].isSelected)
+        let file = app.buttons["uncommitted-file-src/components/Sidebar.tsx"]
+        XCTAssertTrue(file.waitForExistence(timeout: 10), "the changes in the pane")
+        let row = app.buttons["commits-uncommitted"]
+        XCTAssertTrue(row.exists, "the log")
+        XCTAssertTrue(file.frame.minX > row.frame.maxX - 1 || file.frame.maxX < row.frame.minX + 1, "the pane beside the log")
+        XCTAssertFalse(app.buttons["Create review"].exists, "Review is gone")
+        attach("The uncommitted changes on its side")
     }
 
     /// The modes hold still from mode to mode: the rail keeps the foot's place whether the mode has an action there
-    /// (Chat's Reply, Review's Create review) or not (Files, Commits), and fills the window's height in every mode.
+    /// (Chat's Reply) or not (Files, Commits), and fills the window's height in every mode.
     func testTheModesHoldStillAcrossModes() {
         launch(["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "chat"])
         XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 10), "Chat's Reply")
         let start = modes.frame
-        for mode in ["Commits", "Files", "Review", "Chat"] {
+        for mode in ["Commits", "Files", "Chat"] {
             modes.buttons[mode].tap()
             expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: modes.buttons[mode])
             waitForExpectations(timeout: 5)
@@ -197,14 +191,14 @@ final class PhoneLandscapeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Search"].waitForExistence(timeout: 5), "the conversation's Search in the disc's menu")
     }
 
-    /// A mode chosen on its side is the one the upright screen shows: the mode button names Review.
+    /// A mode chosen on its side is the one the upright screen shows: Commits' log stays.
     func testTurningUprightKeepsTheMode() {
         launch(["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "chat"])
-        modes.buttons["Review"].tap()
-        XCTAssertTrue(app.buttons["Create review"].waitForExistence(timeout: 5))
+        modes.buttons["Commits"].tap()
+        XCTAssertTrue(app.buttons["commits-uncommitted"].waitForExistence(timeout: 5))
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(app.buttons["tab-mode-button"].waitForExistence(timeout: 5), "the mode button upright")
-        XCTAssertTrue(app.buttons["Create review"].waitForExistence(timeout: 5), "Review still shown")
+        XCTAssertTrue(app.buttons["commits-uncommitted"].waitForExistence(timeout: 5), "Commits still shown")
         attach("Upright again")
     }
 

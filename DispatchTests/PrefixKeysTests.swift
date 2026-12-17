@@ -65,7 +65,7 @@ final class PrefixKeysTests: RecordedCase {
         // Left out to keep the sheet short: pane stepping, close space, the sidebar's second key, "9 the last".
         for key in ["⌥⌘[ ]", "⇧⌘W", "⌃⌘S"] { XCTAssertFalse(main.contains(key), key) }
         XCTAssertFalse(ShortcutRow.navigation.contains { $0.explanation.contains("the last") })
-        for key in ["⌃⇥", "⌃⇧⇥", "⌘P", "⌃⌘1…5"] {
+        for key in ["⌃⇥", "⌃⇧⇥", "⌘P", "⌃⌘1…4"] {
             XCTAssertTrue(more.contains(key), key); XCTAssertFalse(main.contains(key), key)
         }
         XCTAssertFalse(ShortcutRow.navigation.contains { $0.explanation.contains("prefix") }, "prefix keys are More's")

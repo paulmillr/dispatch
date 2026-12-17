@@ -68,9 +68,9 @@ enum GitContent {
     }
 }
 
-/// Whether the working tree is the new side the review is displaying. A staged file changed again belongs to the
-/// index: its Source and gaps must use the staged patch, since a working-tree read would quote different lines.
-enum ReviewSourcePolicy {
+/// Whether the working tree is the new side an uncommitted change's diff shows. A staged file changed again belongs to
+/// the index: its Source and gaps must use the staged patch, since a working-tree read would quote different lines.
+enum GitSourcePolicy {
     static func readsWorkingTree(_ change: GitChange, areas: Set<GitChangeArea>) -> Bool {
         change.kind != .deleted && !(change.area == .staged && areas.contains(.unstaged))
     }

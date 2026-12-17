@@ -1,6 +1,6 @@
 import XCTest
 
-/// The redesign's screens (mockups/Watch, K1 to K8 but K7, which is a widget: `WatchComplicationTests`) on the scripted
+/// The redesign's screens (mockups/Watch, K1 to K6; K7 is a widget: `WatchComplicationTests`) on the scripted
 /// mockup phone (`-DispatchWatchScripted mockup`, docs/watch.md, Fidelity). Each case opens its screen with the debug
 /// hooks, checks what must show and, with `TEST_RUNNER_DISPATCH_WATCH_FIDELITY` naming a directory, saves the screen
 /// there as `<ID>.png` (46 mm, 416 × 496), the pair of `mockups/shots/<ID>-*.png`.
@@ -97,14 +97,5 @@ final class WatchFidelityTests: XCTestCase {
         // Connect brings the scripted host back: the strip comes alive with its sparkline's peak.
         app.buttons["Connect"].tap()
         XCTAssertTrue(element(app, labelContaining: "peak 82 percent").waitForExistence(timeout: 10), app.debugDescription)
-    }
-
-    func testK8ReviewSent() throws {
-        let app = launch(["-DispatchWatchScripted", "mockup-review"])
-        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(element(app, labelContaining: "Undo for 8 s").exists)
-        try save("K8")
-        app.buttons["Undo"].tap()
-        XCTAssertTrue(element(app, labelContaining: "Patch · 4 steps").waitForExistence(timeout: 10), "the card closes after Undo")
     }
 }

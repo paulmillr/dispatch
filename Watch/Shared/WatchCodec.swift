@@ -55,9 +55,6 @@ enum WatchCodec {
             fitted.conversations[index].note = fitted.conversations[index].note.map(WatchText.preview)
             fitted.conversations[index].waitingText = fitted.conversations[index].waitingText.map(WatchText.preview)
         }
-        for index in fitted.reviews.indices {
-            fitted.reviews[index].title = WatchText.clip(fitted.reviews[index].title, to: WatchLimits.line)
-        }
         for index in fitted.tabs.indices {
             fitted.tabs[index].status = fitted.tabs[index].status.map { WatchText.clip($0, to: WatchLimits.line) }
             fitted.tabs[index].name = WatchText.clip(fitted.tabs[index].name, to: WatchLimits.line)

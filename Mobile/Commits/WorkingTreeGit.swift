@@ -1,8 +1,9 @@
 import Foundation
 import Observation
 
-/// Why Review's git read gave no answer, worded as the Mac's git tabs word it (`GitQueries.output`, `GitError`).
-enum ReviewGitError: Error, Equatable, Sendable, LocalizedError {
+/// Why a working-tree read (the uncommitted changes, Commits' first row) gave no answer, worded as the Mac's git tabs
+/// word it (`GitQueries.output`, `GitError`).
+enum WorkingTreeGitError: Error, Equatable, Sendable, LocalizedError {
     /// The folder is outside any work tree (git's "not a git repository").
     case notRepository
     /// git ran and failed: its own words.
@@ -12,8 +13,7 @@ enum ReviewGitError: Error, Equatable, Sendable, LocalizedError {
     /// The read failed before git answered (the link dropped, the helper's deadline, a busy helper): says nothing
     /// about the repository, so what was shown stays and the next read asks again.
     case source(String)
-    /// A whole-file read says the path is gone. Keep this typed until review relocation distinguishes it from an
-    /// unreadable file, which must keep its comment numbers.
+    /// A whole-file read says the path is gone (or its folder is not one): distinct from an unreadable file.
     case notFound(String)
     case notDirectory(String)
 
@@ -34,10 +34,9 @@ enum ReviewGitError: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
-/// How Review reads a repository on a host: the status with its counts, a change's diff, a file's text. The helper's
-/// (its git and files parts, read-only: `git.read`, `file.read` and `file.text` in the grant) or a
-/// script's.
-struct ReviewGitReader: Sendable {
+/// How the uncommitted changes are read on a host: the status with its counts, a change's diff, a file's text. The
+/// helper's (its git and files parts, read-only: `git.read`, `file.read` and `file.text` in the grant) or a script's.
+struct WorkingTreeReader: Sendable {
     /// `git status` with both sides' `--numstat` counts and the untracked files' line counts folded in, at `root`.
     var status: @Sendable (_ root: String) async throws -> GitStatus
     /// A change's diff at `root` (an untracked file's text as additions).
@@ -50,18 +49,18 @@ struct ReviewGitReader: Sendable {
     var forget: @Sendable (_ root: String) -> Void = { _ in }
 
     /// Through the host's route: the Mac's git reads (`GitQueries`) and its files part for a whole file.
-    static func helper(_ route: UInt64) -> ReviewGitReader {
-        let git = ReviewHelperGit(source: HelperMobileFilesSource(route: route, host: "the host"), memory: .shared)
-        return ReviewGitReader(status: { try await git.status($0) }, diff: { try await git.diff($0, $1) },
+    static func helper(_ route: UInt64) -> WorkingTreeReader {
+        let git = WorkingTreeHelperGit(source: HelperMobileFilesSource(route: route, host: "the host"), memory: .shared)
+        return WorkingTreeReader(status: { try await git.status($0) }, diff: { try await git.diff($0, $1) },
                                text: { try await git.text($0) }, forget: { git.memory.forget(git.key($0)) })
     }
 }
 
-/// The helper side of `ReviewGitReader`: the git part's reads (`GitQueries`: git runs in the repository's top folder,
+/// The helper side of `WorkingTreeReader`: the git part's reads (`GitQueries`: git runs in the repository's top folder,
 /// every path is repository-relative), the files part's bounded reads of untracked files and of a whole file.
-struct ReviewHelperGit: Sendable {
+struct WorkingTreeHelperGit: Sendable {
     let source: HelperMobileFilesSource
-    let memory: ReviewGitMemory
+    let memory: WorkingTreeMemory
 
     /// Untracked files counted per status, the bytes a count may read, and what one status may read for counts
     /// (`GitLoader.countedUntracked`, `countedBytes`, `countBudget`).
@@ -76,11 +75,11 @@ struct ReviewHelperGit: Sendable {
 
     private func queries(_ root: String) -> GitQueries { GitQueries(source: source, root: root) }
 
-    /// Review's words for a grant without git (upstream's mobile reader), where the git tabs name their own setting.
+    /// The words for a grant without git (upstream's mobile reader), where the git tabs name their own setting.
     static let denied = "Git isn’t allowed on this host: turn on Files & git for it"
 
-    /// A git read, its failure in Review's words.
-    private func run<T>(_ read: () async throws(GitError) -> T) async throws(ReviewGitError) -> T {
+    /// A git read, its failure in these words.
+    private func run<T>(_ read: () async throws(GitError) -> T) async throws(WorkingTreeGitError) -> T {
         do throws(GitError) { return try await read() } catch {
             switch error {
             case .notRepository: throw .notRepository
@@ -91,7 +90,7 @@ struct ReviewHelperGit: Sendable {
         }
     }
 
-    /// What `GitQueries` says of this source's grant without git: the only refusal Review words its own way.
+    /// What `GitQueries` says of this source's grant without git: the only refusal worded its own way here.
     private var deniedByQueries: String? {
         guard case .unavailable(let words) = GitQueries.failure(HelperFailure(code: "permission_denied", message: ""), source: source, path: "")
         else { return nil }
@@ -102,12 +101,12 @@ struct ReviewHelperGit: Sendable {
 
     /// The status with both sides' counts, the untracked files' line counts and the binaries' sizes, as the Mac's
     /// `GitLoader.readStatus` folds them. `loadedAt` is left at the epoch for the caller.
-    func status(_ root: String) async throws(ReviewGitError) -> GitStatus {
+    func status(_ root: String) async throws(WorkingTreeGitError) -> GitStatus {
         let queries = queries(root)
         let porcelain = try await run { () throws(GitError) in try await queries.status() }
         let key = key(root)
         let known = memory.counted(key)
-        var next: [String: ReviewGitMemory.Counted] = [:]
+        var next: [String: WorkingTreeMemory.Counted] = [:]
         var budget = Self.countBudget
         let untracked = porcelain.changes.filter { $0.area == .untracked && !$0.path.hasSuffix("/") && $0.representable }
             .prefix(Self.countedUntracked)
@@ -120,7 +119,7 @@ struct ReviewHelperGit: Sendable {
             // What this read has left must cover the most a count reads: else a later read counts it.
             guard budget >= Self.countedBytes, let count = try? await queries.untrackedLines(change.path, limit: Self.countedBytes) else { continue }
             budget -= min(UInt64(count.read), budget)
-            next[change.path] = ReviewGitMemory.Counted(lines: count.lines, binary: count.binary, size: count.size)
+            next[change.path] = WorkingTreeMemory.Counted(lines: count.lines, binary: count.binary, size: count.size)
         }
         memory.setCounted(key, next)
 
@@ -136,13 +135,13 @@ struct ReviewHelperGit: Sendable {
 
         // A binary's sizes, so the list says "binary · 48 KB → 51 KB": at most `sizedBinaries` asked per status.
         let sizedBefore = memory.sized(key)
-        var sized: [String: ReviewGitMemory.Sized] = [:], asked = 0
+        var sized: [String: WorkingTreeMemory.Sized] = [:], asked = 0
         for index in changes.indices where changes[index].binary && changes[index].area != .untracked && changes[index].representable {
             let change = changes[index]
             var found = sizedBefore[change.id]
             if found == nil, asked < Self.sizedBinaries {
                 asked += 1
-                if let sizes = try? await queries.sizes(change) { found = ReviewGitMemory.Sized(old: sizes.old, new: sizes.new) }
+                if let sizes = try? await queries.sizes(change) { found = WorkingTreeMemory.Sized(old: sizes.old, new: sizes.new) }
             }
             guard let found else { continue }
             sized[change.id] = found
@@ -159,7 +158,7 @@ struct ReviewHelperGit: Sendable {
     // MARK: Diff
 
     /// The change's diff: git's for a staged or unstaged one, the file's text as additions for an untracked one.
-    func diff(_ root: String, _ change: GitChange) async throws(ReviewGitError) -> GitDiff {
+    func diff(_ root: String, _ change: GitChange) async throws(WorkingTreeGitError) -> GitDiff {
         let queries = queries(root)
         return try await run { () throws(GitError) in try await queries.diff(change) }
     }
@@ -167,7 +166,7 @@ struct ReviewHelperGit: Sendable {
     // MARK: Text
 
     /// The whole file; nil for a binary, non-UTF-8 or too large file (`MobileParts.text`'s unsupported).
-    func text(_ path: String) async throws(ReviewGitError) -> String? {
+    func text(_ path: String) async throws(WorkingTreeGitError) -> String? {
         guard let route = source.route else { throw .source("The host is offline") }
         do { return try await MobileParts.text(path, route: route) }
         catch let failure as HelperFailure {
@@ -186,7 +185,7 @@ struct ReviewHelperGit: Sendable {
 /// (reading them is what costs) and the binaries' sizes. A path keeps its count while it stays untracked and among the
 /// counted ones, until `forget` (an explicit refresh); the Mac recounts on its listing's stamps, which the phone does
 /// not list.
-final class ReviewGitMemory: @unchecked Sendable {
+final class WorkingTreeMemory: @unchecked Sendable {
     struct Counted: Hashable, Sendable {
         var lines: Int?
         var binary: Bool
@@ -198,7 +197,7 @@ final class ReviewGitMemory: @unchecked Sendable {
         var new: UInt64
     }
 
-    static let shared = ReviewGitMemory()
+    static let shared = WorkingTreeMemory()
     /// Repositories remembered before the memory starts again (connections come and go).
     static let capacity = 64
 
@@ -232,46 +231,43 @@ final class ReviewGitMemory: @unchecked Sendable {
     }
 }
 
-/// One repository's uncommitted changes as Review lists them (H2), read through the host's helper.
+/// One repository's uncommitted changes as the uncommitted detail lists them (Commits' first row), read through the
+/// host's helper.
 ///
 /// One read at a time: a refresh asked during a read runs once more after it (its callers wait for that one). A failed
 /// read keeps the last status (S3 lists it dimmed while the host is offline). Nothing is read while the host has no
-/// reader (offline, no grant). The list's `watch` reads on appear and then on the shared clock's 15 s ticks while it
+/// reader (offline, no grant). The detail's `watch` reads on appear and then on the shared clock's 15 s ticks while it
 /// shows (`HostTraffic`; every other tick under frugal mode), with the stats' samples; the screen refreshes on
-/// foregrounding and pull to refresh, and `MobileReview.changed(host:)` refreshes a host's shown lists when an agent's
-/// turn ends (it stops working). Changes an agent makes show at its turn's end; the ticks catch the rest (an edit made
-/// in an editor on the host).
+/// foregrounding and pull to refresh, and `MobileWorkingTree.changed(host:)` refreshes a host's shown lists when an
+/// agent's turn ends (it stops working). Changes an agent makes show at its turn's end; the ticks catch the rest (an
+/// edit made in an editor on the host).
 @MainActor @Observable
-final class ReviewChanges {
-    let place: ReviewPlace
-    @ObservationIgnored private weak var review: MobileReview?
+final class WorkingTreeChanges {
+    let place: WorkingTreePlace
+    @ObservationIgnored private weak var store: MobileWorkingTree?
     /// The last status read; kept through failed reads.
     private(set) var status: GitStatus?
     /// The last read's failure, nil after one that answered.
-    private(set) var failure: ReviewGitError?
+    private(set) var failure: WorkingTreeGitError?
     /// A read is running.
     private(set) var loading = false
-    /// The bar's search (the list filters by path while it is open).
-    var searching = false
-    var query = ""
-
     /// The watch's cadence: the shared clock's (`HostTraffic`), at least `HostTraffic.frugalInterval` under frugal mode.
     @ObservationIgnored var interval: Duration = HostTraffic.interval
     @ObservationIgnored var frugal: @MainActor () -> Bool = { Frugal.active }
     @ObservationIgnored var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     @ObservationIgnored var now: @MainActor () -> Date = { System.date() }
-    /// Lists showing (their `watch` running): `MobileReview.changed(host:)` refreshes only these.
+    /// Lists showing (their `watch` running): `MobileWorkingTree.changed(host:)` refreshes only these.
     @ObservationIgnored private(set) var shown = 0
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var again = false
     @ObservationIgnored private var recount = false
 
-    init(place: ReviewPlace, review: MobileReview) {
+    init(place: WorkingTreePlace, store: MobileWorkingTree) {
         self.place = place
-        self.review = review
+        self.store = store
     }
 
-    var reader: ReviewGitReader? { review?.reader(place.host) }
+    var reader: WorkingTreeReader? { store?.reader(place.host) }
 
     /// The failure's words, nil after a read that answered.
     var error: String? { failure?.message }
@@ -325,7 +321,7 @@ final class ReviewChanges {
                 }
                 if failure != nil { failure = nil }
             } catch {
-                let failure = error as? ReviewGitError ?? .source(error.localizedDescription)
+                let failure = error as? WorkingTreeGitError ?? .source(error.localizedDescription)
                 if self.failure != failure { self.failure = failure }
             }
         } while again
@@ -336,4 +332,61 @@ final class ReviewChanges {
     private func set(loading: Bool) {
         if self.loading != loading { self.loading = loading }
     }
+}
+
+/// A tab's repository on a host: whose uncommitted changes the detail lists. Every tab in the same repository on the
+/// same host shares one list.
+struct WorkingTreePlace: Hashable, Sendable {
+    let host: UUID
+    /// The repository's root on the host (`SpaceGitFacts`).
+    let root: String
+}
+
+/// The uncommitted changes for the whole app (one per composition): how a host's working trees are read and each
+/// repository's changes as last read (`WorkingTreeChanges`). Nothing is kept on the phone.
+@MainActor @Observable
+final class MobileWorkingTree {
+    /// The host's git through its helper, when it is connected with the Files & git grant; nil otherwise.
+    @ObservationIgnored var reader: @MainActor (UUID) -> WorkingTreeReader? = { _ in nil }
+    /// Each repository's changes, made on first use.
+    @ObservationIgnored private var lists: [WorkingTreePlace: WorkingTreeChanges] = [:]
+    /// Per host, bumped when an agent's turn ends there (`changed(host:)`): a shown file reads its diff again.
+    private(set) var turns: [UUID: Int] = [:]
+
+    init(reader: @escaping @MainActor (UUID) -> WorkingTreeReader? = { _ in nil }) {
+        self.reader = reader
+    }
+
+    /// A repository's changes (one object per place, kept for the run).
+    func changes(_ place: WorkingTreePlace) -> WorkingTreeChanges {
+        if let list = lists[place] { return list }
+        let list = WorkingTreeChanges(place: place, store: self)
+        lists[place] = list
+        return list
+    }
+
+    /// Something changed the host's working trees (an agent's turn ended): the host's lists that show read their status
+    /// again, recounting the untracked files; the others read when they next show.
+    func changed(host: UUID) {
+        turns[host, default: 0] += 1
+        for (place, list) in lists where place.host == host && list.shown > 0 {
+            Task { await list.refresh(fresh: true) }
+        }
+    }
+}
+
+extension FilesRoute {
+    /// Commits' first row: the working tree's changes, shown as a commit is (no revision, no path).
+    static let uncommitted = FilesRoute(mode: .commits)
+
+    /// An uncommitted change's diff: its path and its area (staged, unstaged, untracked), no revision.
+    static func uncommittedFile(_ change: GitChange) -> FilesRoute {
+        FilesRoute(mode: .commits, path: change.path, detail: change.area.rawValue)
+    }
+
+    /// The uncommitted changes or one of their files (Commits' routes without a revision).
+    var isUncommitted: Bool { mode == .commits && revision == nil }
+
+    /// The area of an uncommitted change's route.
+    var uncommittedArea: GitChangeArea? { isUncommitted ? detail.flatMap(GitChangeArea.init(rawValue:)) : nil }
 }
