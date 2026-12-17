@@ -200,9 +200,6 @@ targets:
       - Dispatch/Files/GitModels.swift
       - Dispatch/Files/GitParsers.swift
       - Dispatch/Files/GitSignatureExplanation.swift
-      - Dispatch/Files/Review.swift
-      - Dispatch/Files/ReviewRefresh.swift
-      - Dispatch/Files/ReviewRepository.swift
       - Dispatch/Files/TextOccurrences.swift
       - Dispatch/Helper/AppReplay.swift
       - Dispatch/Herdr/HerdrModels.swift
