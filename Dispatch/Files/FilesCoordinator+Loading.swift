@@ -279,8 +279,13 @@ extension FilesCoordinator {
             await withTaskGroup(of: (String, Result<FileListing, FilesSourceError>).self) { group in
                 for path in plan.paths {
                     group.addTask {
-                        do { return (path, .success(try await source.list(path, hidden: hidden))) }
-                        catch { return (path, .failure(Self.failure(error, source: source, path: path))) }
+                        // One return after the do/catch: Swift 6.4.2's optimizer (Release builds) loses a child task whose
+                        // do and catch each return, and the group yields nothing, so every listing came back empty and
+                        // files mode said "Loading…" for good. Debug builds were unaffected.
+                        let result: Result<FileListing, FilesSourceError>
+                        do { result = .success(try await source.list(path, hidden: hidden)) }
+                        catch { result = .failure(Self.failure(error, source: source, path: path)) }
+                        return (path, result)
                     }
                 }
                 var results: [(String, Result<FileListing, FilesSourceError>)] = []
