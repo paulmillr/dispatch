@@ -443,8 +443,11 @@ final class ChatRedesignTests: RecordedCase {
         let chat = try await opened()
         let route = try XCTUnwrap(chat.route)
         XCTAssertTrue(chat.openSide(.btw, question: "Which handler runs first?"))
-        try await TestSupport.eventually(timeout: .seconds(30), diagnostic: "side failure \(chat.side?.failure ?? "nil"), chat failure \(chat.failure ?? "nil")") {
-            chat.side?.session != nil
+        let asked = Date()
+        var failedAfter: TimeInterval?
+        try await TestSupport.eventually(timeout: .seconds(30), diagnostic: "side failure \(chat.side?.failure ?? "nil") after \(failedAfter.map { String(format: "%.1fs", $0) } ?? "-"), chat failure \(chat.failure ?? "nil")") {
+            if failedAfter == nil, chat.side?.failure != nil { failedAfter = Date().timeIntervalSince(asked) }
+            return chat.side?.session != nil
         }
         let fork = try XCTUnwrap(chat.side?.session)
         XCTAssertEqual(chat.openForks, [fork])

@@ -159,7 +159,9 @@ extension ChatThreadUpdatesTests {
         chat.presentationTimer = { delay, run in timers.pending.append((delay, run)) }
 
         let turns = chat.transcript.turns.count
-        XCTAssertNotNil(chat.send(text: Self.long("burst"), steer: false))
+        // PAUSED_STREAM: the fixture starts the reply 1.5 s after the turn, so the turn's start is presented before the
+        // stream (under load all of it once came in one burst, presented together).
+        XCTAssertNotNil(chat.send(text: "PAUSED_STREAM " + Self.long("burst"), steer: false))
         try await TestSupport.eventually(timeout: .seconds(30)) {
             chat.transcript.turns.count == turns + 1 && chat.transcript.turns.last?.items.contains { $0.kind == .user } == true
         }

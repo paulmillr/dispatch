@@ -324,6 +324,10 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(1)
         if not title_request and prompt.startswith('SLOW_RESPONSE'):
             time.sleep(6)
+        if not title_request and prompt.startswith('PAUSED_STREAM'):
+            # The turn and the user's message reach the app before any of the reply: a test of how the stream is
+            # presented starts from a presented turn even when its host is loaded.
+            time.sleep(1.5)
         output = []
         if not title_request and prompt.startswith('DISPATCH_THINKING_ANIMATION'):
             # Exercise the real CLI/rollout path, including the interval

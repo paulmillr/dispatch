@@ -241,7 +241,10 @@ final class ChatSessionTests: RecordedCase {
         }
         try await reply(second, secondAnswer)
         _ = try await producer.sendConfirmed(text: second).get()
-        try await TestSupport.eventually { producer.transcript.rows.last?.item.text == secondAnswer && !producer.working }
+        // A whole Claude turn: five seconds is too little while other simulators run their own fixtures.
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "last \(producer.transcript.rows.last?.item.text.prefix(40) ?? "nil"), working \(producer.working)") {
+            producer.transcript.rows.last?.item.text == secondAnswer && !producer.working
+        }
         producer.update(link: .reconnecting(attempt: 1, since: Date()), route: nil)
         let chat = MobileChatSession(key: ChatConversationKey(host: System.uuid(), node: "native:\(row.terminal ?? 0)"),
                                     hostName: "fixture", drafts: ChatDraftRepository(store: ChatDraftMemoryStore()),

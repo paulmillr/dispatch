@@ -8,21 +8,24 @@ fn invalid()->io::Error{io::ErrorKind::InvalidData.into()}
 pub(in crate::parts::chat) struct Discovery {
     worker:discovery::worker::Worker,native:Rc<RefCell<crate::native::Native>>,home:PathBuf,remote:bool,
     tape:Tape,watch:Option<crate::watch::Shared>,watched:BTreeMap<PathBuf,u64>,known:BTreeMap<u32,(messages::api::SshProcess,PathBuf)>,revision:u64,sealed:bool,failure:Option<io::Error>,scanned:discovery::Scanned,
+    /// Claude processes whose registry did not read whole in the last passes, and when the next pass looks again.
+    unread:BTreeMap<u32,u8>,retry:Option<u64>,
 }
 impl Discovery {
     pub fn new(helper:&crate::parts::helper::Helper)->Self {
-        Self{worker:discovery::worker::Worker::paced(helper.tape(),"chat/claude/discovery".into()),native:helper.native(),home:helper.home(),remote:helper.remote(),tape:helper.tape(),watch:None,watched:BTreeMap::new(),known:BTreeMap::new(),revision:0,sealed:false,failure:None,scanned:Default::default()}
+        Self{worker:discovery::worker::Worker::paced(helper.tape(),"chat/claude/discovery".into()),native:helper.native(),home:helper.home(),remote:helper.remote(),tape:helper.tape(),watch:None,watched:BTreeMap::new(),known:BTreeMap::new(),revision:0,sealed:false,failure:None,scanned:Default::default(),unread:BTreeMap::new(),retry:None}
     }
     pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.worker.descriptors().into_iter().chain(self.watch.iter().flat_map(|watch|watch.borrow().descriptor())).collect()}
     pub fn scanned(&self,pane:u16,owner:u32,generation:u64)->bool{self.scanned.contains(pane,owner,generation)}
-    pub fn close(&mut self){self.worker.close();self.scanned=Default::default();if let Some(watch)=self.watch.take()&&let Err(error)=watch.borrow_mut().close(){self.failure.get_or_insert(error);}self.watched.clear();}
+    pub fn close(&mut self){self.worker.close();self.scanned=Default::default();self.unread.clear();self.retry=None;if let Some(watch)=self.watch.take()&&let Err(error)=watch.borrow_mut().close(){self.failure.get_or_insert(error);}self.watched.clear();}
     pub fn seal(&mut self){self.sealed=true;self.close()}
     pub fn refresh(&mut self)->io::Result<u64>{self.revision=self.revision.checked_add(1).ok_or_else(invalid)?;Ok(self.revision)}
     pub fn finished(&mut self)->io::Result<bool>{let joined=self.worker.finished()?;if joined&&let Some(error)=self.failure.take(){return Err(error)}Ok(joined)}
     /// When a scan held back after its panes printed is due (worker::PAUSE).
-    pub fn deadline(&self)->Option<u64>{self.worker.deadline()}
+    pub fn deadline(&self)->Option<u64>{self.worker.deadline().into_iter().chain(self.retry).min()}
     pub fn step(&mut self,allowed:bool,now:u64)->io::Result<Option<(u64,Vec<Session>,Vec<messages::api::SshProcess>)>> {
         self.worker.at(now);
+        if self.retry.is_some_and(|at|now>=at){self.retry=None;self.revision=self.revision.checked_add(1).ok_or_else(invalid)?;}
         let allowed=allowed&&!self.sealed;
         if !allowed{self.close()}
         if allowed&&!self.worker.resume()?{return Ok(None)}
@@ -66,11 +69,11 @@ impl Discovery {
         let panes=query.get("panes").and_then(View::bytes).ok_or_else(invalid)?;
         self.scanned.observe(panes)?;
         let rows=bytes.get("registrations").and_then(View::array).ok_or_else(invalid)?.collect::<Vec<_>>();
-        let mut sessions=Vec::new();
+        let mut sessions=Vec::new();let mut unread=Vec::new();
         for found in discovery::found(bytes.get("processes").and_then(View::bytes).ok_or_else(invalid)?,panes,&NAMES,identity::matches,identity::interactive)? {
             let matching=rows.iter().filter(|row|row.get("pane").and_then(View::unsigned)==Some(found.pane.into())&&row.get("pid").and_then(View::unsigned)==Some(found.process.pid.into())).collect::<Vec<_>>();
             let [row]=matching.as_slice()else{return Err(invalid())};let row=row.get("value").ok_or_else(invalid)?;
-            if row.get("error").is_some(){continue}
+            let pid=found.process.pid;if row.get("error").is_some(){unread.push(pid);continue}
             let checked=(||->io::Result<_>{
                 let bytes=|name|row.get(name).and_then(View::bytes).ok_or_else(invalid);
                 let facts=bytes("facts")?;let (before,_,_,_)=process::registration::read(facts,&found.process)?;
@@ -89,8 +92,14 @@ impl Discovery {
                 if let Some((_,old))=self.known.insert(session.process.pid,(session.process.clone(),session.registry.clone())) && old!=session.registry && let Some(token)=self.watched.remove(&old) && let Some(watch)=&self.watch{watch.borrow_mut().unwatch(token);}
                 if let Some(watch)=&self.watch&&!self.watched.contains_key(&session.registry){if let Ok(token)=watch.borrow_mut().watch(&session.registry,false){self.watched.insert(session.registry.clone(),token);}}
                 sessions.push(session);
-            }
+            }else{unread.push(pid);}
         }
+        // Claude rewrites its registry as its status changes, and a read can meet the rewrite. Dropping that session
+        // from a pass unhooks its chat and can lose its last status (idle) for good, so the pass is withheld and looked
+        // at again shortly. A registry that stays unreadable (one not written yet, or refused) is left out after
+        // `RETRIES` looks.
+        self.unread=unread.into_iter().map(|pid|(pid,self.unread.get(&pid).copied().unwrap_or(0).saturating_add(1))).collect();
+        if self.unread.values().any(|&looks|looks<=RETRIES){self.retry=Some(now.saturating_add(RETRY));return Ok(None)}
         let expected=value::list(query.get("known").and_then(View::array).ok_or_else(invalid)?.map(|row|row.bytes().map(value::bytes).ok_or_else(invalid)).collect::<io::Result<Vec<_>>>()?).encoded();
         let ended=discovery::ended(&expected,bytes.get("alive").and_then(View::bytes).ok_or_else(invalid)?)?;
         for process in &ended {
@@ -102,6 +111,9 @@ impl Discovery {
         Ok(Some((query.get("revision").and_then(View::unsigned).ok_or_else(invalid)?,sessions,ended)))
     }
 }
+
+/// How many more passes look again at a Claude registry that did not read whole, and how long after.
+const RETRIES:u8=3;const RETRY:u64=100;
 
 /// The registry watch could not be made (said once a helper: `hooks::noted`).
 static WATCH:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
