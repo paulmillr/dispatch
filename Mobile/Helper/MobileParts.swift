@@ -25,23 +25,10 @@ enum MobileParts {
         throw LinkError.lost
     }
 
-    /// Each change of the host's chat list the helper pushes, while the caller runs (019 `agents.activity`: the helper
-    /// says an agent changed, so the Agents rows are read again instead of waiting for the next poll). The first value is
-    /// the list as it is, not a change.
-    static func listChanges(_ route: UInt64, _ changed: @escaping @Sendable () -> Void) async {
-        let (values, more) = AsyncStream<Void>.makeStream()
-        let object = AppHelper.objects.open(route: route) { _, notify in
-            if case .chat(.list)? = notify { more.yield(()) }
-            if notify == nil { more.finish() }
-        }
-        defer { AppHelper.release(object, Api.Commands.ChatClose.self, .init(object: object.id), route: route) }
-        do { try await AppHelper.call(Api.Commands.ChatOpen.self, .init(object: object.id, key: .list), route: route) }
-        catch { AppHelper.objects.close(object); return }
-        var first = true
-        for await _ in values {
-            if Task.isCancelled { return }
-            if first { first = false } else { changed() }
-        }
+    /// The host's chat list pushed on every change over the route's shared `.list` subscription (`ChatLink.watchList`),
+    /// including the initial list, while the caller runs.
+    static func lists(_ route: UInt64, _ receive: @escaping @Sendable (Api.ChatList) -> Void) async {
+        await ChatLink.watchList(route: route) { list in receive(list) }
     }
 
     /// A new pane in `parent` running the launch's program (the helper supplies it; the phone never builds a harness

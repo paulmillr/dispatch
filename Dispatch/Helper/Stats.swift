@@ -110,7 +110,6 @@ enum Stats {
     guard let value = rtt.rtt else { return }
     for watcher in watchers.withLock({ Array(($0[rtt.route] ?? [:]).values) }) { watcher.yield(value) }
   }
-  static func rtt(route: UInt64) -> Double? { rtts.withLock { $0[route] }.map(Double.init) }
   /// `route`'s round trips (ms) as its helper says them when they change: the newest so far first, then each new one.
   static func trips(route: UInt64) -> AsyncStream<UInt32> {
     AsyncStream(bufferingPolicy: .bufferingNewest(1)) { more in
@@ -169,7 +168,7 @@ enum Stats {
   /// part sends optional measured host fields; old notifications leave appended fields unavailable.
   static func host(_ pushed: Pushed, storage: Bool, processes: Bool) -> HostSample {
     var result = HostSample()
-    (result.swapAvailable, result.networkAvailable) = (false, false)
+    (result.cpuAvailable, result.memoryAvailable, result.swapAvailable, result.networkAvailable) = (false, false, false, false)
     if let s = pushed.sample {
       // The rate, not the counters' presence, says CPU is shown (a first read has no interval yet).
       result.cpuAvailable = s.cpu != nil
@@ -187,7 +186,7 @@ enum Stats {
       result.uptime = s.uptime ?? 0
     }
     if processes, let p = pushed.processes {
-      result.processes = p.rows.map { HostProcess(id: Int($0.pid), name: $0.name, cpu: $0.cpu, memory: $0.rss ?? 0) }
+      result.processes = Self.processes(p)
       result.processesPartial = p.truncated
     }
     if storage, let disk = pushed.disk {
@@ -195,6 +194,10 @@ enum Stats {
       result.volumes = disk.volumes?.dropFirst().map { HostVolume(path: $0.paths.joined(separator: " · "), total: $0.total, free: $0.available) } ?? []
     }
     return result
+  }
+
+  static func processes(_ p: Api.StatsProcesses) -> [HostProcess] {
+    p.rows.map { HostProcess(id: Int($0.pid), name: $0.name, cpu: $0.cpu, memory: $0.rss ?? 0) }
   }
   #endif
 }
@@ -215,10 +218,6 @@ final class RouteStatisticsProvider: SSHStatisticsSampling {
   private let storage: Stats.Reader
   let supportsStatistics = true
   let supportsProcesses = true
-  let supportsLatency = true
-  /// The route's round trip as its helper estimates it (ssh.rtt): none until it said one, then the latency shows none.
-  var latency: Double? { Stats.rtt(route: route) }
-  func ping() async throws { guard latency != nil else { throw HerdrFailure("No round trip estimate yet.") } }
 
   init(id: SSHConnectionID, scope: SSHIntegrationScope, greeting: SSHGreeting, route: UInt64) {
     (self.id, self.scope, host, hostname, uid, self.route) = (id, scope, greeting.host, greeting.hostname, greeting.uid, route)
@@ -226,6 +225,8 @@ final class RouteStatisticsProvider: SSHStatisticsSampling {
     rows = Stats.Reader(route: route, topic: .processes)
     storage = Stats.Reader(route: route, topic: .disk)
   }
+
+  func trips() -> AsyncStream<UInt32>? { Stats.trips(route: route) }
 
   func measuredSample() async throws -> SSHStatisticsSample? {
     let pushed = try await samples.next()
@@ -237,8 +238,8 @@ final class RouteStatisticsProvider: SSHStatisticsSampling {
   }
 
   func measuredProcesses() async throws -> (processes: [HostProcess], partial: Bool)? {
-    let host = Stats.host(try await rows.next(), storage: false, processes: true)
-    return (host.processes, host.processesPartial)
+    guard let p = try await rows.next().processes else { return nil }
+    return (Stats.processes(p), p.truncated)
   }
 
   /// Complete measured filesystems; an older helper retains the inherited home-disk fallback.

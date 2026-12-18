@@ -37,8 +37,8 @@ enum HostSessionEvent: Sendable {
     case following(String?)
     /// A `stats.ping` round trip.
     case latency(Duration)
-    /// An agent on the followed backend changed state or wrote (`agent.changed` with `agents.activity`).
-    case agentActivity
+    /// The host's chat list, pushed whenever an agent on the host changes (`chat.open` of `.list`).
+    case chatList(Api.ChatList)
 }
 
 /// A keyboard-interactive login round (RFC 4256: PAM passwords, one-time codes): the server's name, instruction and
@@ -91,5 +91,11 @@ struct HostSessionRun: Sendable {
 }
 
 protocol HostSessionDriver: Sendable {
+    /// Whether this driver pushes `HostSessionEvent.chatList` over a persistent route-level `.list` subscription.
+    var pushesChatList: Bool { get }
     func run(_ host: HostRecord, context: HostSessionContext) throws -> HostSessionRun
+}
+
+extension HostSessionDriver {
+    var pushesChatList: Bool { false }
 }

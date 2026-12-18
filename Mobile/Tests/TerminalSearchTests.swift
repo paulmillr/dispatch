@@ -221,9 +221,6 @@ final class TerminalSearchTests: RecordedCase {
         XCTAssertEqual(Array(TerminalMenuItem.sections.joined()), TerminalMenuItem.allCases)
         XCTAssertEqual(TerminalMenuItem.clearScreen.note(), "⌘K on a keyboard")
         XCTAssertEqual(TerminalMenuItem.allCases.compactMap { $0.note() }.count, 1)
-        XCTAssertEqual(TerminalMenuItem.resetTerminal.note(chatSending: true), "Not while the agent is sending")
-        XCTAssertFalse(TerminalMenuItem.resetTerminal.enabled(chatSending: true))
-        XCTAssertTrue(TerminalMenuItem.clearScreen.enabled(chatSending: true))
         XCTAssertEqual(TerminalMenuItem.resetTerminal.symbol, "arrow.counterclockwise")
     }
 
@@ -268,27 +265,14 @@ final class TerminalSearchTests: RecordedCase {
         }
     }
 
-    /// Reset terminal waits while Chat sends through the terminal (a reattach would drop the publication the send is
-    /// verified against), and a reset starts the server's history position over (herdr reports it again).
+    /// Reset terminal reattaches the terminal and starts the server's history position over.
     func testResetWaitsForChatAndStartsTheHistoryOver() async throws {
         let terminal = try await TestSupport.fixtureTerminal(TerminalFixtures.viteTheme)
         let controller = try await real(terminal)
         let presence = controller.presence
         presence.scroll.history(TerminalHistoryPosition(offset: 40, maximum: 400, viewport: 24))
         XCTAssertEqual(presence.scroll.serverOffset, 40)
-        let conversation = ChatConversationKey(host: UUID(), node: "tmux:s:$0:%0")
-        presence.chat(conversation, sending: true)
-        XCTAssertFalse(controller.canReset)
-        controller.perform(.resetTerminal)
-        let opened = attachments(terminal)
-        XCTAssertFalse(AppHelper.asked.withLock { Array($0.dropFirst(terminal.start)) }.contains {
-            if $0.route == terminal.feed.route, case .pty(.close(let close)) = $0.command { return opened.contains(close.object) }
-            return false
-        }, "No reset while the agent is sending")
         XCTAssertEqual(self.attachments(terminal).count, 1)
-        XCTAssertEqual(presence.scroll.serverOffset, 40)
-        presence.chat(conversation, sending: false)
-        XCTAssertTrue(controller.canReset)
         controller.perform(.resetTerminal)
         try await TestSupport.eventually { self.attachments(terminal).count == 2 }
         XCTAssertEqual(presence.scroll.serverOffset, 0, "The history position starts over")

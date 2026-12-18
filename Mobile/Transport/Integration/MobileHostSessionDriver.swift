@@ -4,6 +4,7 @@ import Synchronization
 
 /// The hosts part opens the route (ssh.open over the helper's in-process ssh); the app answers what the login asks.
 struct MobileHostSessionDriver: HostSessionDriver {
+    var pushesChatList: Bool { true }
     var open: @Sendable (HostRecord, HostSessionContext) async throws -> AppHelper.Host = MobileHostSessionDriver.login
     /// The host's stored key material goes to the shared helper, which owns parsing, hardware access and signing.
     /// Trust, password and keyboard-interactive questions keep the existing Hosts sheets.
@@ -179,9 +180,9 @@ struct MobileHostSessionDriver: HostSessionDriver {
                 }
                 // The host's latency (upstream's .latency): the round trip its helper pushes (ssh.rtt), while connected.
                 group.addTask { for await ms in Stats.trips(route: opened.route) { events.yield(.latency(.milliseconds(Int(ms)))) } }
-                // 019 agents.activity: an agent's change (its list row) is pushed, so Agents reads the rows again now. Apart
-                // from the group: a host whose list cannot be followed still serves.
-                let pushes = Task { await MobileParts.listChanges(opened.route) { events.yield(.agentActivity) } }
+                // The host's chat list, pushed on every change over the route's shared `.list` subscription. Apart from
+                // the group: a host whose list cannot be followed still serves.
+                let pushes = Task { await MobileParts.lists(opened.route) { events.yield(.chatList($0)) } }
                 defer { pushes.cancel() }
                 await group.next()
                 group.cancelAll()

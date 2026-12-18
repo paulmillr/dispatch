@@ -154,19 +154,19 @@ final class MobileTab: Identifiable {
     }
 
     /// The name it shows, by the Mac's automatic names (ContainerTab.displayLabel, the same rules): a renamed tab keeps
-    /// its name (but one named after its agent by the phone's launch, `TerminalTab.named`); else the agent's
-    /// conversation title; else for a numbered herdr tab its pane's (`TerminalTab.paneLabel`, from the terminal's own
+    /// its name (but one named after its agent by the phone's launch, `TabNaming.named`); else the agent's
+    /// conversation title; else for a numbered herdr tab its pane's (`TabNaming.paneLabel`, from the terminal's own
     /// title, `paneTitle`, OSC 0/2, when the phone has it attached, else the pane's name); else the window's name, the
-    /// agent's in place of the launcher's (`TerminalTab.shown`).
+    /// agent's in place of the launcher's (`TabNaming.shown`).
     func label(conversation: String?, homes: HomePath, paneTitle: String? = nil, agent: String? = nil) -> String {
-        guard !TerminalTab.named(name, renamed: renamed, agent: agent) else { return name }
-        if let title = TerminalTab.conversationLabel(conversation) { return title }
-        guard numbered, let pane = activePane else { return TerminalTab.shown(name, agent: agent) }
+        guard !TabNaming.named(name, renamed: renamed, agent: agent) else { return name }
+        if let title = TabNaming.conversationLabel(conversation) { return title }
+        guard numbered, let pane = activePane else { return TabNaming.shown(name, agent: agent) }
         let folder: String? = pane.cwd.map { cwd in
             let path = homes.abbreviate(cwd)
             return path == "/" || path == "~" ? path : (path as NSString).lastPathComponent
         }
-        return TerminalTab.paneLabel(paneTitle ?? pane.name, folder: folder, directory: pane.cwd ?? "", tab: name, agent: agent)
+        return TabNaming.paneLabel(paneTitle ?? pane.name, folder: folder, directory: pane.cwd ?? "", tab: name, agent: agent)
     }
 
     func pick(_ pane: MobilePane) { if picked != pane.key { picked = pane.key } }

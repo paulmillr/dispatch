@@ -118,8 +118,6 @@ extension ChatCoordinator {
             guard let helper, session?.helper === helper, !Task.isCancelled else { return }
             do { try await helper.open() } catch { if !Task.isCancelled { helper.failed?(error) } }
         }
-        // Attachments go to the chat part of the chat's host (chat.attachment.put); an archived transcript takes no input.
-        session.acceptsAttachments = helper.transcript == nil && ChatLink.route(helper.endpoint) != nil
     }
 
     /// Internal (not private): unit tests feed helper events through the same path.
@@ -335,22 +333,39 @@ extension ChatCoordinator {
         helperLaunches?.first { $0.key == key }?.label ?? key.prefix(1).uppercased() + key.dropFirst()
     }
 
-    /// Subcommands that run and exit rather than open the agent's conversation.
+    /// Subcommands that run and exit rather than open the agent's conversation (synced with `helper/bin/src/launch.rs`
+    /// and `helper/bin/src/launch/codex.rs`).
     nonisolated private static let exitingSubcommands: [String: Set<String>] = [
-        "claude": ["auth", "config", "doctor", "install", "login", "logout", "mcp", "migrate-installer", "plugin",
-                   "plugins", "setup-token", "update", "upgrade"],
-        "codex": ["a", "app-server", "apply", "cloud", "completion", "debug", "e", "exec", "features", "generate-ts",
-                  "help", "login", "logout", "mcp", "mcp-server", "proto", "sandbox"]]
+        "agy": ["acp", "agent", "agents", "changelog", "conversations", "help", "install", "login", "logout", "mcp",
+                "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage", "version"],
+        "claude": ["agents", "attach", "auth", "doctor", "gateway", "import", "install", "kill", "logs", "mcp",
+                   "plugin", "plugins", "project", "respawn", "rm", "setup-token", "stop", "ultrareview", "update",
+                   "upgrade"],
+        "codex": ["a", "agents", "app", "app-server", "apply", "archive", "cloud", "completion", "debug", "delete",
+                  "doctor", "e", "exec", "exec-server", "features", "help", "login", "logout", "mcp", "mcp-server",
+                  "migrate-rollouts", "plugin", "queue", "remote-control", "review", "sandbox", "unarchive", "update"]]
 
     /// The agent `line` starts, by launch key: its program (by name or path, after any VAR=value words) alone or with
     /// options, a prompt or a resume; nil for a subcommand or an option that prints and exits (`claude -p`,
-    /// `codex exec`, `--version`).
+    /// `codex exec`, `agy login`, `--version`).
     nonisolated static func launchedAgent(_ line: String, programs: [String: String]) -> String? {
         var words = line.split(whereSeparator: \.isWhitespace).map(String.init)
         while let first = words.first, !first.hasPrefix("-"), first.contains("="), !first.hasPrefix("=") { words.removeFirst() }
         guard let first = words.first, let key = programs[(first as NSString).lastPathComponent] else { return nil }
         let rest = words.dropFirst()
-        if rest.contains(where: ["-p", "--print", "-h", "--help", "-v", "-V", "--version"].contains) { return nil }
+        let exitingFlags: Set<String> = switch key {
+        case "agy": ["-p", "--print", "--prompt", "--version", "-v", "--help", "-h", "-help"]
+        case "claude": ["-p", "--print", "--version", "-v", "--help", "-h", "--background", "--bg"]
+        case "codex": ["--print", "-h", "--help", "-v", "-V", "--version"]
+        default: ["-p", "--print", "-h", "--help", "-v", "-V", "--version"]
+        }
+        let exitingPrefixes: [String] = switch key {
+        case "agy": ["-p=", "--print=", "--prompt="]
+        default: ["--print="]
+        }
+        if rest.contains(where: { arg in exitingFlags.contains(arg) || exitingPrefixes.contains(where: { arg.hasPrefix($0) }) }) {
+            return nil
+        }
         if let command = rest.first(where: { !$0.hasPrefix("-") }), exitingSubcommands[key]?.contains(command) == true {
             return nil
         }
@@ -1266,12 +1281,12 @@ extension ChatCoordinator {
 
     // Attachments (docs/integrations.md, Attachments): read here, uploaded to the conversation's helper, named by path.
 
-    /// Whether the composer offers attachments: a live chat whose helper accepted `chat.attachments`, not a side
-    /// conversation, a command or an edit of a queued message (whose row keeps its own).
+    /// Whether the composer offers attachments: a live chat with an open host route, not a side conversation,
+    /// a command or an edit of a queued message (whose row keeps its own).
     func canAttach(_ session: ChatSession) -> Bool {
-        enabled && sessions[session.id] === session && session.acceptsAttachments && session.helper != nil && session.active
+        enabled && sessions[session.id] === session && session.acceptsAttachments && session.active
             && session.sideConversation == nil && session.editingQueuedID == nil && !session.draftIsCommand
-            && !session.inputBlocked && session.helper?.transcript == nil
+            && !session.inputBlocked
     }
 
     /// Reads, prepares and uploads `sources` for the current draft; each shows as an uploading chip on that draft until

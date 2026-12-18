@@ -469,32 +469,6 @@ extension TerminalPresenceTests {
         }.count }
     }
 
-    /// A terminal only a chat holds attaches hidden and at no size of its own: its pty.open names no grid, mux.show
-    /// false follows it, and no mux.resize goes (a tmux window another client shares keeps its size). A view that comes
-    /// to show it sends the size.
-    func testAChatsHoldAttachesHiddenAndSizelessUntilAViewShowsIt() async throws {
-        let terminal = try await TestSupport.fixtureTerminal()
-        let start = AppHelper.asked.withLock { $0.count }
-        func asked() -> [Api.Command] {
-            AppHelper.asked.withLock { Array($0.dropFirst(start)) }.filter { $0.route == terminal.feed.route }.map(\.command)
-        }
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "native:chat-only")
-        let presence = presences.open(key, feed: terminal.feed, terminal: terminal.feed.terminal, route: terminal.feed.route)
-        presences.retain(key, viewing: false)
-        try await TestSupport.eventually { asked().contains { if case .mux(.show(let show)) = $0 { return !show.shown }; return false } }
-        let opens = asked().compactMap { if case .pty(.open(let open)) = $0 { return open }; return nil }
-        XCTAssertEqual(opens.count, 1)
-        XCTAssertNil(opens.first?.grid)
-        XCTAssertFalse(asked().contains { if case .mux(.resize) = $0 { return true }; return false })
-        presences.retain(key)
-        try await TestSupport.eventually { asked().contains { if case .mux(.resize) = $0 { return true }; return false } }
-        presences.release(key)
-        presences.release(key, viewing: false)
-        XCTAssertFalse(presence.attached)
-        presences.close(key)
-    }
-
     /// States that come faster than frames of output show (a flood) take the main actor once per frame: of 200
     /// states put within one frame's interval, one hop draws the newest; an event that is not a state takes the state
     /// before it along first, so events keep their order; a state's image bytes stay with the newer states.

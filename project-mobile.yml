@@ -204,7 +204,7 @@ targets:
       - Dispatch/Files/FilesModels.swift
       - Dispatch/Files/FilesSourceFailure.swift
       - Dispatch/Files/GitReadCore.swift
-      - Dispatch/Files/GitDiffPresentation.swift
+      - Dispatch/Files/GitChangesText.swift
       - Dispatch/Files/GitGraph.swift
       - Dispatch/Files/GitLog.swift
       - Dispatch/Files/GitModels.swift
@@ -218,11 +218,8 @@ targets:
       - Dispatch/SSH/SSHInvocation.swift
       - Dispatch/Stats/StatisticsHistory.swift
       - Dispatch/Terminal/LineSpacing.swift
-      - Dispatch/Terminal/ProgramStatusStore.swift
       - Dispatch/Terminal/TerminalFontCatalog.swift
       - Dispatch/Terminal/TerminalFontScale.swift
-      - Dispatch/Terminal/TerminalMachine.swift
-      - Dispatch/Terminal/TerminalScrollState.swift
       - Dispatch/Terminal/TextContrast.swift
       - Dispatch/Themes/ColorVision.swift
       - Dispatch/Themes/SchemeAudit.swift
@@ -233,7 +230,7 @@ targets:
       - Dispatch/Views/ComposerFences.swift
       - Dispatch/Views/HostGlyph.swift
       - Dispatch/Views/HostTint.swift
-      - Dispatch/WorkspaceModels.swift
+      - Dispatch/TabNaming.swift
       # The new helper, linked into the app (helper/linked, in DispatchHelper.xcframework): its link and
       # the parts the phone uses, as on the Mac.
       - Dispatch/Files/GitQueries.swift

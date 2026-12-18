@@ -72,14 +72,16 @@ final class ChatDiscoveryTests: RecordedCase {
     /// Return on an agent's launch line covers the terminal until discovery opens Chat, in the same turn, so the
     /// agent's first terminal frames never show; lines that print and exit, or a tab kept on its terminal, do not.
     func testAgentLaunchLineCoversTheTerminalUntilChatOpens() {
-        let programs = ["claude": "claude", "codex": "codex"]
-        for (line, agent) in [("claude", "claude"), ("codex", "codex"), ("  claude --resume  ", "claude"),
+        let programs = ["agy": "agy", "claude": "claude", "codex": "codex"]
+        for (line, agent) in [("claude", "claude"), ("codex", "codex"), ("agy", "agy"), ("  claude --resume  ", "claude"),
                               ("/opt/bin/codex resume --last", "codex"), ("CLAUDE_DEBUG=1 claude \"fix it\"", "claude"),
-                              ("codex -m gpt-5", "codex")] {
+                              ("codex -m gpt-5", "codex"), ("codex -p work", "codex"), ("agy \"fix it\"", "agy")] {
             XCTAssertEqual(ChatCoordinator.launchedAgent(line, programs: programs), agent, line)
         }
-        for line in ["claude -p hi", "claude --version", "codex exec ls", "claude mcp list", "codex --help", "claudette",
-                     "echo claude", "git log", ""] {
+        for line in ["claude -p hi", "claude --print=hi", "claude --bg", "claude --version", "claude logs", "claude doctor",
+                     "codex exec ls", "codex review", "codex doctor", "claude mcp list", "codex --help",
+                     "agy login", "agy --prompt hi", "agy --prompt=hi", "agy version", "agy -help",
+                     "claudette", "echo claude", "git log", ""] {
             XCTAssertNil(ChatCoordinator.launchedAgent(line, programs: programs), line)
         }
 

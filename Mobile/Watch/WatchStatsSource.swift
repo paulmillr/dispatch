@@ -11,6 +11,7 @@ protocol WatchStatsSource: AnyObject {
     func stats(for host: UUID) -> WatchHostStats?
 }
 
+#if DEBUG
 /// Fixed statistics for tests and the phone's scripted hosts: every host gets plausible numbers derived from its id,
 /// the same each time, with a 15-minute CPU series that has a gap and a peak.
 @MainActor
@@ -51,3 +52,4 @@ final class WatchSampleStats: WatchStatsSource {
         return values
     }
 }
+#endif

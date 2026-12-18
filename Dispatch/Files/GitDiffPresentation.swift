@@ -327,63 +327,7 @@ struct GitDiffPresentation: Equatable, Sendable {
     }
 }
 
-/// The words of the uncommitted changes and the diff header (F3a), kept apart from the views so they are tested as text.
-enum GitChangesText {
-    /// "main", or "detached at 3f2c1a0" on a detached HEAD: the Changes and Commits headers and the Files footer all
-    /// name the checkout this way.
-    static func branch(_ status: GitStatus) -> String {
-        if let branch = status.branch { return branch }
-        return status.head.map { "detached at \(String($0.prefix(7)))" } ?? "detached HEAD"
-    }
-
-    /// "showing the first 2,000" after the counts of a status cut at the helper's bound.
-    static func truncated(_ status: GitStatus) -> String {
-        "showing the first \(FilesFormatting.count(status.changes.count))"
-    }
-
-
-    /// "Staged", "Unstaged", "Untracked".
-    static func title(_ area: GitChangeArea) -> String {
-        switch area {
-        case .staged: "Staged"
-        case .unstaged: "Unstaged"
-        case .untracked: "Untracked"
-        }
-    }
-
-    /// The folder line under a change's name: its folder, or for a rename or copy "src/old.ts → src/new.ts".
-    static func folder(_ change: GitChange) -> String {
-        if let oldPath = change.oldPath, change.kind == .renamed || change.kind == .copied {
-            return "\(oldPath) → \(change.path)"
-        }
-        return change.folder
-    }
-
-    /// A fold's or a gap's "1 unmodified line", "6 unmodified lines".
-    static func unmodified(_ count: Int) -> String {
-        "\(FilesFormatting.count(count)) unmodified \(count == 1 ? "line" : "lines")"
-    }
-
-    /// "+8 −5", "+3", "−2", "0": what the row and the totals show. Nil before the counts load.
-    static func counts(additions: Int?, deletions: Int?) -> (plus: String?, minus: String?)? {
-        guard additions != nil || deletions != nil else { return nil }
-        let plus = additions.flatMap { $0 > 0 ? "+\(FilesFormatting.count($0))" : nil }
-        let minus = deletions.flatMap { $0 > 0 ? "−\(FilesFormatting.count($0))" : nil }
-        return (plus, minus)
-    }
-
-    /// "binary · 48 KB → 51 KB", "binary · 51 KB" (added), "binary · 48 KB → deleted", or "binary" without sizes.
-    static func binary(old: UInt64?, new: UInt64?, kind: GitChangeKind? = nil) -> String {
-        switch (old, new) {
-        case let (old?, new?) where kind == .added && old == 0: return "binary · \(FilesFormatting.size(new))"
-        case let (old?, new?) where kind == .deleted && new == 0: return "binary · \(FilesFormatting.size(old)) → deleted"
-        case let (old?, new?): return "binary · \(FilesFormatting.size(old)) → \(FilesFormatting.size(new))"
-        case let (nil, new?): return "binary · \(FilesFormatting.size(new))"
-        case let (old?, nil): return "binary · \(FilesFormatting.size(old)) → deleted"
-        case (nil, nil): return "binary"
-        }
-    }
-
+extension GitChangesText {
     /// What Source says when it has no lines: a deletion has no current file; a read file can be empty; without the
     /// file (`read` false) a diff of no hunks (a rename, a mode change) says what changed through its header lines, and
     /// one whose hunks only remove lines left the file empty.
@@ -395,32 +339,5 @@ enum GitChangesText {
             return presentation.notes.isEmpty ? "No lines in the diff" : presentation.notes.joined(separator: "\n")
         }
         return "The file is empty"
-    }
-
-    /// The changes in list order: staged, unstaged, untracked, each as the status lists them.
-    static func ordered(_ status: GitStatus) -> [GitChange] {
-        GitChangeArea.allCases.flatMap { status.changes(in: $0) }
-    }
-
-    /// The selection after ↑ (-1) or ↓ (+1), clamped at the ends; the first change when nothing is selected.
-    static func moved(_ selection: String?, by delta: Int, in changes: [GitChange]) -> String? {
-        guard !changes.isEmpty else { return nil }
-        guard let selection, let index = changes.firstIndex(where: { $0.id == selection }) else {
-            return delta < 0 ? changes.last?.id : changes.first?.id
-        }
-        return changes[min(max(index + delta, 0), changes.count - 1)].id
-    }
-
-    /// What stays selected when the status changes under the list: the same change; else the same path in another
-    /// area (`git add` moved it from Unstaged to Staged); else the change now where it was; else the first.
-    static func reconciled(_ selection: String?, previous: [GitChange], current: [GitChange]) -> String? {
-        guard !current.isEmpty else { return nil }
-        guard let selection else { return current.first?.id }
-        if current.contains(where: { $0.id == selection }) { return selection }
-        if let old = previous.first(where: { $0.id == selection }) {
-            if let moved = current.first(where: { $0.path == old.path }) { return moved.id }
-            if let index = previous.firstIndex(of: old) { return current[min(index, current.count - 1)].id }
-        }
-        return current.first?.id
     }
 }

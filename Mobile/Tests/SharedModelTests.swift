@@ -21,15 +21,15 @@ final class SharedModelTests: RecordedCase {
         XCTAssertEqual(first.machine.count, 32)
     }
 
-    func testWorkspaceValueTypesRoundTrip() throws {
-        var tab = TerminalTab(directory: "/srv/app")
-        tab.customTitle = "deploy"
-        tab.terminal = 7
-        let pane = Pane(tabs: [tab, TerminalTab(directory: "/")])
-        let decoded = try JSONDecoder().decode(Pane.self, from: JSONEncoder().encode(pane))
-        XCTAssertEqual(decoded, pane)
-        XCTAssertEqual(decoded.tabs.first?.label, "deploy")
-        XCTAssertEqual(decoded.tabs.last?.title, "/")
+    func testTabNamingRules() {
+        XCTAssertEqual(TabNaming.shown("dispatch-helper", agent: "claude"), "claude")
+        XCTAssertEqual(TabNaming.shown("/usr/local/bin/dispatch-helper", agent: "codex"), "codex")
+        XCTAssertFalse(TabNaming.named("claude", renamed: true, agent: "claude"))
+        XCTAssertTrue(TabNaming.named("deploy", renamed: true, agent: "claude"))
+        XCTAssertEqual(TabNaming.paneLabel("~/src/app", folder: "app", directory: "/srv/app", tab: "1", agent: nil), "app")
+        XCTAssertEqual(TabNaming.paneLabel("npm test", folder: "app", directory: "/srv/app", tab: "1", agent: nil), "npm test")
+        XCTAssertEqual(TabNaming.agent(named: [nil, "✳ Claude Code"]), "claude")
+        XCTAssertTrue(TabNaming.titleNamesDirectory("~/src/app", "/srv/app"))
     }
 
     func testEditToolBecomesAUnifiedDiff() {

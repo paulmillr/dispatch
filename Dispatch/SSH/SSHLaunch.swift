@@ -1,6 +1,8 @@
 import Foundation
 import Darwin
+#if DEBUG || DISPATCH_BENCHMARK
 import DispatchWire
+#endif
 
 struct SSHLaunchRequest: Codable, Sendable {
     var tabID: UUID
@@ -34,6 +36,7 @@ enum SSHLauncherCommand {
     }
 }
 
+#if DEBUG || DISPATCH_BENCHMARK
 /// Stock 0018/0021 change only progress text and staging metadata for these older recordings. The fork stores
 /// argument vectors in system.call, not open.command. Index the migrated key in memory; ask the helper for the
 /// original exact request so the recorded action frontier, operation order, and result still apply.
@@ -156,3 +159,4 @@ enum SSHBootstrapReplayMigration {
         return SystemValue.map(fields).wire.encoded()
     }
 }
+#endif

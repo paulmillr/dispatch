@@ -59,7 +59,7 @@ struct FittingPopoverContent<Content: View>: View {
 }
 
 /// Whether the view's window is on screen. A closed SwiftUI popover keeps its content in a hidden window, and with it
-/// the content's `.task`s: a subscription a popover's view holds (2 s stats, 2 s latency) must also end when this
+/// the content's `.task`s: a subscription a popover's view holds (2 s stats) must also end when this
 /// turns false, or it outlives the popover for as long as its anchor (a sidebar host row) stays.
 struct WindowShownReader: NSViewRepresentable {
     let changed: @MainActor (Bool) -> Void
@@ -143,12 +143,7 @@ struct HostStatsView: View {
             if case .ssh(let key) = source { selected = key }
             // Samples every 2 s only while on screen: a closed popover's view lives on hidden.
             guard samplesAutomatically, onScreen, let subscription = store.subscribe(source, preferred: preferred) else { return }
-            let latencyKey: SSHStatisticsStore.Key? = if showsIdentity, case .ssh(let key) = source { key } else { nil }
-            let latencyToken = latencyKey.flatMap { store.remote.subscribeLatency($0, preferred: preferred) }
-            defer {
-                store.unsubscribe(subscription)
-                if let latencyKey, let latencyToken { store.remote.unsubscribeLatency(latencyToken, from: latencyKey) }
-            }
+            defer { store.unsubscribe(subscription) }
             do { while !Task.isCancelled { try await Task.sleep(for: .seconds(3600)) } } catch {}
         }
     }

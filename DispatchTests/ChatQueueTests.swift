@@ -832,8 +832,13 @@ extension ChatQueueTests {
 
     func testAttachIsOfferedOnlyWhereTheHelperKeepsAttachments() throws {
         let (chat, session) = try attachmentSession()
-        XCTAssertFalse(chat.canAttach(session), "A helper that did not accept chat.attachments")
-        session.acceptsAttachments = true
+        session.helper = nil
+        XCTAssertFalse(chat.canAttach(session), "No helper attached")
+        session.helper = HelperChat(archive: .init(key: "codex", path: "/tmp/archive.jsonl", session: "archived"))
+        XCTAssertFalse(chat.canAttach(session), "An archived transcript takes no input")
+        session.helper = HelperChat(terminal: 0, endpoint: .remote(SSHConnectionID()))
+        XCTAssertFalse(chat.canAttach(session), "A remote host without an open route cannot upload attachments")
+        session.helper = HelperChat(terminal: 0)
         XCTAssertTrue(chat.canAttach(session))
         session.draft = "/status"
         XCTAssertFalse(chat.canAttach(session), "Commands take none")
@@ -858,7 +863,6 @@ extension ChatQueueTests {
     /// files view raise nothing: they would not attach.
     func testAttachmentDragReadsItsFilesAndSurvivesTheHandOffToTheComposer() throws {
         let (_, session) = try attachmentSession()
-        session.acceptsAttachments = true
         let pasteboard = NSPasteboard(name: .init("dispatch-test-\(System.uuid().uuidString)"))
         defer { pasteboard.releaseGlobally() }
         pasteboard.clearContents()
@@ -919,7 +923,6 @@ extension ChatQueueTests {
     @MainActor
     func testUploadsLandInTheDraftTheyWereStartedFor() throws {
         let (chat, session) = try attachmentSession()
-        session.acceptsAttachments = true
         session.busy = false
         session.draft = "first draft"
         let first = session.drafts.current.id

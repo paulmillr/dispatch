@@ -144,8 +144,12 @@ final class HostSession: Identifiable {
     /// Called on the main actor when a connection's route goes away (a drop, a reconnect, disconnect): what used it
     /// stops (`TerminalPresences.stopAll(host:)`) and reattaches after the next `.ready`.
     @ObservationIgnored var routeEnded: ((HostSession) -> Void)?
-    /// The helper said an agent changed (`HostSessionEvent.agentActivity`): Agents reads the host's rows again.
-    @ObservationIgnored var agentActivity: ((HostSession) -> Void)?
+    /// Whether this session's driver pushes `HostSessionEvent.chatList` over a persistent `.list` subscription.
+    var pushesChatList: Bool { driver.pushesChatList }
+    /// The latest pushed chat list on the current route; cleared on disconnect or route change.
+    private(set) var latestChatList: Api.ChatList?
+    /// The host's pushed chat list (`HostSessionEvent.chatList`): delivered directly to Agents without re-fetching.
+    @ObservationIgnored var chatList: ((HostSession, Api.ChatList) -> Void)?
     /// Called on the main actor when `parked` changed (HostSessions saves it with the host).
     @ObservationIgnored var parkChanged: ((HostSession) -> Void)?
     /// Called on the main actor after anything the areas read changed (`HostSessions.changed`).
@@ -333,7 +337,10 @@ final class HostSession: Identifiable {
             link = next
             if route != nil || mode != nil { drop() }
         case .ready(let route, let machine, let backends, let topology):
-            if let previous = self.route, previous != route { routeEnded?(self) }
+            if let previous = self.route, previous != route {
+                latestChatList = nil
+                routeEnded?(self)
+            }
             // A plain connection before this one (no link change between them): its shells are gone with it.
             if shellOpener != nil { shells.connectionEnded() }
             self.route = route
@@ -407,10 +414,11 @@ final class HostSession: Identifiable {
             guard link == .connected, mode == .helper else { return }
             updated = System.date()
             latency = value
-        case .agentActivity:
+        case .chatList(let list):
             guard link == .connected, mode == .helper else { return }
             updated = System.date()
-            agentActivity?(self)
+            latestChatList = list
+            chatList?(self, list)
         }
     }
 
@@ -541,6 +549,7 @@ final class HostSession: Identifiable {
         reported = nil
         if route != nil {
             route = nil
+            latestChatList = nil
             routeEnded?(self)
         }
         if latency != nil { latency = nil }

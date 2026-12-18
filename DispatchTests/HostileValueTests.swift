@@ -215,6 +215,7 @@ final class HostileValueTests: XCTestCase {
             for number in ToolDocument.lineNumbers(lines).compactMap({ $0 }) {
                 XCTAssertTrue((0...Int(Int32.max) + lines.count).contains(number), "\(number)")
             }
+            #if canImport(AppKit)
             let parsed = GitDiffPresentation.parse(text)
             for hunk in parsed.hunks {
                 XCTAssertTrue([hunk.oldStart, hunk.oldCount, hunk.newStart, hunk.newCount].allSatisfy { (0...Int(Int32.max)).contains($0) })
@@ -222,6 +223,7 @@ final class HostileValueTests: XCTestCase {
             XCTAssertTrue(parsed.gaps.allSatisfy { $0.count > 0 })
             _ = parsed.rows(allOpen: true, sourceLines: 50)
             _ = parsed.rows(opened: Set(parsed.folds.map(\.start)), openedGaps: Set(parsed.gaps.map(\.hunk)), sourceLines: 100_000)
+            #endif
         }
     }
 
@@ -246,7 +248,12 @@ final class HostileValueTests: XCTestCase {
             _ = commits.map(GitLink.commit)
             let diff = Api.GitDiff(path: values.string(), text: Self.diff(&values), binary: values.bool(), oldSize: values.maybe { $0.int() },
                                    newSize: values.maybe { $0.int() }, truncated: values.bool())
-            _ = GitDiffPresentation.parse(GitLink.diff(diff).text)
+            let converted = GitLink.diff(diff)
+            #if canImport(AppKit)
+            _ = GitDiffPresentation.parse(converted.text)
+            #else
+            _ = converted
+            #endif
             // The log's pages: whatever a host counts and pages, the window read is the asked one or less.
             let count: UInt32 = values.int(), truncated = values.bool(), skip = values.pick([0, 1, 199, 200, 201, Int(Int32.max)])
             let page = try await GitLink.log(0, root: "/fixture", scope: .all, match: .everything, skip: skip, count: values.pick([0, 1, 50, 200])) { _, _, item in
@@ -392,7 +399,9 @@ final class HostileValueTests: XCTestCase {
             let models = commits.map(GitLink.commit)
             XCTAssertEqual(models.map(\.parents), commits.map(\.parents))
             _ = GitGraph.layout(models, head: models.first?.hash, uncommitted: true)
-            _ = GitRefs.merge(models, refs: models.prefix(20).map { GitRefRecord(refname: "refs/tags/" + $0.hash, hash: $0.hash, head: false) })
+            _ = GitRefs.merge(models, refs: models.prefix(20).map {
+                GitRefRecord(refname: "refs/tags/" + $0.hash, hash: $0.hash, head: false, ref: GitRef(name: $0.hash, kind: .tag, current: false))
+            })
         }
         hostile("files.names", seed: 0x5EED_0008, cases: 300) { v in Api.FilesEntry(name: v.bytes(long: 1_100), kind: .init(rawValue: v.int()), size: v.int(), modified: v.signed()) } feed: { entry in
             if FilesLink.named(entry) {

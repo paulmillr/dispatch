@@ -8,6 +8,7 @@ struct GitRepository: Hashable, Sendable {
     var root: String
 }
 
+#if canImport(AppKit)
 /// Whether the shown folder is in a repository, as the loader resolves it per folder and connection.
 enum GitState: Hashable, Sendable {
     case loading
@@ -24,6 +25,7 @@ enum GitState: Hashable, Sendable {
         return nil
     }
 }
+#endif
 
 /// The status letter a change shows (F2a, F3a): M amber, A and U green, D red; `!` dims an ignored entry.
 enum GitChangeKind: String, Hashable, Sendable {
@@ -226,6 +228,7 @@ struct GitDiff: Hashable, Sendable {
     var truncated = false
 }
 
+#if canImport(AppKit)
 enum GitDiffMode: String, Hashable, Sendable {
     case diff, source
 }
@@ -249,6 +252,7 @@ struct GitDiffParsed: Hashable, Sendable {
     static func == (lhs: Self, rhs: Self) -> Bool { true }
     func hash(into hasher: inout Hasher) {}
 }
+#endif
 
 /// Why a git query gave no model.
 enum GitError: Error, Hashable, Sendable {

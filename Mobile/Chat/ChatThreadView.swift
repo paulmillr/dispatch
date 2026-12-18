@@ -869,10 +869,6 @@ struct ChatThreadView: View {
         if session.approvalInTerminal, session.phase == .verified {
             ChatNote(text: "Codex is asking for approval in its terminal. To get its approvals here, pick Trust all under “Hooks need review” there.")
         }
-        // Not for a terminal nobody asked for yet (a warm session's, attached as its thread shows: one frame).
-        if session.phase == .verified, !session.terminalAttached, !session.defersTerminal {
-            ChatNote(text: "Attaching the terminal… messages wait in the queue until it shows.")
-        }
         if case .paused(let reason) = session.phase {
             ChatNote(text: reason)
         }

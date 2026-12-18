@@ -177,7 +177,7 @@ final class TabsWorkspaceTests: RecordedCase {
         workspace.apply(sketch.topology)
         let homes = TabsFixtures.host.homes
         let tab = try XCTUnwrap(workspace.tab("tmux:s:@1"))
-        XCTAssertEqual(TerminalTab.agent(named: [nil, tab.panes.first?.name, tab.name]), "claude", "from the pane's title")
+        XCTAssertEqual(TabNaming.agent(named: [nil, tab.panes.first?.name, tab.name]), "claude", "from the pane's title")
         XCTAssertEqual(tab.label(conversation: nil, homes: homes, agent: "claude"), "claude")
         XCTAssertEqual(tab.label(conversation: "Fix the build", homes: homes, agent: "claude"), "Fix the build")
         XCTAssertEqual(tab.label(conversation: nil, homes: homes), "dispatch-helper")

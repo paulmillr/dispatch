@@ -263,7 +263,7 @@ final class PlanOneTests: RecordedCase {
         XCTAssertThrowsError(try binary.get())
     }
     func testHostSampling() async throws {
-        var sampler = HostSampler()
+        let sampler = HostSampler()
         let sample = try await sampler.sample()
         XCTAssertGreaterThan(sample.memoryTotal, 0)
         XCTAssertGreaterThan(sample.diskTotal, 0)

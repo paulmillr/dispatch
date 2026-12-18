@@ -198,9 +198,10 @@ final class GitCommitsPresentationTests: RecordedCase {
     /// row (HEAD's changes) gives way, as it does over the tagged commits of the checked-out branch.
     func testAFilteredLogNamesItsFilterWithoutTheUncommittedRow() async throws {
         let session = mockupSession()
-        session.gitRefs = [GitRefRecord(refname: "refs/heads/main", hash: String(repeating: "c", count: 40), head: true),
+        session.gitRefs = [GitRefRecord(refname: "refs/heads/main", hash: String(repeating: "c", count: 40), head: true,
+                                        ref: GitRef(name: "main", kind: .branch, current: true)),
                            GitRefRecord(refname: "refs/heads/feat/webhook-signatures", hash: String(repeating: "8", count: 40),
-                                        head: false)]
+                                        head: false, ref: GitRef(name: "feat/webhook-signatures", kind: .branch, current: false))]
         let window = try window(session)
         try await read(["Uncommitted changes"], in: window, named: "git-commits-unfiltered")
         session.showLog(scope: .branch, ref: "refs/heads/feat/webhook-signatures", tagged: true)

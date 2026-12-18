@@ -42,7 +42,9 @@ final class GitGraphTests: RecordedCase {
         XCTAssertTrue(graph.rows.allSatisfy { $0.lines.allSatisfy { $0.from < GitGraph.maxLanes && $0.to < GitGraph.maxLanes } })
         XCTAssertGreaterThan(graph.rows.last?.hidden ?? 0, 0, "the lanes past those drawn are counted")
         // Many refs a host lists for one hash merge in linear time.
-        let records = (0..<20_000).map { GitRefRecord(refname: "refs/tags/t\($0)", hash: "c0", head: false) }
+        let records = (0..<20_000).map {
+            GitRefRecord(refname: "refs/tags/t\($0)", hash: "c0", head: false, ref: GitRef(name: "t\($0)", kind: .tag, current: false))
+        }
         let merging = ContinuousClock.now
         let merged = GitRefs.merge(Array(commits.prefix(1)), refs: records)
         XCTAssertLessThan(merging.duration(to: .now), .seconds(10))

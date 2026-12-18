@@ -353,11 +353,14 @@ final class HelperChat {
     let record: String?
 
     /// The tool card an approval shows: built from the request (the tool and its input; an approval's text is
-    /// "<tool>\n<input>"), with the tool record's input once the producer names it.
+    /// "<tool>\n<input>"), preserving the matched tool record's parsed source once the producer names it.
     func tool(in turns: [ChatTurn]) -> ChatItem? {
       guard let question = questions.first else { return nil }
       if let record, let item = turns.flatMap(\.items).first(where: { $0.id == record }) {
-        return ChatItem(id: id, kind: .tool, text: item.text, title: question.header)
+        var card = ChatItem(id: id, kind: .tool, text: item.text, title: question.header)
+        card.source = item.source
+        card.directory = item.directory
+        return card
       }
       return ChatItem(id: id, kind: .tool, text: operation ?? "", title: question.header)
     }

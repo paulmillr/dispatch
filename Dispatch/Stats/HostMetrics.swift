@@ -64,16 +64,10 @@ enum StatisticsCadence {
 
 /// This Mac's counters from the helper's pushed stats notifications.
 struct HostSampler: Sendable {
-    private var sampled = false
     private let reader = Stats.Reader()
 
-    mutating func sample(includeStorage: Bool = true, includeProcesses: Bool = true) async throws -> HostSample {
-        var value = Stats.host(try await reader.next(), storage: includeStorage, processes: includeProcesses)
-        if !sampled {
-            value.cpuAvailable = false; value.networkAvailable = false
-            sampled = true
-        }
-        return value
+    func sample(includeStorage: Bool = true, includeProcesses: Bool = true) async throws -> HostSample {
+        Stats.host(try await reader.next(), storage: includeStorage, processes: includeProcesses)
     }
 }
 
@@ -82,19 +76,16 @@ final class HostStats {
     static let shared = HostStats()
     var latest = HostSample()
     var history: [HostSample] = []
-    var state = SSHStatisticsStore.State.loading
+    var state = HostStatisticsSnapshot.State.loading
     var disksStale = true
     @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var disksTask: Task<Void, Never>?
     @ObservationIgnored private var viewingTask: Task<Void, Never>?
     @ObservationIgnored private var retiredViewing: Task<Void, Never>?
     @ObservationIgnored private var retired: Task<Void, Never>?
-    @ObservationIgnored private var retiredDisks: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: Set<UUID> = []
     @ObservationIgnored private var generation = System.uuid()
     @ObservationIgnored private var tracksHistoryInBackground = false
-    @ObservationIgnored private let worker = HostSamplingWorker()
-    @ObservationIgnored private let diskWorker = HostDiskSamplingWorker()
+    @ObservationIgnored private var reader = Stats.Reader()
     @ObservationIgnored private let historyExpiry = StatisticsHistoryExpiry()
     @ObservationIgnored private let historyRetention: TimeInterval
     @ObservationIgnored private let backgroundCadence: @MainActor () -> Duration
@@ -103,18 +94,15 @@ final class HostStats {
     /// Presentation waits with no viewer and with one; neither issues stats.get (StatisticsCadence).
     init(historyRetention: TimeInterval = 3600, backgroundCadence: @escaping @MainActor () -> Duration = { StatisticsCadence.background },
          viewedCadence: @escaping @MainActor () -> Duration = { StatisticsCadence.viewed }) {
-        self.historyRetention = historyRetention.isFinite ? min(3600, max(0.001, historyRetention)) : 3600
+        self.historyRetention = StatisticsHistoryExpiry.clampedRetention(historyRetention)
         self.backgroundCadence = backgroundCadence
         self.viewedCadence = viewedCadence
     }
     private func trimHistory() {
-        let cutoff = System.date().addingTimeInterval(-historyRetention)
-        history.removeAll { $0.date <= cutoff }
-        if history.isEmpty { history = [] }
         // An hour of 1 s samples (StatisticsCadence.viewed) and the one that closes it.
-        if history.count > 3601 { history.removeFirst(history.count - 3601) }
-        historyExpiry.schedule(at: history.lazy.map(\.date).min()?.addingTimeInterval(historyRetention), grid: historyRetention / 240) { [weak self] in self?.trimHistory() }
+        historyExpiry.trim(&history, retention: historyRetention, limit: 3601, date: \.date) { [weak self] in self?.trimHistory() }
     }
+    private var samplingInterval: Duration { subscriptions.isEmpty ? backgroundCadence() : viewedCadence() }
 
     func subscribe() -> UUID {
         let token = System.uuid(), first = subscriptions.isEmpty
@@ -123,19 +111,16 @@ final class HostStats {
         // Stats.viewing, which sends stats.get immediately and every minute (mosh.md:222-234).
         if first, let task {
             task.cancel(); retired = task; self.task = nil
-            start(resettingSampler: false)
+            start(resettingReader: false)
         } else { start() }
-        startDisks()
         return token
     }
     func unsubscribe(_ token: UUID) {
         subscriptions.remove(token)
         if subscriptions.isEmpty {
             viewingTask?.cancel(); retiredViewing = viewingTask ?? retiredViewing; viewingTask = nil
-            if tracksHistoryInBackground {
-                disksTask?.cancel(); retiredDisks = disksTask ?? retiredDisks; disksTask = nil
-                disksStale = true
-            } else { stop() }
+            disksStale = true
+            if !tracksHistoryInBackground { stop() }
         }
     }
     /// Keep the rolling chart populated for the app lifetime, even with no views open.
@@ -143,8 +128,8 @@ final class HostStats {
         tracksHistoryInBackground = true
         start()
     }
-    func start() { start(resettingSampler: true) }
-    private func start(resettingSampler: Bool) {
+    func start() { start(resettingReader: true) }
+    private func start(resettingReader: Bool) {
         if !subscriptions.isEmpty, viewingTask == nil {
             let previous = retiredViewing
             retiredViewing = nil
@@ -153,55 +138,40 @@ final class HostStats {
         guard task == nil else { return }
         let generation = generation, retired = retired
         self.retired = nil
-        task = Task { [weak self, worker] in
+        let reader = resettingReader ? Stats.Reader() : self.reader
+        self.reader = reader
+        task = Task { [weak self] in
             await retired?.value
-            if resettingSampler { await worker.reset() }
             while !Task.isCancelled {
                 do {
-                    let sample = try await worker.sample(includeProcesses: self?.subscriptions.isEmpty == false)
+                    let pushed = try await reader.next()
                     guard let self, !Task.isCancelled, self.generation == generation else { return }
-                    var value = sample
-                    value.diskTotal = latest.diskTotal; value.diskFree = latest.diskFree; value.volumes = latest.volumes
+                    let viewed = !subscriptions.isEmpty
+                    var value = Stats.host(pushed, storage: viewed, processes: viewed)
+                    if viewed {
+                        disksStale = value.diskTotal == 0
+                    } else {
+                        value.diskTotal = latest.diskTotal; value.diskFree = latest.diskFree; value.volumes = latest.volumes
+                    }
                     latest = value; state = .ready
                     // Keep chart values only, never an hour of process tables.
-                    var point = sample; point.processes = []; point.volumes = []; point.cores = []; point.load = []
+                    var point = value; point.processes = []; point.volumes = []; point.cores = []; point.load = []
                     history.append(point)
                     trimHistory()
                 } catch {
                     guard let self, !Task.isCancelled, self.generation == generation else { return }
                     state = state == .ready || state == .stale ? .stale : .unavailable
+                    disksStale = true
                     var point = HostSample()
                     point.cpuAvailable = false; point.networkAvailable = false
                     point.memoryAvailable = false; point.swapAvailable = false
                     history.append(point)
                     trimHistory()
                 }
-                guard let self else { return }
                 // With a viewer the chart moves every second (2 s in Low Power Mode). Without one the history only
                 // pre-fills the chart for the next popover, at the background cadence of this wait.
-                let interval: Duration = subscriptions.isEmpty ? backgroundCadence() : viewedCadence()
+                guard let interval = self?.samplingInterval else { return }
                 do { try await System.sleep(every: interval, "sample") } catch { return }
-            }
-        }
-        if !subscriptions.isEmpty { startDisks() }
-    }
-    private func startDisks() {
-        guard disksTask == nil else { return }
-        let generation = generation, retiredDisks = retiredDisks
-        self.retiredDisks = nil
-        disksTask = Task { [weak self, diskWorker] in
-            await retiredDisks?.value
-            while !Task.isCancelled {
-                do {
-                    let sample = try await diskWorker.sample()
-                    guard let self, !Task.isCancelled, self.generation == generation else { return }
-                    latest.diskTotal = sample.diskTotal; latest.diskFree = sample.diskFree; latest.volumes = sample.volumes
-                    disksStale = sample.diskTotal == 0
-                } catch {
-                    guard let self, !Task.isCancelled, self.generation == generation else { return }
-                    disksStale = true
-                }
-                do { try await System.sleep(every: .seconds(15), "disks") } catch { return }
             }
         }
     }
@@ -209,7 +179,6 @@ final class HostStats {
         tracksHistoryInBackground = false
         generation = System.uuid()
         task?.cancel(); retired = task ?? retired; task = nil
-        disksTask?.cancel(); retiredDisks = disksTask ?? retiredDisks; disksTask = nil
         viewingTask?.cancel(); retiredViewing = viewingTask ?? retiredViewing; viewingTask = nil
         if state == .ready { state = .stale }
         disksStale = true
@@ -219,7 +188,7 @@ final class HostStats {
         stop()
         let expiry = historyExpiry.stop()
         await retiredViewing?.value
-        for task in [retired, retiredDisks, expiry] { await task?.value }
+        for task in [retired, expiry] { await task?.value }
     }
 }
 
@@ -230,6 +199,20 @@ final class HostStats {
 final class StatisticsHistoryExpiry {
     private var deadline: Date?
     private var task: Task<Void, Never>?
+
+    nonisolated static func clampedRetention(_ retention: TimeInterval) -> TimeInterval {
+        retention.isFinite ? min(3600, max(0.001, retention)) : 3600
+    }
+
+    func trim<T>(_ history: inout [T], retention: TimeInterval, limit: Int, date: (T) -> Date,
+                 onExpire: @escaping @MainActor () -> Void) {
+        let cutoff = System.date().addingTimeInterval(-retention)
+        history.removeAll { date($0) <= cutoff }
+        if history.isEmpty { history = [] }
+        if history.count > limit { history.removeFirst(history.count - limit) }
+        schedule(at: history.lazy.map(date).min()?.addingTimeInterval(retention), grid: retention / 240, action: onExpire)
+    }
+
     func schedule(at date: Date?, grid: TimeInterval = 0, action: @escaping @MainActor () -> Void) {
         guard date != deadline else { return }
         let previous = task
@@ -250,20 +233,4 @@ final class StatisticsHistoryExpiry {
         return previous
     }
     deinit { task?.cancel() }
-}
-private actor HostSamplingWorker {
-    var sampler = HostSampler()
-    func reset() { sampler = HostSampler() }
-    func sample(includeProcesses: Bool) async throws -> HostSample {
-        // HostStats waits for its retired sampler before resetting or starting another loop.
-        var value = sampler
-        defer { sampler = value }
-        return try await value.sample(includeStorage: false, includeProcesses: includeProcesses)
-    }
-}
-private actor HostDiskSamplingWorker {
-    private let reader = Stats.Reader()
-    func sample() async throws -> HostSample {
-        Stats.host(try await reader.next(), storage: true, processes: false)
-    }
 }

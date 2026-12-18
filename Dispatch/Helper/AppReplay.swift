@@ -1,5 +1,6 @@
 import Foundation
 import os
+#if DEBUG || DISPATCH_BENCHMARK
 import DispatchLink
 import DispatchWire
 
@@ -1719,3 +1720,106 @@ extension AppReplay {
         lock.withLock { current?.tickets[row.ticket] }?.arrived(Event(kind: row.kind, value: row.value))
     }
 }
+#else
+/// Release stub: capture and replay exist only in Debug/benchmark builds; production calls pass through
+/// with the minimal stop/seal lifecycle gate that prevents late helper restarts during shutdown.
+enum AppReplay {
+    private struct State: Sendable { var halted = false, terminal = false }
+    private static let state = OSAllocatedUnfairLock(initialState: State())
+
+    struct Nothing: Encodable, Equatable, Sendable {}
+    struct Scope: Hashable, Sendable {
+        let consumer: String
+        let epoch: UInt64, route: UInt64, object: UInt64
+    }
+    struct Application: Hashable, Sendable {}
+    struct Received<Value: Sendable>: Sendable {
+        let value: Value
+        let application: Application?
+        var coalesced: [Application] = []
+        init(_ value: Value, application: Application?) { self.value = value; self.application = application }
+        init(_ value: Value, consumer: String) { self.value = value; self.application = nil }
+    }
+    struct Batch: Sendable {
+        let inputs: [Application]
+        let coalesced: [Application]
+    }
+
+    @TaskLocal static var object: AppHelper.Objects.Key?
+    @TaskLocal static var retiring = false
+    @TaskLocal static var fixture = false
+
+    static var epoch: UInt64? { nil }
+    static var replaying: Bool { false }
+    static var controlled: Bool { false }
+    static var replayed: Bool { false }
+    static var capture: String? { nil }
+    static var closed: Bool { false }
+    static var stopped: Bool {
+        get { state.withLock { $0.halted } }
+        set { state.withLock { $0.halted = newValue } }
+    }
+
+    static func start() -> (case: URL, index: Int)? { nil }
+    static func started(_ helper: Helper, replay index: Int? = nil, epoch: UInt64, recorder: Bool = false) async {}
+    static func fail(_ error: any Error, file: StaticString = #fileID, line: UInt = #line) {}
+    static func resume() { state.withLock { if !$0.terminal { $0.halted = false } } }
+    static func seal() { state.withLock { $0.terminal = true } }
+    static func beginStop() {}
+    static func endStop(rotate: Bool) { state.withLock { if rotate && !$0.terminal { $0.halted = false } } }
+    static func rotate() { state.withLock { if !$0.terminal { $0.halted = false } } }
+    static func flush() async {}
+    static func relinquish() async {}
+    static func handoff(after backend: Task<Int32?, Never>) {}
+    static func transferred() async {}
+    static func request() throws -> Bool { true }
+    static func admit() -> Bool? { true }
+    static func complete(_ admitted: Bool) {}
+
+    @discardableResult
+    static func receive(_ body: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+        Task { await body() }
+    }
+
+    static func numbered(_ helper: Helper, route: UInt64, name: String,
+                         then numbered: @escaping @Sendable (UInt64) -> Void) -> @Sendable (UInt64) -> Void {
+        numbered
+    }
+
+    static func observe<Value>(_ batch: Batch, _ body: () throws -> Value) rethrows -> Value { try body() }
+
+    static func apply(_ scope: Scope, receipt: Helper.Receipt? = nil,
+                      enqueue: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { $0() },
+                      _ body: @escaping @Sendable () -> Void) {
+        body()
+    }
+    static func apply(_ batch: Batch,
+                      enqueue: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { $0() },
+                      completed: @escaping @Sendable (Bool) -> Void = { _ in },
+                      _ body: @escaping @Sendable () -> Void) {
+        body()
+        completed(true)
+    }
+    static func apply(_ batch: Batch,
+                      enqueue: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { $0() },
+                      completed: @escaping @Sendable (Bool) -> Void = { _ in },
+                      local: UInt64? = nil,
+                      prepare: @escaping @Sendable () -> (@Sendable () -> Void)) {
+        let body = prepare()
+        body()
+        completed(true)
+    }
+
+    nonisolated(nonsending) static func call<Input: Encodable, Value: Codable>(
+        _ kind: String, _ input: Input, _ live: () async throws -> Value
+    ) async throws -> Value {
+        try await live()
+    }
+
+    static func made<Value: Codable>(kind: String, input: some Encodable = Nothing(), _ live: () -> Value) -> Value {
+        live()
+    }
+    static func made(_ site: String) -> UUID? { nil }
+    static func identity(kind: String, value: UUID) -> UUID { value }
+}
+#endif

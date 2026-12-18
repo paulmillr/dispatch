@@ -163,6 +163,7 @@ enum System {
         grid * max(0, ((now + minimum) / grid).rounded(.up))
     }
 
+    #if DEBUG || DISPATCH_BENCHMARK
     /// Signals another process (a test's fixture or tool): the outcome is recorded.
     @discardableResult
     static func signal(_ pid: pid_t, _ number: Int32) async -> Int32 {
@@ -209,6 +210,7 @@ enum System {
             _ = try? await act("child.stop", name) { process.terminate(); process.wait(); return true }
         }
     }
+    #endif
 
     /// What the OS reports about another process (its table entry, arguments, files), read where the app cannot wait
     /// (its process checks run inside synchronous code): a value of its name and input, the recording's in order.
@@ -233,6 +235,7 @@ enum System {
         }
     }
 
+    #if DEBUG || DISPATCH_BENCHMARK
     /// A file's or folder's permission bits (a test checking what an install left).
     static func permissions(_ url: URL) async throws -> Int {
         try await observe("file.mode", url.path) {
@@ -240,6 +243,7 @@ enum System {
                 ?? { throw CocoaError(.fileReadUnknown) }()
         }
     }
+    #endif
 
     /// A directory another process changes: its entries' names.
     static func list(_ url: URL) async throws -> [String] {
@@ -312,12 +316,14 @@ enum System {
         _ = try await act("file.copy", [url.path, target.path]) { try FileManager.default.copyItem(at: url, to: target); return true }
     }
 
+    #if DEBUG || DISPATCH_BENCHMARK
     static func link(_ url: URL, to target: URL) async throws {
         _ = try await act("file.link", [url.path, target.path]) {
             try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target)
             return true
         }
     }
+    #endif
 
     static func directory(_ url: URL) async throws {
         _ = try await act("file.directory", url.path) {
@@ -326,6 +332,7 @@ enum System {
         }
     }
 
+    #if DEBUG || DISPATCH_BENCHMARK
     /// A file's or folder's mode (a test's file or folder others can write, then made private again).
     static func permissions(_ url: URL, _ mode: Int) async throws {
         struct Input: Encodable { let path: String; let permissions: Int }
@@ -353,8 +360,10 @@ enum System {
             return true
         }
     }
+    #endif
 }
 
+#if DEBUG || DISPATCH_BENCHMARK
 extension Process {
     /// waitUntilExit without running the caller's run loop: inside recorded live work other app work must not
     /// run (it would be taken for part of that work and go unrecorded).
@@ -364,4 +373,5 @@ extension Process {
 
 
 }
+#endif
 #endif

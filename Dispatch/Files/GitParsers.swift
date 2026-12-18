@@ -21,7 +21,7 @@ struct GitPorcelain: Hashable, Sendable {
     var unscanned: [String] = []
 }
 
-/// One line of `for-each-ref --format=%(refname)%09%(objectname)%09%(HEAD)%09%(*objectname)`.
+/// One line of `for-each-ref --format=%(refname)%09%(objectname)%09%(HEAD)%09%(*objectname)`, parsed by the helper.
 struct GitRefRecord: Hashable, Sendable {
     /// The full name, `refs/heads/main`.
     var refname: String
@@ -29,17 +29,9 @@ struct GitRefRecord: Hashable, Sendable {
     var hash: String
     /// The checked-out branch.
     var head: Bool
-
-    /// The chip this ref shows as; nil for a remote's symbolic `HEAD`, which only repeats its default branch.
-    var ref: GitRef? {
-        for (prefix, kind) in [("refs/heads/", GitRefKind.branch), ("refs/remotes/", .remote), ("refs/tags/", .tag)]
-        where refname.hasPrefix(prefix) {
-            let name = String(refname.dropFirst(prefix.count))
-            if kind == .remote, name.hasSuffix("/HEAD") { return nil }
-            return GitRef(name: name, kind: kind, current: head && kind == .branch)
-        }
-        return nil
-    }
+    /// The chip this ref shows as (from `Api.GitRefRecord.reference`); nil for a remote's symbolic `HEAD`, which only
+    /// repeats its default branch.
+    var ref: GitRef? = nil
 }
 
 /// Refs as chips on commits: `%D` names them, `for-each-ref` says which are remote and which branch is checked out,

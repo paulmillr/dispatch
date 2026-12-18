@@ -243,42 +243,6 @@ final class ChatConversationsTests: RecordedCase {
         XCTAssertFalse(conversations.conversations[0].stale)
     }
 
-    /// The poll's loop: the foreground's read at once, then on the shared clock's ticks, a pushing host's rows on the
-    /// minute's only (upstream testThePollWaitsForTheSharedClocksTicks; the rows are read through our conversations'
-    /// source, as the case above, no helper scripted: every host's helper pushes, so every host is a pushing one).
-    func testThePollWaitsForTheSharedClocksTicks() async throws {
-        let source = Source()
-        source.set(3, summary(record: 1))
-        let conversations = list(source)
-        conversations.update(snapshot(try topology(agents: [3: Self.e2e])))
-        try await TestSupport.eventually { source.calls >= 1 && conversations.conversations.first?.stale == false }
-        let read = source.calls
-        final class Clock { var date = Date(timeIntervalSinceReferenceDate: 800_000_000) }
-        let clock = Clock()
-        let sleeper = SteppedSleeper()
-        let poll = AgentsPoll(conversations: conversations)
-        // 5 s past a tick of the shared clock; 800_000_040 is on the minute.
-        poll.now = { clock.date }
-        poll.sleep = { try await sleeper.sleep($0) }
-        poll.frugal = { false }
-        poll.start()
-        defer { poll.stop() }
-        try await TestSupport.eventually { source.calls == read + 1 && sleeper.pending == 1 }
-        XCTAssertEqual(sleeper.durations, [.seconds(10)], "the foreground's read at once, then the next tick")
-        for (index, tick) in [800_000_010.0, 800_000_025].enumerated() {
-            XCTAssertFalse(AgentsPoll.quiet(Date(timeIntervalSinceReferenceDate: tick)))
-            clock.date = Date(timeIntervalSinceReferenceDate: tick)
-            sleeper.step()
-            try await TestSupport.eventually { sleeper.durations.count == index + 2 && sleeper.pending == 1 }
-            XCTAssertEqual(sleeper.durations.last, .seconds(15))
-        }
-        XCTAssertEqual(source.calls, read + 1, "a pushing host between the minute's ticks")
-        XCTAssertTrue(AgentsPoll.quiet(Date(timeIntervalSinceReferenceDate: 800_000_040)))
-        clock.date = Date(timeIntervalSinceReferenceDate: 800_000_040)
-        sleeper.step()
-        try await TestSupport.eventually { source.calls == read + 2 && sleeper.pending == 1 }
-    }
-
     /// A refresh asked while one is on its way runs again when it ends, instead of being dropped.
     func testARefreshAskedDuringAReadRunsAgain() async throws {
         let source = Source()
@@ -542,11 +506,11 @@ final class ChatConversationsTests: RecordedCase {
         ChatHostSnapshot(id: host, name: "mba2", link: link, route: link == .connected ? route ?? live.route : nil, topology: tree ?? live.tree())
     }
 
-    /// A list over the real helper, terminals counted as attached once retained.
-    private func opening(_ source: Source = Source(), presence: ChatTerminalPresenceStub = ChatTerminalPresenceStub(),
+    /// A list over the real helper.
+    private func opening(_ source: Source = Source(),
                          markers: ChatMarkers = ChatMarkers(store: ChatMarkerMemoryStore()),
                          outbox: ChatOutbox = ChatOutbox(store: ChatOutboxMemoryStore())) -> ChatConversations {
-        ChatConversations(source: source, presence: presence, markers: markers, outbox: outbox,
+        ChatConversations(source: source, markers: markers, outbox: outbox,
                           drafts: ChatDraftRepository(store: ChatDraftMemoryStore()))
     }
 
@@ -683,9 +647,8 @@ final class ChatConversationsTests: RecordedCase {
         let source = Source()
         source.set(three, summary(record: 1))
         source.set(five, summary(record: 2))
-        let presence = ChatTerminalPresenceStub()
         let markers = ChatMarkers(store: ChatMarkerMemoryStore())
-        let conversations = opening(source, presence: presence, markers: markers)
+        let conversations = opening(source, markers: markers)
         conversations.update(snapshot(live))
         try await TestSupport.eventually {
             conversations.conversation(self.k3(self.host))?.summary.preview != nil
@@ -710,7 +673,6 @@ final class ChatConversationsTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(30)) { conversations.warm[self.k5(self.host)]?.busy == true }
 
         XCTAssertTrue(conversations.sessions.isEmpty, "no one else sees them")
-        XCTAssertTrue(presence.retained.isEmpty, "no terminal attached")
         await conversations.refresh(host: host)
         conversations.rebuild()
         XCTAssertEqual(conversations.conversation(k5(host))?.summary.busy, false, "the row is chat.list's, not the session's")
@@ -797,12 +759,11 @@ final class ChatConversationsTests: RecordedCase {
         XCTAssertTrue(opens(live.chats[3], route: live.route, since: start).isEmpty)
     }
 
-    /// A tap takes the warm session over: verified, its rows in the first frame, its terminal attached as the thread
-    /// shows; the row follows it from then on.
+    /// A tap takes the warm session over: verified, its rows in the first frame, its row rebuild deferred until the
+    /// first frame is committed; the row follows it from then on.
     func testATapTakesOverAWarmSessionAndAttachesItsTerminalAsItShows() async throws {
         let live = try await live()
-        let presence = ChatTerminalPresenceStub()
-        let conversations = opening(presence: presence)
+        let conversations = opening()
         let start = asked
         conversations.update(snapshot(live))
         conversations.agentsListShown([k5(host)])
@@ -814,18 +775,18 @@ final class ChatConversationsTests: RecordedCase {
         XCTAssertFalse(conversations.rebuildPending, "the row's rebuild waits for the first frame, out of the push")
         XCTAssertTrue(conversations.warm.isEmpty)
         XCTAssertFalse(warm.holding, "verified already: nothing to hold")
-        XCTAssertTrue(presence.retained.isEmpty, "not on screen yet")
+        XCTAssertTrue(warm.waitsForFirstFrame, "row rebuild waits for the first frame")
         XCTAssertTrue(conversations.session(for: k5(host)) === warm, "the screen's own ask keeps it waiting")
-        XCTAssertTrue(presence.retained.isEmpty)
+        XCTAssertTrue(warm.waitsForFirstFrame)
         conversations.agentsListHidden()
         conversations.shown(k5(host))
-        // Its appearance may come before the push's layout: whatever it scheduled has run now, and nothing attached.
+        // Its appearance may come before the push's layout: whatever it scheduled has run now, and rebuild still waits.
         await mainQueueTurn()
-        XCTAssertTrue(presence.retained.isEmpty, "not inside the push")
+        XCTAssertTrue(warm.waitsForFirstFrame, "not inside the push")
         XCTAssertTrue(conversations.session(for: k5(host)) === warm)
-        XCTAssertTrue(presence.retained.isEmpty, "nor when the screen asks for its session again")
+        XCTAssertTrue(warm.waitsForFirstFrame, "nor when the screen asks for its session again")
         warm.firstFrameShown()
-        XCTAssertEqual(presence.retained[k5(host)], live.terminals[5], "after the first frame")
+        XCTAssertFalse(warm.waitsForFirstFrame, "after the first frame")
         XCTAssertTrue(conversations.rebuildPending, "and the row follows it from then")
         XCTAssertTrue(conversations.pending.isEmpty)
         XCTAssertEqual(opens(live.chats[5], route: live.route, since: start).count, 1, "nothing opened again")
@@ -889,20 +850,20 @@ final class ChatConversationsTests: RecordedCase {
     }
 
     /// A thread shown without its view entering a window (no first frame reported) still gets its held answers and
-    /// its deferred terminal, after `holdLimit` from its showing.
+    /// its deferred row rebuild, after `holdLimit` from its showing.
     func testAThreadShownWithoutItsFirstFrameGetsItAfterTheLimit() async throws {
         let live = try await live()
-        let presence = ChatTerminalPresenceStub()
-        let conversations = opening(presence: presence)
+        let conversations = opening()
         conversations.holdLimit = .milliseconds(100)
         conversations.update(snapshot(live))
         conversations.agentsListShown([k5(host)])
         try await TestSupport.eventually(timeout: .seconds(30)) { conversations.warm[self.k5(self.host)]?.phase == .verified }
+        let warm = try XCTUnwrap(conversations.warm[k5(host)])
         conversations.opening(k5(host))
         conversations.agentsListHidden()
         conversations.shown(k5(host))
-        XCTAssertTrue(presence.retained.isEmpty)
-        try await TestSupport.eventually { presence.retained[self.k5(self.host)] == live.terminals[5] }
+        XCTAssertTrue(warm.waitsForFirstFrame)
+        try await TestSupport.eventually { !warm.waitsForFirstFrame }
     }
 
     /// A push whose thread never shows (its tab opened on another segment, say) stops protecting its session after
@@ -1172,8 +1133,8 @@ private final class LifecycleClock {
 }
 
 extension ChatConversationsTests {
-    /// 019 agents.activity: an agent's change on a connected host (its turn starts) reaches the app as the host's agent
-    /// activity, which has Agents read the rows again, without waiting for a poll.
+    /// An agent's change on a connected host (its turn starts) reaches the app directly as a pushed `Api.ChatList`
+    /// over the route's shared `.list` subscription, without polling or re-fetching.
     func testAnAgentsChangeOnAConnectedHostIsPushedToTheApp() async throws {
         let record = ResilienceFixture.host("fixture")
         let prepared = try await TestSupport.fixtureSessions([record])
@@ -1182,8 +1143,8 @@ extension ChatConversationsTests {
         addTeardownBlock { @MainActor in
             for session in hosts.all { await session.disconnect().value }
         }
-        let pushes = Mutex(0)
-        hosts.agentActivity = { _ in pushes.withLock { $0 += 1 } }
+        let pushed = Mutex<[Api.ChatList]>([])
+        hosts.chatList = { _, list in pushed.withLock { $0.append(list) } }
         let host = try XCTUnwrap(hosts.session(record.id))
         try await TestSupport.eventually { host.following == "tmux" && host.topologyIsLive }
         let route = try XCTUnwrap(host.route)
@@ -1194,10 +1155,13 @@ extension ChatConversationsTests {
         try await TestSupport.eventually { seed.transcript.rows.count == 2 && !seed.working }
         let conversation = try XCTUnwrap(seed.conversation)
         addTeardownBlock { try await TestSupport.thread(conversation, "restore") }
-        let before = pushes.withLock { $0 }
+        let before = pushed.withLock { $0.count }
         // Its registry says it works now (chat-thread "open": the agent paused, its status working).
         try await TestSupport.thread(conversation, "open")
-        try await TestSupport.eventually(timeout: .seconds(5)) { pushes.withLock { $0 } > before }
+        try await TestSupport.eventually(timeout: .seconds(5)) {
+            let lists = pushed.withLock { Array($0.dropFirst(before)) }
+            return lists.contains { $0.chats.contains { $0.terminal == row.terminal && $0.busy } }
+        }
     }
 
     func testAnOpenSessionsLiveStateReplacesTheProbe() async throws {

@@ -71,9 +71,9 @@ final class HostSessions {
     @ObservationIgnored var routeEnded: ((HostSession) -> Void)? {
         didSet { for case let session? in sessionOf.values.map(\.session) { session.routeEnded = routeEnded } }
     }
-    /// Called when a session's helper says an agent changed (`HostSession.agentActivity`).
-    @ObservationIgnored var agentActivity: ((HostSession) -> Void)? {
-        didSet { for case let session? in sessionOf.values.map(\.session) { session.agentActivity = agentActivity } }
+    /// Called when a session's helper pushes its chat list (`HostSession.chatList`).
+    @ObservationIgnored var chatList: ((HostSession, Api.ChatList) -> Void)? {
+        didSet { for case let session? in sessionOf.values.map(\.session) { session.chatList = chatList } }
     }
     /// Where every session's shell tabs keep their presences (the composition's `TerminalPresences`).
     @ObservationIgnored var presences: TerminalPresences = .shared {
@@ -704,7 +704,7 @@ final class HostSessions {
         session.refusal = { [weak self] in self?.connectionRefusal }
         session.postConnect = postConnect
         session.routeEnded = routeEnded
-        session.agentActivity = agentActivity
+        session.chatList = chatList
         session.shells.presences = presences
         session.networkUnavailable = networkUnavailable
         session.stats.active = active

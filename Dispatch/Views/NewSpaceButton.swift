@@ -1,4 +1,5 @@
 import AppKit
+import DispatchWire
 import Observation
 import SwiftUI
 
@@ -29,24 +30,59 @@ enum SpaceBackend: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    /// Installed backends reported by a helper's `mux.backends` catalog (`Api.MuxBackends`); nil until delivered.
+    static func installed(from multiplexers: [Api.MuxMultiplexer], backends: [Api.MuxBackend] = []) -> Set<Self>? {
+        guard !multiplexers.isEmpty else { return nil }
+        var result: Set<Self> = [.native]
+        for kind in multiplexers where kind.external {
+            guard kind.program != nil || kind.version != nil || backends.contains(where: { $0.kind == kind.kind }),
+                  let backend = Self(rawValue: kind.name) else { continue }
+            result.insert(backend)
+        }
+        return result
+    }
+
+    /// Installed backends from active helpers for `host`, or nil when no helper has reported a catalog for it.
+    @MainActor
+    static func helperInstalled(for host: HostID, in helpers: [HelperWorkspace.Endpoint: HelperWorkspace]) -> Set<Self>? {
+        let catalogs = activeHelpers(for: host, in: helpers).compactMap { installed(from: $0.multiplexers, backends: $0.backends) }
+        guard !catalogs.isEmpty else { return nil }
+        return catalogs.reduce(into: Set<Self>()) { $0.formUnion($1) }
+    }
+
+    /// Installed multiplexer versions from active helpers for `host` (`Api.MuxMultiplexer.version`).
+    @MainActor
+    static func helperVersions(for host: HostID, in helpers: [HelperWorkspace.Endpoint: HelperWorkspace]) -> [Self: String] {
+        var versions: [Self: String] = [:]
+        for helper in activeHelpers(for: host, in: helpers) {
+            for kind in helper.multiplexers where kind.external {
+                guard let backend = Self(rawValue: kind.name), let version = kind.version, !version.isEmpty else { continue }
+                versions[backend] = version
+            }
+        }
+        return versions
+    }
+
+    @MainActor
+    fileprivate static func activeHelpers(for host: HostID, in helpers: [HelperWorkspace.Endpoint: HelperWorkspace]) -> [HelperWorkspace] {
+        if host == .local { return helpers[.local].flatMap { $0.stopped ? nil : [$0] } ?? [] }
+        return helpers.values.filter { $0.endpoint != .local && $0.host == host && !$0.stopped }
+    }
+
+    /// Fallback probe for plain helperless SSH hosts. Local and helper-backed remote hosts read directly from
+    /// `HelperWorkspace.multiplexers` instead of spawning `/bin/zsh` or a separate SSH probe.
     static func installed(on machine: TerminalMachine) async -> Set<Self>? {
+        guard case .ssh(let shell) = machine else { return nil }
         let probe = """
         for name in tmux herdr; do
           if command -v "$name" >/dev/null 2>&1; then printf 'dispatch-backend:%s\\n' "$name"; fi
         done
         printf 'dispatch-backend:complete\\n'
         """
-        let executable: String, arguments: [String]
-        switch machine {
-        case .local:
-            executable = "/bin/zsh"
-            arguments = ["-lic", probe]
-        case .ssh(let shell):
-            executable = shell.executable
-            arguments = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=3",
+        let executable = shell.executable
+        let arguments = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=3",
                          "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes"]
-                + shell.options + ["-T", "--", shell.destination, remoteProbeCommand(probe)]
-        }
+            + shell.options + ["-T", "--", shell.destination, remoteProbeCommand(probe)]
         // Which programs a machine has is an observation, asked whenever a control mounts with its cache expired (render
         // timing): capture asks the machine, replay answers what capture saw, whenever and however often the app asks.
         struct Probe: Codable { let executable: String; let arguments: [String] }
@@ -67,11 +103,12 @@ enum SpaceBackend: String, CaseIterable, Codable, Sendable {
 
 }
 
-/// Host popovers and new-space menus share discoveries for one minute. A
-/// closing view does not cancel a probe another view is already waiting for.
+/// Host popovers and new-space menus read installed multiplexers from active helpers when available, and cache
+/// fallback SSH probe discoveries for plain helperless hosts for one minute. A closing view does not cancel a probe
+/// another view is already waiting for.
 @MainActor @Observable
 final class HostBackendCache {
-    static let shared = HostBackendCache()
+    static let shared = HostBackendCache(helpers: { TerminalRuntime.shared.helpers })
     private struct Entry {
         let backends: Set<SpaceBackend>?
         let expires: ContinuousClock.Instant
@@ -80,29 +117,45 @@ final class HostBackendCache {
     @ObservationIgnored private var pending: [HostID: Task<Set<SpaceBackend>, Never>] = [:]
     @ObservationIgnored private let ttl: Duration
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
+    @ObservationIgnored private let helpers: @MainActor () -> [HelperWorkspace.Endpoint: HelperWorkspace]
     @ObservationIgnored private let probe: @MainActor (TerminalMachine) async -> Set<SpaceBackend>?
 
     init(ttl: Duration = .seconds(60), now: @escaping () -> ContinuousClock.Instant = { .now },
+         helpers: @escaping @MainActor () -> [HelperWorkspace.Endpoint: HelperWorkspace] = { [:] },
          probe: @escaping @MainActor (TerminalMachine) async -> Set<SpaceBackend>? = { await SpaceBackend.installed(on: $0) }) {
-        self.ttl = ttl; self.now = now; self.probe = probe
+        self.ttl = ttl; self.now = now; self.helpers = helpers; self.probe = probe
     }
 
     func cached(for host: HostID) -> Set<SpaceBackend>? {
+        if let fromHelper = SpaceBackend.helperInstalled(for: host, in: helpers()) { return fromHelper }
         guard let entry = entries[host], now() < entry.expires else { return nil }
         return entry.backends
     }
 
+    func versions(for host: HostID) -> [SpaceBackend: String] {
+        SpaceBackend.helperVersions(for: host, in: helpers())
+    }
+
     func probeFailed(for host: HostID) -> Bool {
+        let current = helpers()
+        if SpaceBackend.helperInstalled(for: host, in: current) != nil
+            || !SpaceBackend.activeHelpers(for: host, in: current).isEmpty { return false }
         guard let entry = entries[host], now() < entry.expires else { return false }
         return entry.backends == nil
     }
 
     func refreshDelay(for host: HostID) -> Duration {
+        let current = helpers()
+        if SpaceBackend.helperInstalled(for: host, in: current) != nil
+            || !SpaceBackend.activeHelpers(for: host, in: current).isEmpty { return ttl }
         guard let entry = entries[host] else { return .milliseconds(1) }
         return max(.milliseconds(1), now().duration(to: entry.expires))
     }
 
     func installed(for host: HostID, on machine: TerminalMachine) async -> Set<SpaceBackend> {
+        let current = helpers()
+        if let fromHelper = SpaceBackend.helperInstalled(for: host, in: current) { return fromHelper }
+        if !SpaceBackend.activeHelpers(for: host, in: current).isEmpty { return [.native] }
         if let entry = entries[host], now() < entry.expires { return entry.backends ?? [.native] }
         if let pending = pending[host] { return await pending.value }
         let task = Task<Set<SpaceBackend>, Never> {
@@ -271,7 +324,9 @@ enum NewSpaceMenu {
         let hosts = host.map { [workspace.hosts.record($0)] } ?? workspace.liveHosts
         let availability = Dictionary(hosts.compactMap { record in
             workspace.newSpaceMachine(on: record.id).map { _ in
-                (record.id, HostBackendCache.shared.cached(for: record.id) ?? [.native])
+                let installed = SpaceBackend.helperInstalled(for: record.id, in: workspace.helpers)
+                    ?? (record.id == .local ? [.native] : HostBackendCache.shared.cached(for: record.id) ?? [.native])
+                return (record.id, installed)
             }
         }, uniquingKeysWith: { first, _ in first })
         let choices = choices(workspace: workspace, hosts: hosts, availability: availability, scoped: host != nil)
@@ -317,16 +372,34 @@ enum NewSpaceMenu {
         let machines = hosts.compactMap { record in
             workspace.newSpaceMachine(on: record.id).map { (record.id, $0) }
         }
-        let availability = await withTaskGroup(of: (HostID, Set<SpaceBackend>).self) { group in
-            for (id, machine) in machines {
-                group.addTask {
-                    if let probe { return (id, await probe(machine)) }
-                    return (id, await HostBackendCache.shared.installed(for: id, on: machine))
-                }
+        var availability: [HostID: Set<SpaceBackend>] = [:]
+        var toProbe: [(HostID, TerminalMachine)] = []
+        for (id, machine) in machines {
+            if probe != nil {
+                toProbe.append((id, machine))
+            } else if let fromHelper = SpaceBackend.helperInstalled(for: id, in: workspace.helpers) {
+                availability[id] = fromHelper
+            } else if id == .local || !SpaceBackend.activeHelpers(for: id, in: workspace.helpers).isEmpty {
+                // Local and helper-backed remote hosts read directly from their helper's mux.backends catalog;
+                // never spawn /bin/zsh or a separate SSH probe for them.
+                availability[id] = [.native]
+            } else {
+                toProbe.append((id, machine))
             }
-            var result: [HostID: Set<SpaceBackend>] = [:]
-            for await (id, installed) in group { result[id] = installed }
-            return result
+        }
+        if !toProbe.isEmpty {
+            let probed = await withTaskGroup(of: (HostID, Set<SpaceBackend>).self) { group in
+                for (id, machine) in toProbe {
+                    group.addTask {
+                        if let probe { return (id, await probe(machine)) }
+                        return (id, await HostBackendCache.shared.installed(for: id, on: machine))
+                    }
+                }
+                var result: [HostID: Set<SpaceBackend>] = [:]
+                for await (id, installed) in group { result[id] = installed }
+                return result
+            }
+            availability.merge(probed) { _, new in new }
         }
         return choices(workspace: workspace, hosts: hosts, availability: availability, scoped: host != nil)
     }

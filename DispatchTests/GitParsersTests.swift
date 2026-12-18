@@ -57,14 +57,19 @@ final class GitParsersTests: RecordedCase {
         let head = "8c55745e219a449f587bbd4ad476d0f376670a0d"
         let root = "7b984b71ab4bcb7cb46ccfa9ffde329d32f8d0b8"
         let records = [
-            GitRefRecord(refname: "refs/heads/feat/webhook", hash: head, head: false),
-            GitRefRecord(refname: "refs/heads/main", hash: head, head: true),
-            GitRefRecord(refname: "refs/remotes/origin/main", hash: root, head: false),
-            GitRefRecord(refname: "refs/tags/v1", hash: head, head: false),
-            GitRefRecord(refname: "refs/tags/v2.4.0", hash: head, head: false),
+            GitLink.ref(Api.GitRefRecord(refname: "refs/heads/feat/webhook", hash: head, head: false,
+                                         reference: Api.GitRef(name: "feat/webhook", kind: .init(rawValue: 1), current: false))),
+            GitLink.ref(Api.GitRefRecord(refname: "refs/heads/main", hash: head, head: true,
+                                         reference: Api.GitRef(name: "main", kind: .init(rawValue: 1), current: true))),
+            GitLink.ref(Api.GitRefRecord(refname: "refs/remotes/origin/main", hash: root, head: false,
+                                         reference: Api.GitRef(name: "origin/main", kind: .init(rawValue: 2), current: false))),
+            GitLink.ref(Api.GitRefRecord(refname: "refs/tags/v1", hash: head, head: false,
+                                         reference: Api.GitRef(name: "v1", kind: .init(rawValue: 3), current: false))),
+            GitLink.ref(Api.GitRefRecord(refname: "refs/tags/v2.4.0", hash: head, head: false,
+                                         reference: Api.GitRef(name: "v2.4.0", kind: .init(rawValue: 3), current: false))),
         ]
         XCTAssertEqual(records.compactMap(\.ref).map(\.kind), [.branch, .branch, .remote, .tag, .tag])
-        XCTAssertEqual(GitRefRecord(refname: "refs/remotes/origin/HEAD", hash: "1", head: false).ref, nil)
+        XCTAssertEqual(GitLink.ref(Api.GitRefRecord(refname: "refs/remotes/origin/HEAD", hash: "1", head: false, reference: nil)).ref, nil)
 
         let commits = [
             GitCommit(hash: head, parents: [root], subject: "Keep the retry queue bounded", body: "",

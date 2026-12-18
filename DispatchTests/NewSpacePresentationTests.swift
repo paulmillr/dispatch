@@ -1,4 +1,5 @@
 import AppKit
+import DispatchWire
 import SwiftUI
 import XCTest
 @testable import DispatchApp
@@ -141,6 +142,24 @@ final class NewSpacePresentationTests: RecordedCase {
         XCTAssertEqual(recovered, [.native, .tmux])
         XCTAssertFalse(cache.probeFailed(for: host))
         XCTAssertEqual(cache.cached(for: host), [.native, .tmux])
+    }
+
+    func testLocalBackendProbeDoesNotSpawnShellAndHelperCatalogReportsInstalledBackends() async {
+        let localProbe = await SpaceBackend.installed(on: .local)
+        XCTAssertNil(localProbe, "Local hosts read multiplexers from the helper instead of spawning /bin/zsh")
+        XCTAssertNil(SpaceBackend.installed(from: []))
+        let nativeOnly = [Api.MuxMultiplexer(kind: .native, version: nil, external: false, program: nil)]
+        XCTAssertEqual(SpaceBackend.installed(from: nativeOnly), [.native])
+        let withMultiplexers: [Api.MuxMultiplexer] = [
+            .init(kind: .native, version: nil, external: false, program: nil),
+            .init(kind: .tmux, version: "3.7", external: true, program: "/opt/homebrew/bin/tmux"),
+            .init(kind: .herdr, version: nil, external: true, program: nil),
+        ]
+        XCTAssertEqual(SpaceBackend.installed(from: withMultiplexers), [.native, .tmux])
+        XCTAssertEqual(
+            SpaceBackend.installed(from: withMultiplexers,
+                                   backends: [.init(id: 2, kind: .herdr, name: "herdr", external: true)]),
+            [.native, .tmux, .herdr])
     }
 
     func testRemoteBackendProbeLoadsZshInteractiveLoginPath() async throws {

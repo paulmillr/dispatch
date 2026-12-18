@@ -227,7 +227,6 @@ final class ProgramStatusTests: RecordedCase {
         XCTAssertEqual(store.visible(tab), [])
         XCTAssertEqual(PaneUrgency(session: nil, programs: store.visible(tab)), .idle)
     }
-    #endif
 
     func testShownTextIsDisarmed() {
         // Bidirectional overrides, isolates and zero-width characters go; the program is named.
@@ -238,7 +237,6 @@ final class ProgramStatusTests: RecordedCase {
                        "US East · Done: ".count + 120)
     }
 
-    #if canImport(AppKit)
     /// The harness's own attention (a prompt only Terminal can answer) needs the user, as on the iPhone; it ends with
     /// the state that clears it.
     func testAgentAttentionNeedsTheUser() {

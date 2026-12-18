@@ -15,6 +15,8 @@ struct ChatHostSnapshot: Identifiable {
     var topology: Mux.Tree?
     /// The topology is the connected helper's (`HostSession.topologyIsLive`); false: last-known rows, shown stale.
     var live = true
+    /// True when the host's driver pushes `Api.ChatList` directly over a persistent `.list` subscription.
+    var pushesList = false
 }
 
 /// What the list shows for one conversation before (or without) opening it: from the host's chat list.
@@ -434,14 +436,15 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         didSet { if agentsListCovered != oldValue { reconsiderWarm() } }
     }
     @ObservationIgnored private(set) var rebuildPending = false
-    @ObservationIgnored private var hostChanges: [UUID: Task<Void, Never>] = [:]
+    /// Latest chat list pushed per host route (`receive(host:route:list:)`): applied immediately on connect, update, or
+    /// session release without one-shot `chat.open` refreshes.
+    @ObservationIgnored private var pushedLists: [UUID: (route: UInt64, list: Api.ChatList)] = [:]
     /// Called after the rows changed (the composition keeps the live ones in the cache).
     @ObservationIgnored var rowsChanged: (() -> Void)?
     /// A live row's summary changed, or a live row went away while its host stayed connected (nil `current`): the
     /// composition's notifications while the app is open (`AgentAlerts.arrived`). Rows restored from the cache or
     /// coming back with a connection are not arrivals: they are stale until their host's first fetch answers.
     @ObservationIgnored var arrived: ((_ previous: ChatConversation, _ current: ChatConversation?) -> Void)?
-    @ObservationIgnored let presence: (any ChatTerminalPresence)?
     let markers: ChatMarkers
     let outbox: ChatOutbox
     let drafts: ChatDraftRepository
@@ -471,15 +474,12 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     @ObservationIgnored var pendingLimit: Duration = .seconds(5)
     /// How long a tapped thread's answers wait for its first frame at most (`MobileChatSession.holdUpdates`).
     @ObservationIgnored var holdLimit: Duration = MobileChatSession.holdLimit
-    /// How long a host's activity push waits for more before the host's rows are fetched (`activityChanged`).
-    static let pushDelay: Duration = .milliseconds(400)
     /// At most this often a session's change rebuilds the rows.
     static let rebuildDelay: Duration = .milliseconds(100)
 
-    init(source: any ChatConversationSource = ChatListOperation(), presence: (any ChatTerminalPresence)? = nil, markers: ChatMarkers = .shared, outbox: ChatOutbox = .shared,
+    init(source: any ChatConversationSource = ChatListOperation(), markers: ChatMarkers = .shared, outbox: ChatOutbox = .shared,
          drafts: ChatDraftRepository = .shared, transcripts: ChatTranscriptStore = ChatTranscriptStore()) {
         self.source = source
-        self.presence = presence
         self.markers = markers
         self.outbox = outbox
         self.drafts = drafts
@@ -554,15 +554,24 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
             // Without a tree (offline) the last chat stands: the thread stays readable.
             session.update(link: host.link, route: host.route, problem: host.problem)
         }
-        if host.route == nil { confirmed[host.id] = nil }
+        if host.route == nil {
+            confirmed[host.id] = nil
+            pushedLists[host.id] = nil
+        } else if pushedLists[host.id]?.route != host.route {
+            pushedLists[host.id] = nil
+        }
         rebuild()
         // A host reached again (or its agents changed): the list's first rows on it can be warmed now.
         advancePrewarm()
         let chats = { (topology: Mux.Tree?) -> [String] in
             topology?.order.compactMap { node in topology?.panes[node.id]?.chat.map { node.key + ":" + String($0) } } ?? []
         }
-        if host.route != nil, previous?.route != host.route || chats(previous?.topology) != chats(host.topology) {
-            Task { await refresh(host: host.id) }
+        if let route = host.route {
+            if pushedLists[host.id]?.route == route {
+                applyPushedList(host: host.id)
+            } else if !host.pushesList, previous?.route != route || chats(previous?.topology) != chats(host.topology) {
+                Task { await refresh(host: host.id) }
+            }
         }
     }
 
@@ -571,6 +580,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         hosts[host] = nil
         cached = cached.filter { $0.host != host }
         confirmed[host] = nil
+        pushedLists[host] = nil
         for key in sessions.keys where key.host == host { release(key) }
         for key in warm.keys where key.host == host { releaseWarm(key) }
         pendingSince = pendingSince.filter { $0.key.host != host }
@@ -624,7 +634,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
                    uniquingKeysWith: { first, _ in first })
     }
 
-    /// Every connected host's rows, fetched again: pull to refresh and the app coming to the foreground (`AgentsPoll`).
+    /// Every connected host's rows, fetched again: pull to refresh.
     func refreshAll() async {
         await withTaskGroup(of: Void.self) { group in
             for id in hosts.keys where hosts[id]?.route != nil {
@@ -633,25 +643,32 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// A tick of the foreground poll (`AgentsPoll`): every connected host's rows on a `quiet` tick (every fourth, once a
-    /// minute), none on the other ticks. Every connected host's helper pushes its chat list's changes for every harness
-    /// (`MobileParts.listChanges`, one chat protocol for all harnesses: spec "Chat"), so no host needs the poll on every
-    /// tick (upstream's `pollsEveryTick`: helpers without `agents.activity`, Pi agents); `frugal` changes nothing then.
-    func poll(quiet: Bool, frugal: Bool) async {
-        guard quiet else { return }
-        await refreshAll()
+    /// Applies the host's pushed chat list directly (from the route's persistent `.list` subscription): no extra
+    /// one-shot `chat.open` round trip or delay.
+    func receive(host id: UUID, route: UInt64, list: Api.ChatList) {
+        pushedLists[id] = (route, list)
+        applyPushedList(host: id)
     }
 
-    /// The host's helper said an agent's state changed (its activity push): its rows are fetched again shortly, once
-    /// for a burst of changes.
-    func activityChanged(host: UUID) {
-        guard hostChanges[host] == nil else { return }
-        hostChanges[host] = Task { [weak self] in
-            try? await Task.sleep(for: Self.pushDelay)
-            guard let self, !Task.isCancelled else { return }
-            self.hostChanges[host] = nil
-            await self.refresh(host: host)
+    private func applyPushedList(host id: UUID) {
+        guard let host = hosts[id], let route = host.route,
+              let pushed = pushedLists[id], pushed.route == route else { return }
+        let nodes = host.topology.map { Self.agents($0) }?
+            .filter { sessions[ChatConversationKey(host: id, node: $0.key)]?.phase != .verified } ?? []
+        confirmed[id] = route
+        guard !nodes.isEmpty else {
+            rebuild()
+            return
         }
+        let rows = Dictionary(pushed.list.chats.compactMap { row in row.terminal.map { (UInt64($0), row.summary) } },
+                              uniquingKeysWith: { first, _ in first })
+        for node in nodes {
+            let key = ChatConversationKey(host: id, node: node.key)
+            guard let summary = rows[node.id] else { continue }
+            summaries[key] = summary.merged(over: summaries[key])
+            if summary.partial { cached.insert(key) } else { cached.remove(key) }
+        }
+        rebuild()
     }
 
     /// Fetches summaries for a host's conversations that have no live session. Asked while a fetch is on its way, it
@@ -686,16 +703,15 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         if requested.remove(id) != nil { await refresh(host: id) }
     }
 
-    /// The conversation's session, created on first use (or taken over from the Agents list's warm ones, its terminal
-    /// attached now) and kept while its thread is shown or among the last shown.
+    /// The conversation's session, created on first use (or taken over from the Agents list's warm ones) and kept while
+    /// its thread is shown or among the last shown.
     func session(for key: ChatConversationKey) -> MobileChatSession {
         if let session = sessions[key] {
-            // A warm session a tap took over whose push was abandoned: whoever asks now needs its terminal. Not one being
-            // pushed or shown (its screen asks for it too): that one attaches after its first frame (`firstFrameShown`).
-            if session.defersTerminal, !pending.contains(key), !onScreen.contains(key) { session.attachTerminal() }
+            // A warm session a tap took over whose push was abandoned: flush its deferred row rebuild now.
+            if session.defersRebuild, !pending.contains(key), !onScreen.contains(key) { session.firstFrameShown() }
             return session
         }
-        if let session = takeWarm(key, attaching: true) { return session }
+        if let session = takeWarm(key, deferRebuild: false) { return session }
         return open(key)
     }
 
@@ -714,7 +730,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
 
     private func make(_ key: ChatConversationKey) -> MobileChatSession {
         let host = hosts[key.host]
-        let session = MobileChatSession(key: key, hostName: host?.name ?? "", presence: presence, drafts: drafts, outbox: outbox)
+        let session = MobileChatSession(key: key, hostName: host?.name ?? "", drafts: drafts, outbox: outbox)
         let node = host?.topology?.order.first { $0.key == key.node && $0.kind == .pane }
         let pane = node.flatMap { host?.topology?.panes[$0.id] }
         session.update(terminal: node?.id, chat: pane?.chat, process: pane?.chatProcess)
@@ -759,8 +775,8 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         pendingSince[key] = now()
         if let session = sessions[key] {
             if session.phase != .verified { session.holdUpdates(for: holdLimit) }
-        } else if let session = takeWarm(key, attaching: false) {
-            // Verified or on its way: its rows are the first frame's; the terminal attaches as it shows (`shown`).
+        } else if let session = takeWarm(key, deferRebuild: true) {
+            // Verified or on its way: its rows are the first frame's; its row rebuild waits for the first frame.
             if session.phase != .verified { session.holdUpdates(for: holdLimit) }
         } else {
             _ = open(key, hold: true)
@@ -823,9 +839,13 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         session.release()
         previews[key] = nil
         if let summary = conversation(key)?.summary { summaries[key] = summary }
-        if hosts[key.host]?.route != nil {
-            cached.insert(key)
-            Task { await refresh(host: key.host) }
+        if let route = hosts[key.host]?.route {
+            if pushedLists[key.host]?.route == route {
+                applyPushedList(host: key.host)
+            } else if hosts[key.host]?.pushesList != true {
+                cached.insert(key)
+                Task { await refresh(host: key.host) }
+            }
         }
         scheduleRebuild()
     }
@@ -909,7 +929,6 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
             guard let host = hosts[key.host], host.link == .connected, host.route != nil,
                   conversation(key) != nil, outbox.items(for: key).isEmpty else { continue }
             let session = make(key)
-            session.deferTerminal()
             session.phaseChanged = { [weak self] session in self?.warmPhaseChanged(key, session) }
             warm[key] = session
             warmStarted[key] = now()
@@ -937,7 +956,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
 
     /// The warm session of `key` for whoever asks, when it can serve: verified, or its `chat.open` on its way for less
     /// than `warmOpenLimit`. One that failed or hangs is let go (what it read kept) so a fresh session opens instead.
-    private func takeWarm(_ key: ChatConversationKey, attaching: Bool) -> MobileChatSession? {
+    private func takeWarm(_ key: ChatConversationKey, deferRebuild: Bool) -> MobileChatSession? {
         guard let session = warm[key] else { return nil }
         let opening = session.phase == .opening
             && now().timeIntervalSince(warmStarted[key] ?? .distantPast) < Self.seconds(warmOpenLimit)
@@ -945,24 +964,24 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
             releaseWarm(key, advancing: false)
             return nil
         }
-        return claim(key, attaching: attaching)
+        return claim(key, deferRebuild: deferRebuild)
     }
 
-    /// A warm session becomes an open one (`sessions`), as if it had been opened now: its row follows it from here. Its
-    /// terminal attaches at once for whoever asked (`attaching`), or as its thread shows for a tap (`shown`).
-    private func claim(_ key: ChatConversationKey, attaching: Bool) -> MobileChatSession {
+    /// A warm session becomes an open one (`sessions`), as if it had been opened now: its row follows it from here.
+    private func claim(_ key: ChatConversationKey, deferRebuild: Bool) -> MobileChatSession {
         let session = warm.removeValue(forKey: key)!
         cooling[key] = nil
         warmStarted[key] = nil
         session.changed = { [weak self] _ in self?.scheduleRebuild() }
         session.phaseChanged = { [weak self] _ in self?.advancePrewarm() }
         sessions[key] = session
-        if attaching {
-            session.attachTerminal()
+        if deferRebuild {
+            // A tap's: the row follows the session once the thread's first frame is committed (`firstFrameShown`), so
+            // its rebuild (100 ms on) does not land in the push's layout.
+            session.deferFirstFrameRebuild()
+        } else {
             scheduleRebuild()
         }
-        // A tap's: the row follows the session once the thread's first frame is committed (`firstFrameShown`), so its
-        // rebuild (100 ms on) does not land in the push's layout.
         advancePrewarm()
         return session
     }
@@ -1115,7 +1134,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
                 // its unseen result.
                 rows.append(ChatConversation(
                     key: key, terminal: node.id, hostName: host.name, name: Self.name(tab: tab ?? node, in: topology, title: summary.title,
-                        agent: session?.agentKey ?? pane.agent?.app ?? TerminalTab.agent(named: [node.name, (tab ?? node).name])),
+                        agent: session?.agentKey ?? pane.agent?.app ?? TabNaming.agent(named: [node.name, (tab ?? node).name])),
                     space: space?.name, spaceNode: space?.id, cwd: pane.cwd, chat: chat, agent: pane.agent, summary: summary,
                     urgency: PaneUrgency(waiting: summary.needsYou, working: summary.busy, unread: unread),
                     muted: markers.muted(host: host.id, node: node.key), unread: unread, stale: stale,
@@ -1153,8 +1172,8 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     /// A row's name as the Mac's automatic tab names give it (ContainerTab.displayLabel): a renamed tab's own name, else
     /// the conversation's title, else the tab's.
     static func name(tab: Mux.Tree.Node, in topology: Mux.Tree, title: String?, agent: String? = nil) -> String {
-        guard !TerminalTab.named(tab.name, renamed: topology.windows[tab.id]?.renamed == true, agent: agent) else { return tab.name }
-        return TerminalTab.conversationLabel(title) ?? TerminalTab.shown(tab.name, agent: agent)
+        guard !TabNaming.named(tab.name, renamed: topology.windows[tab.id]?.renamed == true, agent: agent) else { return tab.name }
+        return TabNaming.conversationLabel(title) ?? TabNaming.shown(tab.name, agent: agent)
     }
 
     /// The tree's shown terminals with a chat bound in them, in its order.

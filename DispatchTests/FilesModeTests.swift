@@ -600,11 +600,15 @@ final class FilesModeTests: RecordedCase {
         let session = FilesSession(id: System.uuid())
         session.tab = .commits
         session.gitRefs = [
-            GitRefRecord(refname: "refs/heads/main", hash: String(repeating: "a", count: 40), head: true),
-            GitRefRecord(refname: "refs/heads/feat/webhook", hash: String(repeating: "b", count: 40), head: false),
+            GitRefRecord(refname: "refs/heads/main", hash: String(repeating: "a", count: 40), head: true,
+                         ref: GitRef(name: "main", kind: .branch, current: true)),
+            GitRefRecord(refname: "refs/heads/feat/webhook", hash: String(repeating: "b", count: 40), head: false,
+                         ref: GitRef(name: "feat/webhook", kind: .branch, current: false)),
             GitRefRecord(refname: "refs/remotes/origin/HEAD", hash: String(repeating: "a", count: 40), head: false),
-            GitRefRecord(refname: "refs/remotes/origin/main", hash: String(repeating: "a", count: 40), head: false),
-            GitRefRecord(refname: "refs/tags/v1", hash: String(repeating: "a", count: 40), head: false),
+            GitRefRecord(refname: "refs/remotes/origin/main", hash: String(repeating: "a", count: 40), head: false,
+                         ref: GitRef(name: "origin/main", kind: .remote, current: false)),
+            GitRefRecord(refname: "refs/tags/v1", hash: String(repeating: "a", count: 40), head: false,
+                         ref: GitRef(name: "v1", kind: .tag, current: false)),
         ]
         let branches = GitLogFilterText.branches(session.gitRefs)
         XCTAssertEqual(branches.local.map(\.refname), ["refs/heads/feat/webhook"], "not the checked-out one")

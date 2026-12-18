@@ -1,32 +1,59 @@
 import AppKit
 import Observation
 
-/// One bounded echo at a time, borrowing an existing SSH provider. Latency
-/// failures never retire the connection or interfere with statistics sampling.
+/// Remote host counters delivered by the helper alongside measured CPU and network rates.
+struct SSHStatisticsCounters: Codable, Sendable {
+    var memoryTotal: UInt64?
+    var memoryUsed: UInt64?
+    var swapTotal: UInt64?
+    var swapUsed: UInt64?
+    var load: [Double]?
+    var uptime: Double?
+}
+
+struct SSHStatisticsDisk: Codable, Sendable {
+    let paths: [String]
+    let identity: String
+    let total: UInt64
+    let free: UInt64
+}
+
+struct SSHStatisticsSample: Sendable {
+    let date: Date
+    let counters: SSHStatisticsCounters
+    var cpu: Double?
+    var cores: [Double]?
+    var receivedPerSecond: Double?
+    var sentPerSecond: Double?
+}
+
+/// Round trip pushed by the helper over an existing SSH route (`ssh.rtt`).
+/// Latency never opens connections, polls, or interferes with statistics sampling.
 @MainActor @Observable
 final class SSHLatency {
-    enum State { case loading, ready, stale, unavailable }
+    typealias State = HostStatisticsSnapshot.State
     private(set) var state = State.unavailable
     private(set) var milliseconds: Double?
     private(set) var date: Date?
     @ObservationIgnored private weak var provider: (any SSHStatisticsSampling)?
-    @ObservationIgnored private var foreground = false
     @ObservationIgnored private var sleeping = false
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var generation = System.uuid()
-    @ObservationIgnored private let interval: Duration
-    @ObservationIgnored private let backgroundInterval: Duration
 
-    init(interval: Duration = .seconds(2), backgroundInterval: Duration = .seconds(60)) {
-        self.interval = interval; self.backgroundInterval = backgroundInterval
-    }
     deinit { task?.cancel() }
 
-    func reset() {
+    func stop() -> Task<Void, Never>? {
         generation = System.uuid()
-        task?.cancel(); task = nil; provider = nil
+        let previous = task
+        previous?.cancel(); task = nil; provider = nil
+        if state == .ready { state = .stale }
+        return previous
+    }
+
+    func reset() {
+        _ = stop()
         milliseconds = nil; date = nil; state = .unavailable
-        foreground = false; sleeping = false
+        sleeping = false
     }
 
     var label: String {
@@ -45,45 +72,31 @@ final class SSHLatency {
         return text
     }
 
-    func configure(provider: (any SSHStatisticsSampling)?, foreground: Bool, sleeping: Bool) {
-        let provider = provider?.supportsLatency == true ? provider : nil
-        guard self.provider !== provider || self.foreground != foreground || self.sleeping != sleeping else { return }
-        let immediate = self.provider !== provider || (!self.foreground && foreground) || (self.sleeping && !sleeping)
-        let changedConnection = self.provider !== provider
-        self.provider = provider; self.foreground = foreground; self.sleeping = sleeping
+    func configure(provider: (any SSHStatisticsSampling)?, sleeping: Bool) {
+        guard self.provider !== provider || self.sleeping != sleeping else { return }
+        self.provider = provider; self.sleeping = sleeping
         generation = System.uuid()
         let generation = generation, previous = task
         previous?.cancel()
-        if provider == nil || sleeping || changedConnection {
-            state = milliseconds == nil ? (provider != nil && !sleeping ? .loading : .unavailable) : .stale
+        task = nil
+        let stream = !sleeping ? provider?.trips() : nil
+        guard let stream else {
+            state = milliseconds == nil ? .unavailable : .stale
+            return
         }
-        guard let provider, !sleeping else { return }
-        let interval = foreground ? interval : backgroundInterval
-        task = Task { [weak self, weak provider] in
-            // Drain cancellation before replacing a probe, including rapid
-            // popup toggles and reconnects. Old replies cannot update this generation.
+        state = milliseconds == nil ? .loading : .stale
+        task = Task { [weak self] in
+            // Drain cancellation before replacing a watcher, including reconnects.
+            // Late values from a retired connection cannot update this generation.
             await previous?.value
-            if !immediate {
-                do { try await System.sleep(every: interval, "latency.first") } catch { return }
+            for await ms in stream {
+                guard !Task.isCancelled, self?.generation == generation else { return }
+                self?.milliseconds = Double(ms)
+                self?.date = System.date()
+                self?.state = .ready
             }
-            while !Task.isCancelled {
-                do {
-                    guard let provider else { return }
-                    let start = ContinuousClock.now
-                    try await provider.ping()
-                    let elapsed = start.duration(to: .now).components
-                    // A provider whose link estimates its round trip itself gives it; else the ping's.
-                    let milliseconds = provider.latency ?? Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
-                    guard !Task.isCancelled, self?.generation == generation else { return }
-                    self?.milliseconds = max(0, milliseconds)
-                    self?.date = System.date()
-                    self?.state = .ready
-                } catch {
-                    guard !Task.isCancelled, self?.generation == generation else { return }
-                    self?.state = self?.milliseconds == nil ? .unavailable : .stale
-                }
-                do { try await System.sleep(every: interval, "latency") } catch { return }
-            }
+            guard !Task.isCancelled, self?.generation == generation else { return }
+            self?.state = self?.milliseconds == nil ? .unavailable : .stale
         }
     }
 }
@@ -136,10 +149,8 @@ protocol SSHStatisticsSampling: AnyObject {
     var uid: UInt32 { get }
     var supportsStatistics: Bool { get }
     var supportsProcesses: Bool { get }
-    var supportsLatency: Bool { get }
-    /// The round trip in ms its link estimated itself (pushed, not timed here); none: time `ping`.
-    var latency: Double? { get }
-    func ping() async throws
+    /// Round trips (ms) pushed by the helper as the link estimates them; nil if latency is unavailable.
+    func trips() -> AsyncStream<UInt32>?
     func disks() async throws -> [SSHStatisticsDisk]
     /// Measured values pushed by the helper.
     func measuredSample() async throws -> SSHStatisticsSample?
@@ -149,11 +160,9 @@ protocol SSHStatisticsSampling: AnyObject {
 }
 
 extension SSHStatisticsSampling {
-    var supportsLatency: Bool { false }
-    var latency: Double? { nil }
-    func ping() async throws { throw HerdrFailure("SSH latency unavailable.") }
     var hostname: String? { nil }
     var supportsProcesses: Bool { false }
+    func trips() -> AsyncStream<UInt32>? { nil }
     func measuredSample() async throws -> SSHStatisticsSample? { nil }
     func measuredProcesses() async throws -> (processes: [HostProcess], partial: Bool)? { nil }
     func viewing() async {}
@@ -162,18 +171,12 @@ extension SSHStatisticsSampling {
 @MainActor @Observable
 final class SSHStatisticsStore {
     static let shared = SSHStatisticsStore(observesSystemSleep: true)
-    enum State: Equatable { case loading, ready, stale, unavailable }
+    typealias State = HostStatisticsSnapshot.State
+    typealias Point = HostStatisticsSnapshot.Point
     struct Key: Hashable, Codable, Sendable {
         let authorization: String
         let host: String
         let uid: UInt32
-    }
-    struct Point {
-        let date: Date
-        var cpu: Double?
-        var memoryPercent: Double?
-        var receivedPerSecond: Double?
-        var sentPerSecond: Double?
     }
     @MainActor @Observable
     final class Series {
@@ -187,7 +190,7 @@ final class SSHStatisticsStore {
         var history: [Point] = []
         var hostIDs: Set<HostID> = []
         var hostname: String?
-        let latency: SSHLatency
+        let latency = SSHLatency()
         @ObservationIgnored var latencySubscriptions: [UUID: SSHConnectionID?] = [:]
         @ObservationIgnored var providers: [SSHConnectionID: any SSHStatisticsSampling] = [:]
         @ObservationIgnored var subscriptions: [UUID: SSHConnectionID?] = [:]
@@ -204,11 +207,9 @@ final class SSHStatisticsStore {
         @ObservationIgnored var failed: Set<SSHConnectionID> = []
         @ObservationIgnored fileprivate let historyExpiry = StatisticsHistoryExpiry()
         @ObservationIgnored private let historyRetention: TimeInterval
-        init(scope: SSHIntegrationScope, historyRetention: TimeInterval = 3600,
-             latencyInterval: Duration = .seconds(2), backgroundLatencyInterval: Duration = .seconds(60)) {
+        init(scope: SSHIntegrationScope, historyRetention: TimeInterval = 3600) {
             self.scope = scope
-            latency = SSHLatency(interval: latencyInterval, backgroundInterval: backgroundLatencyInterval)
-            self.historyRetention = historyRetention.isFinite ? min(3600, max(0.001, historyRetention)) : 3600
+            self.historyRetention = StatisticsHistoryExpiry.clampedRetention(historyRetention)
         }
 
         func provider() -> (any SSHStatisticsSampling)? {
@@ -223,11 +224,7 @@ final class SSHStatisticsStore {
             trimHistory()
         }
         private func trimHistory() {
-            let cutoff = System.date().addingTimeInterval(-historyRetention)
-            history.removeAll { $0.date <= cutoff }
-            if history.isEmpty { history = [] }
-            if history.count > 1801 { history.removeFirst(history.count - 1801) }
-            historyExpiry.schedule(at: history.lazy.map(\.date).min()?.addingTimeInterval(historyRetention), grid: historyRetention / 240) { [weak self] in self?.trimHistory() }
+            historyExpiry.trim(&history, retention: historyRetention, limit: 1801, date: \.date) { [weak self] in self?.trimHistory() }
         }
         func stop() {
             stopTasks()
@@ -249,7 +246,8 @@ final class SSHStatisticsStore {
     func close() async {
         let tasks = series.values.flatMap { entry -> [Task<Void, Never>?] in
             entry.stop()
-            return [entry.retiredMetrics, entry.retiredDisks, entry.retiredProcesses, entry.retiredViewing, entry.historyExpiry.stop()]
+            return [entry.retiredMetrics, entry.retiredDisks, entry.retiredProcesses, entry.retiredViewing,
+                    entry.latency.stop(), entry.historyExpiry.stop()]
         }
         for task in tasks { await task?.value }
     }
@@ -280,8 +278,6 @@ final class SSHStatisticsStore {
     @ObservationIgnored private let backgroundCadence: @MainActor () -> Duration
     @ObservationIgnored private let diskInterval: Duration
     @ObservationIgnored private let historyRetention: TimeInterval
-    @ObservationIgnored private let latencyInterval: Duration
-    @ObservationIgnored private let backgroundLatencyInterval: Duration
     @ObservationIgnored private var sleeping = false
 
     /// Presentation reads of pushed values pre-fill the chart at StatisticsCadence.background.
@@ -290,12 +286,10 @@ final class SSHStatisticsStore {
     init(interval: Duration = .seconds(2), backgroundInterval: Duration? = nil,
          backgroundCadence: (@MainActor () -> Duration)? = nil,
          diskInterval: Duration = .seconds(15), historyRetention: TimeInterval = 3600,
-         latencyInterval: Duration = .seconds(2), backgroundLatencyInterval: Duration = .seconds(60),
          observesSystemSleep: Bool = false) {
         self.interval = interval
         self.backgroundCadence = backgroundCadence ?? { backgroundInterval ?? StatisticsCadence.background }
         self.diskInterval = diskInterval; self.historyRetention = historyRetention
-        self.latencyInterval = latencyInterval; self.backgroundLatencyInterval = backgroundLatencyInterval
         // Only the process-lifetime shared store installs workspace observers.
         if observesSystemSleep {
             for (name, sleeping) in [(NSWorkspace.willSleepNotification, true), (NSWorkspace.didWakeNotification, false)] {
@@ -310,8 +304,7 @@ final class SSHStatisticsStore {
     func register(_ provider: any SSHStatisticsSampling, grant: SSHIntegrationGrant, hostID: HostID? = nil) -> Key? {
         guard grant.isCurrent, grant.capabilities.contains("stats.sample"), provider.supportsStatistics else { return nil }
         let key = Key(authorization: provider.scope.key, host: provider.host, uid: provider.uid)
-        let entry = series[key] ?? Series(scope: provider.scope, historyRetention: historyRetention,
-                                          latencyInterval: latencyInterval, backgroundLatencyInterval: backgroundLatencyInterval)
+        let entry = series[key] ?? Series(scope: provider.scope, historyRetention: historyRetention)
         series[key] = entry
         if let hostID { entry.hostIDs.insert(hostID) }
         if let hostname = provider.hostname { entry.hostname = hostname }
@@ -390,7 +383,7 @@ final class SSHStatisticsStore {
 
     private func updateLatency(_ entry: Series) {
         let provider = entry.provider() ?? entry.providers.sorted { $0.key.rawValue.uuidString < $1.key.rawValue.uuidString }.first?.value
-        entry.latency.configure(provider: provider, foreground: !entry.latencySubscriptions.isEmpty, sleeping: sleeping)
+        entry.latency.configure(provider: provider, sleeping: sleeping)
     }
 
     private func start(_ entry: Series, metricsImmediately: Bool) {
@@ -430,7 +423,7 @@ final class SSHStatisticsStore {
                             latest.cpu = previous.cpu; latest.cores = previous.cores
                         }
                         entry.latest = latest
-                        var point = Point(date: sample.date, cpu: sample.cpu, receivedPerSecond: sample.receivedPerSecond, sentPerSecond: sample.sentPerSecond)
+                        var point = Point(date: sample.date, cpu: sample.cpu)
                         if let used = counters.memoryUsed, let total = counters.memoryTotal, total > 0, used <= total {
                             point.memoryPercent = Double(used) / Double(total) * 100
                         }

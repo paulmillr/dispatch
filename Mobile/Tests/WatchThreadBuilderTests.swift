@@ -11,16 +11,14 @@ final class WatchThreadBuilderTests: RecordedCase {
     func testPhasesAndNotes() async throws {
         let route = try await TestSupport.open().route
         let row = try await TestSupport.claude("Say hello for the case", route: route)
-        let presence = ChatTerminalPresenceStub()
-        presence.publishes = false
         let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:\(row.terminal ?? 0)"), hostName: "fixture",
-                                     presence: presence, drafts: ChatDraftRepository(store: ChatDraftMemoryStore()),
+                                     drafts: ChatDraftRepository(store: ChatDraftMemoryStore()),
                                      outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
         let start = AppHelper.asked.withLock { $0.count }
         try await TestSupport.open(chat, row, route: route)
         var page = WatchThreadBuilder.page(chat, row: nil)
-        XCTAssertEqual(page.notes, ["Attaching the terminal… messages wait in the queue until it shows."])
-        XCTAssertEqual(page.route, .queue)
+        XCTAssertEqual(page.notes, [])
+        XCTAssertEqual(page.route, .send)
 
         chat.update(link: .reconnecting(attempt: 2, since: Date(), reason: "Connection refused"), route: nil, problem: "Connection refused")
         page = WatchThreadBuilder.page(chat, row: nil)

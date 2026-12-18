@@ -86,6 +86,35 @@ final class HelperChatTransportTests: XCTestCase {
         XCTAssertNil(interaction.answerInput(response: .ordered([.options([0, 1])])))
     }
 
+    func testApprovalToolPreservesMatchedRecordSource() throws {
+        let tool = HelperChat.Tool(
+            kind: "shell", title: "Run tests", symbol: "terminal", summary: "swift test",
+            input: "swift test --filter Chat", language: "shell", directory: "/repo",
+            failed: false, read: nil, search: nil, shell: .init(command: "swift test", kind: "test", swift_tests: true),
+            children: [], orchestration: false, patch: false, confirmed_result: nil, additions: 0, deletions: 0)
+        let record = HelperChat.Record(
+            id: "tool-1", turn: "turn-1", kind: "tool", text: "{\"command\":\"swift test\"}", title: "Bash",
+            output: "", blocks: [], completed: false, exit_code: nil, patch: nil, time_ms: nil,
+            documents: [], tool: tool, inline_reasoning: false)
+        guard case .item(let item)? = record.display?.action else { return XCTFail("Expected tool item") }
+        let turn = ChatTurn(id: "turn-1", items: [item])
+        let interaction = HelperChat.Interaction(
+            id: "approval-1", key: nil, approval: true, blocking: true,
+            questions: [.init(id: "q1", header: "Bash", text: "Bash\nswift test", secret: false,
+                              options: [.init(id: "allow", label: "Allow", detail: nil),
+                                        .init(id: "deny", label: "Deny", detail: nil)],
+                              multiple: false, custom: false, blocks: nil)],
+            turn: "turn-1", record: "tool-1")
+        let card = try XCTUnwrap(interaction.tool(in: [turn]))
+        XCTAssertEqual(card.id, "approval-1")
+        XCTAssertEqual(card.source, record)
+        XCTAssertEqual(card.directory, "/repo")
+        let presentation = ToolPresentation(card)
+        XCTAssertEqual(presentation.title, "Run tests")
+        XCTAssertEqual(presentation.input, "swift test --filter Chat")
+        XCTAssertEqual(presentation.directory, "/repo")
+    }
+
 }
 
 extension HelperChatTransportTests {

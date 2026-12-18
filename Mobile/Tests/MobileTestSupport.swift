@@ -486,6 +486,7 @@ enum TestSupport {
         for task in closing { await task.value }
         for chat in chats { chat.update(link: .disconnected, route: nil) }
         chats = []
+        ChatLink.resetShared()
         for (pane, route) in started { _ = try? await AppHelper.call(Api.Commands.MuxKill.self, .init(node: pane), route: route) }
         if !started.isEmpty {
             do {

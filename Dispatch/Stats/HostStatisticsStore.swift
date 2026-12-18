@@ -115,7 +115,7 @@ final class HostStatisticsStore {
         case .local:
             let value = local.latest
             var result = HostStatisticsSnapshot(host: System.machine.host, account: nil, remote: false,
-                state: Self.state(local.state), date: value.date)
+                state: local.state, date: value.date)
             if local.state != .loading || !local.history.isEmpty {
                 result.cpu = value.cpuAvailable ? value.cpu : nil; result.cores = value.cpuAvailable ? value.cores : nil; result.load = value.load.isEmpty ? nil : value.load
                 result.memoryUsed = value.memoryAvailable ? value.memoryUsed : nil; result.memoryTotal = value.memoryTotal
@@ -132,7 +132,7 @@ final class HostStatisticsStore {
         case .ssh(let key):
             guard let entry = remote.series[key] else { return .init(host: key.host, account: nil, remote: true, state: .unavailable, date: System.date()) }
             var result = HostStatisticsSnapshot(host: entry.hostname ?? key.host, account: entry.scope.account, remote: true,
-                state: Self.state(entry.state), date: entry.latest?.date ?? System.date())
+                state: entry.state, date: entry.latest?.date ?? System.date())
             if let value = entry.latest {
                 result.cpu = value.cpu; result.cores = value.cores; result.load = value.counters.load
                 result.memoryUsed = value.counters.memoryUsed; result.memoryTotal = value.counters.memoryTotal
@@ -144,13 +144,10 @@ final class HostStatisticsStore {
             }
             result.processes = entry.processes; result.processesPartial = entry.processesPartial
             result.disksStale = entry.disksStale
-            if includingHistory { result.history = entry.history.map { .init(date: $0.date, cpu: $0.cpu, memoryPercent: $0.memoryPercent) } }
+            if includingHistory { result.history = entry.history }
             return result
         case .unavailable(let host):
             return .init(host: host.rawValue, account: nil, remote: true, state: .unavailable, date: System.date())
         }
-    }
-    private static func state(_ value: SSHStatisticsStore.State) -> HostStatisticsSnapshot.State {
-        switch value { case .loading: .loading; case .ready: .ready; case .stale: .stale; case .unavailable: .unavailable }
     }
 }

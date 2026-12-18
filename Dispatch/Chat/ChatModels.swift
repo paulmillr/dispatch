@@ -766,7 +766,7 @@ final class ChatSession: Identifiable {
     var process: AgentProcess?
     /// The helper's binding: the agent's process identity on whichever host runs it.
     var binding: HelperChat.Binding?
-    @ObservationIgnored var helper: HelperChat?
+    var helper: HelperChat?
     @ObservationIgnored var helperTask: Task<Void, Never>?
     /// The upload of a held row to the host's queue, while it runs: Stop waits for it, so the
     /// helper stops what it was just given instead of receiving it after the stop.
@@ -1423,8 +1423,11 @@ final class ChatSession: Identifiable {
         }
     }
     var queuedSubmissionID: UUID?
-    /// The helper accepted `chat.attachments` (hello features): the composer may offer attachments.
-    var acceptsAttachments: Bool = false
+    /// Attachments are available for a live helper chat whose host route is open.
+    var acceptsAttachments: Bool {
+        guard let helper, helper.transcript == nil else { return false }
+        return ChatLink.route(helper.endpoint) != nil
+    }
     /// Files being read and uploaded for drafts (`ChatCoordinator.attach`); never persisted, a quit drops them.
     var attachmentUploads: [ChatAttachmentUpload] = []
     /// The uploads of the draft the composer shows (each belongs to the draft it was started for).

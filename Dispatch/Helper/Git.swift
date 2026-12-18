@@ -41,6 +41,43 @@ enum GitLink {
     return try result.get()
   }
 
+  /// A key's values pushed as the helper's git part re-reads it (`git.open` stays alive until cancelled or the link
+  /// ends, then closes with `git.close`).
+  static func watch(_ item: Api.GitItem, route: UInt64, path: String) -> AsyncThrowingStream<Api.GitState?, any Error> {
+    let (stream, continuation) = AsyncThrowingStream<Api.GitState?, any Error>.makeStream()
+    let task = Task {
+      let admitted: Bool
+      do { admitted = try AppReplay.request() } catch { continuation.finish(throwing: error); return }
+      defer { AppReplay.complete(admitted) }
+      let (updates, more) = AsyncStream<Api.GitUpdate?>.makeStream()
+      let object = AppHelper.objects.open(route: route) { _, value in
+        if case .git(.state(let update))? = value { more.yield(update) } else if value == nil { more.yield(nil) }
+      }
+      var opened = false
+      do {
+        try await AppHelper.call(Api.Commands.GitOpen.self, .init(object: object.id, key: .init(root: Array(path.utf8), item: item)), route: route)
+        opened = true
+        for await update in updates {
+          guard !Task.isCancelled else { break }
+          guard let update else { throw LinkError.lost }
+          continuation.yield(try value(update))
+        }
+        continuation.finish()
+      } catch is CancellationError {
+        continuation.finish()
+      } catch {
+        continuation.finish(throwing: error)
+      }
+      if opened {
+        await AppHelper.release(object, Api.Commands.GitClose.self, .init(object: object.id), route: route)?.value
+      } else {
+        AppHelper.objects.close(object)
+      }
+    }
+    continuation.onTermination = { _ in task.cancel() }
+    return stream
+  }
+
   /// A key's state as the app takes it: git's failure as GitError or the helper's code; a state the helper replaced with
   /// its error because it was larger than its link carries is `HelperFailure.tooLarge`.
   static func value(_ update: Api.GitUpdate) throws -> Api.GitState? {
@@ -100,10 +137,8 @@ enum GitLink {
 
   /// Keep the helper's complete model. Graph layout bounds its own visible lanes.
   static func commit(_ c: Api.GitLogCommit) -> GitCommit {
-    let kinds: [GitRefKind] = [.head, .branch, .remote, .tag]
-    let refs = c.refs.compactMap { r in nth(kinds, r.kind.rawValue).map { GitRef(name: r.name, kind: $0, current: r.current) } }
     return GitCommit(hash: c.hash, parents: c.parents, subject: c.subject, body: c.body, author: c.author, email: c.email,
-                     date: Date(timeIntervalSince1970: TimeInterval(c.date)), refs: refs, signature: c.signature.flatMap(signature),
+                     date: Date(timeIntervalSince1970: TimeInterval(c.date)), refs: c.refs.compactMap(ref), signature: c.signature.flatMap(signature),
                      zone: c.zone, committer: c.committer.map { GitPerson(name: $0.name, email: $0.email,
                                                                          date: Date(timeIntervalSince1970: TimeInterval($0.date)), zone: $0.zone) })
   }
@@ -119,7 +154,14 @@ enum GitLink {
     return GitSignatureCheck(verdict: verdict, kind: s.kind.flatMap(signature), signer: s.signer, key: s.key)
   }
 
-  static func ref(_ r: Api.GitRefRecord) -> GitRefRecord { GitRefRecord(refname: r.refname, hash: r.hash, head: r.head) }
+  static func ref(_ r: Api.GitRef) -> GitRef? {
+    let kinds: [GitRefKind] = [.head, .branch, .remote, .tag]
+    return nth(kinds, r.kind.rawValue).map { GitRef(name: r.name, kind: $0, current: r.current) }
+  }
+
+  static func ref(_ r: Api.GitRefRecord) -> GitRefRecord {
+    GitRefRecord(refname: r.refname, hash: r.hash, head: r.head, ref: r.reference.flatMap(ref))
+  }
 
   /// The key of a commit's file: a merge's against its first parent, as its counts are.
   static func file(_ commit: GitCommit, path: String, oldPath: String?) -> Api.GitCommitFile {

@@ -446,12 +446,9 @@ final class SettingsStatsPresentationTests: RecordedCase {
             let host = "latency-presentation"
             let uid: UInt32 = 1000
             let supportsStatistics = true
-            let supportsLatency = true
-            var pingFails = false
-            var finish: CheckedContinuation<Void, Never>?
-            func ping() async throws {
-                await withCheckedContinuation { finish = $0 }
-                if pingFails { throw HerdrFailure("Latency timeout") }
+            var continuation: AsyncStream<UInt32>.Continuation?
+            func trips() -> AsyncStream<UInt32>? {
+                AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation = $0 }
             }
             func measuredSample() async throws -> SSHStatisticsSample? {
                 SSHStatisticsSample(date: System.date(), counters: .init(memoryTotal: 8_589_934_592, memoryUsed: 4_294_967_296, load: [1.25]))
@@ -464,7 +461,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
                               destinations: ["ops@homelab.test"], order: 0)
         let key = try XCTUnwrap(store.register(provider, grant: .init(profile: .statistics), hostID: host.id))
         let latency = try XCTUnwrap(store.series[key]?.latency)
-        try await TestSupport.eventually { provider.finish != nil }
+        try await TestSupport.eventually { provider.continuation != nil }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 356, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let root = NSHostingView(rootView: HostInformationView(host: host, state: .connected, disconnect: {}, preferred: provider.id))
@@ -473,15 +470,11 @@ final class SettingsStatsPresentationTests: RecordedCase {
         defer { AppReplay.retire {
             window.close(); window.contentView = nil
             store.remove(provider.id)
-            provider.finish?.resume(); provider.finish = nil
+            provider.continuation?.finish(); provider.continuation = nil
         } }
-        // Opening during the first probe cancels and drains it before refreshing.
-        try await TestSupport.eventually { provider.finish != nil }
-        provider.finish?.resume(); provider.finish = nil
-        try await TestSupport.eventually { provider.finish != nil }
         _ = try await capture(window, "host-latency-loading")
         let loadingSize = root.fittingSize
-        provider.finish?.resume(); provider.finish = nil
+        provider.continuation?.yield(18)
         try await TestSupport.eventually { latency.state == .ready }
         let ready = try await capture(window, "host-latency-ready").text()
         XCTAssertTrue(ready.contains("ms"), ready)
@@ -489,9 +482,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
         XCTAssertFalse(ready.contains("Available backends"), ready)
         XCTAssertEqual(root.fittingSize, loadingSize)
         XCTAssertTrue(latency.help.contains("Last measured"))
-        provider.pingFails = true
-        try await TestSupport.eventually { provider.finish != nil }
-        provider.finish?.resume(); provider.finish = nil
+        provider.continuation?.finish(); provider.continuation = nil
         try await TestSupport.eventually { latency.state == .stale }
         let stale = try await capture(window, "host-latency-stale").text()
         XCTAssertTrue(stale.contains("stale"), stale)
@@ -1217,27 +1208,24 @@ extension SettingsStatsPresentationTests {
             window.close(); window.contentView = nil
             store.remove(provider.id); store.reset(host.id)
         }
-        // Connecting measures once; the glyph on screen subscribes nothing, so no 2 s probe follows.
-        try await TestSupport.eventually { provider.pings == 1 && entry.latency.state == .ready }
+        // Connecting opens one push stream; the glyph on screen subscribes nothing.
+        try await TestSupport.eventually { provider.tripSubscriptions == 1 && entry.latency.state == .ready }
         try await TestSupport.pause(for: .milliseconds(300))
         XCTAssertTrue(entry.latencySubscriptions.isEmpty, "A host glyph must not subscribe latency")
-        XCTAssertEqual(provider.pings, 1)
+        XCTAssertEqual(provider.tripSubscriptions, 1)
         toggle.presented = true
-        try await TestSupport.eventually { !entry.latencySubscriptions.isEmpty }
-        try await TestSupport.eventually { provider.pings >= 2 }
-        try await TestSupport.eventually { !entry.subscriptions.isEmpty }
-        // A closed popover keeps its view in a hidden window: its 2 s latency and stats must still end.
+        try await TestSupport.eventually { !entry.latencySubscriptions.isEmpty && !entry.subscriptions.isEmpty }
+        XCTAssertEqual(provider.tripSubscriptions, 1)
+        // A closed popover keeps its view in a hidden window: its latency and stats subscriptions must still end.
         toggle.presented = false
         try await TestSupport.eventually(diagnostic: "latency \(entry.latencySubscriptions.count), stats \(entry.subscriptions.count), "
                                          + "windows \(NSApp.windows.map { "\(type(of: $0)) visible=\($0.isVisible)" })") {
             entry.latencySubscriptions.isEmpty && entry.subscriptions.isEmpty
         }
-        let closed = provider.pings
-        try await TestSupport.pause(for: .milliseconds(2500))
-        XCTAssertEqual(provider.pings, closed, "No 2 s probe after the popover closed")
-        // Shown again, it measures again.
+        // Shown again, it subscribes again while keeping the single push stream.
         toggle.presented = true
-        try await TestSupport.eventually { !entry.latencySubscriptions.isEmpty && provider.pings > closed }
+        try await TestSupport.eventually { !entry.latencySubscriptions.isEmpty && !entry.subscriptions.isEmpty }
+        XCTAssertEqual(provider.tripSubscriptions, 1)
     }
 }
 
@@ -1263,9 +1251,11 @@ private struct GlyphPopoverFixture: View {
     let host = "glyph-latency-fixture"
     let uid: UInt32 = 1000
     let supportsStatistics = true
-    let supportsLatency = true
-    var pings = 0
-    func ping() async throws { pings += 1 }
+    var tripSubscriptions = 0
+    func trips() -> AsyncStream<UInt32>? {
+        tripSubscriptions += 1
+        return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { $0.yield(12) }
+    }
     func measuredSample() async throws -> SSHStatisticsSample? {
         SSHStatisticsSample(date: System.date(), counters: .init(memoryTotal: 8_589_934_592, memoryUsed: 4_294_967_296, load: [1.25]))
     }

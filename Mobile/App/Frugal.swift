@@ -3,9 +3,8 @@ import Foundation
 /// The phone's frugal mode (docs/ios.md, Frugal mode): one phone-wide switch that every periodic sender reads, on while
 /// the phone is in Low Power Mode or its network path is constrained (Low Data Mode, `NWPath.isConstrained`): the two
 /// ways the user asks for less. Cellular alone (`NWPath.isExpensive`) does not count. Each knob decides for itself how much stricter it
-/// is: host stats every 30 s (`HostStatistics.cadence`), Agents' `chat.list` poll every fourth tick of the shared clock
-/// only (`AgentsPoll`), the uncommitted changes' and the branches' polls every other tick (`HostTraffic.cadence`). Nothing visible
-/// changes beyond those cadences.
+/// is: host stats every 30 s (`HostStatistics.cadence`), and the uncommitted changes' and branches' polls every other
+/// tick (`HostTraffic.cadence`). Nothing visible changes beyond those cadences.
 ///
 /// The API for other areas: read `active` (or `reason`, for words) when deciding, and observe `changed` (posted on the
 /// main queue, object nil) to re-decide something already scheduled. Low Power Mode is watched from the first read;

@@ -126,7 +126,7 @@ final class CommitsFixture: GitSource, @unchecked Sendable {
             let changes = dirty ? [Api.GitChange(path: "docs/theming.md", kind: .init(rawValue: 6), area: .init(rawValue: 2))] : []
             return .status(.init(branch: branch, head: head, changes: changes))
         case .branches:
-            return .branches(.init(refs: refs.map { Api.GitRefRecord(refname: $0.name, hash: $0.hash, head: $0.head) }, head: head))
+            return .branches(.init(refs: refs.map { Api.GitRefRecord(refname: $0.name, hash: $0.hash, head: $0.head, reference: reference($0)) }, head: head))
         case .count(let history):
             return .count(.init(count: UInt32(listed(history).count)))
         case .page(let page):
@@ -185,13 +185,19 @@ final class CommitsFixture: GitSource, @unchecked Sendable {
         return listed
     }
 
+    private func reference(_ ref: Ref) -> Api.GitRef? {
+        if ref.name.hasPrefix("refs/heads/") { return Api.GitRef(name: String(ref.name.dropFirst(11)), kind: .init(rawValue: 1), current: ref.head) }
+        if ref.name.hasPrefix("refs/tags/") { return Api.GitRef(name: String(ref.name.dropFirst(10)), kind: .init(rawValue: 3)) }
+        if ref.name.hasPrefix("refs/remotes/") {
+            let name = String(ref.name.dropFirst("refs/remotes/".count))
+            return name.hasSuffix("/HEAD") ? nil : Api.GitRef(name: name, kind: .init(rawValue: 2))
+        }
+        return nil
+    }
+
     /// The commit's refs as the log decorates it: HEAD's branch current, then branches, remotes, tags.
     private func decorations(_ commit: Commit) -> [Api.GitRef] {
-        refs.filter { $0.hash == commit.hash }.map { ref in
-            if ref.name.hasPrefix("refs/heads/") { return Api.GitRef(name: String(ref.name.dropFirst(11)), kind: .init(rawValue: 1), current: ref.head) }
-            if ref.name.hasPrefix("refs/tags/") { return Api.GitRef(name: String(ref.name.dropFirst(10)), kind: .init(rawValue: 3)) }
-            return Api.GitRef(name: String(ref.name.dropFirst("refs/remotes/".count)), kind: .init(rawValue: 2))
-        }
+        refs.filter { $0.hash == commit.hash }.compactMap(reference)
     }
 
     private func record(_ commit: Commit) -> Api.GitLogCommit {

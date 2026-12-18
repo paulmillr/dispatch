@@ -627,7 +627,7 @@ struct SpaceTabRow: View {
         if let shell = tab.shell { return shell.summary.map { TabsStatus(text: $0) } }
         if let pane = tab.agentPane, let status = model.status(tab.ref.host, pane.id) { return status }
         if let pane = tab.activePane, !tab.isChat, let title = model.paneTitle(tab.ref.host, pane.key)?.trimmingCharacters(in: .whitespaces),
-           !title.isEmpty, title != entry.label, !TerminalTab.titleNamesDirectory(title, pane.cwd ?? "") { return TabsStatus(text: title) }
+           !title.isEmpty, title != entry.label, !TabNaming.titleNamesDirectory(title, pane.cwd ?? "") { return TabsStatus(text: title) }
         if let program = tab.program, program != entry.label, !tab.atShell, !tab.isChat { return TabsStatus(text: program) }
         // Never the folder under a title that already names it.
         return TabScreenHeader.distinct(TabScreenHeader.folder(tab.cwd, host: entry.host), from: entry.label).map { TabsStatus(text: $0) }

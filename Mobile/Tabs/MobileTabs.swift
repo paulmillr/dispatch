@@ -301,7 +301,7 @@ final class MobileTabs {
     func agent(of tab: MobileTab) -> String? {
         guard let pane = tab.agentPane else { return nil }
         if let key = agentKey(tab.ref.host, pane.id) { return key }
-        return TerminalTab.agent(named: [pane.agent?.app, pane.name, tab.name])
+        return TabNaming.agent(named: [pane.agent?.app, pane.name, tab.name])
     }
 
     func agentsFinished(_ tab: MobileTab) -> Bool {

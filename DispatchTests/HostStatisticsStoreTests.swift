@@ -181,9 +181,11 @@ final class HostStatisticsStoreTests: RecordedCase {
     }
 
     func testLocalFirstRatesAreUnknownAndMemoryIsExplicitlyCollected() async throws {
-        var sampler = HostSampler()
+        let initial = Stats.host(Stats.Pushed(sample: Api.StatsSample(memoryTotal: 100, memoryUsed: 42)), storage: false, processes: false)
+        XCTAssertFalse(initial.cpuAvailable); XCTAssertFalse(initial.networkAvailable)
+        XCTAssertTrue(initial.memoryAvailable); XCTAssertEqual(initial.memoryTotal, 100)
+        let sampler = HostSampler()
         let value = try await sampler.sample(includeStorage: false)
-        XCTAssertFalse(value.cpuAvailable); XCTAssertFalse(value.networkAvailable)
         XCTAssertGreaterThan(value.memoryTotal, 0)
         XCTAssertEqual(HostSample().memoryTotal, 0)
         XCTAssertEqual(HostSample().uptime, 0)

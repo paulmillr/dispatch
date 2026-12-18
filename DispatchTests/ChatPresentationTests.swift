@@ -41,7 +41,7 @@ final class ChatPresentationTests: RecordedCase {
         defer { coordinator.stop() }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "drop"; session.active = true; session.showChat = true
-        session.helper = HelperChat(terminal: 0); session.acceptsAttachments = true
+        session.helper = HelperChat(terminal: 0)
         coordinator.receiveHelper(.records([.init(id: "earlier", turn: "earlier", kind: "notice",
             text: "Totals now sum the exact amounts and round once.", title: "", output: "", blocks: [],
             completed: true, exit_code: nil, patch: nil, time_ms: nil, documents: [], tool: nil,
