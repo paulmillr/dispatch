@@ -44,7 +44,11 @@ pub(super) struct Statfs {
     pub reserved: [u32; 7],
 }
 
-unsafe extern "C" { fn statfs(path:*const c_char,value:*mut Statfs)->i32; }
+unsafe extern "C" {
+    // Intel Macs: the 64-bit-inode struct statfs above is statfs$INODE64's (the bare name is the legacy layout).
+    #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "statfs$INODE64")]
+    fn statfs(path:*const c_char,value:*mut Statfs)->i32;
+}
 /// Bytes this account may still write on the file system holding `path` (statfs's available blocks).
 pub(super) fn available(path: &std::path::Path) -> io::Result<u64> {
     use std::os::unix::ffi::OsStrExt;
@@ -62,3 +66,23 @@ pub(super) fn available(path: &std::path::Path) -> io::Result<u64> {
     Ok(value.available.saturating_mul(block))
 }
 
+
+/// Free space as `df` reports it (its own statfs): a struct read with another symbol's layout (Intel Macs' legacy
+/// `statfs`) puts other fields where the block size and available count are.
+#[cfg(test)]
+mod abi {
+    #[test]
+    fn available_agrees_with_df() {
+        if isolation::isolated() { return; }
+        let path = std::env::temp_dir();
+        let before = super::available(&path).unwrap();
+        let output = std::process::Command::new("/bin/df").arg("-k").arg(&path).output().unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        let fields = text.lines().nth(1).unwrap().split_whitespace().collect::<Vec<_>>();
+        let df = fields[3].parse::<u64>().unwrap() * 1024;
+        let after = super::available(&path).unwrap();
+        // Other writers move it between the reads: within 1 GiB of df's figure, whose units are kibibytes.
+        let (low, high) = (before.min(after), before.max(after));
+        assert!(df + (1 << 30) >= low && high + (1 << 30) >= df, "statfs {before}..{after} bytes, df {df}");
+    }
+}

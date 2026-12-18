@@ -154,8 +154,13 @@ pub(super) fn entries_bounded(directory: &File, limit: usize) -> io::Result<Vec<
 fn entries_with_limit(directory: &File, limit: Option<usize>) -> io::Result<Vec<(std::ffi::OsString, u8)>> {
     use std::os::fd::IntoRawFd;
     unsafe extern "C" {
+        // Intel Macs: the 64-bit-inode entries (their dirent and DIR layouts) are the $INODE64 symbols, as the SDK
+        // headers bind them; the bare names are the legacy 32-bit-inode ones.
+        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "fdopendir$INODE64")]
         fn fdopendir(fd: i32) -> *mut c_void;
+        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "readdir$INODE64")]
         fn readdir(stream: *mut c_void) -> *const u8;
+        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "rewinddir$INODE64")]
         fn rewinddir(stream: *mut c_void);
         fn closedir(stream: *mut c_void) -> i32;
         #[cfg(target_os = "macos")]
@@ -263,6 +268,8 @@ pub(super) fn chmod(parent: &File, name: &OsStr, mode: u32) -> io::Result<()> {
 pub(super) fn exists(parent: &File, name: &OsStr) -> io::Result<bool> {
     let name = component(name)?;
     unsafe extern "C" {
+        // Intel Macs: the 64-bit-inode struct stat is fstatat$INODE64's (the bare name is the legacy layout).
+        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "fstatat$INODE64")]
         fn fstatat(fd: i32, path: *const c_char, value: *mut c_void, flags: i32) -> i32;
     }
     const AT_SYMLINK_NOFOLLOW: i32 = if cfg!(target_os = "macos") { 0x20 } else { 0x100 };
@@ -285,6 +292,8 @@ pub(super) fn exists(parent: &File, name: &OsStr) -> io::Result<bool> {
 pub(super) fn identity(parent: &File, name: &OsStr) -> io::Result<messages::api::FilesIdentity> {
     let name = component(name)?;
     unsafe extern "C" {
+        // Intel Macs: the 64-bit-inode struct stat is fstatat$INODE64's (the bare name is the legacy layout).
+        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "fstatat$INODE64")]
         fn fstatat(fd: i32, path: *const c_char, value: *mut c_void, flags: i32) -> i32;
     }
     const AT_SYMLINK_NOFOLLOW: i32 = if cfg!(target_os = "macos") { 0x20 } else { 0x100 };
@@ -465,5 +474,43 @@ pub(super) fn rename(from: &File, source: &OsStr, to: &File, target: &OsStr) -> 
         Ok(())
     } else {
         Err(unreplacing(io::Error::last_os_error()))
+    }
+}
+
+/// The entries, identities and existence read here are std's (whose bindings are the platform's own): a struct read
+/// with another symbol's layout (Intel Macs' legacy 32-bit-inode `readdir`/`fstatat`) gives other names and numbers.
+#[cfg(test)]
+mod abi {
+    use std::{ffi::OsStr, fs::{self, File}, os::unix::fs::MetadataExt};
+
+    #[test]
+    fn entries_identity_and_existence_agree_with_std() {
+        if isolation::isolated() { return; }
+        let root = std::env::temp_dir().join(format!("dispatch-files-native-abi-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("folder")).unwrap();
+        fs::write(root.join("a file"), b"x").unwrap();
+        fs::write(root.join("ü-named"), b"y").unwrap();
+        let directory = File::open(&root).unwrap();
+        let mut listed = super::entries(&directory).unwrap();
+        listed.sort();
+        let mut expected = fs::read_dir(&root).unwrap().map(|entry| {
+            let entry = entry.unwrap();
+            (entry.file_name(), if entry.file_type().unwrap().is_dir() { 4u8 } else { 8u8 })
+        }).collect::<Vec<_>>();
+        expected.sort();
+        assert_eq!(listed, expected, "readdir's names and d_type at this ABI's offsets");
+        for name in ["a file", "ü-named", "folder"] {
+            let metadata = fs::symlink_metadata(root.join(name)).unwrap();
+            let identity = super::identity(&directory, OsStr::new(name)).unwrap();
+            assert_eq!(identity.inode, metadata.ino(), "{name}'s inode");
+            #[cfg(target_os = "macos")]
+            assert_eq!(identity.device, u64::from(metadata.dev() as u32), "{name}'s device");
+            #[cfg(target_os = "linux")]
+            assert_eq!(identity.device, metadata.dev(), "{name}'s device");
+            assert!(super::exists(&directory, OsStr::new(name)).unwrap());
+        }
+        assert!(!super::exists(&directory, OsStr::new("absent")).unwrap());
+        fs::remove_dir_all(&root).unwrap();
     }
 }

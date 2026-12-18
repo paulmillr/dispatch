@@ -1031,6 +1031,8 @@ pub struct Out {
     pub(crate) busy: std::collections::BTreeSet<Stream>,
     /// Host routes ended in this pass, each with what the app hears of its end (`end`, `finish`).
     ending: Vec<(u64, Option<Envelope>)>,
+    /// Routes `finish` ended, for the parts' `route_ended` once what came on them has gone through them.
+    ended: Vec<u64>,
     /// Host routes whose host said what no correct helper says (an answer whose objects do not read, a value a part
     /// refused: `fault`), each with why: the ssh part ends each at its next step (parts/ssh.rs), nothing else does.
     pub(crate) faulted: std::collections::BTreeMap<u64, String>,
@@ -1189,6 +1191,7 @@ impl Out {
     /// its end, then each call still unanswered is answered lost (a part's through its `heard`); its numbers go.
     fn finish(&mut self) {
         for (route, ended) in std::mem::take(&mut self.ending) {
+            self.ended.push(route);
             let came: Vec<_> = self.envelopes.extract_if(.., |e| hosted(e) == Some(route)).collect();
             let mut table = self.numbers.remove(&route).unwrap_or_default();
             // An answer whose objects do not read stays unanswered: lost.
@@ -1754,7 +1757,11 @@ fn settle(parts: &mut [Box<dyn Part>], now: u64, out: &mut Out) {
     for _ in 0.. {
         if out.calls.is_empty() && out.came.is_empty() {
             // Ended routes once all that came went through its parts; their parts' lost answers come next.
-            if out.ending.is_empty() { break }
+            if out.ending.is_empty() {
+                // Nothing more comes on them: each part lets go of what it kept for them.
+                for route in std::mem::take(&mut out.ended) { parts.iter_mut().for_each(|part| part.route_ended(route)); }
+                break
+            }
             out.finish();
             continue;
         }

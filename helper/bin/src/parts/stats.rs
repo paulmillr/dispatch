@@ -168,11 +168,16 @@ impl Part for Stats {
         self.sampler.close()
     }
 
-    #[cfg(feature = "local")]
-    /// The link ended: physically stop and reap this part's producers.
+    /// A host's sends in pieces end with its route.
+    fn route_ended(&mut self, route: u64) {
+        self.hosts.remove(&route);
+    }
+
+    /// The link ended: physically stop and reap this part's producers; the hosts' sends go with it.
     fn end(&mut self, _now: u64) {
-        self.sampler.stop();
-        self.send.clear();
+        #[cfg(feature = "local")]
+        { self.sampler.stop(); self.send.clear(); }
+        self.hosts.clear();
     }
 }
 

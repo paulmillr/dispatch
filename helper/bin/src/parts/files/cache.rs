@@ -23,6 +23,9 @@ pub struct Spec {
     pub path: Vec<u8>,
     pub revision: Vec<u8>,
     pub length: u64,
+    /// The content's full digest its source said (`filestates::state::Digest`): part of its identity, and what its copy
+    /// is checked against when it is filled and whenever it is used again. None: a copy only its tree root checks.
+    pub digest: Option<filestates::state::Digest>,
 }
 
 impl Spec {
@@ -33,7 +36,7 @@ impl Spec {
         Value::Map(vec![
             ("host".into(), Value::String(self.host.clone())), ("path".into(), Value::Bytes(self.path.clone())),
             ("revision".into(), Value::Bytes(self.revision.clone())), ("length".into(), Value::Unsigned(self.length)),
-        ]).write(&mut bytes);
+        ].into_iter().chain(self.digest.map(|digest| ("digest".into(), Value::Bytes(digest.to_vec())))).collect()).write(&mut bytes);
         bytes
     }
     pub fn name(&self) -> String { messages::sha256::hash(&self.bytes()).iter().map(|byte| format!("{byte:02x}")).collect() }
@@ -153,7 +156,7 @@ impl Cache {
             let file = lock(&path, false, true)?;
             let mut record = Record::open(&self.root, &name, spec, false, (self.clock)())?;
             drop(_guard);
-            if record.whole != Some(whole(file.try_clone()?, record.spec.length)?) {
+            if record.whole != Some(whole(file.try_clone()?, &record.spec)?) {
                 return Err(error(io::ErrorKind::InvalidData, "completed cache data changed"));
             }
             let _guard = guard(&self.root)?;
@@ -192,7 +195,7 @@ impl Cache {
 
     fn complete(&mut self, mut writer: Writer, hash: Hash) -> io::Result<Ticket> {
         assert_eq!(self.root, writer.root, "writer belongs to another cache");
-        if whole(writer.file()?, writer.record.spec.length)? != hash { return Err(error(io::ErrorKind::InvalidData, "cache state tree root differs")); }
+        if whole(writer.file()?, &writer.record.spec)? != hash { return Err(error(io::ErrorKind::InvalidData, "cache state tree root differs")); }
         let _guard = guard(&self.root)?;
         let path = self.root.join(&writer.name);
         let partial = self.root.join(format!("{}.download", writer.name));
@@ -349,7 +352,10 @@ impl Drop for Writer {
     }
 }
 
-fn whole(file: File, length: u64) -> io::Result<Hash> {
-    if file.metadata()?.len() != length { return Err(error(io::ErrorKind::InvalidData, "cache length changed")); }
-    Ok(Cached::open(file)?.root())
+/// A copy's tree root, once its length and (when its source said one) its full digest are what `spec` says.
+fn whole(file: File, spec: &Spec) -> io::Result<Hash> {
+    if file.metadata()?.len() != spec.length { return Err(error(io::ErrorKind::InvalidData, "cache length changed")); }
+    let (state, digest) = Cached::open_with_digest(file)?;
+    if spec.digest.is_some_and(|expected| expected != digest) { return Err(error(io::ErrorKind::InvalidData, "cache content digest differs")); }
+    Ok(state.root())
 }

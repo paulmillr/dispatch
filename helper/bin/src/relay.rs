@@ -156,7 +156,10 @@ impl<T: Clone + Ord> Table<T> {
     }
 
     /// Replies recover the original caller; object notifications recover their incoming link. Notifications with
-    /// no object references belong to every source. Cancelled calls and released objects have no recipient.
+    /// no object references belong to every source, but only those whose definition may name none: one that always
+    /// names an object (`Notify::object_scoped`) goes to that object's owner or nowhere. One this version does not know
+    /// (a newer host's part) goes as it came to the only source there is, and nowhere when there are several: whose it
+    /// is cannot be told. Cancelled calls and released objects have no recipient.
     pub fn receive(&mut self, envelope: Envelope) -> io::Result<Vec<(u64, Option<T>, Envelope)>> {
         let broken = || io::Error::new(io::ErrorKind::InvalidData, "returned object references do not read");
         match envelope {
@@ -180,6 +183,10 @@ impl<T: Clone + Ord> Table<T> {
                 Ok(vec![(source, Some(owner), Envelope::Result(result))])
             }
             Envelope::Notify(mut notify) => {
+                let Some(scoped) = messages::api::Notify::object_scoped(notify.part, notify.notify) else {
+                    let only = (self.sources.len() == 1).then(|| *self.sources.iter().next().unwrap());
+                    return Ok(only.map(|source| (source, None, Envelope::Notify(notify))).into_iter().collect());
+                };
                 let (mut source, mut valid) = (None, true);
                 notify.data = messages::api::Notify::objects_mut(notify.part, notify.notify, &notify.data, &mut |object| {
                     match self.owners.get(&object) {
@@ -187,7 +194,7 @@ impl<T: Clone + Ord> Table<T> {
                         _ => { valid = false; object }
                     }
                 }).ok_or_else(broken)?;
-                if !valid { return Ok(Vec::new()); }
+                if !valid || scoped && source.is_none() { return Ok(Vec::new()); }
                 let sources: Vec<_> = source.map_or_else(|| self.sources.iter().copied().collect(), |s| vec![s]);
                 Ok(sources.into_iter().map(|source| (source, None, Envelope::Notify(notify.clone()))).collect())
             }

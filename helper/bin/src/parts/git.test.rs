@@ -643,3 +643,19 @@ fn reduce_with_inflight_call_does_not_panic_on_late_answer() {
     part.end(2);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A host's replicas and recovery calls are kept by its route only while it lasts (`route_ended`): another route's
+/// stay. Route numbers are never used again, so a kept one would stay for the helper's life.
+#[test]
+fn a_hosts_replicas_and_calls_go_with_its_route() {
+    let mut part = Git::new(Helper::fixture(false)).unwrap();
+    let key = GitKey { root: b"/work/repository".to_vec(), item: GitItem::Branch };
+    for (route, call) in [(500, 1), (501, 2)] {
+        part.relay(Envelope::Call(EnvelopeCall { route, call, part: PART, command: commands::GitOpen::ID,
+            params: api::GitOpenParams { object: 7, key: key.clone() }.encoded() }), 0, &mut Out::default());
+        part.requests.insert(call + 10, (route, 7));
+    }
+    part.route_ended(500);
+    assert_eq!(part.hosts.keys().copied().collect::<Vec<_>>(), vec![(501, 7)]);
+    assert_eq!(part.requests.values().copied().collect::<Vec<_>>(), vec![(501, 7)]);
+}

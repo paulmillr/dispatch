@@ -242,7 +242,8 @@ impl Stream {
                     params.revision.as_ref().is_none_or(|expected| expected == r)
                         && i.size == r.size.saturating_sub(params.offset).min(params.length.unwrap_or(u64::MAX))
                 }) };
-                revision && i.lease.is_some() && i.root.as_ref().is_some_and(|r| r.object == key.1 && r.version > 0 && r.root.len() == 8 && r.count == i.size.div_ceil(filestates::state::CHUNK as u64))
+                revision && i.lease.is_some() && i.digest.as_ref().is_none_or(|d| d.len() == 32)
+                    && i.root.as_ref().is_some_and(|r| r.object == key.1 && r.version > 0 && r.root.len() == 8 && r.count == i.size.div_ceil(filestates::state::CHUNK as u64))
             });
             if !valid {
                 let read = self.receive.remove(&key).expect("the read owning its result");
@@ -258,7 +259,9 @@ impl Stream {
             let mut revision = info.root.as_ref().unwrap().root.clone(); revision.extend(info.size.to_le_bytes());
             let seed = self.copies.get(&(route,path.clone())).cloned();
             let own = read.own;
-            self.job(For::Open(key,own),Op::Open { spec:Spec { host:route.to_string(), path, revision, length:info.size }, seed });
+            let digest = info.digest.as_deref().map(|d| <filestates::state::Digest>::try_from(d).expect("a checked digest is 32 bytes"));
+            let host = cache_host(route, digest.is_some());
+            self.job(For::Open(key,own),Op::Open { spec:Spec { digest, host, path, revision, length:info.size }, seed });
             return true;
         }
         let Envelope::Notify(n) = envelope else { return false };
@@ -411,13 +414,13 @@ impl Stream {
                     self.preparing.remove(&object);
                     match result {
                         Ok(Ready::Source(disk,size)) => {
-                            let count = disk.len();
+                            let (count, digest) = (disk.len(), disk.digest());
                             let mut send = Send { lease,path:path.clone(),disk:Some(disk),resend:Resend::default(),runs:vec![(0,count as u64)],at:0,header:None,active:true };
                             let note = send.announce(object);
                             send.resend.sent(&note,now);
                             let Notify::Root(root) = note else { unreachable!() };
                             let mut bytes = Vec::new();
-                            commands::FilesRead::write_result(&api::FilesReadResult { path:path.clone(), root:Some(root), size, lease:Some(lease), revision },&mut bytes);
+                            commands::FilesRead::write_result(&api::FilesReadResult { path:path.clone(), root:Some(root), size, lease:Some(lease), revision, digest:Some(digest.to_vec()) },&mut bytes);
                             out.result(0,call,Outcome::Ok(bytes));
                             self.send.insert(object,send);
                             self.ready.push_back(object);
@@ -457,7 +460,7 @@ impl Stream {
                 assert!(self.completed.replace((due, super::work::Completion { id, value: Some((cache, result)) })).is_none(), "one disk job is active");
             } else {
                 let section=self.section.clone();
-                self.worker.as_mut().unwrap().submit(id,move || { let result = op.run(&mut cache,(&section,id)); (cache,result) }).unwrap_or_else(|_|panic!("idle file worker accepts one job"));
+                self.worker.as_mut().unwrap().submit(id,move || { let result = op.run(&mut cache,(&section,id)); (cache,result) }).map_err(|_|io::Error::new(io::ErrorKind::InvalidData,"the idle file worker refused its job (a replay that went elsewhere)"))?;
             }
             self.busy = Some((id,who));
         }
@@ -508,5 +511,53 @@ impl Stream {
         if !finished || self.completed.is_some() {return Ok(false)}
         self.close_error.take().map_or(Ok(true),Err)
     }
+    /// Host `route` ended: the floors of its retired reads, its stale and probing calls, its progress and the copies
+    /// its reads seeded from go (its numbers are never used again). Its reads in flight end through their lost answers.
+    pub fn route_ended(&mut self, route: u64) {
+        self.retired.retain(|(r, _), _| *r != route);
+        self.stale.retain(|(r, _), _| *r != route);
+        self.probes.retain(|(r, _), _| *r != route);
+        self.progress.retain(|(r, _), _| *r != route);
+        self.copies.retain(|(r, _), _| *r != route);
+    }
+
+    /// Tests: a route's read state as a read leaves it (a retired floor, a stale call, a probe, progress, a seed copy).
+    #[cfg(test)]
+    pub(super) fn remember(&mut self, route: u64, object: u32, call: u64) {
+        self.retired.insert((route, object), 1);
+        self.stale.insert((route, call), object);
+        self.probes.insert((route, call + 100), object);
+        self.progress.insert((route, object), (0, 1));
+        self.copies.insert((route, b"/work/file".to_vec()), PathBuf::from("/cache/entry"));
+    }
+
+    /// Tests: the routes any of that state is kept for.
+    #[cfg(test)]
+    pub(super) fn routes(&self) -> Vec<u64> {
+        let mut routes: Vec<u64> = self.retired.keys().map(|k| k.0).chain(self.stale.keys().map(|k| k.0)).chain(self.probes.keys().map(|k| k.0))
+            .chain(self.progress.keys().map(|k| k.0)).chain(self.copies.keys().map(|k| k.0)).collect();
+        routes.sort(); routes.dedup(); routes
+    }
+
     pub fn end(&mut self) { self.receive.clear(); self.send.clear(); self.preparing.clear(); self.queue.clear(); self.completed.take(); self.cache.take(); self.worker.take(); }
+}
+
+/// What a host's copy is scoped by, never this helper's route number alone, which another helper (another session)
+/// gives another host. A copy whose source said its content's full digest is named by its content: checked against
+/// that digest when it is filled and whenever it is used again (cache.rs `whole`), it is the same bytes whichever host
+/// it came from, so it is shared, never another file's. One without a digest (an older helper) is this session's alone.
+/// (Not the host's own identity: what a host says it is, its machine and boot ids, is private to its recordings, which
+/// the replay scrub rewrites, and a name hashed from it could not be.)
+pub(super) fn cache_host(route: u64, digest: bool) -> String {
+    if digest { "content".into() } else { format!("session {} route {route}", session()) }
+}
+
+/// This helper's own session, for copies only it may use (a source that says no digest): its process and when it
+/// started, which no other helper shares.
+fn session() -> &'static str {
+    static SESSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SESSION.get_or_init(|| {
+        let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        format!("{}.{started}", std::process::id())
+    })
 }

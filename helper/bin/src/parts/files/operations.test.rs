@@ -311,7 +311,7 @@ fn zero_retention_cleans_released_entries_of_every_size() {
     let content = include_bytes!("../../../Cargo.toml").repeat(2);
     for length in [0,1,CHUNK+1] {
         let bytes = &content[..length];
-        let spec = Spec { host:String::new(),path:format!("/{length}").into_bytes(),revision:Vec::new(),length:length as u64 };
+        let spec = Spec { digest: None, host:String::new(),path:format!("/{length}").into_bytes(),revision:Vec::new(),length:length as u64 };
         let Open::Pending(mut writer) = cache.begin(APP,spec.clone()).unwrap() else { panic!("new entry") };
         for (index,chunk) in bytes.chunks(CHUNK).enumerate() { writer.put(index as u64,chunk).unwrap(); }
         let first = cache.finish(writer,State::new(1,bytes).root()).unwrap();

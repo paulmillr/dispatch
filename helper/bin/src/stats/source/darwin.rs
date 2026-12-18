@@ -62,6 +62,8 @@ unsafe extern "C" {
         new: *const c_void,
         new_length: usize,
     ) -> i32;
+    // Intel Macs: the 64-bit-inode struct statfs is getfsstat$INODE64's (the bare name is the legacy layout).
+    #[cfg_attr(target_arch = "x86_64", link_name = "getfsstat$INODE64")]
     pub(super) fn getfsstat(value: *mut Statfs, size: i32, flags: i32) -> i32;
     pub(super) fn setpriority(which: i32, who: u32, priority: i32) -> i32;
 }

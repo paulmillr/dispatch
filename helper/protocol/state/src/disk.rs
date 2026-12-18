@@ -39,11 +39,13 @@ pub struct Disk {
     tree: Tree,
     /// The file hashed last, and its length then.
     file: Option<(Box<dyn Source>, u64, u64)>,
+    /// The hashed content's full digest (`Digest`).
+    digest: Digest,
 }
 
 impl Default for Disk {
     fn default() -> Self {
-        Self { version: 0, tree: Tree::new(Vec::new()), file: None }
+        Self { version: 0, tree: Tree::new(Vec::new()), file: None, digest: sha256::State::new().finish() }
     }
 }
 
@@ -64,7 +66,11 @@ fn fill(file: &dyn Source, at: u64, buffer: &mut [u8]) -> io::Result<usize> {
 pub const MAX_FILE: u64 = 64 << 30;
 
 /// Hashes a file window in one pass, `FANOUT` chunks a read: its chunks' leaves, and the length read.
-fn leaves(file: &dyn Source, offset: u64, length: u64) -> io::Result<(Vec<Hash>, u64)> {
+/// The SHA-256 over the full 32-byte SHA-256 of each chunk, in order: the content's 256-bit digest (`files_read_result`'s
+/// `digest`), from the hashes the tree's leaves are cut from.
+pub type Digest = [u8; 32];
+
+fn leaves(file: &dyn Source, offset: u64, length: u64) -> io::Result<(Vec<Hash>, u64, Digest)> {
     // Bound the window at the current EOF. Callers that need a revision check metadata around this read.
     let length = file.length()?.saturating_sub(offset).min(length);
     if length > MAX_FILE {
@@ -72,17 +78,19 @@ fn leaves(file: &dyn Source, offset: u64, length: u64) -> io::Result<(Vec<Hash>,
     }
     let hint = (length.div_ceil(CHUNK as u64) as usize).min(1 << 18);
     let (mut leaves, mut buffer, mut size) = (Vec::with_capacity(hint), vec![0; FANOUT * CHUNK], 0);
+    let mut digest = sha256::State::new();
     for _ in 0.. {
         let take = (length-size).min(buffer.len() as u64) as usize;
         let n = fill(file, offset+size, &mut buffer[..take])?;
         let chunks: Vec<&[u8]> = buffer[..n].chunks(CHUNK).collect();
         let mut hashes = vec![[0; 32]; chunks.len()];
         sha256::batch(&chunks, &mut hashes);
+        hashes.iter().for_each(|hash| digest.update(hash));
         leaves.extend(hashes.iter().map(|hash| <[u8; 8]>::try_from(&hash[..8]).expect("a leaf is eight bytes")));
         size += n as u64;
         if n < take || size == length { break }
     }
-    Ok((leaves, size))
+    Ok((leaves, size, digest.finish()))
 }
 
 impl Disk {
@@ -97,7 +105,8 @@ impl Disk {
     /// A window of a file as a state. Offsets past EOF and zero lengths are empty; chunk offsets stay relative to
     /// the window, so every receiver uses the same store and recovery protocol as for a whole file.
     pub fn range(&mut self, file: impl Source + 'static, offset: u64, length: u64, recovery: Recovery) -> io::Result<Option<Runs>> {
-        let (leaves, size) = leaves(&file, offset, length)?;
+        let (leaves, size, digest) = leaves(&file, offset, length)?;
+        self.digest = digest;
         let changed = runs((0..leaves.len()).filter(|&index| self.tree.node(Node { level: 0, index }) != Some(leaves[index])));
         let before = self.version;
         if !changed.is_empty() || leaves.len() != self.tree.len() || before == 0 {
@@ -110,6 +119,8 @@ impl Disk {
     pub fn version(&self) -> u64 { self.version }
     pub fn len(&self) -> usize { self.tree.len() }
     pub fn root(&self) -> Hash { self.tree.root() }
+    /// The content hashed last: its full 256-bit digest (`Digest`).
+    pub fn digest(&self) -> Digest { self.digest }
     pub fn announce(&self, object: u32) -> Notify { announce(self.version, &self.tree, object) }
 
     /// As `State::answer`: a reply, or the positions to send after the root (each read with `chunk`).
@@ -149,8 +160,14 @@ impl Cached {
     /// The state `file` holds (an empty one for a new download; after a restart, the partial file): its chunks, hashed
     /// in one pass, are a replica's candidates (`Replica::from`); a walk finds the wrong ones.
     pub fn open(file: File) -> io::Result<State<Cached>> {
-        let (leaves, size) = leaves(&file, 0, u64::MAX)?;
-        Ok(State { version: 0, chunks: Cached { file, count: leaves.len(), size, short: BTreeMap::new(), parked: crate::Parked::default(), parked_short: BTreeMap::new(), length: size }, tree: Tree::new(leaves) })
+        Ok(Self::open_with_digest(file)?.0)
+    }
+
+    /// As `open`, with what the file holds's full digest (`Digest`): a finished copy is checked against the one its
+    /// source said.
+    pub fn open_with_digest(file: File) -> io::Result<(State<Cached>, Digest)> {
+        let (leaves, size, digest) = leaves(&file, 0, u64::MAX)?;
+        Ok((State { version: 0, chunks: Cached { file, count: leaves.len(), size, short: BTreeMap::new(), parked: crate::Parked::default(), parked_short: BTreeMap::new(), length: size }, tree: Tree::new(leaves) }, digest))
     }
 
     pub fn file(&self) -> &File { &self.file }

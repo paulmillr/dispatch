@@ -330,3 +330,27 @@ fn windows() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+/// The full digest is the SHA-256 over each chunk's full SHA-256, in order: the same where a file is served (`Disk`)
+/// and where its copy is checked (`Cached::open_with_digest`), and another for other bytes of the same size.
+#[test]
+fn the_full_digest_is_over_the_chunks_full_hashes() {
+    let directory = std::env::temp_dir().join(format!("dispatch-state-digest-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("file");
+    let bytes: Vec<u8> = (0..(CHUNK * 3 + 17)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut disk = Disk::default();
+    disk.range(std::fs::File::open(&path).unwrap(), 0, bytes.len() as u64, Recovery::Ask).unwrap();
+    let mut expected = messages::sha256::State::new();
+    for chunk in bytes.chunks(CHUNK) { expected.update(&messages::sha256::hash(chunk)); }
+    let expected = expected.finish();
+    assert_eq!(disk.digest(), expected);
+    assert_eq!(Cached::open_with_digest(std::fs::File::open(&path).unwrap()).unwrap().1, expected);
+    let mut other = bytes.clone();
+    other[CHUNK * 2] ^= 1;
+    std::fs::write(&path, &other).unwrap();
+    assert_ne!(Cached::open_with_digest(std::fs::File::open(&path).unwrap()).unwrap().1, expected);
+    assert_eq!(Disk::default().digest(), messages::sha256::State::new().finish(), "nothing hashed: the empty digest");
+    std::fs::remove_dir_all(directory).unwrap();
+}

@@ -117,3 +117,25 @@ fn a_stalled_sample_does_not_hold_the_carrier_heartbeat() {
     parts.end(3_001);
     parts.finish().unwrap();
 }
+
+/// A host's sends in pieces are kept by its route only while the route lasts (`route_ended`), and none outlive the
+/// link (`end`): route numbers are never used again, so a kept one would stay for the helper's life.
+#[test]
+fn a_hosts_pieces_go_with_its_route_and_the_link() {
+    if isolation::isolated() { return; }
+    let reads = recorded();
+    let envelope = |route, value: notify::Stats| {
+        let value = api::Notify::Stats(value);
+        let (part, notify) = value.id();
+        Envelope::Notify(EnvelopeNotify { route, part, notify, data: value.encoded() })
+    };
+    let mut sent = State::default();
+    let pieces: Vec<_> = sent.send(0, &statistics::encode(&reads[..2]), Recovery::Replace).into_iter().map(statistics::carry).collect();
+    let mut part = Stats::new(Helper::fixture(false)).unwrap();
+    for route in [3, 4] { part.heard(route, envelope(route, pieces[0].clone()), 0, &mut Out::default()); }
+    assert_eq!(part.hosts.keys().copied().collect::<Vec<_>>(), vec![3, 4]);
+    part.route_ended(3);
+    assert_eq!(part.hosts.keys().copied().collect::<Vec<_>>(), vec![4]);
+    part.end(0);
+    assert!(part.hosts.is_empty());
+}

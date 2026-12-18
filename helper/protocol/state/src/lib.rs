@@ -13,7 +13,7 @@ pub mod link;
 mod resend;
 pub mod table;
 
-pub use disk::{Cached, Disk, Source};
+pub use disk::{Cached, Digest, Disk, Source};
 pub use resend::Resend;
 use hash::{Hash, Node, Step, Tree, Walk, leaf};
 pub use table::{Change, Table};

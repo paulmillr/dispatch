@@ -99,7 +99,10 @@ fn objectless_events_broadcast_and_disconnect_releases_only_its_source() {
     let mut table = Table::<u16>::default();
     table.send(1, 0, call(1, 1)).unwrap();
     table.send(2, 0, call(1, 1)).unwrap();
-    let global = Envelope::Notify(EnvelopeNotify { route: 0, part: u16::MAX, notify: 0, data: vec![7] });
+    // pty.event may name no terminal: naming none, it is every source's.
+    let event = Notify::Pty(notify::Pty::Event(Default::default()));
+    let (part, id) = event.id();
+    let global = Envelope::Notify(EnvelopeNotify { route: 0, part, notify: id, data: event.encoded() });
     assert_eq!(table.receive(global.clone()).unwrap(), vec![(1, None, global.clone()), (2, None, global.clone())]);
     assert_eq!(table.forget(1), vec![Envelope::Cancel(EnvelopeCancel { route: 0, call: 1 })]);
     assert_eq!(table.receive(state(1)).unwrap(), Vec::new());
@@ -158,4 +161,53 @@ fn a_closed_objects_number_is_forgotten_once_its_close_is_answered() {
     assert_eq!(link.sizes(), [0, 0, 0, 0]);
     // The same object opened again: a number of its own.
     assert_eq!(link.send(1, 0, call(1_000, 1)).unwrap(), Some(call(201, 101)));
+}
+
+/// A notification about an object reaches only that object's owner: one whose object reference is missing (a cut
+/// payload, an empty one) or which this version does not know is nobody's, never every source's; one that may name no
+/// object still goes to every source.
+#[test]
+fn object_notifications_without_their_object_or_unknown_ones_reach_no_source() {
+    let mut table = Table::<u16>::default();
+    assert_eq!(table.send(1, 0, call(1, 1)).unwrap(), Some(call(1, 1)));
+    assert_eq!(table.send(2, 0, call(1, 1)).unwrap(), Some(call(2, 2)));
+    assert_eq!(table.receive(result(1)).unwrap().len(), 1);
+    assert_eq!(table.receive(result(2)).unwrap().len(), 1);
+    // Its owner hears it.
+    assert_eq!(table.receive(state(2)).unwrap(), vec![(2, None, state(1))]);
+    let Envelope::Notify(whole) = state(2) else { unreachable!() };
+    for data in [Vec::new(), vec![0]] {
+        let cut = Envelope::Notify(EnvelopeNotify { data, ..whole.clone() });
+        assert_eq!(table.receive(cut).unwrap_or_default(), Vec::new(), "a mux.backends without its object");
+    }
+    let unknown = Envelope::Notify(EnvelopeNotify { notify: u16::MAX, ..whole.clone() });
+    assert_eq!(table.receive(unknown.clone()).unwrap(), Vec::new(), "a notification this version does not know, among two sources");
+    // With one source it can only be that one's (a newer host's part, passed on as it came).
+    let mut single = Table::<u16>::default();
+    single.send(4, 0, call(1, 1)).unwrap();
+    assert_eq!(single.receive(unknown.clone()).unwrap(), vec![(4, None, unknown)]);
+    // One that may name no object (pty.event's is optional): naming none, every source's.
+    let event = Notify::Pty(notify::Pty::Event(Default::default()));
+    let (part, id) = event.id();
+    let event = Envelope::Notify(EnvelopeNotify { route: 0, part, notify: id, data: event.encoded() });
+    let mut sources = table.receive(event.clone()).unwrap().into_iter().map(|(source, ..)| source).collect::<Vec<_>>();
+    sources.sort();
+    assert_eq!(sources, vec![1, 2]);
+}
+
+/// A result whose object reference is missing does not read (`objects_mut` rejects it): it is never passed on with
+/// object 0 untranslated.
+#[test]
+fn a_required_object_reference_missing_from_a_payload_does_not_read() {
+    use messages::api::{MuxBackendsState, Notify};
+    let whole = MuxBackendsState { object: 5, ..Default::default() };
+    let mut bytes = Vec::new();
+    whole.write(&mut bytes);
+    let (part, id) = Notify::Mux(notify::Mux::Backends(whole)).id();
+    let mut seen = Vec::new();
+    assert!(Notify::objects(part, id, &bytes, &mut |object| seen.push(object)).is_some());
+    assert_eq!(seen, vec![5]);
+    assert_eq!(Notify::objects(part, id, &[], &mut |_| panic!("no object to visit")), None);
+    assert_eq!(messages::api::Notify::object_scoped(part, id), Some(true));
+    assert_eq!(messages::api::Notify::object_scoped(part, u16::MAX), None);
 }

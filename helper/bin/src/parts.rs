@@ -130,6 +130,10 @@ pub trait Part {
     /// Release shared physical resources after every controller has finished using them.
     fn release(&mut self, _reason: Close, _now: u64, _out: &mut Out) -> std::io::Result<bool> { Ok(true) }
 
+    /// Host `route` ended and everything that came on it has gone through the parts (its lost answers too): what a
+    /// part keeps for that route goes (route numbers are never reused, so nothing would ever look it up again).
+    fn route_ended(&mut self, _route: u64) {}
+
     /// The link ended: what it holds for the link closes.
     fn end(&mut self, _now: u64) {}
 

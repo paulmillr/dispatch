@@ -478,6 +478,12 @@ impl Part for Git {
         self.closing=true;self.calls.clear();let result=self.native.close();self.closed=!matches!(&result,Ok(false));result
     }
 
+    /// A host's replicas and the calls asked on its route end with it.
+    fn route_ended(&mut self, route: u64) {
+        self.hosts.retain(|(r, _), _| *r != route);
+        self.requests.retain(|_, (r, _)| *r != route);
+    }
+
     /// The link ended after the worker's accepted effects and destructors finished.
     fn end(&mut self, _now: u64) {
         #[cfg(feature = "local")]

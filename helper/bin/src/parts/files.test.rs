@@ -121,7 +121,7 @@ fn a_dropped_writer_frees_its_entry_while_a_child_starts() {
     use std::os::unix::process::CommandExt;
     let root = scratch("inherited");
     let mut cache = Cache::open(&root.join("cache"), 0, std::sync::Arc::new(source::Native::default())).unwrap();
-    let spec = Spec { host: String::new(), path: "/a".into(), revision: vec![1], length: 1 };
+    let spec = Spec { digest: None, host: String::new(), path: "/a".into(), revision: vec![1], length: 1 };
     let Open::Pending(writer) = cache.begin(APP, spec.clone()).unwrap() else { panic!("a new entry is pending") };
     let ((mut forked, mut told), (mut go, mut wait)) = (UnixStream::pair().unwrap(), UnixStream::pair().unwrap());
     let mut child = std::process::Command::new("true");
@@ -613,7 +613,7 @@ fn disk_cache_resumes_and_checks_the_state_tree() {
     let root = scratch("disk-cache");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../protocol/swift/Sources/DispatchWire/Api.swift");
     let bytes = std::fs::read(&source).unwrap();
-    let spec = Spec { host: "host".into(), path: "/source".into(), revision: b"revision".to_vec(), length: bytes.len() as u64 };
+    let spec = Spec { digest: None, host: "host".into(), path: "/source".into(), revision: b"revision".to_vec(), length: bytes.len() as u64 };
     let mut disk = Disk::default();
     disk.send(std::fs::File::open(&source).unwrap(), Recovery::Ask).unwrap();
     let mut cache = Cache::open(&root.join("cache"), 0, std::sync::Arc::new(source::Native::default())).unwrap();
@@ -681,14 +681,14 @@ fn disk_cache_keeps_identity_and_rejects_changed_completed_data() {
     use filestates::state::{CHUNK, cut};
     let root = scratch("disk-identity");
     let bytes = include_bytes!("../../Cargo.toml");
-    let spec = Spec { host: "host".into(), path: "/source".into(), revision: vec![1], length: bytes.len() as u64 };
+    let spec = Spec { digest: None, host: "host".into(), path: "/source".into(), revision: vec![1], length: bytes.len() as u64 };
     let mut cache = Cache::open(&root.join("cache"), u64::MAX, std::sync::Arc::new(source::Native::default())).unwrap();
     let Open::Pending(mut writer) = cache.begin(APP, spec.clone()).unwrap() else { panic!("new entry") };
     for (index, chunk) in cut(bytes).enumerate().rev() { writer.put(index as u64, chunk).unwrap(); }
     let expected = State::new(1, bytes).root();
     let ticket = cache.finish(writer, expected).unwrap();
     let Open::Pending(other) = cache.begin(APP, Spec { revision: vec![2], ..spec.clone() }).unwrap() else { panic!("another revision") };
-    assert_ne!(spec.name(), Spec { host: "another".into(), ..spec.clone() }.name());
+    assert_ne!(spec.name(), Spec { digest: None, host: "another".into(), ..spec.clone() }.name());
     assert_ne!(spec.name(), Spec { path: "/another".into(), ..spec.clone() }.name());
     assert_eq!(other.count(), bytes.len().div_ceil(CHUNK) as u64);
     drop(other);
@@ -705,7 +705,7 @@ fn disk_cache_keeps_identity_and_rejects_changed_completed_data() {
 fn partial_downloads_no_writer_holds_are_evicted_for_size_last() {
     use filestates::state::cut;
     let bytes = include_bytes!("../../Cargo.toml");
-    let spec = |path: &str| Spec { host: "host".into(), path: path.into(), revision: vec![1], length: bytes.len() as u64 };
+    let spec = |path: &str| Spec { digest: None, host: "host".into(), path: path.into(), revision: vec![1], length: bytes.len() as u64 };
     let partial = |cache: &mut Cache, path: &str| {
         let Open::Pending(mut writer) = cache.begin(APP, spec(path)).unwrap() else { panic!("new entry") };
         for (index, chunk) in cut(bytes).enumerate() { writer.put(index as u64, chunk).unwrap(); }
@@ -742,7 +742,7 @@ fn fixture_cache_paths_are_physical_private_and_stable() {
     assert_eq!(Cache::fixture(&base, &pattern.with_file_name("other-%p.rpl.zst")).unwrap(), root);
     assert_ne!(Cache::fixture(&base, &base.join("other-case/helper-%p.rpl.zst")).unwrap(), root);
     let bytes = b"fixture file contents";
-    let spec = Spec { host: "host".into(), path: b"/etc/hostname".to_vec(), revision: b"revision".to_vec(), length: bytes.len() as u64 };
+    let spec = Spec { digest: None, host: "host".into(), path: b"/etc/hostname".to_vec(), revision: b"revision".to_vec(), length: bytes.len() as u64 };
     let mut cache = Cache::open(&root, 0, std::sync::Arc::new(source::Native::default())).unwrap();
     let Open::Pending(mut writer) = cache.begin(APP, spec.clone()).unwrap() else { panic!("first read") };
     writer.put(0, bytes).unwrap();
@@ -786,4 +786,72 @@ fn a_listing_is_cut_below_the_envelope_limit_and_says_so() {
     let few = api::FilesListing { entries: (0..10).map(|n| entry(n, false)).collect(), identity: None };
     assert_eq!(bounded(few.clone()), (few, false));
     assert!(hosted(&notify::Files::Listing(api::FilesListingUpdate { listing: many, ..Default::default() })).is_err(), "a host's listing past the bound");
+}
+
+/// A host's listings and probes, and the floors and seeds its reads left (`Stream`), are kept by its route only while it
+/// lasts (`route_ended`): another route's stay. Route numbers are never used again, so a kept one would stay for the
+/// helper's life.
+#[test]
+fn a_hosts_listings_probes_and_read_state_go_with_its_route() {
+    if isolation::isolated() { return; }
+    let root = scratch("route-ended");
+    let mut parent = Files::new(Helper::fixture(false), &root.join("cache")).unwrap();
+    let params = api::FilesOpenParams { object: 3, path: b"/work".to_vec(), deep: false }.encoded();
+    for (route, call) in [(9, 1), (10, 2)] {
+        parent.relay(Envelope::Call(EnvelopeCall { route, call, part: PART, command: commands::FilesOpen::ID, params: params.clone() }), 0, &mut Out::default());
+        parent.probes.insert((route, call + 10), 3);
+        parent.stream.remember(route, 3, call);
+    }
+    parent.route_ended(9);
+    assert_eq!(parent.hosts.keys().copied().collect::<Vec<_>>(), vec![(10, 3)]);
+    assert_eq!(parent.probes.keys().map(|(route, _)| *route).collect::<Vec<_>>(), vec![10]);
+    assert_eq!(parent.stream.routes(), vec![10]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A host's copy is never keyed by this helper's route number alone (each helper numbers its routes from 1, so another
+/// session's route 1 is another host): with its content's full digest it is named by its content, the same on any
+/// route; without one it is this session's alone, on that route.
+#[test]
+fn read_cache_keys_hosts_by_content_and_reuses_across_sessions_only_with_a_digest() {
+    assert_eq!(stream::cache_host(1, true), stream::cache_host(7, true), "the same bytes on any route");
+    let unsure = stream::cache_host(1, false);
+    assert!(unsure.starts_with("session ") && unsure.ends_with(" route 1"), "no digest: this session's alone ({unsure})");
+    assert_ne!(unsure, stream::cache_host(2, false));
+    assert_ne!(unsure, stream::cache_host(1, true));
+}
+
+/// A copy keyed by its source's full digest is checked against it when it is filled and whenever it is used again: a
+/// copy with other bytes under the same tree size and name is refused, and the digest is part of the name.
+#[test]
+fn a_copy_is_filled_and_used_again_only_for_its_sources_full_digest() {
+    use filestates::state::{CHUNK, Disk, cut};
+    let root = scratch("digest");
+    let bytes = include_bytes!("../../Cargo.toml");
+    let source = root.join("source");
+    std::fs::write(&source, bytes).unwrap();
+    // As a serving helper hashes the file it reads.
+    let mut disk = Disk::default();
+    disk.range(std::fs::File::open(&source).unwrap(), 0, bytes.len() as u64, filestates::state::Recovery::Ask).unwrap();
+    let digest = disk.digest();
+    let expected = State::new(1, bytes).root();
+    assert_eq!(expected, disk.root());
+    let spec = Spec { digest: Some(digest), host: stream::cache_host(1, true), path: "/source".into(), revision: expected.to_vec(), length: bytes.len() as u64 };
+    assert_ne!(spec.name(), Spec { digest: None, ..spec.clone() }.name());
+    let mut cache = Cache::open(&root.join("cache"), u64::MAX, std::sync::Arc::new(source::Native::default())).unwrap();
+    // Another source's digest for the same name's bytes: the filled copy is refused.
+    let mut wrong = digest;
+    wrong[0] ^= 1;
+    let Open::Pending(mut writer) = cache.begin(APP, Spec { digest: Some(wrong), ..spec.clone() }).unwrap() else { panic!("new entry") };
+    for (index, chunk) in cut(bytes).enumerate() { writer.put(index as u64, chunk).unwrap(); }
+    assert_eq!(cache.finish(writer, expected).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+    // Its own: filled, then used again; changed bytes after it are refused.
+    let Open::Pending(mut writer) = cache.begin(APP, spec.clone()).unwrap() else { panic!("new entry") };
+    for (index, chunk) in cut(bytes).enumerate() { writer.put(index as u64, chunk).unwrap(); }
+    let ticket = cache.finish(writer, expected).unwrap();
+    assert!(cache.release(APP, ticket.id));
+    let Open::Ready(again) = cache.begin(APP, spec.clone()).unwrap() else { panic!("a ready copy") };
+    assert!(cache.release(APP, again.id));
+    assert_eq!(bytes.len().div_ceil(CHUNK), disk.len());
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -82,6 +82,30 @@ fn walk(m: Mark, d: &Definitions, k: &Kind, body: bool, clock: bool) -> String {
     }
 }
 
+/// Whether a value of `kind` always holds an object reference (an absent one is not "none": its default would name
+/// object 0): one itself, or a message or struct with such a field, or a union all of whose variants hold one. A list
+/// or an optional may hold none.
+fn requires(d: &Definitions, kind: &Kind) -> bool {
+    fn visit(d: &Definitions, k: &Kind, seen: &mut Vec<String>) -> bool {
+        match k {
+            Kind::Scalar(Scalar::Object) => true,
+            Kind::Bounded(k, _) => visit(d, k, seen),
+            Kind::Named(n) if !seen.contains(n) => {
+                seen.push(n.clone());
+                let held = match &d.get(n).unwrap().body {
+                    Body::Message(f) | Body::Struct(f) => f.iter().any(|f| visit(d, &f.kind, seen)),
+                    Body::Union(v) => !v.is_empty() && v.iter().all(|v| v.kind.as_ref().is_some_and(|k| visit(d, k, seen))),
+                    _ => false,
+                };
+                seen.pop();
+                held
+            }
+            _ => false,
+        }
+    }
+    visit(d, kind, &mut Vec::new())
+}
+
 fn entry(m: Mark, d: &Definitions, k: &Kind) -> String {
     let walk = walk(m, d, k, true, false);
     format!("{{ let mut c = messages::wire::Cursor::new(bytes); let mut out = Vec::new(); {walk} out.extend(c.rest()); Some(out) }}")
@@ -115,7 +139,10 @@ pub(crate) fn rust(api: &Api) -> String {
                             };
                             format!("let bytes = &bytes[at..end]; let mut c = messages::wire::Cursor::new(bytes); {change}")
                         } else { "out.extend(&bytes[at..end]);".into() };
-                        code += &format!("if c.more() {{ let at = bytes.len() - c.left(); {{ let c = &mut c; {take} }} let end = bytes.len() - c.left(); {{ {map} }} }}");
+                        // A message's field an older writer lacked takes its default; but a missing object reference
+                        // (a cut payload: no version appended one) would read as object 0, so it is malformed.
+                        let missing = if m == Mark::Objects && !fixed && requires(d, &field.kind) { " else { return None; }" } else { "" };
+                        code += &format!("if c.more() {{ let at = bytes.len() - c.left(); {{ let c = &mut c; {take} }} let end = bytes.len() - c.left(); {{ {map} }} }}{missing}");
                     }
                     code + "out.extend(c.rest()); Some(out)"
                 }
@@ -139,6 +166,15 @@ pub(crate) fn rust(api: &Api) -> String {
             let code = format!("match (part, id) {{ {arms} _ => Some(bytes.to_vec()) }}");
             let method = if result { format!("result_{walked}") } else { walked.to_string() };
             out += &format!("#[allow(unused_variables)]\nimpl {name} {{\n{}\n}}\n", methods(m, &method, &code, "part: u16, id: u16, ", "part, id, "));
+            if m == Mark::Objects && name == "Notify" {
+                // Who a relayed notification is for: the owner of the object it names, or (naming none) every source.
+                let scopes: String = entries.iter().map(|e| {
+                    let kind = if e.params.is_none() { e.kind.clone() } else { e.params.as_ref().map(|p| Kind::Named(p.clone())) };
+                    let scoped = kind.as_ref().is_some_and(|k| requires(d, k));
+                    format!("({}, {}) => Some({scoped}),", e.part.0, e.id)
+                }).collect();
+                out += &format!("impl Notify {{\n    /// Whether this notification always names an object (it is for that object's owner: Some(true)), may name\n    /// none (Some(false): naming none, it is every source's), or is one this version does not know (None).\n    pub fn object_scoped(part: u16, id: u16) -> Option<bool> {{\n        match (part, id) {{ {scopes} _ => None }}\n    }}\n}}\n");
+            }
         }
     }
     out + &format!("#[cfg(test)]\n#[test]\nfn generated_object_accessors_round_trip_every_definition() {{\n{tests}}}\n")

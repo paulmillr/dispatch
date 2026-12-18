@@ -254,7 +254,7 @@ impl Files {
     fn copy(&mut self, call: u64, p: &api::FilesReadParams, bytes: &[u8], out: &mut Out) -> Result<(), String> {
         let start = usize::try_from(p.offset).unwrap_or(usize::MAX).min(bytes.len());
         let bytes = &bytes[start..start + (bytes.len() - start).min(usize::try_from(p.length.unwrap_or(u64::MAX)).unwrap_or(usize::MAX))];
-        let spec = Spec { host: String::new(), path: stream::named(p), revision: [(start as u64).to_le_bytes(), (bytes.len() as u64).to_le_bytes()].concat(), length: bytes.len() as u64 };
+        let spec = Spec { digest: None, host: String::new(), path: stream::named(p), revision: [(start as u64).to_le_bytes(), (bytes.len() as u64).to_le_bytes()].concat(), length: bytes.len() as u64 };
         let ticket = match self.cache.begin(APP, spec).map_err(|e| e.to_string())? {
             Open::Ready(ticket) => ticket,
             Open::Pending(mut writer) => {
@@ -380,7 +380,7 @@ impl Files {
                 let revision = metadata;
                 let identity = [revision.encoded(),read.offset.to_le_bytes().to_vec(),length.to_le_bytes().to_vec()].concat();
                 read.revision = Some(revision);
-                let spec = Spec { host: String::new(), path: read.path.as_os_str().as_bytes().to_vec(), revision:identity, length };
+                let spec = Spec { digest: None, host: String::new(), path: read.path.as_os_str().as_bytes().to_vec(), revision:identity, length };
                 match self.cache.begin(APP, spec).map_err(|e| e.to_string())? {
                     Open::Ready(ticket) => return Ok(Some(ticket)),
                     Open::Pending(writer) => read.writer = Some(writer),
@@ -763,6 +763,13 @@ impl Part for Files {
         if self.close_error.is_none() { self.packs.closed(); }
         self.closed=true;
         self.close_error.take().map_or(Ok(true),Err)
+    }
+
+    /// A host's listings and probes end with its route, and so does what its reads kept for it (`Stream`).
+    fn route_ended(&mut self, route: u64) {
+        self.hosts.retain(|(r, _), _| *r != route);
+        self.probes.retain(|(r, _), _| *r != route);
+        self.stream.route_ended(route);
     }
 
     /// The link ended: its opens close, its reads stop (a partial copy stays for the next read to go on with), its

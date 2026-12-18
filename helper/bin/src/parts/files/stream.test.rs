@@ -127,7 +127,7 @@ fn a_large_file_never_exceeds_a_slow_links_budget() {
         let expected = std::fs::read(&path).unwrap();
         assert!(expected.len() > BUDGET * 100);
         let mut cache = Cache::open(&root.join("cache"), 0, std::sync::Arc::new(super::super::source::Native::default())).unwrap();
-        let Open::Pending(writer) = cache.begin(APP, Spec { host: "source".into(), path: "/file".into(), revision: vec![1], length: expected.len() as u64 }).unwrap() else { unreachable!() };
+        let Open::Pending(writer) = cache.begin(APP, Spec { digest: None, host: "source".into(), path: "/file".into(), revision: vec![1], length: expected.len() as u64 }).unwrap() else { unreachable!() };
         let replica = Some(Replica::from(filestates::state::Cached::open(writer.file().unwrap()).unwrap()));
         let peak = Arc::new(Mutex::new(0));
         let input = api::Envelope::Call(api::EnvelopeCall { route: 0, call: 1, part: PART, command: commands::FilesRead::ID,

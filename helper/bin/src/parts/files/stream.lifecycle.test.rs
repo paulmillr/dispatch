@@ -13,9 +13,17 @@ fn read(call: u64) -> Envelope {
         params:api::FilesReadParams { object:7,path:b"/remote/source".to_vec(), ..Default::default() }.encoded() })
 }
 
+/// The full digest a serving helper says of `bytes` (filestates `Digest`: over each chunk's full SHA-256).
+fn digest(bytes: &[u8]) -> filestates::state::Digest {
+    let mut digest = messages::sha256::State::new();
+    for chunk in bytes.chunks(filestates::state::CHUNK) { digest.update(&messages::sha256::hash(chunk)); }
+    digest.finish()
+}
+
 fn answer(stream: &mut Stream, state: &State, out: &mut Out) {
     let Notify::Root(root) = state.announce(7) else { unreachable!() };
-    let info = api::FilesReadResult { path:b"/remote/cache/file".to_vec(),lease:Some(root.version),size:state.bytes().len() as u64,root:Some(root), ..Default::default() };
+    let info = api::FilesReadResult { path:b"/remote/cache/file".to_vec(),lease:Some(root.version),size:state.bytes().len() as u64,root:Some(root),
+        digest:Some(digest(&state.bytes()).to_vec()), ..Default::default() };
     let mut value = Vec::new();commands::FilesRead::write_result(&info,&mut value);
     let own = stream.receive[&(9,7)].own;
     assert!(stream.heard(9,&Envelope::Result(api::EnvelopeResult { route:9,call:own,outcome:Outcome::Ok(value) }),0,out));
@@ -28,13 +36,14 @@ fn wait(stream: &mut Stream, out: &mut Out) {
 }
 
 #[test]
+/// Another session's partial copy of the same bytes (its source said their full digest) is gone on with.
 fn a_host_receiver_resumes_a_partial_and_releases_after_cleanup() {
     let root = root("resume");
     let bytes = include_bytes!("../../../Cargo.toml");
     let state = State::new(20,bytes);
     let mut revision = state.root().to_vec();revision.extend((bytes.len() as u64).to_le_bytes());
     let mut cache = Cache::open(&root.join("cache"),0,std::sync::Arc::new(super::super::source::Native::default())).unwrap();
-    let super::super::cache::Open::Pending(mut writer) = cache.begin(super::super::APP,Spec { host:"9".into(),path:"/remote/source".into(),revision,length:bytes.len() as u64 }).unwrap() else { unreachable!() };
+    let super::super::cache::Open::Pending(mut writer) = cache.begin(super::super::APP,Spec { digest: Some(digest(bytes)), host:cache_host(9,true),path:"/remote/source".into(),revision,length:bytes.len() as u64 }).unwrap() else { unreachable!() };
     writer.put(0,state.chunk(0).unwrap()).unwrap();
     drop(writer);drop(cache);
     let mut stream = Stream::new(&root.join("cache"),std::sync::Arc::new(super::super::source::Native::default())).unwrap();
@@ -144,7 +153,7 @@ fn a_full_disk_replica_spare_buffer_accepts_its_missing_prefix() {
     let bytes = include_bytes!("../../../Cargo.toml").repeat(128);
     let state = State::new(1,&bytes);
     let mut cache = Cache::open(&root.join("cache"),0,std::sync::Arc::new(super::super::source::Native::default())).unwrap();
-    let super::super::cache::Open::Pending(writer) = cache.begin(super::super::APP,Spec { host:"source".into(),path:"/file".into(),revision:state.root().to_vec(),length:bytes.len() as u64 }).unwrap() else { unreachable!() };
+    let super::super::cache::Open::Pending(writer) = cache.begin(super::super::APP,Spec { digest: None, host:"source".into(),path:"/file".into(),revision:state.root().to_vec(),length:bytes.len() as u64 }).unwrap() else { unreachable!() };
     let mut replica = Replica::from(Cached::open(writer.file().unwrap()).unwrap());
     replica.apply(state.announce(7));
     for index in 1..state.len() {
@@ -299,7 +308,7 @@ fn host_results_obey_the_requested_window_and_revision() {
         let params = api::FilesReadParams { object:7,path:b"/remote/source".to_vec(),..params };
         assert_eq!(stream.relay(Envelope::Call(api::EnvelopeCall { route:9,call:1,part:PART,command:commands::FilesRead::ID,params:params.encoded() }),0,&mut out),None);
         let Notify::Root(state) = State::new(20,bytes).announce(7) else { unreachable!() };
-        let info = api::FilesReadResult { path:b"/remote/cache/file".to_vec(),lease:Some(20),size:bytes.len() as u64,root:Some(state),revision };
+        let info = api::FilesReadResult { path:b"/remote/cache/file".to_vec(),lease:Some(20),size:bytes.len() as u64,root:Some(state),revision,digest:None };
         let mut encoded = Vec::new();commands::FilesRead::write_result(&info,&mut encoded);
         let own = stream.receive[&(9,7)].own;
         assert!(stream.heard(9,&Envelope::Result(api::EnvelopeResult { route:9,call:own,outcome:Outcome::Ok(encoded) }),0,&mut out));

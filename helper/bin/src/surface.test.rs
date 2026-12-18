@@ -748,6 +748,36 @@ fn a_route_that_ends_answers_what_came_then_loses_the_rest() {
     assert_eq!(out.take().unwrap(), vec![notice(&ended(9))]);
 }
 
+/// A part keeping what a route brought, and what it heard about the route's end.
+struct Remembering(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+impl Part for Remembering {
+    fn id(&self) -> u16 { 77 }
+    fn call(&mut self, call: u64, _command: u16, _params: &[u8], _now: u64, out: &mut Out) { out.result(0, call, Outcome::Unsupported); }
+    fn heard(&mut self, route: u64, envelope: Envelope, _now: u64, _out: &mut Out) -> Vec<Envelope> {
+        self.0.borrow_mut().push(format!("heard {route}"));
+        vec![envelope]
+    }
+    fn route_ended(&mut self, route: u64) { self.0.borrow_mut().push(format!("ended {route}")); }
+}
+
+/// A route that ends tells every part once (`Part::route_ended`), after its lost answers went through their parts, so
+/// what a part keeps for the route (a host's replicas, its stats) can go: route numbers are never used again.
+#[test]
+fn a_route_that_ends_tells_each_part_once_after_its_lost_answers() {
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut parts: Vec<Box<dyn Part>> = vec![Box::new(Remembering(log.clone()))];
+    let mut out = Out::default();
+    out.numbers.entry(5).or_default().call(0, Some(77), call::<commands::SshHost>(5, 21, Vec::new())).unwrap();
+    out.end(5, None);
+    settle(&mut parts, 0, &mut out);
+    assert_eq!(*log.borrow(), vec!["heard 5".to_string(), "ended 5".to_string()]);
+    settle(&mut parts, 0, &mut out);
+    out.end(7, None);
+    out.end(8, None);
+    settle(&mut parts, 0, &mut out);
+    assert_eq!(log.borrow()[2..], ["ended 7".to_string(), "ended 8".to_string()]);
+}
+
 /// The session's own login terminal (a mux.create saying `login`: `dispatch-helper ssh`'s shell, upstream core's Login
 /// PTY) is the shell itself: under a grant without features its resize and its view (pty.open, pty.send) are still
 /// admitted while any other terminal's are refused, and a helper makes one login terminal, once. (Moved from the old
