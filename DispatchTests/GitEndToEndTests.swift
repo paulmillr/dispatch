@@ -210,7 +210,7 @@ final class GitEndToEndTests: RecordedCase {
         }) else { return }
         // The git part has no command that writes (no push or commit to refuse): only its reads cross.
         if let found {
-            XCTAssertFalse(FilesPath.path(found.root, isInside: root.path), "Only a repository around the temporary folder")
+            XCTAssertFalse(FilesPath.isWithin(found.root, root.path), "Only a repository around the temporary folder")
         }
     }
 

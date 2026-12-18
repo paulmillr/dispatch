@@ -107,8 +107,8 @@ final class FilePreviewTests: RecordedCase {
         let cut = Data("café".utf8).dropLast()
         XCTAssertEqual(FilePreview.decide(name: "notes.txt", size: 100, head: Data(cut)), .text(language: "text"),
                        "A character cut at the window's end is still text")
-        XCTAssertEqual(FilePreview.decode(Data(cut), partial: true), "caf")
-        XCTAssertNil(FilePreview.decode(Data(cut), partial: false))
+        XCTAssertEqual(FilePreviewContent.text(Data(cut), allowingIncompleteSuffix: true), "caf")
+        XCTAssertNil(FilePreviewContent.text(Data(cut), allowingIncompleteSuffix: false))
     }
 
     // MARK: Reading

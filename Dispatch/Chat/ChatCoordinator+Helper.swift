@@ -732,7 +732,7 @@ extension ChatCoordinator {
                              from: queued.map { .queued($0.id) } ?? .composer, to: .prompt(prompt.id))
             }
         }
-        let paths = Self.attachmentPaths(attachments), conversation = helper.route.session
+        let paths = attachments.attachmentPaths, conversation = helper.route.session
         let wasBusy = session.busy
         let turn = session.activeTurnID
         let mode: Api.ChatMode = immediately && wasBusy ? .steer : .prompt
@@ -935,35 +935,24 @@ extension ChatCoordinator {
         guard !session.approvals.contains(where: { $0.interaction == interaction.id && $0.pending }),
               !session.questions.contains(where: { $0.id == interaction.id }) else { return }
         // Tool questions stay with their inline card; standalone multi-question forms keep their ordered answers.
-        if case .permission(let permission) = interaction.presentation {
-            let key = interaction.key ?? interaction.id
-            session.approvals.append(PendingApproval(key: key, interaction: interaction.id, operation: permission.operation,
-                                                     item: interaction.tool(in: session.turns), turnID: interaction.turn, toolItemID: interaction.record,
-                                                     anchorTurnID: session.turns.last?.id) { [weak self, weak session] in
-                guard let self, let session else { return }
-                self.completeHelper($0, interaction: interaction, helper: helper, session: session)
-            })
-            ChatAnnouncement.post("Permission requested: \(interaction.questions.first?.header ?? session.agentTitle)", for: session)
-        } else if case .toolQuestions = interaction.presentation {
-            let questions = ClaudeQuestions(interaction.questions.map { question in
-                ClaudeQuestions.Question(text: question.text, header: question.header,
-                                         options: question.options.map { .init(label: $0.label, description: $0.detail ?? "", preview: nil) },
-                                         multiple: question.multiple, key: question.id)
-            })
-            let approval = PendingApproval(key: interaction.id, interaction: interaction.id, operation: interaction.questions.map(\.text).joined(separator: "\n"),
-                                           turnID: interaction.turn, toolItemID: interaction.record, anchorTurnID: session.turns.last?.id,
-                                           questions: questions) { [weak self, weak session] in
-                guard let self, let session else { return }
-                self.completeHelper($0, interaction: interaction, helper: helper, session: session)
+        if let card = interaction.card(turns: session.turns, anchorTurnID: session.turns.last?.id, session: session.sessionID, complete: { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.completeHelper($0, interaction: interaction, helper: helper, session: session)
+        }) {
+            switch card {
+            case .permission(let approval):
+                session.approvals.append(approval)
+                ChatAnnouncement.post("Permission requested: \(interaction.questions.first?.header ?? session.agentTitle)", for: session)
+            case .toolQuestions(let approval):
+                // Claude's helper hands a question back to the terminal 180 s after its hook asked (docs/integrations.md);
+                // counted from its arrival here, so a card shown again after a reconnect may end sooner than it says.
+                if session.agentID == "claude" { approval.expires = System.date().addingTimeInterval(Self.claudeQuestionLifetime) }
+                session.approvals.append(approval)
+                ChatAnnouncement.post("Question from \(session.agentTitle)", for: session)
+            case .standalone(let question):
+                session.questions.append(question)
+                ChatAnnouncement.post("Question from \(session.agentTitle)", for: session)
             }
-            // Claude's helper hands a question back to the terminal 180 s after its hook asked (docs/integrations.md);
-            // counted from its arrival here, so a card shown again after a reconnect may end sooner than it says.
-            if session.agentID == "claude" { approval.expires = System.date().addingTimeInterval(Self.claudeQuestionLifetime) }
-            session.approvals.append(approval)
-            ChatAnnouncement.post("Question from \(session.agentTitle)", for: session)
-        } else if let id = session.sessionID, let question = ChatSideQuestion(interaction: interaction, session: id) {
-            session.questions.append(question)
-            ChatAnnouncement.post("Question from \(session.agentTitle)", for: session)
         }
     }
 
@@ -977,20 +966,7 @@ extension ChatCoordinator {
             session.terminalAttention = "Continue with this request in Terminal."
             return
         }
-        let response: HelperChat.Interaction.Response?
-        switch (approval.decision, approval.questionDraft) {
-        case (.allow, _?): response = approval.structuredAnswers.map { .ordered($0) } ?? .labels(approval.answers ?? [:])
-        case (.deny, _?): response = .skip
-        case (.allow, nil), (.deny, nil): response = .option(approval.decision == .allow ? 0 : 1)
-        default: response = nil
-        }
-        let answers: [String: HelperChat.Answer]
-        if let response {
-            guard let answer = interaction.answerInput(response: response) else { return }
-            answers = answer
-        } else {
-            answers = [:]
-        }
+        guard let answers = interaction.answers(for: approval, dismissAsEmpty: true) else { return }
         let installation = answers.isEmpty ? integrationChanges : nil
         let id = System.uuid()
         session.nativeInputs.insert(id)
@@ -1021,7 +997,7 @@ extension ChatCoordinator {
         guard enabled, let helper = session.helper, session.active, session.showChat,
               session.sessionID == question.threadID, session.questions.contains(where: { $0 === question }),
               question.canSubmit(skip: skip) else { return }
-        let answers = skip ? Dictionary(question.questions.map { ($0.id, .skip) }, uniquingKeysWith: { first, _ in first }) : question.answers ?? [:]
+        let answers = question.wireAnswers(skip: skip)
         question.submitted = true
         let id = System.uuid()
         session.nativeInputs.insert(id)
@@ -1397,30 +1373,10 @@ extension ChatCoordinator {
         return try await SSHTimeout.run(bound.duration ?? .seconds(600), "chat.attachments.put", operation: put)
     }
 
-    /// The host paths a message names; nil (absent on the wire) without attachments.
-    static func attachmentPaths(_ attachments: [ChatAttachment]) -> [String]? {
-        let paths = attachments.compactMap(\.path)
-        return paths.isEmpty ? nil : paths
-    }
-
     /// chat.queue.add for a held row: its text, command flag and attachments.
     static func queue(_ row: ChatQueuedMessage, on helper: HelperChat) async throws -> HelperChat.Queued {
-        try await helper.linked().queue(row.text, mode: .prompt, command: row.isCommand, attachments: attachmentPaths(row.attachments),
+        try await helper.linked().queue(row.text, mode: .prompt, command: row.isCommand, attachments: row.attachments.attachmentPaths,
                                         session: helper.route.session)
-    }
-
-    /// A native queue row's attachment previews (`{kind: "attachment", type}`) as chips without a path.
-    static func attachmentPlaceholders(_ native: HelperChat.Queued) -> [ChatAttachment] {
-        native.preview.enumerated().compactMap { index, preview in
-            guard preview.kind == "attachment" else { return nil }
-            let kind: ChatAttachment.Kind = ["image", "localImage"].contains(preview.type ?? "") ? .image : .file
-            return ChatAttachment(id: "\(native.id)#\(index)", name: ChatAttachment.untitled(kind), kind: kind, size: 0, path: nil)
-        }
-    }
-
-    /// A native queue row's typed text, without its attachment previews.
-    static func typedText(_ native: HelperChat.Queued) -> String {
-        native.preview.filter { $0.kind != "attachment" }.compactMap(\.text).joined(separator: "\n")
     }
 
     // Native queue: same states as the old Codex queue, addressed by the helper's opaque id and revision.
@@ -1436,8 +1392,8 @@ extension ChatCoordinator {
             if let delivery = row.delivery { session.drafts.finish(delivery, success: true); row.delivery = nil }
             row.native = native; row.pending = false
             // Attachments show as chips: the text keeps what was typed. A row this Mac handed over keeps its own.
-            let placeholders = Self.attachmentPlaceholders(native)
-            row.text = placeholders.isEmpty ? native.text : Self.typedText(native)
+            let placeholders = native.previewAttachments
+            row.text = placeholders.isEmpty ? native.text : native.typedText
             row.attachments = ChatAttachment.merge(placeholders, keeping: row.attachments)
             row.process = session.process; row.binding = session.binding; row.host = session.host
             row.conversation = session.sessionID; row.generation = session.queueGeneration

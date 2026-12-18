@@ -9,6 +9,18 @@ enum ChatSideMode: String {
         guard let name = parts.first, let mode = Self(rawValue: String(name.dropFirst())), name.first == "/" else { return nil }
         return (mode, parts.count > 1 ? String(parts[1]) : "")
     }
+
+    /// Ends a fork's process (`chat.side.close` on the parent's chat link); `closed` hears that the helper closed it.
+    @MainActor
+    static func close(_ main: ChatLink, session: String?, closed: (@MainActor (String) -> Void)? = nil) {
+        guard let session, let chat = UInt32(session) else { return }
+        Task { @MainActor in
+            do {
+                try await main.closeSide(chat: chat)
+                closed?(session)
+            } catch {}
+        }
+    }
 }
 
 struct ChatSidePermission: Equatable {
@@ -78,14 +90,14 @@ final class ChatSideConversation: Identifiable {
 
     /// Answers the request the user saw (`shown`, `ChatSidePermission.id`); nothing when another has replaced it since.
     func resolvePermission(_ allow: Bool, shown: String?) {
-        guard let interaction, interaction.id == shown, let question = interaction.questions.first else { return }
+        guard let interaction, interaction.id == shown,
+              let resolved = interaction.sidePermissionAnswer(allow: allow, readOnly: mode.readOnly) else { return }
         let operation = permission?.operation ?? ""
         clearPermission()
         guard let helper else { return }
-        SafetyHistory.shared.record(.side, allow && !mode.readOnly ? .allow : .deny, scope: interaction.id, operation: operation)
-        // Read-only side chats never allow; option 0 allows, 1 denies.
-        let answers: [String: HelperChat.Answer] = [question.id: .options([allow && !mode.readOnly ? 0 : 1])], session = helper.route.session
-        perform { try await $0.answer(interaction.id, answers: answers, session: session) }
+        SafetyHistory.shared.record(.side, resolved.choice, scope: interaction.id, operation: operation)
+        let session = helper.route.session
+        perform { try await $0.answer(interaction.id, answers: resolved.answers, session: session) }
     }
 
     private func clearPermission() {
@@ -114,8 +126,8 @@ extension ChatSideConversation {
     /// Ends a fork's process: `chat.side.close` names the fork's own session (the helper keeps forks by terminal and
     /// fork session, and refuses the parent's), sent through the parent's helper.
     private static func end(_ fork: HelperChat.Route, on parent: HelperChat) {
-        guard let session = fork.session, let chat = UInt32(session) else { return }
-        Task { try? await parent.linked().closeSide(chat: chat) }
+        guard let link = try? parent.linked() else { return }
+        ChatSideMode.close(link, session: fork.session)
     }
 
     func start(helper parent: HelperChat, question: String) {
@@ -168,16 +180,17 @@ extension ChatSideConversation {
     }
 
     private func receive(_ value: HelperChat.Interaction) {
-        if value.questions.isEmpty {
+        switch value.presentation {
+        case .closed:
             if interaction?.id == value.id { clearPermission() }
             questions.removeAll { $0.id == value.id }
-            return
-        }
-        if let display = value.permission {
+        case .permission(let display):
             interaction = value; permission = display
-        } else if let session = helper?.route.session, !questions.contains(where: { $0.id == value.id }),
-                  let question = ChatSideQuestion(interaction: value, session: session) {
-            questions.append(question)
+        case .toolQuestions, .standalone:
+            if let session = helper?.route.session, !questions.contains(where: { $0.id == value.id }),
+               let question = ChatSideQuestion(interaction: value, session: session) {
+                questions.append(question)
+            }
         }
     }
 
@@ -198,7 +211,7 @@ extension ChatSideConversation {
     private func answerHelper(_ question: ChatSideQuestion, skip: Bool) {
         guard !closed, ready, let helper, questions.contains(where: { $0 === question }),
               !question.submitted, skip || question.complete else { return }
-        let answers = skip ? Dictionary(question.questions.map { ($0.id, .skip) }, uniquingKeysWith: { first, _ in first }) : question.answers ?? [:]
+        let answers = question.wireAnswers(skip: skip)
         let session = helper.route.session
         question.submitted = true
         messages.append(.init(id: System.uuid().uuidString, user: true, text: question.summary(skip: skip)))

@@ -21,9 +21,6 @@ import ImageIO
     /// ImageIO for an unbounded source-sized bitmap.
     nonisolated static let imageDecodeDimensionLimit = 4_096
 
-    static let imageExtensions = FilePreviewContent.imageExtensions
-    static let markdownExtensions = FilePreviewContent.markdownExtensions
-
     /// What a file is, from its name, its size and its first window.
     enum Decision: Equatable {
         case image
@@ -35,7 +32,7 @@ import ImageIO
 
     /// A name the loader reads as an image, before its bytes arrive.
     static func isImageName(_ name: String) -> Bool {
-        imageExtensions.contains((name as NSString).pathExtension.lowercased())
+        FilePreviewContent.imageExtensions.contains((name as NSString).pathExtension.lowercased())
     }
 
     static func decide(name: String, size: UInt64, head: Data) -> Decision {
@@ -136,7 +133,7 @@ import ImageIO
                 throw FilesSourceError.changed(preview.path)
             }
             preview.revision = result.revision
-            if let text = textPrefix(result.data) {
+            if let text = FilePreviewContent.text(result.data, allowingIncompleteSuffix: true) {
                 preview.kind = .tooLarge(size: size, head: text)
             } else {
                 let kind = await binary(preview, size: size, head: result.data, revision: result.revision, from: source)
@@ -264,7 +261,7 @@ import ImageIO
             }
             preview.kind = .image(data, pixelSize: pixels)
         case .markdown:
-            guard let text = text(data) else {
+            guard let text = FilePreviewContent.text(data) else {
                 preview.kind = .binary(size: size, head: data, format: FileFormat.describe(data))
                 return
             }
@@ -279,7 +276,7 @@ import ImageIO
                 preview.kind = .text(text, language: language)
                 return
             }
-            guard let text = text(data) else {
+            guard let text = FilePreviewContent.text(data) else {
                 preview.kind = .binary(size: size, head: data, format: FileFormat.describe(data))
                 return
             }
@@ -303,18 +300,6 @@ import ImageIO
 
     nonisolated static func isSafeImageSize(_ size: CGSize) -> Bool {
         FilePreviewImage.isSafeSize(size, dimensionLimit: imageDimensionLimit, pixelLimit: imagePixelLimit)
-    }
-
-    /// Exact UTF-8 text with a leading BOM omitted from display.
-    static func text(_ data: Data) -> String? { FilePreviewContent.text(data) }
-
-    /// A window may end midway through a valid scalar; malformed bytes still fail.
-    static func textPrefix(_ data: Data) -> String? {
-        FilePreviewContent.text(data, allowingIncompleteSuffix: true)
-    }
-
-    static func validUTF8PrefixLength(_ data: Data, allowingIncompleteSuffix: Bool) -> Int? {
-        FilePreviewContent.validUTF8PrefixLength(data, allowingIncompleteSuffix: allowingIncompleteSuffix)
     }
 
     private static func fail(_ preview: FilePreviewState, _ error: any Error) {

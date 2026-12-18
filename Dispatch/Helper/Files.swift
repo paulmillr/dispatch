@@ -89,6 +89,17 @@ enum FilesLink {
     }, Self.revision(source))
   }
 
+  /// A whole UTF-8 text file up to `limit` bytes on `route` (reads `limit + 1` bytes so files past the limit are told
+  /// apart from ones at it); binary (NUL), non-UTF-8 or larger files throw `HelperFailure(code: "unsupported")`.
+  static func text(_ route: UInt64, path: String, limit: UInt64 = 2 << 20) async throws -> String {
+    let result = try await read(route, path: path, offset: 0, length: limit + 1)
+    guard UInt64(result.data.count) <= limit, !result.data.contains(0),
+          let text = String(data: result.data, encoding: .utf8) else {
+      throw HelperFailure(code: "unsupported", message: "Only UTF-8 text files up to 2 MB can be shown.")
+    }
+    return text
+  }
+
   static func summary(_ route: UInt64, path: String) async throws -> FolderSummary {
     let s = try await call(Api.Commands.FilesSummary.self, .init(path: Array(path.utf8), limit: 0), route: route)
     return FolderSummary(files: s.files, folders: s.folders, bytes: s.bytes, truncated: s.truncated)

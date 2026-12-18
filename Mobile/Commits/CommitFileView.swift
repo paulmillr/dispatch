@@ -148,14 +148,7 @@ enum CommitFileRows {
     static func diff(_ diff: GitDiff, path: String) -> [Row] {
         var rows: [Row] = []
         if diff.binary {
-            let sizes = [diff.oldSize, diff.newSize].map { $0.map { ByteCountFormatter.string(fromByteCount: Int64(clamping: $0), countStyle: .file) } }
-            let detail = switch (sizes[0], sizes[1]) {
-            case let (old?, new?): " · \(old) → \(new)"
-            case let (nil, new?): " · \(new)"
-            case let (old?, nil): " · was \(old)"
-            default: ""
-            }
-            return [.note("Binary file" + detail)]
+            return [.note(GitChangesText.binary(old: diff.oldSize, new: diff.newSize, label: "Binary file"))]
         }
         let file = DiffFile(path: path, title: path, base: nil, diff: hunks(diff.text))
         if file.lines.isEmpty { rows.append(.note(diff.oldPath != nil ? "Renamed without changes." : "No lines changed (its mode or type did).")) }

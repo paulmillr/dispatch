@@ -86,7 +86,7 @@ final class CommitsLog {
     @ObservationIgnored private(set) var queries: CommitsQueries?
     @ObservationIgnored private var pages: GitLogPages?
     @ObservationIgnored private var refs: [GitRefRecord] = []
-    @ObservationIgnored private var wanted = CommitsQueries.page
+    @ObservationIgnored private var wanted = GitLink.page
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var token = 0
     @ObservationIgnored private var statusToken = 0
@@ -181,7 +181,7 @@ final class CommitsLog {
         } else {
             self.automatic = 0
         }
-        wanted = max(wanted, commits.count) + CommitsQueries.page
+        wanted = max(wanted, commits.count) + GitLink.page
         loadingMore = true
         task = Task { await self.read(fresh: false, more: true) }
     }
@@ -189,7 +189,7 @@ final class CommitsLog {
     /// A filter or the scope changed: the pages start over (the rows stay until the new ones answer).
     private func restart() {
         pages = nil
-        wanted = CommitsQueries.page
+        wanted = GitLink.page
         automatic = 0
         task?.cancel()
         task = Task { await self.read(fresh: true) }
@@ -201,8 +201,9 @@ final class CommitsLog {
         statusToken += 1
         let token = statusToken
         Task {
-            guard let changes = try? await queries.hasChanges(), token == self.statusToken,
+            guard let status = try? await queries.queries.status(), token == self.statusToken,
                   self.queries?.root == queries.root else { return }
+            let changes = !status.changes.isEmpty || status.truncated
             if changes != uncommitted { uncommitted = changes }
         }
     }
@@ -250,10 +251,11 @@ final class CommitsLog {
         var moved: Bool
     }
 
-    private nonisolated static func load(_ queries: CommitsQueries, scope: GitLogScope, search: String, author: String?,
+    private nonisolated static func load(_ commits: CommitsQueries, scope: GitLogScope, search: String, author: String?,
                                          base: GitLogPages?, refs: [GitRefRecord], head: String?, wanted: Int,
                                          checkRefs: Bool) async -> Result<Read, CommitsError> {
-        do throws(CommitsError) {
+        let queries = commits.queries
+        do throws(GitError) {
             let (current, tip) = checkRefs ? try await queries.branches() : (refs, head)
             let moved = current != refs || tip != head
             var pages: GitLogPages
@@ -264,12 +266,10 @@ final class CommitsLog {
                 if let author { pages.queries = [GitLogPages.Query(match: .author(author))] }
             }
             let loaded = base?.queries.map(\.commits.count).max() ?? 0
-            try await pages.fill(max(wanted, loaded), page: CommitsQueries.page) { (match, skip, count, tip) throws(CommitsError) in
-                try await queries.log(scope: scope, match: match, skip: skip, count: count, tip: tip)
-            }
+            try await pages.fill(max(wanted, loaded), with: queries)
             return .success(Read(pages: pages, refs: current, head: tip, moved: moved))
         } catch {
-            return .failure(error)
+            return .failure(CommitsError(error, host: commits.host))
         }
     }
 
@@ -303,14 +303,13 @@ final class CommitsLog {
         }
         if case .loading? = details[hash] { return }
         details[hash] = .loading
-        do throws(CommitsError) {
-            let detail = GitRefs.merge(try await queries.commit(hash), refs: refs)
+        do throws(GitError) {
+            let detail = GitRefs.merge(try await queries.queries.commit(hash), refs: refs)
             keep(detail, asked: hash)
             verify(detail.commit)
-        } catch .cancelled {
-            details[hash] = nil
         } catch {
-            details[hash] = .failed(error.message)
+            let failure = CommitsError(error, host: queries.host)
+            details[hash] = failure == .cancelled ? nil : .failed(failure.message)
         }
     }
 
@@ -336,7 +335,7 @@ final class CommitsLog {
         guard let kind = commit.signature, checks[commit.hash] == nil, !verifying.contains(commit.hash), let queries else { return }
         verifying.insert(commit.hash)
         Task {
-            let check = await queries.verify(commit.hash)
+            let check = await queries.queries.verify(commit.hash)
             verifying.remove(commit.hash)
             if let check {
                 unanswered.remove(commit.hash)
@@ -374,16 +373,15 @@ final class CommitsLog {
         case .failed?, nil: break
         }
         texts[key] = .loading
-        do throws(CommitsError) {
-            texts[key] = source ? .source(try await queries.source(commit, path: path, oldPath: oldPath))
-                                : .diff(try await queries.diff(commit, path: path, oldPath: oldPath))
+        do throws(GitError) {
+            texts[key] = source ? .source(try await queries.queries.commitSource(commit, path: path, oldPath: oldPath))
+                                : .diff(try await queries.queries.commitDiff(commit, path: path, oldPath: oldPath))
             textOrder.removeAll { $0 == key }
             textOrder.append(key)
             trimTexts(keeping: key)
-        } catch .cancelled {
-            texts[key] = nil
         } catch {
-            texts[key] = .failed(error.message)
+            let failure = CommitsError(error, host: queries.host)
+            texts[key] = failure == .cancelled ? nil : .failed(failure.message)
         }
     }
 

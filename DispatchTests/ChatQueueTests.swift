@@ -780,9 +780,9 @@ extension ChatQueueTests {
         XCTAssertEqual(ChatQueueView.text(row), "chart.png")
 
         // What chat.queue.add carries for the row (ChatCoordinator.queue): its attachments' host paths, a prompt.
-        XCTAssertEqual(ChatCoordinator.attachmentPaths(row.attachments), [try XCTUnwrap(chart.path)])
+        XCTAssertEqual(row.attachments.attachmentPaths, [try XCTUnwrap(chart.path)])
         XCTAssertFalse(row.isCommand)
-        XCTAssertNil(ChatCoordinator.attachmentPaths(ChatQueuedMessage(text: "plain").attachments), "No attachments: none sent")
+        XCTAssertNil(ChatQueuedMessage(text: "plain").attachments.attachmentPaths, "No attachments: none sent")
 
         chat.editQueued(row.id, in: session)
         XCTAssertNil(session.editingQueuedID, "An edit would drop the attachments")
@@ -855,7 +855,7 @@ extension ChatQueueTests {
         chat.attach([.data(name: "Pasted image.png", Data([1])), .data(name: "Pasted image.png", Data([2]))], to: session)
         XCTAssertTrue(session.attachmentUploads.isEmpty)
         XCTAssertEqual(session.attachmentError, ChatAttachmentError.tooMany.localizedDescription)
-        XCTAssertNil(ChatCoordinator.attachmentPaths([]))
+        XCTAssertNil([ChatAttachment]().attachmentPaths)
     }
 
     /// Files dragged over a chat: what they are, read from the drag's pasteboard, and the pane's two drop targets (its

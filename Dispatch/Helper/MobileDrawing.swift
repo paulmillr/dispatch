@@ -29,6 +29,81 @@ enum MobileDrawing {
     return nil
   }
 
+  /// The viewer's `pty.settings` from `config`: colors, image and scrollback limits, checksums, and platform options.
+  /// When `alt` is nil, maps `config.optionAsAlt` (Mac); pass an explicit value (e.g. `.both` on iPhone) to override.
+  static func settings(
+    _ config: Config,
+    object: UInt32 = 0,
+    cell: (width: Int, height: Int) = (0, 0),
+    dark: Bool,
+    alt: Api.PtyAlt? = nil
+  ) -> Api.PtySettingsParams {
+    let rgb = { (c: RGB) in Api.PtyRgb(red: c.r, green: c.g, blue: c.b) }
+    let resolvedAlt: Api.PtyAlt
+    if let alt {
+      resolvedAlt = alt
+    } else {
+      resolvedAlt = switch config.optionAsAlt ?? .false {
+      case .false: .none
+      case .true: .both
+      case .left: .left
+      case .right: .right
+      }
+    }
+    let cursor: Api.PtyRgb? = if case .color(let color)? = config.cursorColor { rgb(color) } else { nil }
+    return Api.PtySettingsParams(
+      object: object,
+      foreground: rgb(config.foreground),
+      background: rgb(config.background),
+      cursor: cursor,
+      palette: config.palette.map(rgb),
+      dark: dark,
+      images: config.imageStorageLimitBytes > 0,
+      macos: true,
+      alt: resolvedAlt,
+      cellWidth: UInt16(clamping: cell.width),
+      cellHeight: UInt16(clamping: cell.height),
+      scrollbackLimits: .init(
+        bytes: config.scrollbackLimitBytes.map { UInt64(clamping: $0) },
+        lines: config.scrollbackLimitLines.map { UInt64(clamping: $0) }
+      ),
+      checksumEnabled: config.checksumReports,
+      imageStorageLimit: UInt64(clamping: config.imageStorageLimitBytes)
+    )
+  }
+
+  /// Whether pasting `data` cannot run anything by itself (`Surface.paste`'s rule): with bracketed paste on, it holds
+  /// no end marker (`ESC [ 201 ~`); off, no line breaks or unsafe control sequences either (`Paste.isSafe`).
+  static func pasteIsSafe(_ data: [UInt8], bracketed: Bool) -> Bool {
+    bracketed ? data.firstRange(of: Array("\u{1B}[201~".utf8)) == nil : Paste.isSafe(data)
+  }
+
+  static func pasteIsSafe(_ text: String, bracketed: Bool) -> Bool {
+    pasteIsSafe(Array(text.utf8), bracketed: bracketed)
+  }
+
+  /// Reads a pane view's kitty image blobs through `blobs`, wrapped in `AppReplay` admission and diagnostic logging;
+  /// nil if replay refused admission. Cancelling the returned task cancels the in-flight read.
+  static func loadImages(
+    _ images: [Api.PtyImage],
+    from blobs: PtyImageBlobs,
+    route: UInt64,
+    view: AppHelper.Objects.Key,
+    loaded: @escaping @Sendable ([Data: Data]) -> Void
+  ) -> Task<Void, Never>? {
+    let admitted: Bool
+    do { admitted = try AppReplay.request() }
+    catch { diagnostic("Image read was not admitted: \(String(describing: error))"); return nil }
+    return Task {
+      defer { AppReplay.complete(admitted) }
+      do {
+        try await blobs.read(images, route: route, view: view, loaded: loaded)
+      } catch is CancellationError {} catch {
+        diagnostic("Image read failed: \(String(describing: error))")
+      }
+    }
+  }
+
   /// The largest history row number a state may name: far past any real scrollback, and small enough that the
   /// views' sums of rows and offsets never overflow.
   static let rowLimit: UInt64 = 1 << 62

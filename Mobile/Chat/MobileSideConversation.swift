@@ -79,7 +79,7 @@ final class MobileSideConversation: Identifiable {
             let session = String(chat)
             forked(session)
             guard let self, !self.ended else {
-                if self?.connected ?? true { Self.close(main, session: session, closed: self?.closed) }
+                if self?.connected ?? true { ChatSideMode.close(main, session: session, closed: self?.closed) }
                 return
             }
             self.session = session
@@ -142,13 +142,12 @@ final class MobileSideConversation: Identifiable {
     }
 
     private func receive(_ interaction: HelperChat.Interaction) {
-        if interaction.questions.isEmpty {
+        switch interaction.presentation {
+        case .closed:
             if permission?.interaction.id == interaction.id { permission = nil }
-            return
-        }
-        if let display = interaction.permission {
+        case .permission(let display):
             permission = (interaction, display)
-        } else {
+        case .toolQuestions, .standalone:
             // A question form in a side conversation goes unanswered here; its terminal has it.
             failure = "\(parent?.agentName ?? "The agent") asked a question on the side. Answer it in Terminal."
         }
@@ -187,14 +186,14 @@ final class MobileSideConversation: Identifiable {
     /// Answers the request the user saw (`shown`, `ChatSidePermission.id`); nothing when another has replaced it since
     /// as the main thread's card answers its own interaction.
     func answer(allow: Bool, shown: String) {
-        guard let permission, permission.interaction.id == shown, let question = permission.interaction.questions.first else { return }
-        let answers: [String: HelperChat.Answer] = [question.id: .options([allow && !readOnly ? 0 : 1])]
+        guard let permission, permission.interaction.id == shown,
+              let resolved = permission.interaction.sidePermissionAnswer(allow: allow, readOnly: readOnly) else { return }
         self.permission = nil
         guard let fork else { return }
-        SafetyHistory.shared.record(.side, allow && !readOnly ? .allow : .deny, scope: shown, operation: permission.display.operation)
+        SafetyHistory.shared.record(.side, resolved.choice, scope: shown, operation: permission.display.operation)
         Task {
             do {
-                try await fork.answer(permission.interaction.id, answers: answers, session: nil).confirmed()
+                try await fork.answer(permission.interaction.id, answers: resolved.answers, session: nil).confirmed()
             } catch { if !self.ended { self.failure = error.localizedDescription } }
         }
     }
@@ -209,18 +208,7 @@ final class MobileSideConversation: Identifiable {
         busy = false
         fork?.close()
         fork = nil
-        if let session, connected { Self.close(main, session: session, closed: closed) }
-    }
-
-    /// chat.side.close on `main`; `closed` hears that the helper closed the fork named `session`.
-    static func close(_ main: ChatLink, session: String, closed: (@MainActor (String) -> Void)? = nil) {
-        guard let chat = UInt32(session) else { return }
-        Task { @MainActor in
-            do {
-                try await main.closeSide(chat: chat)
-                closed?(session)
-            } catch {}
-        }
+        if let session, connected { ChatSideMode.close(main, session: session, closed: closed) }
     }
 
     private func appendPending(_ text: String) {

@@ -49,55 +49,19 @@ struct CommitsQueries: Sendable {
     /// The repository's top folder on the host.
     var root: String { queries.root }
 
-    /// A page's size: the git part's.
-    static let page = GitLink.page
-
-    private func run<T>(_ read: () async throws(GitError) -> T) async throws(CommitsError) -> T {
-        do throws(GitError) { return try await read() } catch { throw CommitsError(error, host: host) }
-    }
-
-    func log(scope: GitLogScope, match: GitLogMatch, skip: Int, count: Int, tip: String?) async throws(CommitsError) -> GitLogPage {
-        try await run { () throws(GitError) in try await queries.log(scope: scope, match: match, skip: skip, count: count, from: tip) }
-    }
-
-    /// The refs and HEAD from one helper read; HEAD is nil before the first commit.
-    func branches() async throws(CommitsError) -> (refs: [GitRefRecord], head: String?) {
-        try await run { () throws(GitError) in try await queries.branches() }
-    }
-
-    /// Whether the work tree has changes (the hollow "Uncommitted changes" row): staged, unstaged or untracked files.
-    func hasChanges() async throws(CommitsError) -> Bool {
-        let status = try await run { () throws(GitError) in try await queries.status() }
-        return !status.changes.isEmpty || status.truncated
-    }
-
-    /// The commit, its files' counts and letters.
-    func commit(_ hash: String) async throws(CommitsError) -> GitCommitDetail {
-        try await run { () throws(GitError) in try await queries.commit(hash) }
-    }
-
-    /// One file's diff in the commit (a merge's against its first parent), with a binary's sizes.
-    func diff(_ commit: GitCommit, path: String, oldPath: String?) async throws(CommitsError) -> GitDiff {
-        try await run { () throws(GitError) in try await queries.commitDiff(commit, path: path, oldPath: oldPath) }
-    }
-
-    /// The file as the commit left it (the Source view).
-    func source(_ commit: GitCommit, path: String, oldPath: String?) async throws(CommitsError) -> String {
-        try await run { () throws(GitError) in try await queries.commitSource(commit, path: path, oldPath: oldPath) }
-    }
-
     /// The commit's whole patch (Copy patch): its files' diffs as they are listed. `truncated`: a diff was cut.
     func patch(_ commit: GitCommit) async throws(CommitsError) -> (text: String, truncated: Bool) {
-        let detail = try await self.commit(commit.hash)
-        var text = "", truncated = false
-        for file in detail.files {
-            let diff = try await self.diff(detail.commit, path: file.path, oldPath: file.oldPath)
-            text += diff.text
-            truncated = truncated || diff.truncated
+        do throws(GitError) {
+            let detail = try await queries.commit(commit.hash)
+            var text = "", truncated = false
+            for file in detail.files {
+                let diff = try await queries.commitDiff(detail.commit, path: file.path, oldPath: file.oldPath)
+                text += diff.text
+                truncated = truncated || diff.truncated
+            }
+            return (text, truncated)
+        } catch {
+            throw CommitsError(error, host: host)
         }
-        return (text, truncated)
     }
-
-    /// The signature checked with the user's own keys and allowed signers on the host; nil when nothing answered.
-    func verify(_ hash: String) async -> GitSignatureCheck? { await queries.verify(hash) }
 }

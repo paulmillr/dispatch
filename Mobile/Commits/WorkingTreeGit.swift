@@ -62,14 +62,6 @@ struct WorkingTreeHelperGit: Sendable {
     let source: HelperMobileFilesSource
     let memory: WorkingTreeMemory
 
-    /// Untracked files counted per status, the bytes a count may read, and what one status may read for counts
-    /// (`GitLoader.countedUntracked`, `countedBytes`, `countBudget`).
-    static let countedUntracked = 50
-    static let countedBytes: UInt64 = 256 << 10
-    static let countBudget: UInt64 = 4 << 20
-    /// Binaries whose sizes one status asks for (`GitLoader.sizedBinaries`).
-    static let sizedBinaries = 16
-
     /// What the memory keeps for this connection and repository: a new connection (another route) counts again.
     func key(_ root: String) -> String { "\(source.route ?? 0)|\(root)" }
 
@@ -99,60 +91,15 @@ struct WorkingTreeHelperGit: Sendable {
 
     // MARK: Status
 
-    /// The status with both sides' counts, the untracked files' line counts and the binaries' sizes, as the Mac's
-    /// `GitLoader.readStatus` folds them. `loadedAt` is left at the epoch for the caller.
+    /// The status with both sides' counts, the untracked files' line counts and the binaries' sizes, via
+    /// `GitStatusEnricher`. `loadedAt` is left at the epoch for the caller.
     func status(_ root: String) async throws(WorkingTreeGitError) -> GitStatus {
         let queries = queries(root)
         let porcelain = try await run { () throws(GitError) in try await queries.status() }
         let key = key(root)
-        let known = memory.counted(key)
-        var next: [String: WorkingTreeMemory.Counted] = [:]
-        var budget = Self.countBudget
-        let untracked = porcelain.changes.filter { $0.area == .untracked && !$0.path.hasSuffix("/") && $0.representable }
-            .prefix(Self.countedUntracked)
-        for change in untracked {
-            // Counted before and still untracked: nothing tells it changed until an explicit refresh forgets it.
-            if let counted = known[change.path] {
-                next[change.path] = counted
-                continue
-            }
-            // What this read has left must cover the most a count reads: else a later read counts it.
-            guard budget >= Self.countedBytes, let count = try? await queries.untrackedLines(change.path, limit: Self.countedBytes) else { continue }
-            budget -= min(UInt64(count.read), budget)
-            next[change.path] = WorkingTreeMemory.Counted(lines: count.lines, binary: count.binary, size: count.size)
-        }
-        memory.setCounted(key, next)
-
-        var changes = porcelain.changes.map { change -> GitChange in
-            var change = change
-            guard change.area == .untracked, let counted = next[change.path] else { return change }
-            change.additions = counted.lines
-            change.deletions = counted.lines.map { _ in 0 }
-            change.binary = counted.binary
-            if counted.binary { change.newSize = counted.size }
-            return change
-        }
-
-        // A binary's sizes, so the list says "binary · 48 KB → 51 KB": at most `sizedBinaries` asked per status.
-        let sizedBefore = memory.sized(key)
-        var sized: [String: WorkingTreeMemory.Sized] = [:], asked = 0
-        for index in changes.indices where changes[index].binary && changes[index].area != .untracked && changes[index].representable {
-            let change = changes[index]
-            var found = sizedBefore[change.id]
-            if found == nil, asked < Self.sizedBinaries {
-                asked += 1
-                if let sizes = try? await queries.sizes(change) { found = WorkingTreeMemory.Sized(old: sizes.old, new: sizes.new) }
-            }
-            guard let found else { continue }
-            sized[change.id] = found
-            changes[index].oldSize = found.old
-            changes[index].newSize = found.new
-        }
-        memory.setSized(key, sized)
-
-        return GitStatus(branch: porcelain.branch, head: porcelain.head.map { String($0.prefix(7)) }, upstream: porcelain.upstream,
-                         ahead: porcelain.ahead, behind: porcelain.behind, changes: changes,
-                         loadedAt: Date(timeIntervalSince1970: 0), truncated: porcelain.truncated)
+        let enriched = await GitStatusEnricher.enrich(porcelain, using: queries, cache: memory.cache(key))
+        memory.set(key, enriched.cache)
+        return enriched.status
     }
 
     // MARK: Diff
@@ -165,10 +112,10 @@ struct WorkingTreeHelperGit: Sendable {
 
     // MARK: Text
 
-    /// The whole file; nil for a binary, non-UTF-8 or too large file (`MobileParts.text`'s unsupported).
+    /// The whole file; nil for a binary, non-UTF-8 or too large file (`FilesLink.text`'s unsupported).
     func text(_ path: String) async throws(WorkingTreeGitError) -> String? {
         guard let route = source.route else { throw .source("The host is offline") }
-        do { return try await MobileParts.text(path, route: route) }
+        do { return try await FilesLink.text(route, path: path) }
         catch let failure as HelperFailure {
             switch FilesSourceFailure(code: failure.code, message: failure.message).kind {
             case .unsupported: return nil
@@ -186,48 +133,24 @@ struct WorkingTreeHelperGit: Sendable {
 /// counted ones, until `forget` (an explicit refresh); the Mac recounts on its listing's stamps, which the phone does
 /// not list.
 final class WorkingTreeMemory: @unchecked Sendable {
-    struct Counted: Hashable, Sendable {
-        var lines: Int?
-        var binary: Bool
-        var size: UInt64
-    }
-
-    struct Sized: Hashable, Sendable {
-        var old: UInt64
-        var new: UInt64
-    }
-
     static let shared = WorkingTreeMemory()
     /// Repositories remembered before the memory starts again (connections come and go).
     static let capacity = 64
 
     private let lock = NSLock()
-    private var counts: [String: [String: Counted]] = [:]
+    private var caches: [String: GitStatusEnricher.Cache] = [:]
 
-    private var sizes: [String: [String: Sized]] = [:]
+    func cache(_ key: String) -> GitStatusEnricher.Cache { lock.withLock { caches[key] ?? GitStatusEnricher.Cache() } }
 
-    func counted(_ key: String) -> [String: Counted] { lock.withLock { counts[key] ?? [:] } }
-    func sized(_ key: String) -> [String: Sized] { lock.withLock { sizes[key] ?? [:] } }
-
-    func setCounted(_ key: String, _ value: [String: Counted]) {
+    func set(_ key: String, _ value: GitStatusEnricher.Cache) {
         lock.withLock {
-            if counts[key] == nil, counts.count >= Self.capacity { counts.removeAll() }
-            counts[key] = value
-        }
-    }
-
-    func setSized(_ key: String, _ value: [String: Sized]) {
-        lock.withLock {
-            if sizes[key] == nil, sizes.count >= Self.capacity { sizes.removeAll() }
-            sizes[key] = value
+            if caches[key] == nil, caches.count >= Self.capacity { caches.removeAll() }
+            caches[key] = value
         }
     }
 
     func forget(_ key: String) {
-        lock.withLock {
-            counts[key] = nil
-            sizes[key] = nil
-        }
+        lock.withLock { caches[key] = nil }
     }
 }
 

@@ -1,5 +1,4 @@
 import Foundation
-import Observation
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -120,113 +119,8 @@ struct ChatUpload: Identifiable, Equatable, Sendable {
     var error: String?
 }
 
-/// Decoded thumbnails, in memory only: an attachment's own (`ChatAttachment.thumbnail`, by id) and the ones made from
-/// a stored copy `attachments.read` fetched (by host and path), a few at a time. Never written anywhere; an image the
-/// host no longer keeps stays a placeholder.
-@MainActor @Observable final class MobileAttachmentThumbnails {
-    static let shared = MobileAttachmentThumbnails()
-
-    private(set) var images: [String: UIImage] = [:]
-    @ObservationIgnored private var order: [String] = []
-    /// Asked, or answered for good (`not_found`, `invalid_request`, bytes that are no image): not asked again.
-    @ObservationIgnored private var requested: Set<String> = []
-    /// Failed for now (no link, a timeout, another refusal): asked again once the wait is over.
-    @ObservationIgnored private var retries: [String: (after: Date, failures: Int)] = [:]
-    @ObservationIgnored private var waiting: [(key: String, read: () async throws -> Data?)] = []
-    @ObservationIgnored private var running = 0
-    /// Reads at once: each can be megabytes over one SSH channel, behind the conversation's own traffic.
-    static let concurrency = 2
-    /// Images kept; the oldest go first.
-    static let capacity = 120
-    /// Helper answers that will not change for the same path.
-    static let permanent: Set<String> = ["not_found", "invalid_request", "too_large"]
-
-    /// The wait before asking again after `failures` transient failures in a row: 5 s, doubling, at most 5 minutes.
-    static func backoff(_ failures: Int) -> TimeInterval { min(300, 5 * pow(2, Double(max(0, failures - 1)))) }
-
-    static func key(host: UUID, path: String) -> String { host.uuidString + "|" + path }
-
-    /// The attachment's image: its own thumbnail, else one fetched from `host` (requested here when `read` can), else nil.
-    func image(_ attachment: ChatAttachment, host: UUID?, read: (@MainActor (String) async throws -> Data?)?,
-               now: Date = Date()) -> UIImage? {
-        if let data = attachment.thumbnail {
-            let key = "id|" + attachment.id + "|\(data.count)"
-            if let image = images[key] { return image }
-            guard let image = UIImage(data: data) else { return nil }
-            // Stored outside the view update that asked: SwiftUI reads this while it draws.
-            Task { self.store(image, for: key) }
-            return image
-        }
-        guard attachment.kind == .image, let host, let path = attachment.path else { return nil }
-        let key = Self.key(host: host, path: path)
-        if let image = images[key] { return image }
-        if let read, !requested.contains(key), retries[key].map({ $0.after <= now }) ?? true {
-            requested.insert(key)
-            waiting.append((key, { try await read(path) }))
-            Task { self.pump() }
-        }
-        return nil
-    }
-
-    private func pump() {
-        while running < Self.concurrency, !waiting.isEmpty {
-            let next = waiting.removeFirst()
-            running += 1
-            Task {
-                defer { running -= 1; pump() }
-                let result: Result<UIImage, any Error>
-                do {
-                    // Nil: this helper cannot say now (not connected, or without the feature).
-                    guard let data = try await next.read() else { throw CancellationError() }
-                    let thumbnail = await Task.detached(priority: .utility) { ChatAttachmentImage.thumbnail(data) }.value
-                    guard let thumbnail, let image = UIImage(data: thumbnail) else {
-                        throw ChatAttachmentError.unreadable((next.key as NSString).lastPathComponent)
-                    }
-                    result = .success(image)
-                } catch { result = .failure(error) }
-                finish(next.key, result)
-            }
-        }
-    }
-
-    /// How one read ended (internal for tests): an image, or a failure that is permanent or not.
-    func finish(_ key: String, _ result: Result<UIImage, any Error>, now: Date = Date()) {
-        switch result {
-        case .success(let image):
-            retries[key] = nil
-            store(image, for: key)
-        case .failure(let error as HelperFailure) where Self.permanent.contains(error.code):
-            retries[key] = nil
-        case .failure(is ChatAttachmentError):
-            retries[key] = nil
-        case .failure:
-            requested.remove(key)
-            let failures = (retries[key]?.failures ?? 0) + 1
-            retries[key] = (now.addingTimeInterval(Self.backoff(failures)), failures)
-        }
-    }
-
-    func store(_ image: UIImage, for key: String) {
-        guard images[key] == nil else { return }
-        images[key] = image
-        order.append(key)
-        while order.count > Self.capacity {
-            // An evicted image is read again when a row shows it again.
-            let evicted = order.removeFirst()
-            images[evicted] = nil; requested.remove(evicted)
-        }
-    }
-
-    /// Whether `key` would be read again now (tests).
-    func asks(_ key: String, now: Date = Date()) -> Bool {
-        images[key] == nil && !requested.contains(key) && (retries[key].map { $0.after <= now } ?? true)
-    }
-
-    /// Settings' Remove all data, and tests.
-    func removeAll() {
-        images = [:]; order = []; requested = []; waiting = []; retries = [:]
-    }
-}
+/// Shared in-memory thumbnail cache (`ChatAttachmentThumbnails` in `Dispatch/Chat/ChatAttachments.swift`).
+typealias MobileAttachmentThumbnails = ChatAttachmentThumbnails
 
 /// A message's attachments in words, for VoiceOver, the queue and the watch: "Image", "3 files", "1 image, 2 files".
 enum ChatAttachmentSummary {

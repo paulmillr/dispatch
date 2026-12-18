@@ -435,7 +435,7 @@ extension CommitsTests {
         XCTAssertEqual(kinds(source).count { $0 == .removed }, 6, "its removals where they were")
         XCTAssertEqual(kinds(source).count, 34)
         XCTAssertEqual(CommitFileRows.diff(GitDiff(path: "logo.png", text: "", binary: true, oldSize: 2048, newSize: 4096),
-                                           path: "logo.png"), [.note("Binary file · 2 KB → 4 KB")])
+                                           path: "logo.png"), [.note("Binary file · 2.0 KB → 4.1 KB")])
     }
 }
 

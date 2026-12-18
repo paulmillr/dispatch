@@ -957,29 +957,16 @@ final class MobileChatSession: Identifiable {
         if awaitingAck { awaitingAck = false }
         guard !approvals.contains(where: { $0.interaction.id == interaction.id && $0.pending.pending }),
               !questions.contains(where: { $0.id == interaction.id }) else { return }
-        if case .permission(let permission) = interaction.presentation {
-            let pending = PendingApproval(key: interaction.key ?? interaction.id, interaction: interaction.id,
-                                          operation: permission.operation, item: interaction.tool(in: latest.turns),
-                                          turnID: interaction.turn, toolItemID: interaction.record) { [weak self] approval in
-                self?.complete(approval)
+        if let card = interaction.card(turns: latest.turns, session: conversation, complete: { [weak self] approval in
+            self?.complete(approval)
+        }) {
+            switch card {
+            case .permission(let pending), .toolQuestions(let pending):
+                approvals.append(Approval(pending: pending, interaction: interaction, arrived: Date(), generation: generation,
+                                          anchor: latest.rows.last?.turnID))
+            case .standalone(let question):
+                questions.append(question)
             }
-            approvals.append(Approval(pending: pending, interaction: interaction, arrived: Date(), generation: generation,
-                                      anchor: latest.rows.last?.turnID))
-        } else if case .toolQuestions = interaction.presentation {
-            let form = ClaudeQuestions(interaction.questions.map { question in
-                ClaudeQuestions.Question(text: question.text, header: question.header,
-                                         options: question.options.map { .init(label: $0.label, description: $0.detail ?? "", preview: nil) },
-                                         multiple: question.multiple, key: question.id)
-            })
-            let pending = PendingApproval(key: interaction.id, interaction: interaction.id,
-                                          operation: interaction.questions.map(\.text).joined(separator: "\n"),
-                                          turnID: interaction.turn, toolItemID: interaction.record, questions: form) { [weak self] approval in
-                self?.complete(approval)
-            }
-            approvals.append(Approval(pending: pending, interaction: interaction, arrived: Date(), generation: generation,
-                                      anchor: latest.rows.last?.turnID))
-        } else if let conversation, let question = ChatSideQuestion(interaction: interaction, session: conversation) {
-            questions.append(question)
         }
     }
 
@@ -1021,20 +1008,11 @@ final class MobileChatSession: Identifiable {
             failure = "This request ended with its connection. Continue in Terminal."
             return
         }
-        let response: HelperChat.Interaction.Response
-        switch (pending.decision, pending.questionDraft) {
-        case (.allow, _?): response = pending.structuredAnswers.map { .ordered($0) } ?? .labels(pending.answers ?? [:])
-        case (.deny, _?): response = .skip
-        case (.allow, nil), (.deny, nil):
-            response = .option(card.chosen?.index ?? (pending.decision == .allow ? 0 : 1))
-        default: return
-        }
-        guard let terminal, let input = card.interaction.answerInput(route: .init(terminal: terminal, session: conversation), response: response),
-              let interaction = input.interaction, let answers = input.answers else { return }
-        let generation = generation, session = input.session
+        guard terminal != nil, let answers = card.interaction.answers(for: pending, chosenOption: card.chosen?.index) else { return }
+        let generation = generation, session = conversation
         Task {
             do {
-                let sent = try await linked(generation).answer(interaction, answers: answers, session: session)
+                let sent = try await linked(generation).answer(card.interaction.id, answers: answers, session: session)
                 try sent.confirmed()
             } catch {
                 guard self.generation == generation else { return }
@@ -1046,7 +1024,7 @@ final class MobileChatSession: Identifiable {
 
     func answer(_ question: ChatSideQuestion, skip: Bool) {
         guard phase == .verified, questions.contains(where: { $0 === question }), question.canSubmit(skip: skip) else { return }
-        let answers = skip ? Dictionary(question.questions.map { ($0.id, .skip) }, uniquingKeysWith: { first, _ in first }) : question.answers ?? [:]
+        let answers = question.wireAnswers(skip: skip)
         question.submitted = true
         let generation = generation, session = conversation
         Task {
@@ -1193,7 +1171,7 @@ final class MobileChatSession: Identifiable {
 
     private func prompt(_ text: String, attachments: [ChatAttachment], steer: Bool, delivery: ChatDraftDelivery?,
                         keepUnsent: Bool = false, completed: (@MainActor (Route, String?) -> Void)? = nil) {
-        let input = Delivery(text: text, mode: steer ? .steer : .prompt, attachments: Self.paths(attachments), session: conversation)
+        let input = Delivery(text: text, mode: steer ? .steer : .prompt, attachments: attachments.attachmentPaths, session: conversation)
         let generation = generation
         var pending = ChatItem(id: "pending-" + UUID().uuidString, kind: .user, text: text)
         pending.attachments = attachments
@@ -1427,7 +1405,7 @@ final class MobileChatSession: Identifiable {
         inFlight.insert(id)
         defer { inFlight.remove(id) }
         do {
-            let queued = try await linked().queue(item.text, mode: .prompt, command: item.command, attachments: Self.paths(item.attachments),
+            let queued = try await linked().queue(item.text, mode: .prompt, command: item.command, attachments: item.attachments.attachmentPaths,
                                                   session: session)
             outbox.update(id) { $0.state = .queued(id: queued.id, revision: queued.revision, helper: token) }
             if !queue.contains(where: { $0.id == queued.id }) { queue.append(queued) }
@@ -1693,7 +1671,7 @@ final class MobileChatSession: Identifiable {
                 self.commandResult = outcome.result(agent: self.agentName)
             }
         } else if let item {
-            send = { try await $0.send(item.text, mode: mode, attachments: Self.paths(item.attachments), session: session).confirmed() }
+            send = { try await $0.send(item.text, mode: mode, attachments: item.attachments.attachmentPaths, session: session).confirmed() }
         } else { return }
         queueBusy = true
         if let device { inFlight.insert(device) }
@@ -2007,7 +1985,7 @@ final class MobileChatSession: Identifiable {
         let live = side.flatMap { $0.ended ? nil : $0.session }
         for fork in openForks where fork != live {
             openForks.remove(fork)
-            MobileSideConversation.close(part, session: fork)
+            ChatSideMode.close(part, session: fork)
         }
     }
 
@@ -2153,12 +2131,6 @@ final class MobileChatSession: Identifiable {
     /// The plan's usage windows the agent reports now (`chat.limits`): the working row's limits (`ChatLimitsReader`).
     func limits() async throws -> [ChatLimitWindow] { try await linked().limits() }
 
-    /// `chat.send`'s and `queue.add`'s `attachments`: the host copies, nil without any.
-    private static func paths(_ attachments: [ChatAttachment]) -> [String]? {
-        let paths = attachments.compactMap(\.path)
-        return paths.isEmpty ? nil : paths
-    }
-
     /// The chat on the current route. None: nothing was sent (ChatInputNotSent). `generation`: the subscription the
     /// input was made for; a request built before a reconnect or a reopen is not sent to the new one (its terminal id and
     /// requests belong to the old helper), as docs/architecture.md's Delivery asks.
@@ -2225,17 +2197,5 @@ extension HelperChat.Queued {
     func carries(_ item: ChatOutboxItem) -> Bool {
         let attachments = previewAttachments
         return attachments.count == item.attachments.count && (attachments.isEmpty ? text : typedText) == item.text
-    }
-
-    /// What was typed, without the attachment lines `text` names by type.
-    var typedText: String { preview.filter { $0.kind == "text" }.compactMap(\.text).joined(separator: "\n") }
-
-    /// The attachments the preview names (`{kind: "attachment", type}`), by kind only: the queue keeps no names or paths.
-    var previewAttachments: [ChatAttachment] {
-        preview.enumerated().compactMap { index, entry in
-            guard entry.kind == "attachment" else { return nil }
-            let kind: ChatAttachment.Kind = (entry.type ?? "").localizedCaseInsensitiveContains("image") ? .image : .file
-            return ChatAttachment(id: "\(id)#\(index)", name: ChatAttachment.untitled(kind), kind: kind, size: 0, path: nil)
-        }
     }
 }

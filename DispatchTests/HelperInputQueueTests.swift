@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import DispatchApp
 
@@ -82,5 +83,48 @@ final class HelperInputQueueTests: XCTestCase {
     gate.bound = true
     queue.append(ordered: "kept")
     try await TestSupport.eventually { wire.sent == ["kept"] }
+  }
+
+  /// Nonisolated `Sendable` queue (`MobilePaneFeed`) advances as soon as `out()` is signalled while tracking replies,
+  /// and holds later items behind a barrier that never calls `out()` until finished.
+  func testSendableQueueUntilSentAdvancesOnOutAndHoldsBarriers() async throws {
+    typealias Work = @Sendable (_ out: @escaping @Sendable () -> Void) async -> Void
+    let queue = HelperInputQueue<Work>(ordered: { work in
+      await HelperInputQueue<Work>.untilSent(work)
+    })
+    let log = OSAllocatedUnfairLock(initialState: [String]())
+    let (replyStream, releaseReply) = AsyncStream<Void>.makeStream()
+    let replyWait = Task { for await _ in replyStream {} }
+    let (barrierStream, releaseBarrier) = AsyncStream<Void>.makeStream()
+    let barrierWait = Task { for await _ in barrierStream {} }
+
+    queue.append(ordered: { out in
+      log.withLock { $0.append("first-sent") }
+      out()
+      await replyWait.value
+      log.withLock { $0.append("first-replied") }
+    })
+    queue.append(ordered: { _ in
+      log.withLock { $0.append("barrier-started") }
+      await barrierWait.value
+      log.withLock { $0.append("barrier-done") }
+    })
+    queue.append(ordered: { out in
+      log.withLock { $0.append("after-barrier") }
+      out()
+    })
+
+    // First item signals `out()` so the barrier starts immediately while the first reply is still outstanding.
+    try await TestSupport.eventually {
+      log.withLock { $0 == ["first-sent", "barrier-started"] } && queue.unanswered == 1
+    }
+    releaseBarrier.finish()
+    try await TestSupport.eventually {
+      log.withLock { $0 == ["first-sent", "barrier-started", "barrier-done", "after-barrier"] }
+    }
+    releaseReply.finish()
+    try await TestSupport.eventually {
+      log.withLock { $0.last == "first-replied" } && queue.unanswered == 0
+    }
   }
 }

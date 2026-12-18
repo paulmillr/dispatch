@@ -240,6 +240,7 @@ targets:
       - Dispatch/Helper/Files.swift
       - Dispatch/Helper/Git.swift
       - Dispatch/Helper/Helper.swift
+      - Dispatch/Helper/HelperInputQueue.swift
       - Dispatch/Helper/MobileDrawing.swift
       - Dispatch/Helper/Mux.swift
       - Dispatch/Helper/Stats.swift

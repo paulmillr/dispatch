@@ -4,7 +4,12 @@ import Foundation
 /// belong to each platform; a partial window may omit only a valid scalar cut off at its end.
 enum FilePreviewContent {
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "webp", "tif", "tiff", "bmp"]
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
     static let markdownExtensions: Set<String> = ["md", "markdown"]
+
+    static func isVideo(_ name: String) -> Bool {
+        videoExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
 
     enum Kind: Equatable { case image, binary, markdown, text }
 

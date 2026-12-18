@@ -146,6 +146,18 @@ final class HelperChat {
 
     /// Same text the old queue row showed: one line per input, attachments by type.
     var text: String { preview.map { $0.text ?? "[\($0.type ?? "attachment")]" }.joined(separator: "\n") }
+
+    /// What was typed, without the attachment previews `text` names by type.
+    var typedText: String { preview.filter { $0.kind != "attachment" }.compactMap(\.text).joined(separator: "\n") }
+
+    /// The attachments the preview names (`{kind: "attachment", type}`), as chips without a path.
+    var previewAttachments: [ChatAttachment] {
+      preview.enumerated().compactMap { index, entry in
+        guard entry.kind == "attachment" else { return nil }
+        let kind: ChatAttachment.Kind = (entry.type ?? "").localizedCaseInsensitiveContains("image") ? .image : .file
+        return ChatAttachment(id: "\(id)#\(index)", name: ChatAttachment.untitled(kind), kind: kind, size: 0, path: nil)
+      }
+    }
   }
 
   struct Document: Codable, Equatable, Sendable {
@@ -394,6 +406,58 @@ final class HelperChat {
       return .init(
         id: id, title: title, operation: question.text.isEmpty ? question.header : question.text,
         language: language)
+    }
+
+    /// The UI card an interaction turns into: a permission approval, an inline question form, or a standalone question.
+    enum Card { case permission(PendingApproval), toolQuestions(PendingApproval), standalone(ChatSideQuestion) }
+
+    /// Maps this interaction into its UI card (`PendingApproval` or `ChatSideQuestion`) according to `presentation`.
+    @MainActor
+    func card(turns: [ChatTurn], anchorTurnID: String? = nil, session: String?,
+              complete: @escaping (PendingApproval) -> Void) -> Card? {
+      switch presentation {
+      case .closed: return nil
+      case .permission(let permission):
+        return .permission(PendingApproval(key: key ?? id, interaction: id, operation: permission.operation,
+                                           item: tool(in: turns), turnID: turn, toolItemID: record,
+                                           anchorTurnID: anchorTurnID, complete: complete))
+      case .toolQuestions:
+        let form = ClaudeQuestions(questions.map { question in
+          ClaudeQuestions.Question(text: question.text, header: question.header,
+                                   options: question.options.map { .init(label: $0.label, description: $0.detail ?? "", preview: nil) },
+                                   multiple: question.multiple, key: question.id)
+        })
+        return .toolQuestions(PendingApproval(key: id, interaction: id, operation: questions.map(\.text).joined(separator: "\n"),
+                                              turnID: turn, toolItemID: record, anchorTurnID: anchorTurnID,
+                                              questions: form, complete: complete))
+      case .standalone:
+        return session.flatMap { ChatSideQuestion(interaction: self, session: $0) }.map(Card.standalone)
+      }
+    }
+
+    /// Translates a decided `PendingApproval` into its wire response; nil when dismissed/expired.
+    @MainActor
+    static func response(for approval: PendingApproval, chosenOption: Int? = nil) -> Response? {
+      switch (approval.decision, approval.questionDraft) {
+      case (.allow, _?): approval.structuredAnswers.map(Response.ordered) ?? .labels(approval.answers ?? [:])
+      case (.deny, _?): .skip
+      case (.allow, nil), (.deny, nil): .option(chosenOption ?? (approval.decision == .allow ? 0 : 1))
+      default: nil
+      }
+    }
+
+    /// Translates a decided `PendingApproval` into wire answers (`[:]` on dismiss when `dismissAsEmpty` is true).
+    @MainActor
+    func answers(for approval: PendingApproval, chosenOption: Int? = nil, dismissAsEmpty: Bool = false) -> [String: HelperChat.Answer]? {
+      guard let response = Self.response(for: approval, chosenOption: chosenOption) else { return dismissAsEmpty ? [:] : nil }
+      return answerInput(response: response)
+    }
+
+    /// Wire answers and safety choice for a side-conversation permission decision (read-only side chats always deny).
+    func sidePermissionAnswer(allow: Bool, readOnly: Bool) -> (choice: SafetyRecord.Choice, answers: [String: HelperChat.Answer])? {
+      guard let question = questions.first else { return nil }
+      let permitted = allow && !readOnly
+      return (permitted ? .allow : .deny, [question.id: .options([permitted ? 0 : 1])])
     }
   }
 

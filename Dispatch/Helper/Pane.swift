@@ -368,23 +368,12 @@ final class PaneBackend: TerminalBackend {
     imageRead?.cancel()
     let wanted = Set(values.map { Data($0.hash) })
     imageData = imageData.filter { wanted.contains($0.key) }
-    guard let owner else { return }
-    let (route, blobs) = (route, imageBlobs)
-    let admitted: Bool
-    do { admitted = try AppReplay.request() }
-    catch { diagnostic("Image read was not admitted: \(String(describing: error))"); return }
-    imageRead = Task { [weak self] in
-      defer { AppReplay.complete(admitted) }
-      do {
-        try await blobs.read(values, route: route, view: owner) { [weak self] bytes in
-          Task { @MainActor [weak self] in
-            guard let self, !self.closed, self.owner == owner, self.state?.images == values else { return }
-            self.imageData = bytes
-            self.draw()
-          }
-        }
-      } catch is CancellationError {} catch {
-        diagnostic("Image read failed: \(String(describing: error))")
+    guard let owner else { imageRead = nil; return }
+    imageRead = MobileDrawing.loadImages(values, from: imageBlobs, route: route, view: owner) { [weak self] bytes in
+      Task { @MainActor [weak self] in
+        guard let self, !self.closed, self.owner == owner, self.state?.images == values else { return }
+        self.imageData = bytes
+        self.draw()
       }
     }
   }
@@ -624,14 +613,11 @@ final class PaneBackend: TerminalBackend {
         return false
       }
       return true
-    }, idle: { Self.flights[owner] = nil }) { next in
-      let (out, went) = AsyncStream<Void>.makeStream()
-      let reply = Task {
-        try? await next { went.finish() }
-        went.finish()
-      }
-      for await _ in out {}
-      return { await reply.value }
+    }, idle: {
+      if let current = Self.flights[owner], current.tasks.isEmpty { Self.flights[owner] = nil }
+    }) { next in
+      let reply = await Flight.untilSent { out in try? await next(out) }
+      return { await reply() }
     }
     flights[owner] = flight
     return flight
@@ -901,10 +887,9 @@ final class PaneBackend: TerminalBackend {
   }
 
   /// Whether pasting `text` cannot run anything by itself: with bracketed paste on, it holds no end marker; off, no
-  /// line break either (`Paste.isSafe`; the iPhone's `MobilePaneFeed.safe` is the same rule).
+  /// line break either (`MobileDrawing.pasteIsSafe`).
   static func pasteIsSafe(_ text: String, bracketed: Bool) -> Bool {
-    let bytes = Array(text.utf8)
-    return bracketed ? bytes.firstRange(of: Array("\u{1B}[201~".utf8)) == nil : Paste.isSafe(bytes)
+    MobileDrawing.pasteIsSafe(text, bracketed: bracketed)
   }
 
   /// The sheet a paste of `text` asks with before it goes (Cancel first, Paste second); nil: it goes at once (safe, or
@@ -992,16 +977,8 @@ final class PaneBackend: TerminalBackend {
 
   /// The viewer's colors, cell size and keyboard, as the app's config has them.
   static func settings(_ config: Config, object: UInt32, cell: (width: Int, height: Int)) -> Api.PtySettingsParams {
-    let rgb = { (c: RGB) in Api.PtyRgb(red: c.r, green: c.g, blue: c.b) }
-    let alt: UInt16 = switch config.optionAsAlt ?? .false { case .false: 0; case .true: 1; case .left: 2; case .right: 3 }
-    let cursor: Api.PtyRgb? = if case .color(let color)? = config.cursorColor { rgb(color) } else { nil }
-    return Api.PtySettingsParams(object: object, foreground: rgb(config.foreground), background: rgb(config.background), cursor: cursor,
-                                 palette: config.palette.map(rgb), dark: NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
-                                 images: config.imageStorageLimitBytes > 0, macos: true, alt: Api.PtyAlt(rawValue: alt),
-                                 cellWidth: UInt16(clamping: cell.width), cellHeight: UInt16(clamping: cell.height),
-                                 scrollbackLimits: .init(bytes: config.scrollbackLimitBytes.map { UInt64(clamping: $0) },
-                                                        lines: config.scrollbackLimitLines.map { UInt64(clamping: $0) }),
-                                 checksumEnabled: config.checksumReports, imageStorageLimit: UInt64(clamping: config.imageStorageLimitBytes))
+    MobileDrawing.settings(config, object: object, cell: cell,
+                           dark: NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
   }
 
   // MARK: drawing

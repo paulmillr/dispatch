@@ -59,12 +59,6 @@ enum UncommittedFiles {
         }
     }
 
-    /// A row's path: a rename's or copy's old path and an arrow before it, as a commit's rows say it.
-    static func path(_ change: GitChange) -> String {
-        guard let old = change.oldPath, change.kind == .renamed || change.kind == .copied else { return change.path }
-        return "\(old) → \(change.path)"
-    }
-
     /// The change at `path` in `area`, else the path's first.
     static func change(path: String, area: GitChangeArea?, in status: GitStatus?) -> GitChange? {
         let changes = status?.changes.filter { $0.path == path } ?? []
@@ -191,7 +185,7 @@ struct UncommittedDetailBody: View {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(group.changes.enumerated()), id: \.element.id) { index, change in
                         NavigationLink(value: TabsRoute.files(context.tab, FilesRoute.uncommittedFile(change))) {
-                            MobileChangeRow(status: UncommittedFiles.letter(change.kind), path: UncommittedFiles.path(change),
+                            MobileChangeRow(status: UncommittedFiles.letter(change.kind), path: GitChangesText.path(change),
                                             added: change.additions ?? 0, deleted: change.deletions ?? 0,
                                             last: index == group.changes.count - 1)
                         }

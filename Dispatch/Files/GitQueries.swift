@@ -190,12 +190,6 @@ struct GitQueries: Sendable {
 
     // MARK: Running
 
-
-
-
-
-
-
     /// The helper's refusals as the git tabs word them: a host without git, or a grant without it, is unavailable.
     static func failure(_ error: any Error, source: any GitSource, path: String) -> GitError {
         let host = source.hostLabel
@@ -207,8 +201,6 @@ struct GitQueries: Sendable {
         case let other: return .source(other)
         }
     }
-
-
 
     private func read(_ path: String, length: UInt64) async throws(GitError) -> (Data, FileRevision) {
         let absolute = root == "/" ? "/" + path : root + "/" + path
@@ -227,7 +219,126 @@ struct GitQueries: Sendable {
         guard (4...64).contains(hash.utf8.count), hex else { throw GitError.failed("\(hash) is not a commit hash") }
         return hash
     }
+}
 
+/// Enriches a porcelain git status with untracked-file line counts and binary sizes, reusing cached values across reads
+/// so unchanged files are not re-read. Both the Mac's `GitLoader` (which supplies listing stamps to detect work-tree
+/// edits) and the phone's `WorkingTreeHelperGit` (which invalidates on explicit refresh) share this.
+enum GitStatusEnricher {
+    /// Untracked files whose lines are counted for the Changes list, per status.
+    static let countedUntracked = 50
+    /// An untracked file bigger than this shows no line count: counting it would read it whole.
+    static let countedBytes: UInt64 = 256 << 10
+    /// What one status read may read of untracked files to count them; the files left over are counted on later reads.
+    static let countBudget: UInt64 = 4 << 20
+    /// Staged or unstaged binaries whose sizes one status read asks git for (`diff --stat`, one each); the rest wait
+    /// for the next read.
+    static let sizedBinaries = 16
+
+    /// A file's size and modification time as its folder's listing (or an earlier read) observed them.
+    struct Stamp: Hashable, Sendable {
+        var size: UInt64
+        var modified: Date?
+    }
+
+    /// An untracked file's counted lines and the stamp they were counted at.
+    struct Counted: Hashable, Sendable {
+        var lines: Int?
+        var binary: Bool
+        var stamp: Stamp?
+
+        /// Still good: the listing shows the file as it was counted (the stamp is the listing's, or the read's when its
+        /// folder was not listed then), or does not show it (its folder is collapsed): nothing tells it changed, so it
+        /// is not read again.
+        func matches(_ listed: Stamp?) -> Bool {
+            guard let listed, let stamp else { return true }
+            return listed == stamp
+        }
+    }
+
+    /// A staged or unstaged binary's sizes as `diff --stat` gave them, and (unstaged) its listing's stamp then.
+    struct Sized: Hashable, Sendable {
+        var old: UInt64
+        var new: UInt64
+        var stamp: Stamp?
+    }
+
+    struct Cache: Hashable, Sendable {
+        var counted: [String: Counted] = [:]
+        /// By `GitChange.id`.
+        var sized: [String: Sized] = [:]
+    }
+
+    struct Result: Sendable {
+        var status: GitStatus
+        var cache: Cache
+    }
+
+    /// Folds untracked-file line counts and binary sizes into `porcelain`, returning the enriched `GitStatus` (with
+    /// `loadedAt` at the epoch for the caller to stamp) and the updated cache.
+    static func enrich(_ porcelain: GitPorcelain, using queries: GitQueries, cache: Cache = Cache(),
+                       listed: [String: Stamp] = [:]) async -> Result {
+        var next: [String: Counted] = [:]
+        var budget = countBudget
+        let untracked = porcelain.changes.filter { $0.area == .untracked && !$0.path.hasSuffix("/") && $0.representable }
+            .prefix(countedUntracked)
+        for change in untracked {
+            let stamp = listed[change.path]
+            if let known = cache.counted[change.path], known.matches(stamp) {
+                next[change.path] = known
+                continue
+            }
+            if let size = stamp?.size, size > countedBytes {
+                // Too big to count: no count, and nothing read until the listing shows it changed.
+                next[change.path] = Counted(lines: nil, binary: false, stamp: stamp)
+                continue
+            }
+            // What this read has left must cover the file (the most a count reads, while its size is not listed):
+            // else a later read counts it, rather than reading part of it now for nothing.
+            guard budget >= stamp?.size ?? countedBytes,
+                  let count = try? await queries.untrackedLines(change.path, limit: countedBytes) else { continue }
+            budget -= min(UInt64(count.read), budget)
+            next[change.path] = Counted(lines: count.lines, binary: count.binary,
+                                        stamp: stamp ?? Stamp(size: count.size, modified: count.modified))
+        }
+        var changes = porcelain.changes.map { change -> GitChange in
+            guard change.area == .untracked, let counted = next[change.path] else { return change }
+            var change = change
+            change.additions = counted.lines
+            change.deletions = counted.lines.map { _ in 0 }
+            change.binary = counted.binary
+            if counted.binary { change.newSize = counted.stamp?.size }
+            return change
+        }
+        // A binary's sizes, so the list says "binary · 48 KB → 51 KB" before anything is selected. Asked again
+        // after a prompt or explicit refresh, or (for the work tree's side) when its listing shows the file changed.
+        var sizes: [String: Sized] = [:], asked = 0
+        for index in changes.indices where changes[index].binary && changes[index].area != .untracked
+            && changes[index].representable {
+            let change = changes[index]
+            let stamp = change.area == .unstaged ? listed[change.path] : nil
+            var known = cache.sized[change.id]
+            if let sizes = known, let stamp, sizes.stamp != stamp {
+                // Sized before its folder was listed: the listing showing the work tree's size it gave confirms it.
+                if sizes.stamp == nil, sizes.new == stamp.size { known?.stamp = stamp } else { known = nil }
+            }
+            if known == nil, asked < sizedBinaries {
+                asked += 1
+                if let found = try? await queries.sizes(change) {
+                    known = Sized(old: found.old, new: found.new, stamp: stamp)
+                }
+            }
+            guard let known else { continue }
+            sizes[change.id] = known
+            changes[index].oldSize = known.old
+            changes[index].newSize = known.new
+        }
+        let status = GitStatus(branch: porcelain.branch, head: porcelain.head.map { String($0.prefix(7)) },
+                               upstream: porcelain.upstream, ahead: porcelain.ahead, behind: porcelain.behind,
+                               changes: changes, loadedAt: Date(timeIntervalSince1970: 0), truncated: porcelain.truncated,
+                               unscanned: porcelain.unscanned)
+        return Result(status: status, cache: Cache(counted: next, sized: sizes))
+    }
 }
 
 extension GitLogPages {

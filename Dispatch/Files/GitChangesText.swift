@@ -23,12 +23,20 @@ enum GitChangesText {
         }
     }
 
+    /// A change's rename or copy transition (`"src/old.ts → src/new.ts"`), nil for other changes.
+    private static func transition(_ change: GitChange) -> String? {
+        guard let oldPath = change.oldPath, change.kind == .renamed || change.kind == .copied else { return nil }
+        return "\(oldPath) → \(change.path)"
+    }
+
+    /// A change's full path, or for a rename or copy "src/old.ts → src/new.ts".
+    static func path(_ change: GitChange) -> String {
+        transition(change) ?? change.path
+    }
+
     /// The folder line under a change's name: its folder, or for a rename or copy "src/old.ts → src/new.ts".
     static func folder(_ change: GitChange) -> String {
-        if let oldPath = change.oldPath, change.kind == .renamed || change.kind == .copied {
-            return "\(oldPath) → \(change.path)"
-        }
-        return change.folder
+        transition(change) ?? change.folder
     }
 
     /// A fold's or a gap's "1 unmodified line", "6 unmodified lines".
@@ -45,14 +53,14 @@ enum GitChangesText {
     }
 
     /// "binary · 48 KB → 51 KB", "binary · 51 KB" (added), "binary · 48 KB → deleted", or "binary" without sizes.
-    static func binary(old: UInt64?, new: UInt64?, kind: GitChangeKind? = nil) -> String {
+    static func binary(old: UInt64?, new: UInt64?, kind: GitChangeKind? = nil, label: String = "binary") -> String {
         switch (old, new) {
-        case let (old?, new?) where kind == .added && old == 0: return "binary · \(FilesFormatting.size(new))"
-        case let (old?, new?) where kind == .deleted && new == 0: return "binary · \(FilesFormatting.size(old)) → deleted"
-        case let (old?, new?): return "binary · \(FilesFormatting.size(old)) → \(FilesFormatting.size(new))"
-        case let (nil, new?): return "binary · \(FilesFormatting.size(new))"
-        case let (old?, nil): return "binary · \(FilesFormatting.size(old)) → deleted"
-        case (nil, nil): return "binary"
+        case let (old?, new?) where kind == .added && old == 0: return "\(label) · \(FilesFormatting.size(new))"
+        case let (old?, new?) where kind == .deleted && new == 0: return "\(label) · \(FilesFormatting.size(old)) → deleted"
+        case let (old?, new?): return "\(label) · \(FilesFormatting.size(old)) → \(FilesFormatting.size(new))"
+        case let (nil, new?): return "\(label) · \(FilesFormatting.size(new))"
+        case let (old?, nil): return "\(label) · \(FilesFormatting.size(old)) → deleted"
+        case (nil, nil): return label
         }
     }
 

@@ -110,7 +110,7 @@ final class UncommittedChangesTests: RecordedCase {
         XCTAssertEqual(sizes(), 2)
 
         // The rows' grammar for a rename and a conflict, as a commit's rows say them.
-        XCTAssertEqual(UncommittedFiles.path(renamed), "src/frame.ts → src/layout.ts")
+        XCTAssertEqual(GitChangesText.path(renamed), "src/frame.ts → src/layout.ts")
         XCTAssertEqual(UncommittedFiles.letter(.conflicted), "U")
         XCTAssertEqual(UncommittedFiles.letter(.untracked), "?")
         XCTAssertEqual(UncommittedFiles.letter(renamed.kind), "R")

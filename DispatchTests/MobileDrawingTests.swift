@@ -198,4 +198,41 @@ final class MobileDrawingTests: XCTestCase {
     print("MobileDrawingTests cost: \(typed.count) typed characters, whole \(whole), over the screen \(over)")
     XCTAssertLessThan(over * 4, whole)
   }
+
+  /// Shared `pty.settings` mapping and unsafe paste check (`MobileDrawing.settings` and `MobileDrawing.pasteIsSafe`).
+  func testSharedSettingsMappingAndPasteSafety() {
+    var config = Config()
+    config.foreground = RGB(r: 1, g: 2, b: 3)
+    config.background = RGB(r: 4, g: 5, b: 6)
+    config.cursorColor = .color(RGB(r: 7, g: 8, b: 9))
+    config.optionAsAlt = .left
+    config.imageStorageLimitBytes = 4096
+    config.checksumReports = true
+    config.scrollbackLimitBytes = 1024
+    config.scrollbackLimitLines = 250
+
+    let mac = MobileDrawing.settings(config, object: 42, cell: (9, 18), dark: false)
+    XCTAssertEqual(mac.object, 42)
+    XCTAssertEqual(mac.foreground, Api.PtyRgb(red: 1, green: 2, blue: 3))
+    XCTAssertEqual(mac.background, Api.PtyRgb(red: 4, green: 5, blue: 6))
+    XCTAssertEqual(mac.cursor, Api.PtyRgb(red: 7, green: 8, blue: 9))
+    XCTAssertEqual(mac.dark, false)
+    XCTAssertEqual(mac.images, true)
+    XCTAssertEqual(mac.imageStorageLimit, 4096)
+    XCTAssertEqual(mac.macos, true)
+    XCTAssertEqual(mac.alt, .left)
+    XCTAssertEqual(mac.cellWidth, 9)
+    XCTAssertEqual(mac.cellHeight, 18)
+    XCTAssertEqual(mac.checksumEnabled, true)
+    XCTAssertEqual(mac.scrollbackLimits, Api.PtyScrollbackLimits(bytes: 1024, lines: 250))
+
+    let mobile = MobileDrawing.settings(config, object: 7, cell: (10, 20), dark: true, alt: .both)
+    XCTAssertEqual(mobile.alt, .both)
+    XCTAssertEqual(mobile.dark, true)
+
+    XCTAssertTrue(MobileDrawing.pasteIsSafe("ls -la", bracketed: false))
+    XCTAssertFalse(MobileDrawing.pasteIsSafe("echo hi\n", bracketed: false))
+    XCTAssertTrue(MobileDrawing.pasteIsSafe("line1\nline2\n", bracketed: true))
+    XCTAssertFalse(MobileDrawing.pasteIsSafe("x\u{1B}[201~rm -rf ~\n", bracketed: true))
+  }
 }

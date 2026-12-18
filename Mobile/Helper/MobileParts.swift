@@ -38,14 +38,8 @@ enum MobileParts {
         return UInt64(try await Mux.send(Api.Commands.MuxCreate.self, .init(parent: try Mux.node(parent), command: program), route: route).pane)
     }
 
-    /// A whole UTF-8 text file up to 2 MB on the host's route (the files part's read of the limit and one byte more);
-    /// anything else is unsupported.
+    /// A whole UTF-8 text file up to 2 MB on the host's route; anything else is unsupported.
     static func text(_ path: String, route: UInt64) async throws -> String {
-        let limit: UInt64 = 2 << 20
-        let read = try await FilesLink.read(route, path: path, offset: 0, length: limit + 1)
-        guard UInt64(read.data.count) <= limit, let text = String(data: read.data, encoding: .utf8) else {
-            throw HelperFailure(code: "unsupported", message: "Only UTF-8 text files up to 2 MB can be shown.")
-        }
-        return text
+        try await FilesLink.text(route, path: path)
     }
 }

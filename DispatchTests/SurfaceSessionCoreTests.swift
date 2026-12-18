@@ -1,3 +1,4 @@
+import Metal
 import XCTest
 @_spi(Test) import Term
 @_spi(Test) import TermApple
@@ -164,5 +165,61 @@ final class SurfaceSessionCoreTests: XCTestCase {
         XCTAssertFalse(demand.frame(), "A replacement link still respects visibility")
         XCTAssertTrue(demand.show(true))
         XCTAssertTrue(demand.frame())
+    }
+
+    func testMetalSurfaceSessionConfigureScaleAndVisibility() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        let core = try MetalSurfaceSession(device: device, config: Config(), scale: 1)
+        core.applyConfig { look, _ in look.bold = .bright }
+        XCTAssertNotNil(core.look.bold)
+        XCTAssertEqual(core.state.dirty, .full)
+
+        let initialCell = core.withDrawLock { core.cellSize }
+        var bigger = core.config
+        bigger.load(Array("font-size = 24".utf8))
+        core.configure(bigger)
+        XCTAssertEqual(core.config.fontSize, 24)
+        XCTAssertGreaterThan(core.withDrawLock { core.cellSize.height }, initialCell.height)
+
+        var observedScale: Double?
+        XCTAssertFalse(core.setScale(1) { observedScale = $0 })
+        XCTAssertNil(observedScale)
+        XCTAssertTrue(core.setScale(2) { observedScale = $0 })
+        XCTAssertEqual(observedScale, 2)
+        XCTAssertEqual(core.scale, 2)
+
+        var releasedPolicy: HiddenResources.Policy?
+        core.onReleaseResources = { releasedPolicy = $0 }
+        XCTAssertFalse(core.setVisible(false, release: .onMemoryPressure))
+        XCTAssertEqual(core.hiddenResources.hiddenPolicy, .onMemoryPressure)
+        core.hiddenResources.releaseNow()
+        XCTAssertEqual(releasedPolicy, .onMemoryPressure)
+        XCTAssertTrue(core.setVisible(true))
+        XCTAssertEqual(core.state.dirty, .full)
+    }
+
+    func testMetalSurfaceSessionSnapshotPrepareAndDraw() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        let core = try MetalSurfaceSession(device: device, config: Config(), scale: 1)
+        core.applyConfig()
+        core.locked {
+            core.surface.setSize(width: 200, height: 80)
+            feed(core.surface, "hello\r\n")
+            core.drainMessages()
+        }
+
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: core.metal.pixelFormat, width: 200, height: 80, mipmapped: false)
+        (descriptor.usage, descriptor.storageMode) = (.renderTarget, .shared)
+        let target = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+
+        let commands = core.withDrawLock { () -> MTLCommandBuffer? in
+            let snapshot = core.locked { core.captureSnapshot(blinkVisible: true, now: 0) }
+            let frame = core.prepareFrame(from: snapshot)
+            XCTAssertEqual(core.state.dirty, .false)
+            return core.draw(frame, into: target)
+        }
+        let committed = try XCTUnwrap(commands)
+        committed.waitUntilCompleted()
+        XCTAssertEqual(committed.status, .completed)
     }
 }

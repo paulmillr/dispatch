@@ -425,9 +425,9 @@ final class FilesLoadingTests: RecordedCase {
         XCTAssertEqual(FilesLoader.normalized("/"), "/")
         XCTAssertNil(FilesLoader.normalized("relative"))
         XCTAssertNil(FilesLoader.normalized(""))
-        XCTAssertTrue(FilesPath.path("/a/b", isInside: "/a"))
-        XCTAssertTrue(FilesPath.path("/a", isInside: "/a"))
-        XCTAssertFalse(FilesPath.path("/ab", isInside: "/a"))
-        XCTAssertTrue(FilesPath.path("/x", isInside: "/"))
+        XCTAssertTrue(FilesPath.isWithin("/a/b", "/a"))
+        XCTAssertTrue(FilesPath.isWithin("/a", "/a"))
+        XCTAssertFalse(FilesPath.isWithin("/ab", "/a"))
+        XCTAssertTrue(FilesPath.isWithin("/x", "/"))
     }
 }

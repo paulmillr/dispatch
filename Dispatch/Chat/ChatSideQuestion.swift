@@ -93,6 +93,10 @@ final class ChatSideQuestion: Identifiable {
     var complete: Bool {
         answers != nil
     }
+    /// Wire answers for submitting or skipping this question form.
+    func wireAnswers(skip: Bool) -> [String: HelperChat.Answer] {
+        skip ? Dictionary(questions.map { ($0.id, .skip) }, uniquingKeysWith: { first, _ in first }) : answers ?? [:]
+    }
     var actions: ChatQuestionPolicy.Actions {
         .init(index: index, count: questions.count, answered: answer(question) != nil, complete: complete,
               submitted: submitted, uncertain: submissionUncertain)

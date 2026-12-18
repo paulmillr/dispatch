@@ -21,9 +21,7 @@ import Observation
     @ObservationIgnored private var stopped = false
 
     /// Videos the system player takes, by name: a binary otherwise shown by its kind and size.
-    static let extensions: Set<String> = ["mp4", "mov", "m4v"]
-
-    static func isVideo(_ name: String) -> Bool { extensions.contains((name as NSString).pathExtension.lowercased()) }
+    static func isVideo(_ name: String) -> Bool { FilePreviewContent.isVideo(name) }
 
     var copying: Bool { if case .copying = stage { true } else { false } }
 

@@ -718,11 +718,8 @@ enum FilesScpCommand {
         guard !target.isEmpty else { return nil }
         let plain = target.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "@._-[]:%".contains($0)) }
         guard plain || ShellPathTyping.typable(target, shell: shell) else { return nil }
-        let host = plain ? target : quote(target)
-        let sources = paths.map { host + ":" + quote($0) }
+        let host = plain ? target : ShellPathTyping.quoted(target)
+        let sources = paths.map { host + ":" + ShellPathTyping.quoted($0) }
         return (["scp"] + (folders ? ["-r"] : []) + (port.map { ["-P", $0] } ?? []) + sources + ["."]).joined(separator: " ")
     }
-
-    /// Single quotes for the shell the command is pasted into.
-    nonisolated static func quote(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 }

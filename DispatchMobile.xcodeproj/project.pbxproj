@@ -426,6 +426,7 @@
 		B1FC7DDEEFF038F565B74616 /* TerminalTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 054385B52EF95C4CE28F0060 /* TerminalTheme.swift */; };
 		B246DE306CA2DBD9BA80BB69 /* HostConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 501DA604979C95A5613FD3CD /* HostConnection.swift */; };
 		B285E7B52063F19D534CD385 /* MobileDrawing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D1057BBDB5C7538284F6804 /* MobileDrawing.swift */; };
+		591ECDB860DB44DA2CCBDBA3 /* HelperInputQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85F8FF949D0BDF76F0D67B12 /* HelperInputQueue.swift */; };
 		B2FD2266442178FC199EF7BD /* Surface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 334208E64C1425A2CB14D3C3 /* Surface.swift */; };
 		B307F80970FAEC940F7B6E7F /* NewChatSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7119256886884AB3DA1CE57 /* NewChatSheet.swift */; };
 		B31FBB7E7233322ECA090D71 /* TerminalFramesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD0F47C714FD308452891A5C /* TerminalFramesTests.swift */; };
@@ -739,6 +740,7 @@
 		0BD4FA7F1F5B180F3C9AE5F0 /* WatchProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchProtocolTests.swift; sourceTree = "<group>"; };
 		0C190D22C9F3B24C98F3C9E6 /* FilePreviewImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreviewImage.swift; sourceTree = "<group>"; };
 		0D1057BBDB5C7538284F6804 /* MobileDrawing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileDrawing.swift; sourceTree = "<group>"; };
+		85F8FF949D0BDF76F0D67B12 /* HelperInputQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperInputQueue.swift; sourceTree = "<group>"; };
 		0D542A4EF29EFEECD6385926 /* SpacesNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpacesNotice.swift; sourceTree = "<group>"; };
 		0D64388FF88F6D25894D45FF /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		0DB384B7C21EC3B5AF84620B /* MobileColorVision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileColorVision.swift; sourceTree = "<group>"; };
@@ -2174,6 +2176,7 @@
 				22677373B0FDD652D3298D7B /* Git.swift */,
 				396CBD23D745F47E15B5B1A6 /* Helper.swift */,
 				0D1057BBDB5C7538284F6804 /* MobileDrawing.swift */,
+				85F8FF949D0BDF76F0D67B12 /* HelperInputQueue.swift */,
 				87084855E767A74A7BDB4626 /* Mux.swift */,
 				54A7DBE362540CA4B62277A1 /* SafetyHistory.swift */,
 				264321563040AD28F4BC4AA4 /* Stats.swift */,
@@ -2944,6 +2947,7 @@
 				63E1CBD3E1BDAB6A5ACC6EBC /* MobileComposition.swift in Sources */,
 				E2B6AA2DB03815ED36968144 /* MobileDevice.swift in Sources */,
 				B285E7B52063F19D534CD385 /* MobileDrawing.swift in Sources */,
+				591ECDB860DB44DA2CCBDBA3 /* HelperInputQueue.swift in Sources */,
 				03B99FA16CC6ABCB4AD4A436 /* MobileEmptyState.swift in Sources */,
 				1A16582F7BACD5C7F9D9A6ED /* MobileFilesSource.swift in Sources */,
 				CBD7A50B0102A355D4D748EC /* MobileHostSessionDriver.swift in Sources */,

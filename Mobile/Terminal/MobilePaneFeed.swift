@@ -20,14 +20,17 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
         var value: Api.PtyState?
         var top: UInt64?
         var events: AsyncStream<TerminalFeedEvent>.Continuation?
-        /// The last command queued, until it went out: the next one goes then.
-        var sent: Task<Void, Never>?
         var settings = Api.PtySettingsParams(images: false, macos: true)
         var images: [Api.PtyImage] = []
         var imageRead: Task<Void, Never>?
     }
+    private typealias SentWork = @Sendable (_ out: @escaping @Sendable () -> Void) async -> Void
     private final class Opened: Sendable { let value = Atomic(false) }
     private let state = Mutex(State())
+    /// All commands retain input order, including close and a later reattach, each going out once the one before it did.
+    private let queue = HelperInputQueue<SentWork>(ordered: { work in
+        await HelperInputQueue<SentWork>.untilSent(work)
+    })
     private let imageBlobs = PtyImageBlobs()
     /// Told after each new state it hands on (a plain shell's tab dates its output by it).
     private let changed: @Sendable () -> Void
@@ -99,7 +102,7 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
 
     /// In order, each once the one before it went out (spec: keystrokes are a strict-order stream; waiting for each reply
     /// cost a round trip per key): `work` calls `out` once its call went out; one that never does (pty.open, the close, a
-    /// show) is waited for whole. As the Mac's pane (Pane.swift `send`).
+    /// show) is waited for whole. Shares `HelperInputQueue` with the Mac's pane (`Pane.swift`).
     private func send(key: AppHelper.Objects.Key? = nil, closing: Bool = false,
                       work: @escaping @Sendable (_ epoch: UInt64, _ out: @escaping @Sendable () -> Void) async throws -> Void) {
         guard let key = key ?? state.withLock({ $0.object }) else { return }
@@ -110,22 +113,21 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
             events?.yield(.failed(error.localizedDescription)); events?.finish()
             return
         }
-        state.withLock { state in
-            guard closing || state.object == key else { AppReplay.complete(admitted); return }
-            let previous = state.sent, events = state.events, generation = state.generation
-            let (went, out) = AsyncStream<Void>.makeStream()
-            state.sent = Task { for await _ in went {} }
-            Task { [weak self] in
-                defer { out.finish(); AppReplay.complete(admitted) }
-                await previous?.value
+        let queued = state.withLock { state -> Bool in
+            guard closing || state.object == key else { return false }
+            let events = state.events, generation = state.generation
+            queue.append(ordered: { [weak self] out in
+                defer { AppReplay.complete(admitted) }
                 guard closing || self?.state.withLock({ $0.generation == generation }) == true else { return }
-                do { try await work(key.epoch) { out.finish() } }
+                do { try await work(key.epoch, out) }
                 catch {
                     events?.yield(.failed(error.localizedDescription)); events?.finish()
                     if self?.state.withLock({ $0.generation == generation }) == true { self?.detach() }
                 }
-            }
+            })
+            return true
         }
+        if !queued { AppReplay.complete(admitted) }
     }
 
     private func receive(_ notify: Api.Notify?, generation: UUID) {
@@ -167,22 +169,11 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
             guard state.generation == generation, state.images != images, let view = state.object else { return }
             state.images = images
             state.imageRead?.cancel()
-            let (route, blobs) = (route, imageBlobs)
-            let admitted: Bool
-            do { admitted = try AppReplay.request() }
-            catch { diagnostic("Image read was not admitted: \(String(describing: error))"); return }
-            state.imageRead = Task { [weak self] in
-                defer { AppReplay.complete(admitted) }
-                do {
-                    try await blobs.read(images, route: route, view: view) { [weak self] bytes in
-                        self?.state.withLock { state in
-                            guard state.generation == generation, state.object == view,
-                                  let value = state.value, value.images == images else { return }
-                            state.events?.yield(.imageState(value, bytes))
-                        }
-                    }
-                } catch is CancellationError {} catch {
-                    diagnostic("Image read failed: \(String(describing: error))")
+            state.imageRead = MobileDrawing.loadImages(images, from: imageBlobs, route: route, view: view) { [weak self] bytes in
+                self?.state.withLock { state in
+                    guard state.generation == generation, state.object == view,
+                          let value = state.value, value.images == images else { return }
+                    state.events?.yield(.imageState(value, bytes))
                 }
             }
         }
@@ -190,22 +181,20 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
 
     /// A checked input after earlier queued commands; following input waits until this one is answered.
     func sendConfirmed(_ bytes: Data) async throws {
+        let (ready, reached) = AsyncStream<Void>.makeStream()
         let (waiting, complete) = AsyncStream<Void>.makeStream()
-        let pending = state.withLock { state -> (AppHelper.Objects.Key, Task<Void, Never>?)? in
+        let hold = Task { for await _ in waiting {} }
+        let object = state.withLock { state -> AppHelper.Objects.Key? in
             guard let object = state.object else { return nil }
-            let previous = state.sent
-            state.sent = Task {
-                await previous?.value
-                for await _ in waiting {}
-            }
-            return (object, previous)
+            queue.append(ordered: { _ in
+                reached.finish()
+                await hold.value
+            })
+            return object
         }
         defer { complete.finish() }
-        guard let (object, previous) = pending else { throw LinkError.lost }
+        guard let object else { throw LinkError.lost }
         // Waiting for an earlier command is cancellable too; a cancelled operation sends no later input.
-        let (ready, reached) = AsyncStream<Void>.makeStream()
-        let preceding = Task { await previous?.value; reached.finish() }
-        defer { preceding.cancel() }
         for await _ in ready {}
         try Task.checkCancellation()
         guard state.withLock({ $0.object == object }) else { throw LinkError.lost }
@@ -232,14 +221,16 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
         }
     }
 
-    /// Whether `text` pastes without asking: the surface's paste protection (Term's Surface.paste, Ghostty's defaults
-    /// clipboard-paste-protection and clipboard-paste-bracketed-safe) on the pane's last state, since the helper's
-    /// terminal, not the phone's surface, has the program's bracketed paste mode.
-    func safe(_ text: String) -> Bool { Self.safe(Array(text.utf8), bracketed: state.withLock { $0.value?.bracketedPaste ?? false }) }
+    /// Whether `text` pastes without asking: the surface's paste protection (`MobileDrawing.pasteIsSafe`, Ghostty's
+    /// defaults clipboard-paste-protection and clipboard-paste-bracketed-safe) on the pane's last state, since the
+    /// helper's terminal, not the phone's surface, has the program's bracketed paste mode.
+    func safe(_ text: String) -> Bool {
+        MobileDrawing.pasteIsSafe(text, bracketed: state.withLock { $0.value?.bracketedPaste ?? false })
+    }
 
     /// Surface.paste's rule: bracketed, only the end marker is unsafe; otherwise line breaks too.
     static func safe(_ data: [UInt8], bracketed: Bool) -> Bool {
-        bracketed ? data.firstRange(of: Array("\u{1B}[201~".utf8)) == nil : Paste.isSafe(data)
+        MobileDrawing.pasteIsSafe(data, bracketed: bracketed)
     }
 
     func paste(_ text: String) {
@@ -254,21 +245,17 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
     }
 
     func configure(_ config: Config) {
-        let rgb = { (c: RGB) in Api.PtyRgb(red: c.r, green: c.g, blue: c.b) }
-        state.withLock { state in
-            state.settings.foreground = rgb(config.foreground)
-            state.settings.background = rgb(config.background)
-            state.settings.cursor = if case .color(let color)? = config.cursorColor { rgb(color) } else { nil }
-            state.settings.palette = config.palette.map(rgb)
-            state.settings.images = config.imageStorageLimitBytes > 0
-            state.settings.imageStorageLimit = UInt64(clamping: config.imageStorageLimitBytes)
-            state.settings.checksumEnabled = config.checksumReports
-            state.settings.dark = true
-            state.settings.alt = .both
-            state.settings.scrollbackLimits = .init(bytes: config.scrollbackLimitBytes.map { UInt64(clamping: $0) },
-                                                   lines: config.scrollbackLimitLines.map { UInt64(clamping: $0) })
+        let next = state.withLock { state -> (AppHelper.Objects.Key, Api.PtySettingsParams)? in
+            state.settings = MobileDrawing.settings(
+                config,
+                object: state.settings.object,
+                cell: (Int(state.settings.cellWidth), Int(state.settings.cellHeight)),
+                dark: true,
+                alt: .both
+            )
+            return state.object.map { ($0, state.settings) }
         }
-        if let settings = state.withLock({ state in state.object.map { ($0, state.settings) } }) { command(Api.Commands.PtySettings.self, settings.1, key: settings.0) }
+        if let (key, settings) = next { command(Api.Commands.PtySettings.self, settings, key: key) }
     }
 
     private func settings(_ size: TerminalFeedSize) {
