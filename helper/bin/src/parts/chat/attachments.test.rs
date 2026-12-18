@@ -53,4 +53,11 @@ fn transcript_images_and_stored_paths_become_attachment_blocks() {
             (parse(&format!(r#"[{{"type":"text","text":{typed}}},{image}]"#)), parse(&format!("[{image}]")), parse(r#""hello""#)),
             (both.clone(), alone.clone(), plain.clone()));
     }
+    // Claude Code 2.1.352 given "Describe these", an empty line, then an image's and a file's path lines: the image
+    // becomes `[Image #1]` before the text, and the empty line goes with its path line.
+    let pasted = Json::Text(format!("[Image #1] Describe these\n{path}")).write();
+    assert_eq!(claude(&format!(r#"[{{"type":"text","text":{pasted}}},{image}]"#)), both);
+    // Without a native image, a path line right after the text stays text: it was typed.
+    let typed_path = format!("Describe these\n{path}");
+    assert_eq!(claude(&Json::Text(typed_path.clone()).write()), vec![(typed_path, Vec::new())]);
 }

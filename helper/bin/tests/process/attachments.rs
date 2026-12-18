@@ -42,13 +42,9 @@ impl Client {
         stored
     }
     fn open(&mut self) -> u32 {
-        self.call::<commands::MuxOpen>(api::MuxOpenParams { features: None, object: 1, key: api::MuxKey::Backends }.encoded());
-        let Envelope::Notify(n) = self.app.take(|e| matches!(e, Envelope::Notify(n)
-            if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Backends(v))) if v.backends.backends.iter().any(|b| b.kind==api::MuxKind::TMUX&&b.target.is_some())))) else { unreachable!() };
-        let Some(Notify::Mux(notify::Mux::Backends(v)))=Notify::read(n.part,n.notify,&n.data) else { unreachable!() };
-        for (at,b) in v.backends.backends.iter().filter(|b| b.kind==api::MuxKind::TMUX&&b.target.is_some()).enumerate() {
-            self.call::<commands::MuxOpen>(api::MuxOpenParams { features: None, object: 10+at as u32, key: api::MuxKey::Backend(api::MuxKeyBackend{id:b.id}) }.encoded());
-        }
+        // The scene's tmux runs at the default location, which is opened only when found (mux.find).
+        let found = self.call::<commands::MuxFind>(api::MuxFindParams { kind: api::MuxKind::TMUX, key: String::new() }.encoded());
+        self.call::<commands::MuxOpen>(api::MuxOpenParams { features: None, object: 10, key: api::MuxKey::Backend(api::MuxKeyBackend{id:found.id}) }.encoded());
         let Envelope::Notify(n)=self.app.take(|e| matches!(e,Envelope::Notify(n)
             if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Tree(v))) if v.tree.sessions.iter().flat_map(|s| &s.windows).flat_map(|w| &w.panes).any(|p|p.chat.is_some())))) else {unreachable!()};
         let Some(Notify::Mux(notify::Mux::Tree(v)))=Notify::read(n.part,n.notify,&n.data) else {unreachable!()};
@@ -61,8 +57,10 @@ impl Client {
     fn idle(&mut self) {
         self.app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Chat(notify::Chat::Listing(v))) if v.object==2 && v.listing.as_ref().is_some_and(|v|!v.value.busy))));
     }
+    /// The user record with `text` and `blocks`; an empty path is a native image, which keeps only its data.
     fn records(&mut self,text:&str, blocks: &[(bool, String, String)]) {
-        let expected=blocks.iter().map(|(image,path,name)|api::ChatContent::File(api::ChatContentFile{image:*image,path:Some(path.as_bytes().to_vec()),name:Some(name.clone()),..Default::default()})).collect::<Vec<_>>();
+        let expected=blocks.iter().map(|(image,path,name)|api::ChatContent::File(api::ChatContentFile{image:*image,
+            path:(!path.is_empty()).then(||path.as_bytes().to_vec()),name:(!path.is_empty()).then(||name.clone()),..Default::default()})).collect::<Vec<_>>();
         let Envelope::Notify(n)=self.app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Chat(notify::Chat::Records(v))) if v.object==3 && v.records.as_ref().is_some_and(|v|v.records.iter().any(|r|r.text==text && r.content==expected))))) else {unreachable!()};
         let Some(Notify::Chat(notify::Chat::Records(v)))=Notify::read(n.part,n.notify,&n.data) else {unreachable!()};
         let records=v.records.unwrap();
@@ -104,7 +102,17 @@ fn scene(client:&Client, agent:&str)->Scene {
     assert!(launch.env("HOME",root).env_remove("TMUX").status().unwrap().success());scene
 }
 fn denied<T:std::fmt::Debug>(answer:Result<T,Outcome>) {assert!(matches!(answer,Err(Outcome::Error(ref e)) if e.starts_with("permission_denied:")),"{answer:?}");}
-fn invalid<T:std::fmt::Debug>(answer:Result<T,Outcome>) {assert!(matches!(answer,Err(Outcome::Error(ref e)) if e.starts_with("invalid_input:")),"{answer:?}");}
+/// The fixture's request log once it holds `needle`: the agent may write its transcript before it asks the model.
+fn requested(client:&Client,needle:&str,what:&str)->String {
+    let start=Instant::now();
+    loop {
+        let requests=std::fs::read_to_string(client.app.root.join("state/requests.jsonl")).unwrap_or_default();
+        if requests.contains(needle){return requests}
+        assert!(start.elapsed()<Duration::from_secs(20),"{what}: {requests}");io::wait(&[],Some(100));
+    }
+}
+/// Refused as invalid: a coded `invalid_input:` failure, or the queue's plain InvalidInput (`queue.rs` `valid`).
+fn invalid<T:std::fmt::Debug>(answer:Result<T,Outcome>) {assert!(matches!(answer,Err(Outcome::Error(ref e)) if e.starts_with("invalid_input:")||e==&std::io::Error::from(std::io::ErrorKind::InvalidInput).to_string()),"{answer:?}");}
 
 #[test]
 fn stored_copies_are_private_and_read_back_only_for_their_feature() {
@@ -148,24 +156,26 @@ fn claude_code_gets_the_image_attached_and_the_file_as_a_path_line() {
     let image_path=String::from_utf8(image.path.clone()).unwrap();let file_path=String::from_utf8(file.path.clone()).unwrap();
     let chat=c.open();
     invalid(c.ask::<commands::ChatQueueAdd>(api::ChatQueueAddParams{chat,text:"/compact".into(),mode:api::ChatMode::PROMPT,command:true,attachments:vec![image.path.clone()]}.encoded()));
-    invalid(c.send(chat,"x",vec![c.app.root.join("x.png").as_os_str().as_encoded_bytes().to_vec()]));
+    // A path outside the attachments folder is refused (`attachments.rs` `stored`).
+    let outside=c.send(chat,"x",vec![c.app.root.join("x.png").as_os_str().as_encoded_bytes().to_vec()]);
+    assert!(matches!(outside,Err(Outcome::Error(ref e)) if e==&std::io::Error::from(std::io::ErrorKind::PermissionDenied).to_string()),"{outside:?}");
     c.send(chat,"Describe these",vec![image.path.clone(),file.path.clone()]).unwrap();
-    c.records("Describe these",&[(true,image_path.clone(),"diagram.png".into()),(false,file_path.clone(),"notes.txt".into())]);
-    let requests=std::fs::read_to_string(c.app.root.join("state/requests.jsonl")).unwrap();
+    // Claude Code attaches the pasted image path natively ([Image #1]); its transcript keeps only the image data.
+    c.records("Describe these",&[(true,String::new(),String::new()),(false,file_path.clone(),"notes.txt".into())]);
+    let requests=requested(&c,&format!("[Image #1] Describe these\\n{file_path}"),"the image attached, the file as a path line");
     assert!(requests.contains("\"type\": \"image\"")||requests.contains("\"type\":\"image\""),"no image block sent");
-    assert!(requests.contains(&file_path),"the file's path line");assert!(requests.contains("[Image #1]"),"pasted as an image, not as a path line");
     assert!(!requests.contains(&format!("{image_path}\\n"))&&!requests.contains(&format!("{image_path}\"")),"no image path line");
     c.idle();
     let queued=c.call::<commands::ChatQueueAdd>(api::ChatQueueAddParams{chat,text:String::new(),mode:api::ChatMode::PROMPT,command:false,attachments:vec![image.path.clone()]}.encoded());
     assert!(!queued.editable);assert_eq!(queued.preview,vec![api::ChatPreview::Attachment(api::ChatPreviewAttachment{kind:"image".into()})]);
-    c.records("",&[(true,image_path,"diagram.png".into())]);c.idle();
+    c.records("",&[(true,String::new(),String::new())]);c.idle();
     c.send(chat,"",vec![file.path]).unwrap();c.records("",&[(false,file_path.clone(),"notes.txt".into())]);
-    let requests=std::fs::read_to_string(c.app.root.join("state/requests.jsonl")).unwrap();assert!(!requests.contains(&format!("```\\n{file_path}")),"a path alone is not fenced");c.app.end();
+    let requests=requested(&c,&format!("\"{file_path}\""),"the path alone");assert!(!requests.contains(&format!("```\\n{file_path}")),"a path alone is not fenced");c.app.end();
 }
 #[test]
 #[ignore="needs real Pi and tmux against the existing localhost fixture"]
 fn pi_gets_the_image_as_a_path_line() {
     let mut c=Client::new();let _scene=scene(&c,"pi");let image=c.put("diagram.png",PNG);let path=String::from_utf8(image.path.clone()).unwrap();let chat=c.open();
     c.send(chat,"What is in this picture?",vec![image.path]).unwrap();c.records("What is in this picture?",&[(true,path.clone(),"diagram.png".into())]);
-    let requests=std::fs::read_to_string(c.app.root.join("state/requests.jsonl")).unwrap();assert!(requests.contains(&format!("What is in this picture?\\n\\n{path}")),"no path line sent");c.app.end();
+    requested(&c,&format!("What is in this picture?\\n\\n{path}"),"no path line sent");c.app.end();
 }

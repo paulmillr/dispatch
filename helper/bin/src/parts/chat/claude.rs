@@ -1172,8 +1172,9 @@ impl Walk {
             };
             return match goal {
                 Goal::Stop if interrupt(status,name,screen)=>{self.stage=Stage::Exit;Step::Submit(self.keys(5))},
-                Goal::Send{text,mode,command} if valid&&input(status,name,screen,*mode)=>{
-                    self.inputs=vec![Input::Paste(if *command{text.clone()}else{super::super::backend::fence(text)})];
+                Goal::Send{text,mode,..} if valid&&input(status,name,screen,*mode)=>{
+                    // The caller fenced a prompt (`backend::fence`) before its attachment path lines; it is pasted as it is.
+                    self.inputs=vec![Input::Paste(text.clone())];
                     self.stage=Stage::Enter;Step::Keys(self.inputs.clone())
                 },
                 Goal::Send{mode:Mode::PROMPT,..} if valid&&status=="idle"&&(redraw||ready(screen,true,name)&&!ready(screen,false,name))=>Step::Wait,

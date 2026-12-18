@@ -463,8 +463,8 @@ impl Backend {
         let attachments=match command{api::command::Chat::Send(p)=>Some((p.chat,&p.text,&p.attachments)),api::command::Chat::QueueAdd(p)=>Some((p.chat,&p.text,&p.attachments)),_=>None};
         if let Some((chat,text,attachments))=attachments.filter(|(_,_,attachments)|!attachments.is_empty()) {
             let live=self.live.get(&chat).ok_or(std::io::ErrorKind::NotFound)?;
-            // A direct send's files: Codex's natively, agy's as the text fallback (`execute`'s agy Send); others refuse.
-            if matches!(command,api::command::Chat::Send(_))&&!matches!(live.value.key.as_str(),"codex"|"agy"){return Ok(false)}
+            // A direct send's files: Codex's natively, Claude Code's, Pi's and agy's as the text fallback (`execute`).
+            if matches!(command,api::command::Chat::Send(_))&&!matches!(live.value.key.as_str(),"codex"|"claude"|"pi"|"agy"){return Ok(false)}
             if text.chars().any(|c|c<' '&&!matches!(c,'\n'|'\t')){return Err(std::io::ErrorKind::InvalidInput.into())}
             let binding=live.binding.clone();
             let job=self.preparation.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.start(attachments.clone())?;
@@ -544,7 +544,13 @@ impl Backend {
         if self.sides.call(id,command,side_allowed)? {
             self.requests.insert(id,(client,call,if matches!(command,api::command::Chat::Get(_)){crate::parts::permission::required("chat.open")}else{api::permission_capability_names::AGENT_SIDE}));return Ok(true)
         }
-        if let Some(pi)=&mut self.pi&&pi.call(id,command,now)? {
+        // Pi's files, images too, as the text fallback: Pi opens the stored copies with its read tool.
+        let pi_send=match command {
+            api::command::Chat::Send(params) if !params.attachments.is_empty()&&self.live.get(&params.chat).is_some_and(|live|live.value.key=="pi")=>
+                Some(api::command::Chat::Send(api::ChatSendParams{chat:params.chat,text:super::attachments::fallback(&params.text,&as_files(&attachments)),mode:params.mode,attachments:Vec::new()})),
+            _=>None,
+        };
+        if let Some(pi)=&mut self.pi&&pi.call(id,pi_send.as_ref().unwrap_or(command),now)? {
             self.requests.insert(id,(client,call,crate::parts::permission::required(if matches!(command,api::command::Chat::Get(_)|api::command::Chat::LimitsRows(_)){"chat.open"}else{"chat.send"})));return Ok(true)
         }
         match command {
@@ -563,12 +569,15 @@ impl Backend {
                 self.clients.entry(client).or_default().replies.push_back((call,Outcome::Ok(Vec::new())));return Ok(true)
             }
             api::command::Chat::Send(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="agy")=>{
-                let mut files=attachments;
-                for file in &mut files {file.image=false;}
-                let text=super::attachments::fallback(&params.text,&files);
+                let text=super::attachments::fallback(&params.text,&as_files(&attachments));
                 self.navigate(id,params.chat,claude::menu::Goal::Send{text,mode:params.mode,command:false},now)?;
             }
-            api::command::Chat::Send(params) if params.attachments.is_empty()&&self.live.get(&params.chat).is_some_and(|live|live.value.key=="claude")=>self.navigate(id,params.chat,claude::menu::Goal::Send{text:params.text.clone(),mode:params.mode,command:false},now)?,
+            // Claude Code's files, images too, as the text fallback after the fenced text: Claude opens the stored copies
+            // with its Read tool, and paths alone are not fenced.
+            api::command::Chat::Send(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="claude")=>{
+                let text=super::attachments::fallback(&fence(&params.text),&as_files(&attachments));
+                self.navigate(id,params.chat,claude::menu::Goal::Send{text,mode:params.mode,command:false},now)?;
+            }
             api::command::Chat::Stop(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"))=>self.navigate(id,params.chat,claude::menu::Goal::Stop,now)?,
             api::command::Chat::Command(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="pi")=>{
                 if self.controls.contains_key(&params.chat)||self.written.values().any(|pending|pending.chat==params.chat){return Err(std::io::ErrorKind::WouldBlock.into())}
@@ -1310,7 +1319,9 @@ impl Backend {
                 super::queue::Event::Send(key,binding,item,client,claimed)=>{
                     self.serial=self.serial.checked_add(1).ok_or(std::io::ErrorKind::InvalidData)?;let id=self.serial;
                     self.queues.as_mut().unwrap().send(id,key,client,claimed.then_some(item.id.clone()));
-                    let text=if item.attachments.is_empty(){item.text.clone()}else{let paths=item.attachments.iter().map(|a|a.path.as_str()).collect::<Vec<_>>().join("\n");if item.text.trim().is_empty(){paths}else{format!("{}\n\n{paths}",item.text)}};
+                    // Claude Code's text is fenced before the path lines (the walk pastes it as it is); a command has no paths.
+                    let typed=if !item.command&&self.live.get(&binding.chat).is_some_and(|live|live.value.key=="claude"){fence(&item.text)}else{item.text.clone()};
+                    let text=if item.attachments.is_empty(){typed}else{let paths=item.attachments.iter().map(|a|a.path.as_str()).collect::<Vec<_>>().join("\n");if item.text.trim().is_empty(){paths}else{format!("{typed}\n\n{paths}")}};
                     let result=(||{
                         if self.live.get(&binding.chat).is_none_or(|live|live.retired||live.binding!=binding){return Err(std::io::ErrorKind::NotFound.into())}
                         self.owner(&binding,None)?;
@@ -1687,6 +1698,11 @@ pub(super) fn reply_ms<I: std::borrow::Borrow<chat::Item>>(items: &[I]) -> Optio
         .and_then(|item| item.record.time_ms);
     let ended = items.iter().map(I::borrow).rev().find(|item| item.record.kind == api::ChatKind::TURN_ENDED).and_then(|item| item.record.time_ms);
     said.max(ended)
+}
+
+/// Every attachment as a file, for the text fallback's path lines (`attachments::fallback` leaves images out).
+fn as_files(attachments:&[api::ChatAttachment])->Vec<api::ChatAttachment> {
+    attachments.iter().map(|attachment|api::ChatAttachment{image:false,..attachment.clone()}).collect()
 }
 
 pub(super) fn fence(text:&str)->String {

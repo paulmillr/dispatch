@@ -257,13 +257,16 @@ fn lead<'a>(root:Option<&Path>,text:&'a str,images:usize)->(&'a str,Vec<&'a str>
     (if count==0&&paths.is_empty() {text} else {rest.trim_start()},paths)
 }
 
-fn split<'a>(root:Option<&Path>,text:&'a str)->(&'a str,Vec<&'a str>) {
+/// The trailing `fallback` path lines, after an empty line. With native images (`loose`) the empty line may be gone:
+/// Claude Code takes a pasted image path out of the text (an `[Image #n]` before it), and the line break around it.
+fn split<'a>(root:Option<&Path>,text:&'a str,loose:bool)->(&'a str,Vec<&'a str>) {
     let Some(root)=root else{return (text,Vec::new())};
     let lines=text.split('\n').collect::<Vec<_>>();
     let count=lines.iter().rev().take_while(|line|stored(root,line).is_some()).count();
     let start=lines.len()-count;
-    if count==0 || (start>0&&(start<2||!lines[start-1].is_empty())) {return (text,Vec::new())}
-    let kept=lines[..start.saturating_sub(1)].iter().map(|line|line.len()+1).sum::<usize>();
+    let separated=start>=2&&lines[start-1].is_empty();
+    if count==0 || (start>0&&!separated&&!loose) {return (text,Vec::new())}
+    let kept=lines[..if separated{start-1}else{start}].iter().map(|line|line.len()+1).sum::<usize>();
     (&text[..kept.saturating_sub(1)],lines[start..].to_vec())
 }
 
@@ -289,7 +292,7 @@ pub(super) fn project_with(root:&Path,source:Option<&Json>,shown:&str,normalize:
 /// With no root, native images are projected without stripping any path from the text.
 pub(super) fn typed(root:Option<&Path>,text:&str,images:&[Option<String>])->(String,Vec<ChatContent>) {
     let (rest,before)=lead(root,text,images.len());
-    let (kept,after)=split(root,rest);
+    let (kept,after)=split(root,rest,!images.is_empty());
     let mut files=images.iter().map(|path|ChatContent::File(ChatContentFile {
         image:true,path:path.as_ref().map(|path|path.as_bytes().to_vec()),
         name:path.as_deref().and_then(|path|path.rsplit('/').next()).map(str::to_owned),
