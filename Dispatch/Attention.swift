@@ -305,8 +305,7 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
             case .table(let rows): source = rows.map { $0.joined(separator: " · ") }.joined(separator: " ")
             default: source = block.text
             }
-            let value = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-            return value.map { String($0.characters) } ?? source
+            return ChatInlineMath.plain(source)
         }.joined(separator: " ")
         let compact = plain.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let bounded = TextRendering.prefix(compact, scalars: 159)

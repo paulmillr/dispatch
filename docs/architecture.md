@@ -21,6 +21,18 @@ files from `Dispatch/` via `project-mobile.yml` (the iPhone and Watch apps' own 
 targets (and `DispatchCoreTests` runs headlessly via `swift test`). Terminal rendering/configuration work shared by the
 native adapters lives in `TermApple`.
 
+Chat text is parsed in `DispatchCore` for both apps: a message into blocks (`ChatMarkdownBlock`, incrementally while it
+streams: `IncrementalMarkdownDocument`), each block's text as inline Markdown with only web links active
+(`ChatMarkdownPolicy.inline`). Inline math is approximate and inline only (`ChatInlineMath`): `$…$` and `\(…\)` by
+pandoc's rule (an opening `$` with a non-space after it, a closing one with a non-space before it and no digit after,
+`\$` a dollar, nothing in code spans or fences), so prices and shell variables (`$5 and $10`, `$HOME`) stay text, and a
+span still streaming stays text until it closes; `$$…$$` is left as typed. Its TeX becomes Unicode (Greek letters, super-
+and subscripts where Unicode has them, common operators, `\frac{a}{b}` as a⁄b; an unknown command stays as typed) before
+Foundation parses the Markdown, so `_` and `\` inside it are never Markdown, and its characters carry
+`ChatMathAttribute`, which `ChatMarkdown.attributed` and `MobileChatMarkdown.text` draw in italic. Everything that counts
+or previews inline text goes through it too (`ChatInlineMath.plain`: the typing reveal, which also holds at an unclosed
+span, notification previews, `plainText` rows and speech). The source is never changed, so Copy Message copies it.
+
 ## Invariants
 
 - **Threading.** Workspace and UI coordinators are `@MainActor`. Blocking I/O, process inspection, and heavy parsing run on transport actors or background workers that report back to the owning coordinator.

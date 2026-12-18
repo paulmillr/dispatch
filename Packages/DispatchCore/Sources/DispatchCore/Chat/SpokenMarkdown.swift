@@ -13,12 +13,7 @@ public enum SpokenMarkdown {
             case .table: return "There's a table on screen."
             default: source = block.text
             }
-            #if canImport(Darwin)
-            let value = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-            return value.map { String($0.characters) } ?? source
-            #else
-            return source
-            #endif
+            return ChatInlineMath.plain(source)
         }
         return bounded(parts.joined(separator: "\n"), 1_500, more: " The rest is on screen.")
     }
@@ -34,12 +29,7 @@ public enum SpokenMarkdown {
             case .code(let language): return code(language: language, lines: block.text)
             case .table(let rows): return rows.count > 1 ? "A table, \(rows.count - 1) rows." : "A table."
             default:
-                #if canImport(Darwin)
-                let value = try? AttributedString(markdown: block.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-                let words = (value.map { String($0.characters) } ?? block.text).trimmingCharacters(in: .whitespacesAndNewlines)
-                #else
-                let words = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                #endif
+                let words = ChatInlineMath.plain(block.text).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !words.isEmpty else { return nil }
                 // A heading or list item without its own stop would run into the next block.
                 return words.last.map { ".!?:;".contains($0) } == true ? words : words + "."

@@ -8,13 +8,8 @@ public enum ChatMarkdownPolicy {
     }
 
     public static func inline(_ text: String, allowingAdditionalLink: ((URL) -> Bool)? = nil) -> AttributedString {
-        let visible = TextRendering.visible(text)
-        #if canImport(Darwin)
-        var value = (try? AttributedString(markdown: visible,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(visible)
-        #else
-        var value = AttributedString(visible)
-        #endif
+        // Math first (`ChatInlineMath`): `_` and `\` inside a span are never Markdown.
+        var value = ChatInlineMath.parse(TextRendering.visible(text))
         let unsafe = value.runs.compactMap { run -> Range<AttributedString.Index>? in
             guard let url = run.link else { return nil }
             return isWebLink(url) || allowingAdditionalLink?(url) == true ? nil : run.range

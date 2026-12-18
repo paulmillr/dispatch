@@ -116,14 +116,7 @@ public struct ChatMarkdownBlock: Equatable, Sendable {
     /// titles); code blocks are left out unless nothing else is said.
     public static func plainText(_ text: String) -> String {
         let blocks = parse(TextRendering.rich(text).text)
-        func inline(_ text: String) -> String {
-            #if canImport(Darwin)
-            let value = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-            return value.map { String($0.characters) } ?? text
-            #else
-            return text
-            #endif
-        }
+        func inline(_ text: String) -> String { ChatInlineMath.plain(text) }
         let prose: [String] = blocks.compactMap { block in
             switch block.kind {
             case .paragraph, .heading, .quote, .list: inline(block.text)

@@ -163,10 +163,8 @@ struct ChatTypingLayout: Equatable {
     /// `MobileChatMarkdown.text`) with its syntax gone. Kept by text, like the apps' own caches.
     @MainActor static func plain(_ inline: String) -> String {
         if let cached = plainCache[inline] { return cached }
-        let visible = TextRendering.visible(inline)
-        let value = (try? AttributedString(markdown: visible, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(visible)
-        let plain = String(value.characters)
+        // With its math converted (`ChatInlineMath`), as both apps draw it: the reveal's offsets are the drawn text's.
+        let plain = ChatInlineMath.plain(TextRendering.visible(inline))
         if inline.utf8.count <= 8 * 1024 {
             if plainCache.count >= 1024 { plainCache.removeAll(keepingCapacity: true) }
             plainCache[inline] = plain
@@ -231,7 +229,9 @@ struct ChatTypingLayout: Equatable {
             while blockStart > 0, lineKind(line(blockStart - 1)) == .plain { blockStart -= 1 }
         }
         let scanned = text[starts[blockStart]..<end]
-        guard let open = openConstruct(scanned), open < end else { return end }
+        // A math span not closed yet is held as an unclosed code span is (it draws as text until it closes), within reach.
+        let math = ChatInlineMath.unclosedOpening(in: scanned).flatMap { text.distance(from: $0, to: end) <= openReach ? $0 : nil }
+        guard let open = [openConstruct(scanned), math].compactMap({ $0 }).min(), open < end else { return end }
         // Cut there, unless that leaves the line a bare marker (`- `, `1. `): then before the line.
         let lineStart = starts.last { $0 <= open } ?? text.startIndex
         return ambiguous(text[lineStart..<open]) && lineStart < open ? lineStart : open

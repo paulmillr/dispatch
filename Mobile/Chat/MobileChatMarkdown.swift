@@ -10,6 +10,9 @@ enum MobileChatMarkdown {
     /// (`ChatTypography.emphasis`); nil lets the text's font italicize.
     static func text(_ text: String, code: Font? = nil, emphasis: Font? = nil) -> AttributedString {
         var value = ChatMarkdownPolicy.inline(text)
+        // Math (`ChatInlineMath`) in italic, as emphasis draws: the chat font's italic below, or the text's own.
+        let math = value.runs.compactMap { run in run[ChatMathAttribute.self] == true ? (run.range, run.inlinePresentationIntent) : nil }
+        for (range, intent) in math { value[range].inlinePresentationIntent = (intent ?? []).union(.emphasized) }
         if let emphasis {
             let spans = value.runs.compactMap { run -> (Range<AttributedString.Index>, Bool)? in
                 guard let intent = run.inlinePresentationIntent, intent.contains(.emphasized), !intent.contains(.code) else { return nil }

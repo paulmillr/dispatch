@@ -122,6 +122,9 @@ struct ChatMarkdown: View {
             value[run.range].foregroundColor = theme.blue
             value[run.range].underlineStyle = .single
         }
+        // Math (`ChatInlineMath`) in italic: the emphasis the text view draws in the chat font's own italic.
+        let math = value.runs.compactMap { run in run[ChatMathAttribute.self] == true ? (run.range, run.inlinePresentationIntent) : nil }
+        for (range, intent) in math { value[range].inlinePresentationIntent = (intent ?? []).union(.emphasized) }
         for run in value.runs where run.inlinePresentationIntent?.contains(.code) == true {
             value[run.range].foregroundColor = theme.blue
             value[run.range].backgroundColor = theme.ink.opacity(0.05)
