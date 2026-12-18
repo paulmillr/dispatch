@@ -2644,7 +2644,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"$CONFIGURATION\" = Debug ]; then\n  python3 \"$SRCROOT/scripts/build-mobile-ssh.py\" --platform \"$PLATFORM_NAME\" --profile local\nelse\n  python3 \"$SRCROOT/scripts/build-mobile-ssh.py\" --platform \"$PLATFORM_NAME\"\nfi\n";
+			shellScript = "if [ \"$CONFIGURATION\" = Debug ] || [ \"${DISPATCH_HELPER_PROFILE:-}\" = local ]; then\n  python3 \"$SRCROOT/scripts/build-mobile-ssh.py\" --platform \"$PLATFORM_NAME\" --profile local\nelse\n  python3 \"$SRCROOT/scripts/build-mobile-ssh.py\" --platform \"$PLATFORM_NAME\"\nfi\n";
 		};
 		D022E20D3C90F0F6F87736E0 /* Bundle terminal fonts */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -3544,6 +3544,10 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-emit-module-separately-wmo",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = yachts.dispatch.mobile.termapple;
 				PRODUCT_NAME = TermApple;
 				SDKROOT = iphoneos;
@@ -3561,7 +3565,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ARCHS = "$(ARCHS_STANDARD)";
+				CLANG_ENABLE_EXPLICIT_MODULES = YES;
 				CODE_SIGN_IDENTITY = "";
+				COMPILATION_CACHE_ENABLE_CACHING = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEFINES_MODULE = YES;
 				DYLIB_COMPATIBILITY_VERSION = 1;
@@ -3575,11 +3581,16 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-emit-module-separately-wmo",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = yachts.dispatch.mobile.termapple;
 				PRODUCT_NAME = TermApple;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_ENABLE_EXPLICIT_MODULES = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
@@ -3746,6 +3757,10 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-emit-module-separately-wmo",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = yachts.dispatch.mobile.term;
 				PRODUCT_NAME = Term;
 				SDKROOT = iphoneos;
@@ -3775,7 +3790,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ARCHS = "$(ARCHS_STANDARD)";
+				CLANG_ENABLE_EXPLICIT_MODULES = YES;
 				CODE_SIGN_IDENTITY = "";
+				COMPILATION_CACHE_ENABLE_CACHING = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEFINES_MODULE = YES;
 				DYLIB_COMPATIBILITY_VERSION = 1;
@@ -3789,11 +3806,16 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-emit-module-separately-wmo",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = yachts.dispatch.mobile.term;
 				PRODUCT_NAME = Term;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_ENABLE_EXPLICIT_MODULES = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VERSIONING_SYSTEM = "apple-generic";
@@ -4013,7 +4035,9 @@
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DISPATCH_BUNDLE_ID_PREFIX = yachts.dispatch.pilot;
+				DISPATCH_RELEASE_COMPILATION_MODE = wholemodule;
 				DISPATCH_STRIP_APP = NO;
+				DISPATCH_SWIFT_DEBUG_FLAGS = "";
 				EAGER_COMPILATION = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -4043,6 +4067,7 @@
 				OTHER_SWIFT_FLAGS = (
 					"-Xcc",
 					"-Wno-incomplete-umbrella",
+					"$(DISPATCH_SWIFT_DEBUG_FLAGS)",
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -4094,7 +4119,9 @@
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DISPATCH_BUNDLE_ID_PREFIX = yachts.dispatch.pilot;
+				DISPATCH_RELEASE_COMPILATION_MODE = wholemodule;
 				DISPATCH_STRIP_APP = NO;
+				DISPATCH_SWIFT_DEBUG_FLAGS = "";
 				EAGER_COMPILATION = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -4118,9 +4145,10 @@
 				OTHER_SWIFT_FLAGS = (
 					"-Xcc",
 					"-Wno-incomplete-umbrella",
+					"$(DISPATCH_SWIFT_DEBUG_FLAGS)",
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_COMPILATION_MODE = "$(DISPATCH_RELEASE_COMPILATION_MODE)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
