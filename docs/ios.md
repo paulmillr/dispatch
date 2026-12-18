@@ -1159,7 +1159,9 @@ Found while building the thread and its animations; each cost a debugging sessio
   `DISPATCH_IOS_SIMULATOR="<iPad simulator>"` runs the same cases on an iPad (family-specific cases `XCTSkip` on the
   other). Cases are classified in `test/suites.json` as `DispatchMobileTests/<Class>/<test>` and
   `DispatchMobileScripts/<Class>/<test>` (Python tests of the release tooling); a fast run fails on an unclassified
-  case. `--derived-data PATH` builds elsewhere than `build/ios`, so two runs do not wait on one build database. New
+  case. Runs shard over up to 8 simulators (`--shards`, default `auto`), each with its own live fixture, balanced by
+  the recorded class timings (`build/logs/ios-timings.json`): a class heavier than a lane's share is split by case, and
+  only recorded cases stay on the primary lane (their journal root, `/tmp/dt-journal`). `--derived-data PATH` builds elsewhere than `build/ios`, so two runs do not wait on one build database. New
   tests go in `Mobile/Tests/<Area>…Tests.swift`; after adding files, run `python3 scripts/generate-project.py` and
   commit `DispatchMobile.xcodeproj/project.pbxproj`.
 - **Replays.** As the Mac's ([replay](replay.md)), with the iPhone and iPad's own corpus, `replays/ios/<TestFile>/<test>/`

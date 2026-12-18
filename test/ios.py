@@ -326,6 +326,9 @@ def discover_ios_classes(root=ROOT):
         if parts[0] == TARGET and len(parts) >= 2:
             classes.add(parts[1])
             counts.setdefault(parts[1], 1)
+    # Only classes with test methods of their own: an `-only-testing` naming a base class (RecordedCase) or XCTestCase
+    # itself (test support extends it) made XCTest throw while building the suite, and that lane ran nothing.
+    classes = {cls for cls in classes if counts.get(cls, 0) > 0 and cls != 'XCTestCase'}
     return sorted(classes), counts
 
 
@@ -378,12 +381,19 @@ def resolve_shard_count(raw, platform, args, xctest, suite):
     return count
 
 
-def plan_ios_shards(class_selectors, count, timings=None, live_classes=None, primary_only=None, case_counts=None):
-    """Longest-processing-time class partition across `count` iOS simulator lanes."""
+def plan_ios_shards(class_selectors, count, timings=None, live_classes=None, primary_only=None, case_counts=None,
+                    class_cases=None, recorded=None):
+    """Longest-processing-time class partition across `count` iOS simulator lanes. A class heavier than a lane's share
+    whose cases are known (`class_cases`: its case selectors) is split into pieces of its cases, so one slow class
+    (ChatThreadWindowTests: 8 cases, three minutes) no longer makes the whole run's longest lane."""
     timings = timings or {}
     live_classes = live_classes or set()
     primary_only = primary_only or set()
     case_counts = case_counts or {}
+    class_cases = class_cases or {}
+    # `recorded`: the case selectors with a recording. Only those must run on the primary lane (their journal root);
+    # a pinned class's other cases are free like any class's.
+    recorded = recorded or set()
     if count <= 1 or len(class_selectors) <= 1:
         return [dict(class_selectors)], [sum(timings.get(c, 1.0) for c in class_selectors)]
     count = min(count, len(class_selectors))
@@ -394,6 +404,30 @@ def plan_ios_shards(class_selectors, count, timings=None, live_classes=None, pri
         else:
             n = case_counts.get(cls, len(sels))
             weights[cls] = max(12.0, 2.5 * n) if cls in live_classes else max(1.0, 0.25 * n)
+    share = sum(weights.values()) / count
+    for cls in [c for c in list(class_selectors) if c in primary_only and recorded and class_cases.get(c)
+                and any(case not in recorded for case in class_cases[c])]:
+        cases_of, weight = sorted(class_cases[cls]), weights.pop(cls)
+        kept = [case for case in cases_of if case in recorded]
+        free = [case for case in cases_of if case not in recorded]
+        class_selectors = {k: v for k, v in class_selectors.items() if k != cls}
+        primary_only = (primary_only - {cls}) | ({f'{cls}#recorded'} if kept else set())
+        if kept:
+            class_selectors[f'{cls}#recorded'] = kept
+            weights[f'{cls}#recorded'] = weight * len(kept) / len(cases_of)
+        if free:
+            class_selectors[f'{cls}#live'] = free
+            weights[f'{cls}#live'] = weight * len(free) / len(cases_of)
+            class_cases[f'{cls}#live'] = free
+    share = sum(weights.values()) / count
+    for cls in [c for c in list(class_selectors) if c not in primary_only and weights[c] > share and len(class_cases.get(c, [])) > 1]:
+        cases_of, weight = sorted(class_cases[cls]), weights.pop(cls)
+        class_selectors = {k: v for k, v in class_selectors.items() if k != cls}
+        pieces = min(count, len(cases_of), max(2, -(-int(weight) // max(1, int(share)))))
+        for index in range(pieces):
+            part = cases_of[index::pieces]
+            class_selectors[f'{cls}#{index + 1}'] = part
+            weights[f'{cls}#{index + 1}'] = weight * len(part) / len(cases_of)
     shards = [{} for _ in range(count)]
     loads = [0.0] * count
     for cls in sorted(c for c in class_selectors if c in primary_only):
@@ -466,11 +500,29 @@ def run_sharded(args, platform, scheme, simulator_platform, primary_udid, record
         tfiles = test_files()
         for cls in class_selectors:
             stem = tfiles.get(cls, cls)
-            if (CORPUS / stem).is_dir() and next((CORPUS / stem).rglob('link-*-0.rpl.zst'), None):
-                primary_only.add(cls)
+            # Recordings name the primary lane's journal root (/tmp/dt-journal): the common corpus and this device's.
+            for folder in (CORPUS / stem, CORPUS / 'devices' / getattr(args, 'device', 'default') / stem):
+                if folder.is_dir() and next(folder.rglob('link-*-0.rpl.zst'), None):
+                    primary_only.add(cls)
     live_cls = live_fixture_classes(ROOT)
+    class_cases = {}
+    for case in sorted(allowed):
+        parts = case.split('/')
+        if len(parts) == 3 and parts[0] == TARGET and parts[1] in class_selectors and class_selectors[parts[1]] == [f'{TARGET}/{parts[1]}']:
+            class_cases.setdefault(parts[1], []).append(case)
+    recorded = set()
+    if primary_only:
+        tfiles = test_files()
+        for cls, cases_of in class_cases.items():
+            stem = tfiles.get(cls, cls)
+            for case in cases_of:
+                test = case.rsplit('/', 1)[1]
+                if any(next((folder / stem / test).glob('link-*-0.rpl.zst'), None)
+                       for folder in (CORPUS, CORPUS / 'devices' / getattr(args, 'device', 'default'))):
+                    recorded.add(case)
     shard_maps, loads = plan_ios_shards(class_selectors, shard_count, timings=load_ios_timings(ROOT),
-                                        live_classes=live_cls, primary_only=primary_only, case_counts=case_counts)
+                                        live_classes=live_cls, primary_only=primary_only, case_counts=case_counts,
+                                        class_cases=class_cases, recorded=recorded)
     actual_shards = len(shard_maps)
     if actual_shards <= 1:
         return run_single(args, platform, scheme, simulator_platform, primary_udid, name,

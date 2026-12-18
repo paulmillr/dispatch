@@ -134,6 +134,9 @@ class IOSShardingTests(unittest.TestCase):
         manifest_classes = {c.split('/')[1] for c in ios.manifest() if c.startswith('DispatchMobileTests/')}
         self.assertTrue(manifest_classes <= set(classes))
         self.assertGreater(sum(counts.values()), 1200)
+        # Base classes have no tests of their own: a lane given one ran nothing (XCTest threw building its suite).
+        self.assertNotIn('XCTestCase', classes)
+        self.assertNotIn('RecordedCase', classes)
 
     def test_plan_ios_shards_balances_classes_and_pins_primary_only(self):
         class_sels = {f'Class{i}Tests': [f'DispatchMobileTests/Class{i}Tests'] for i in range(10)}
@@ -145,6 +148,38 @@ class IOSShardingTests(unittest.TestCase):
         self.assertEqual(union, set(class_sels))
         self.assertEqual(sum(len(s) for s in shard_maps), len(class_sels))
         self.assertLessEqual(max(loads) - min(loads), 50.0)
+
+    def test_plan_ios_shards_splits_a_class_heavier_than_a_lanes_share(self):
+        # One slow class (eight cases, 180 s) beside many quick ones: its cases spread over the lanes.
+        class_sels = {'SlowTests': ['DispatchMobileTests/SlowTests'], 'PinnedTests': ['DispatchMobileTests/PinnedTests']}
+        class_sels.update({f'Quick{i}Tests': [f'DispatchMobileTests/Quick{i}Tests'] for i in range(12)})
+        timings = {'SlowTests': 180.0, 'PinnedTests': 200.0, **{f'Quick{i}Tests': 10.0 for i in range(12)}}
+        slow = [f'DispatchMobileTests/SlowTests/test{i}' for i in range(8)]
+        pinned = [f'DispatchMobileTests/PinnedTests/test{i}' for i in range(8)]
+        shard_maps, loads = ios.plan_ios_shards(class_sels, 4, timings=timings, primary_only={'PinnedTests'},
+                                                class_cases={'SlowTests': slow, 'PinnedTests': pinned})
+        pieces = [k for shard in shard_maps for k in shard if k.startswith('SlowTests#')]
+        self.assertGreater(len(pieces), 1)
+        self.assertEqual(sorted(sel for shard in shard_maps for k, sels in shard.items() if k.startswith('SlowTests#')
+                                for sel in sels), sorted(slow))
+        self.assertNotIn('SlowTests', set().union(*shard_maps))
+        # A recorded class stays whole on the primary lane: its recordings name that lane's journal.
+        self.assertEqual(shard_maps[0]['PinnedTests'], ['DispatchMobileTests/PinnedTests'])
+        self.assertLess(max(loads), 180.0 + 200.0)
+
+    def test_plan_ios_shards_keeps_only_recorded_cases_of_a_heavy_pinned_class_on_the_primary_lane(self):
+        class_sels = {'MixedTests': ['DispatchMobileTests/MixedTests']}
+        class_sels.update({f'Quick{i}Tests': [f'DispatchMobileTests/Quick{i}Tests'] for i in range(12)})
+        timings = {'MixedTests': 200.0, **{f'Quick{i}Tests': 10.0 for i in range(12)}}
+        mixed = [f'DispatchMobileTests/MixedTests/test{i}' for i in range(10)]
+        shard_maps, loads = ios.plan_ios_shards(class_sels, 4, timings=timings, primary_only={'MixedTests'},
+                                                class_cases={'MixedTests': mixed}, recorded=set(mixed[:2]))
+        self.assertEqual(shard_maps[0]['MixedTests#recorded'], mixed[:2])
+        placed = sorted(sel for shard in shard_maps for key, sels in shard.items() if key.startswith('MixedTests#')
+                        for sel in sels)
+        self.assertEqual(placed, sorted(mixed))
+        self.assertTrue(any(key.startswith('MixedTests#live') for shard in shard_maps[1:] for key in shard))
+        self.assertLess(max(loads), 200.0)
 
     def test_ensure_shard_simulators_reuses_and_creates_missing(self):
         fake_listing = json.dumps({
