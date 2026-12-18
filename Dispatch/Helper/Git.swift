@@ -1,6 +1,7 @@
 import DispatchLink
 import DispatchWire
 import Foundation
+import os
 
 /// The git tabs' reads (GitQueries) and the space header's branch on the new helper's git part: each is a key read once
 /// (git.open, its first state, git.close) and its typed value as the app's models. git's arguments and output stay on
@@ -19,20 +20,25 @@ enum GitLink {
       if case .git(.state(let update))? = value { more.yield(update) } else if value == nil { more.yield(nil) }
     }
     var result: Result<Api.GitState?, any Error> = .failure(LinkError.lost)
-    var opened = false
+    var opened = false, cancelled = false
+    let sent = OSAllocatedUnfairLock(initialState: false)
     do {
-      try await AppHelper.call(Api.Commands.GitOpen.self, .init(object: object.id, key: .init(root: Array(root.utf8), item: item)), route: route)
+      try await AppHelper.call(Api.Commands.GitOpen.self, .init(object: object.id, key: .init(root: Array(root.utf8), item: item)),
+                               route: route, epoch: object.epoch, numbered: { _ in sent.withLock { $0 = true } })
       opened = true
       for await update in values {
         guard let update else { throw LinkError.lost }
         result = .success(try value(update))
         break
       }
+    } catch is CancellationError {
+      cancelled = true
+      result = .failure(CancellationError())
     } catch {
       result = .failure(error)
     }
-    // The request includes its actual close, also on cancellation. A host may close only after its jobs finish.
-    if opened {
+    // The request includes its actual close, also on cancellation after `git.open` was numbered on the wire.
+    if opened || (cancelled && sent.withLock { $0 }) {
       await AppHelper.release(object, Api.Commands.GitClose.self, .init(object: object.id), route: route)?.value
     } else {
       // Like Mux and Chat, a rejected open retires locally: the host never owned this object.
@@ -46,16 +52,15 @@ enum GitLink {
   static func watch(_ item: Api.GitItem, route: UInt64, path: String) -> AsyncThrowingStream<Api.GitState?, any Error> {
     let (stream, continuation) = AsyncThrowingStream<Api.GitState?, any Error>.makeStream()
     let task = Task {
-      let admitted: Bool
-      do { admitted = try AppReplay.request() } catch { continuation.finish(throwing: error); return }
-      defer { AppReplay.complete(admitted) }
       let (updates, more) = AsyncStream<Api.GitUpdate?>.makeStream()
       let object = AppHelper.objects.open(route: route) { _, value in
         if case .git(.state(let update))? = value { more.yield(update) } else if value == nil { more.yield(nil) }
       }
-      var opened = false
+      var opened = false, cancelled = false
+      let sent = OSAllocatedUnfairLock(initialState: false)
       do {
-        try await AppHelper.call(Api.Commands.GitOpen.self, .init(object: object.id, key: .init(root: Array(path.utf8), item: item)), route: route)
+        try await AppHelper.call(Api.Commands.GitOpen.self, .init(object: object.id, key: .init(root: Array(path.utf8), item: item)),
+                                 route: route, epoch: object.epoch, numbered: { _ in sent.withLock { $0 = true } })
         opened = true
         for await update in updates {
           guard !Task.isCancelled else { break }
@@ -64,11 +69,12 @@ enum GitLink {
         }
         continuation.finish()
       } catch is CancellationError {
+        cancelled = true
         continuation.finish()
       } catch {
         continuation.finish(throwing: error)
       }
-      if opened {
+      if opened || (cancelled && sent.withLock { $0 }) {
         await AppHelper.release(object, Api.Commands.GitClose.self, .init(object: object.id), route: route)?.value
       } else {
         AppHelper.objects.close(object)
@@ -143,7 +149,7 @@ enum GitLink {
                                                                          date: Date(timeIntervalSince1970: TimeInterval($0.date)), zone: $0.zone) })
   }
 
-  static func signature(_ kind: Api.GitSignatureKind) -> GitSignatureKind? { nth([.gpg, .ssh], kind.rawValue) }
+  static func signature(_ kind: Api.GitSignatureKind) -> GitSignatureKind? { nth([.gpg, .ssh, .x509], kind.rawValue) }
 
   /// The `index`th of a wire enum's cases as the app's; nil: one this app does not know.
   static func nth<T>(_ cases: [T], _ index: UInt16) -> T? { cases.indices.contains(Int(index)) ? cases[Int(index)] : nil }

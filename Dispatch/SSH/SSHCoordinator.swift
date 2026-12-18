@@ -985,7 +985,9 @@ final class SSHCoordinator {
         var alive: Bool?
         let launched = { () -> Bool in
             if let alive { return alive }
-            let value = self.connections[recipe.connection]?.originClosed != true && (recipe.launcher?.alive ?? false)
+            let value = self.connections[recipe.connection]?.originClosed != true
+                && (recipe.launcher?.alive ?? false)
+                && runtime.views[recipe.origin]?.surface != nil
             alive = value
             return value
         }

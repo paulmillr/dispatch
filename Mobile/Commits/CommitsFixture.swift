@@ -204,7 +204,12 @@ final class CommitsFixture: GitSource, @unchecked Sendable {
         Api.GitLogCommit(hash: commit.hash, parents: commit.parents, subject: commit.subject, body: commit.body, author: commit.author,
                          email: commit.email, date: Int64(commit.date.timeIntervalSince1970), refs: decorations(commit),
                          signature: commit.signature.flatMap { kind -> Api.GitSignatureKind? in
-                             kind == .gpg ? Api.GitSignatureKind(rawValue: 0) : kind == .ssh ? Api.GitSignatureKind(rawValue: 1) : nil },
+                             switch kind {
+                             case .gpg: Api.GitSignatureKind(rawValue: 0)
+                             case .ssh: Api.GitSignatureKind(rawValue: 1)
+                             case .x509: Api.GitSignatureKind(rawValue: 2)
+                             }
+                         },
                          zone: "+0000")
     }
 

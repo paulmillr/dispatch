@@ -97,7 +97,13 @@ struct WorkingTreeHelperGit: Sendable {
         let queries = queries(root)
         let porcelain = try await run { () throws(GitError) in try await queries.status() }
         let key = key(root)
-        let enriched = await GitStatusEnricher.enrich(porcelain, using: queries, cache: memory.cache(key))
+        let enriched: GitStatusEnricher.Result
+        do {
+            enriched = try await GitStatusEnricher.enrich(porcelain, using: queries, cache: memory.cache(key))
+        } catch {
+            throw .source(FilesSourceError.cancelled.message)
+        }
+        guard !Task.isCancelled else { throw .source(FilesSourceError.cancelled.message) }
         memory.set(key, enriched.cache)
         return enriched.status
     }

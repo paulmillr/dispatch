@@ -265,8 +265,7 @@ extension TerminalHostView {
         // PageUp and PageDown (alone or with Shift) page the helper's history, as on the Mac.
         if input == UIKeyCommand.inputPageUp || input == UIKeyCommand.inputPageDown, mods.isEmpty || mods == .shift,
            let feed = feed as? MobilePaneFeed {
-            let rows = max(1, session.currentSize.rows)
-            let request = TerminalScrollRequest(lines: (input == UIKeyCommand.inputPageUp ? 1 : -1) * rows, page: true,
+            let request = TerminalScrollRequest(lines: input == UIKeyCommand.inputPageUp ? 1 : -1, page: true,
                                                 modifiers: mods == .shift ? 1 : 0)
             let key = (input == UIKeyCommand.inputPageUp ? TerminalInputKey.pageUp : TerminalInputKey.pageDown).with(mods)
             Task { [weak self] in

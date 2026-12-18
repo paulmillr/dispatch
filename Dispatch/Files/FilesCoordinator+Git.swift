@@ -199,6 +199,7 @@ extension FilesCoordinator {
         cancelResolving(watch)
         watch.statusTask?.cancel()
         watch.statusTask = nil
+        watch.statusToken += 1
         watch.statusAttempt = nil
         watch.logTask?.cancel()
         watch.logTask = nil
@@ -458,7 +459,7 @@ extension FilesCoordinator {
                                                listed: [String: GitStatusEnricher.Stamp]) async -> Result<StatusRead, GitError> {
         do {
             let porcelain = try await queries.status()
-            let enriched = await GitStatusEnricher.enrich(porcelain, using: queries, cache: cache, listed: listed)
+            let enriched = try await GitStatusEnricher.enrich(porcelain, using: queries, cache: cache, listed: listed)
             return .success(StatusRead(status: enriched.status, marks: GitMarks(porcelain), cache: enriched.cache))
         } catch let error as GitError {
             return .failure(error)

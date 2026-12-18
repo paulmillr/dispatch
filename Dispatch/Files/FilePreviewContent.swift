@@ -22,9 +22,10 @@ enum FilePreviewContent {
         return markdownExtensions.contains(ext) ? .markdown : .text
     }
 
-    /// A leading UTF-8 BOM is metadata, omitted from display. All other bytes must be exact UTF-8.
+    /// A leading UTF-8 BOM is metadata, omitted from display. All other bytes must be exact UTF-8 with no NUL bytes.
     static func text(_ data: Data, allowingIncompleteSuffix: Bool = false) -> String? {
-        guard let count = validUTF8PrefixLength(data, allowingIncompleteSuffix: allowingIncompleteSuffix) else { return nil }
+        guard !data.contains(0),
+              let count = validUTF8PrefixLength(data, allowingIncompleteSuffix: allowingIncompleteSuffix) else { return nil }
         let start = data.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0
         return String(decoding: data.dropFirst(start).prefix(max(0, count - start)), as: UTF8.self)
     }

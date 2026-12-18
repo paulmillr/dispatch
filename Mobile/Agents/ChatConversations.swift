@@ -651,7 +651,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     }
 
     private func applyPushedList(host id: UUID) {
-        guard let host = hosts[id], let route = host.route,
+        guard let host = hosts[id], host.live, let route = host.route,
               let pushed = pushedLists[id], pushed.route == route else { return }
         let nodes = host.topology.map { Self.agents($0) }?
             .filter { sessions[ChatConversationKey(host: id, node: $0.key)]?.phase != .verified } ?? []

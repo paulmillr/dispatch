@@ -337,8 +337,8 @@ final class HostSession: Identifiable {
             link = next
             if route != nil || mode != nil { drop() }
         case .ready(let route, let machine, let backends, let topology):
+            latestChatList = nil
             if let previous = self.route, previous != route {
-                latestChatList = nil
                 routeEnded?(self)
             }
             // A plain connection before this one (no link change between them): its shells are gone with it.
@@ -362,6 +362,7 @@ final class HostSession: Identifiable {
             opened?(self, machine)
             configureHelper(route)
         case .plain(let reason, let shells):
+            latestChatList = nil
             if route != nil {
                 route = nil
                 routeEnded?(self)

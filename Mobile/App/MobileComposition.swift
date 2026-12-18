@@ -118,8 +118,9 @@ final class MobileComposition {
         NotificationRoute.shared.open = { [weak self] key in self?.openChat(key, keyboard: false) }
         let presences = presences
         hosts.routeEnded = { session in presences.stopAll(host: session.id) }
-        hosts.chatList = { [weak conversations] session, list in
-            guard let route = session.route else { return }
+        hosts.chatList = { [weak self, weak conversations] session, list in
+            guard let self, let route = session.route, session.topologyIsLive,
+                  Self.sameMachine(self.hosts.ordered)[session.id] == nil else { return }
             conversations?.receive(host: session.id, route: route, list: list)
         }
         hosts.postConnect = [Self.enableIntegrations]

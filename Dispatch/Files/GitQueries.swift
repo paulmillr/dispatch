@@ -275,14 +275,16 @@ enum GitStatusEnricher {
     }
 
     /// Folds untracked-file line counts and binary sizes into `porcelain`, returning the enriched `GitStatus` (with
-    /// `loadedAt` at the epoch for the caller to stamp) and the updated cache.
+    /// `loadedAt` at the epoch for the caller to stamp) and the updated cache. Throws `CancellationError` if cancelled
+    /// so callers never overwrite caches or UI with partially-enriched results.
     static func enrich(_ porcelain: GitPorcelain, using queries: GitQueries, cache: Cache = Cache(),
-                       listed: [String: Stamp] = [:]) async -> Result {
+                       listed: [String: Stamp] = [:]) async throws -> Result {
         var next: [String: Counted] = [:]
         var budget = countBudget
         let untracked = porcelain.changes.filter { $0.area == .untracked && !$0.path.hasSuffix("/") && $0.representable }
             .prefix(countedUntracked)
         for change in untracked {
+            try Task.checkCancellation()
             let stamp = listed[change.path]
             if let known = cache.counted[change.path], known.matches(stamp) {
                 next[change.path] = known
@@ -295,8 +297,13 @@ enum GitStatusEnricher {
             }
             // What this read has left must cover the file (the most a count reads, while its size is not listed):
             // else a later read counts it, rather than reading part of it now for nothing.
-            guard budget >= stamp?.size ?? countedBytes,
-                  let count = try? await queries.untrackedLines(change.path, limit: countedBytes) else { continue }
+            guard budget >= stamp?.size ?? countedBytes else { continue }
+            let count: GitLineCount
+            do { count = try await queries.untrackedLines(change.path, limit: countedBytes) }
+            catch {
+                try Task.checkCancellation()
+                continue
+            }
             budget -= min(UInt64(count.read), budget)
             next[change.path] = Counted(lines: count.lines, binary: count.binary,
                                         stamp: stamp ?? Stamp(size: count.size, modified: count.modified))
@@ -315,6 +322,7 @@ enum GitStatusEnricher {
         var sizes: [String: Sized] = [:], asked = 0
         for index in changes.indices where changes[index].binary && changes[index].area != .untracked
             && changes[index].representable {
+            try Task.checkCancellation()
             let change = changes[index]
             let stamp = change.area == .unstaged ? listed[change.path] : nil
             var known = cache.sized[change.id]
@@ -324,8 +332,11 @@ enum GitStatusEnricher {
             }
             if known == nil, asked < sizedBinaries {
                 asked += 1
-                if let found = try? await queries.sizes(change) {
+                do {
+                    let found = try await queries.sizes(change)
                     known = Sized(old: found.old, new: found.new, stamp: stamp)
+                } catch {
+                    try Task.checkCancellation()
                 }
             }
             guard let known else { continue }
@@ -333,6 +344,7 @@ enum GitStatusEnricher {
             changes[index].oldSize = known.old
             changes[index].newSize = known.new
         }
+        try Task.checkCancellation()
         let status = GitStatus(branch: porcelain.branch, head: porcelain.head.map { String($0.prefix(7)) },
                                upstream: porcelain.upstream, ahead: porcelain.ahead, behind: porcelain.behind,
                                changes: changes, loadedAt: Date(timeIntervalSince1970: 0), truncated: porcelain.truncated,
