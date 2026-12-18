@@ -1,3 +1,4 @@
+import DispatchCore
 import DispatchWire
 import Foundation
 import Observation
@@ -519,7 +520,11 @@ final class HostSessions {
         }
         let epoch = AppHelper.objects.epoch
         let requested = HelperGrant.selected(session.host).sorted()
-        guard session.loginCapabilities.isSuperset(of: requested) else {
+        guard HostGrant.permitsLiveCapabilityChange(
+            authorized: session.loginCapabilities,
+            current: session.routeCapabilities,
+            requested: Set(requested)
+        ) else {
             reconnect(session)
             return
         }

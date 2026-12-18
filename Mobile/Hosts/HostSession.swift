@@ -1,3 +1,4 @@
+import DispatchCore
 import DispatchWire
 import Foundation
 import Observation
@@ -5,22 +6,8 @@ import Observation
 /// A step after a connection is ready (see `HostSession.postConnect`).
 typealias HostPostConnectStep = @MainActor (HostSession, UInt64) async -> Void
 
-/// A host's connection state (docs/ios.md, Areas and seams).
-enum HostLink: Equatable, Sendable {
-    case disconnected, connecting, authenticating, bootstrapping, connected
-    /// Down since `since` (or never up), retrying; `reason`: the latest attempt's failure, else why it was lost.
-    case reconnecting(attempt: Int, since: Date, reason: String? = nil)
-    case failed(String)
-
-    var isConnected: Bool { self == .connected }
-    /// On its way to connected.
-    var isPending: Bool {
-        switch self {
-        case .connecting, .authenticating, .bootstrapping, .reconnecting: true
-        default: false
-        }
-    }
-}
+/// A host's connection state (docs/ios.md, Areas and seams), unified with `DispatchCore.HostLinkState`.
+typealias HostLink = HostLinkState
 
 /// The one object the UI observes per host (docs/ios.md, Areas and seams): its link, and while connected the host's
 /// route, its identity, the multiplexers and the latest tree. Other areas take the route and tree from here and never
@@ -29,10 +16,7 @@ enum HostLink: Equatable, Sendable {
 final class HostSession: Identifiable {
     /// How the current connection reaches the host: through its helper, or plain SSH (docs/ios.md) with the reason the
     /// helper could not start (nil: the host's Helper switch is off).
-    enum Mode: Equatable {
-        case helper
-        case plain(reason: String?)
-    }
+    typealias Mode = HostConnectionMode
 
     /// The saved record; `HostSessions` updates it in place when an edit keeps the connection (a rename, the
     /// multiplexer preference, the last connection time).

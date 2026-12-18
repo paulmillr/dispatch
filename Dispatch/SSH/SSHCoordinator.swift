@@ -5,9 +5,7 @@ import Observation
 import os
 
 /// Agents whose hooks a login's consent covers (remembered per scope). The raw values are the helper's launch keys.
-enum SSHHookAgent: String, Codable, CaseIterable, Sendable {
-    case codex, claude, pi, agy
-}
+typealias SSHHookAgent = HostHookAgent
 
 @MainActor @Observable
 final class SSHCoordinator {
