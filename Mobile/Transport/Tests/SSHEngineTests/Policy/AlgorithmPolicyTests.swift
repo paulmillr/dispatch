@@ -5,11 +5,13 @@ final class AlgorithmPolicyTests: XCTestCase {
   func testTheOfferedLists() {
     let standard = AlgorithmPolicy.Preferences.standard
     XCTAssertEqual(standard.keyExchangeNames, [
-      "mlkem768x25519-sha256", "curve25519-sha256", "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256",
+      "mlkem768x25519-sha256", "mlkem1024nistp384-sha384", "mlkem768nistp256-sha256",
+      "curve25519-sha256", "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256",
       "ecdh-sha2-nistp384", "ecdh-sha2-nistp521", "ext-info-c", "kex-strict-c-v00@openssh.com",
     ])
     XCTAssertEqual(standard.hostKey.map(\.rawValue), [
       "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "rsa-sha2-512", "rsa-sha2-256",
+      "ssh-mldsa87-p384", "ssh-mldsa-87", "ssh-mldsa-65",
     ])
     // A server without strict key exchange lands on an allowed mode whenever it has one: AES-GCM, then AES-CTR with
     // the encrypt-and-MAC MACs first, ChaCha20-Poly1305 last.

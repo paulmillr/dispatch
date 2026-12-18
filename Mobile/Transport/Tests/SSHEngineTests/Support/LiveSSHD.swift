@@ -5,8 +5,8 @@ import XCTest
 @testable import SSHEngine
 
 /// A private loopback `/usr/sbin/sshd` for the interoperability tests (after `MobileTransportTests/SSHFixture.swift`,
-/// copied rather than shared, since test targets do not import each other): host keys of every type sshd serves
-/// (ed25519, ecdsa P-256/384/521, rsa 3072) generated at test time, every algorithm the engine implements enabled.
+/// copied rather than shared, since test targets do not import each other): host keys generated at test time,
+/// with the mutual algorithms enabled. A portable build can serve a composite host key as well.
 /// The one way in is the test's own Ed25519 user key (made with CryptoKit per run, in `authorized_keys`), and the one
 /// command `/bin/cat` (`ForceCommand`), under a private HOME, so a session echoes what it is sent and touches nothing
 /// of the account. Runs as the current user under a temporary root (`/tmp/se-<pid>-<n>`), which `stop` removes along
@@ -14,6 +14,8 @@ import XCTest
 final class LiveSSHD: @unchecked Sendable {
   let root: URL
   let port: Int
+  let keyExchanges: [KeyExchangeAlgorithm]
+  let hostAlgorithms: [SignatureAlgorithm]
   /// The host key blobs by key type name (`ssh-ed25519`, `ecdsa-sha2-nistp256`, ..., `ssh-rsa`).
   let hostKeyBlobs: [String: [UInt8]]
   let version: String
@@ -38,6 +40,8 @@ final class LiveSSHD: @unchecked Sendable {
     var maxSessions = 10
     /// More `sshd_config` lines.
     var extra: [String] = []
+    /// A portable OpenSSH build for the composite-key interoperability test.
+    var portable: String?
 
     enum Commands { case cat, shell }
   }
@@ -51,17 +55,26 @@ final class LiveSSHD: @unchecked Sendable {
   init(_ options: Options) throws {
     let rekeyLimit = options.rekeyLimit
     let logLevel = options.logLevel
-    guard FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd") else { throw Failure("no /usr/sbin/sshd") }
+    let sshd = options.portable.map { $0 + "/sshd" } ?? "/usr/sbin/sshd"
+    let ssh = options.portable.map { $0 + "/ssh" } ?? "/usr/bin/ssh"
+    let keygen = options.portable.map { $0 + "/ssh-keygen" } ?? "/usr/bin/ssh-keygen"
+    guard FileManager.default.isExecutableFile(atPath: sshd) else { throw Failure("no \(sshd)") }
+    let supported = try runProcess(ssh, ["-Q", "kex"]).output.split(separator: "\n").map(String.init)
+    keyExchanges = KeyExchangeAlgorithm.allCases.filter { supported.contains($0.rawValue) }
     root = URL(fileURLWithPath: "/tmp/se-\(getpid())-\(Self.counter.next())")
     if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     var blobs: [String: [UInt8]] = [:]
     var hostKeyLines: [String] = []
     do {
-      for (type, bits, name) in [("ed25519", nil, "ed25519"), ("ecdsa", "256", "ecdsa256"), ("ecdsa", "384", "ecdsa384"),
-                                 ("ecdsa", "521", "ecdsa521"), ("rsa", "3072", "rsa")] as [(String, String?, String)] {
+      var keys: [(String, String?, String)] = [
+        ("ed25519", nil, "ed25519"), ("ecdsa", "256", "ecdsa256"), ("ecdsa", "384", "ecdsa384"),
+        ("ecdsa", "521", "ecdsa521"), ("rsa", "3072", "rsa"),
+      ]
+      if options.portable != nil { keys.append(("mldsa87-p384", nil, "composite")) }
+      for (type, bits, name) in keys {
         let file = root.appendingPathComponent("host_" + name)
-        try Self.run("/usr/bin/ssh-keygen", ["-q", "-t", type] + (bits.map { ["-b", $0] } ?? []) + ["-N", "", "-C", "", "-f", file.path])
+        try Self.run(keygen, ["-q", "-t", type] + (bits.map { ["-b", $0] } ?? []) + ["-N", "", "-C", "", "-f", file.path])
         let line = try String(contentsOf: URL(fileURLWithPath: file.path + ".pub"), encoding: .utf8)
         let fields = line.split(separator: " ")
         guard fields.count >= 2, let blob = Data(base64Encoded: String(fields[1])) else { throw Failure("unreadable \(name).pub") }
@@ -69,6 +82,7 @@ final class LiveSSHD: @unchecked Sendable {
         hostKeyLines.append("HostKey \(file.path)")
       }
       hostKeyBlobs = blobs
+      hostAlgorithms = SignatureAlgorithm.allCases.filter { blobs[$0.keyType] != nil }
       port = try Self.availablePort()
       let home = root.appendingPathComponent("home")
       try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -108,16 +122,16 @@ final class LiveSSHD: @unchecked Sendable {
         // Every connection here ends unauthenticated: without this, sshd's penalties would soon refuse the address.
         "PerSourcePenalties no",
         "MaxStartups 100",
-        "KexAlgorithms " + KeyExchangeAlgorithm.allCases.map(\.rawValue).joined(separator: ","),
-        "HostKeyAlgorithms " + SignatureAlgorithm.allCases.map(\.rawValue).joined(separator: ","),
+        "KexAlgorithms " + keyExchanges.map(\.rawValue).joined(separator: ","),
+        "HostKeyAlgorithms " + hostAlgorithms.map(\.rawValue).joined(separator: ","),
         "Ciphers " + CipherAlgorithm.allCases.map(\.rawValue).joined(separator: ","),
         "MACs " + MACAlgorithm.allCases.map(\.rawValue).joined(separator: ","),
         "LogLevel \(logLevel)",
       ] + options.extra).joined(separator: "\n").appending("\n").write(to: config, atomically: true, encoding: .utf8)
-      let sshdVersion = try? runProcess("/usr/sbin/sshd", ["-V"]).output
+      let sshdVersion = try? runProcess(sshd, ["-V"]).output
       version = sshdVersion?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "sshd"
       daemon = Process()
-      daemon.executableURL = URL(fileURLWithPath: "/usr/sbin/sshd")
+      daemon.executableURL = URL(fileURLWithPath: sshd)
       daemon.arguments = ["-D", "-e", "-f", config.path]
       daemon.standardInput = FileHandle.nullDevice
       daemon.standardOutput = FileHandle.nullDevice

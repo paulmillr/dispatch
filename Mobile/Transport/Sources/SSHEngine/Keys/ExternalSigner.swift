@@ -2,7 +2,9 @@
 /// half never enters the engine. The signer returns the raw signature, in the form MobileTransport's `SSHKey.Signer`
 /// has always returned (and the russh engine's `signature_blob` took): Ed25519's 64 bytes, or ECDSA's fixed-width
 /// r‖s, which is CryptoKit's `ECDSASignature.rawRepresentation` (`SSHKey(p256:)` and `SSHKey(secureEnclave:)` return
-/// exactly that). DER (X9.62, what `SecKeyCreateSignature` gives for ECDSA) is not accepted: its length never equals
+/// exactly that). ML-DSA takes the SSH inner signature (the raw ML-DSA signature, followed in the composite
+/// case by the two P-384 mpints).
+/// DER (X9.62, what `SecKeyCreateSignature` gives for ECDSA) is not accepted: its length never equals
 /// r‖s's, so it fails the length check. RSA keys are not taken, as the russh engine did not take them.
 public enum ExternalSignature {
   /// The signature blob for a raw signature under `algorithm`. Wrong lengths, and an r or s of zero, are
@@ -18,6 +20,16 @@ public enum ExternalSignature {
       do { inner = try ECDSASignature.inner(fromRaw: raw, curve: curve) } catch {
         throw .invalidKey("ECDSA signature has the wrong length")
       }
+    case .mldsa65, .mldsa87:
+      guard raw.count == (algorithm == .mldsa65 ? 3309 : 4627) else {
+        throw .invalidKey("ML-DSA signature has the wrong length")
+      }
+      inner = raw
+    case .mldsa87P384:
+      guard CompositeSignature.classicalSignature(raw) != nil else {
+        throw .invalidKey("malformed ML-DSA-87/P-384 signature")
+      }
+      inner = raw
     case .rsaSHA512, .rsaSHA256:
       throw unsupportedRSA
     }
@@ -40,7 +52,7 @@ public struct ExternalSignerKey: UserKey {
   public let publicKeyBlob: [UInt8]
   private let signer: RawSigner
 
-  /// `publicKeyBlob`: the key's SSH wire blob, Ed25519 or ECDSA. An undecodable blob is `invalidKey`, an RSA one
+  /// `publicKeyBlob`: the key's SSH wire blob, Ed25519, ECDSA or ML-DSA. An undecodable blob is `invalidKey`, an RSA one
   /// `unsupported`.
   public init(publicKeyBlob: [UInt8], sign: @escaping RawSigner) throws(SSHError) {
     let key: PublicKeyBlob

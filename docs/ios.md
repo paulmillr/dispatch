@@ -190,15 +190,17 @@ built where the helper is linked) registers that table over upstream 0.1.10's se
 (CryptoKit, CommonCrypto, Security, Network.framework for TCP) and no package; ChaCha20, Poly1305, bcrypt_pbkdf and
 RSA's CRT remainders are written by hand ([security](security.md#dispatch-for-iphone)). Its adapter
 (`SwiftEngine.swift`, `SwiftEngineChannels.swift`, `SwiftEngineSocket.swift`, `SwiftEngineErrors.swift`) runs each
-operation on a task of its own and pumps each channel's socketpair with two tasks over dispatch sources. One local
-change to upstream's engine: a session tells the address it reached (`SSHSession.peerAddress`), which the helper's
-UDP route to a named host needs. The Mac app keeps the system `ssh`. Third-party Rust in the phone's helper: the
+operation on a task of its own and pumps each channel's socketpair with two tasks over dispatch sources.
+The engine adds RFC 10042 hybrid key exchanges with P-256 and P-384 and ML-DSA authentication
+([security](security.md#dispatch-for-iphone)). A session reports the address it reached (`SSHSession.peerAddress`)
+for the helper's UDP route to a named host. The Mac app keeps the system `ssh`. Third-party Rust in the phone's helper: the
 RustCrypto crates `ssh-key` and `signature` (key inspection, `THIRD_PARTY_NOTICES.md`).
 
 - Each login hands the phone's own helper (linked into the app, never one on a host) its key as material, in
   `ssh.open` (`MobileHostSessionDriver.login`): an ED25519 seed, a Secure Enclave key's reference, or an imported file
   and its passphrase; the Swift engine in the app signs with it (CryptoKit, the Secure Enclave) and parses imported
-  files (`parse_key`, `SSHEngine/Keys`). No key leaves the phone. RSA signs
+  files (`parse_key`, `SSHEngine/Keys`). The helper delegates composite OpenSSH and standalone ML-DSA
+  PKCS#8 imports to that parser and inspects the public blobs for key records and host trust. No key leaves the phone. RSA signs
   `rsa-sha2-512/256`, never `ssh-rsa`.
 - The host key is asked as `ssh.trust`, answered later, so the trust sheet can wait; the handshake deadline pauses
   meanwhile. Rekeys never ask: each must present the first exchange's key and algorithm, or the connection ends ("The

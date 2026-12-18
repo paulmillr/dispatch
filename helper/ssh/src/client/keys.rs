@@ -2,6 +2,7 @@ use super::engine::{AuthOutcome, Engine, Key, Session};
 #[cfg(target_os = "ios")]
 use super::engine::SignCallback;
 use super::error::{Code, Failure};
+use super::mldsa;
 use signature::{Signer, Verifier};
 use ssh_key::{Algorithm, HashAlg, PrivateKey, PublicKey};
 use std::sync::Arc;
@@ -15,12 +16,19 @@ mod tests;
 pub fn inspect(params: &messages::api::SshKeyParams) -> std::io::Result<messages::api::SshKeyInfo> {
     use messages::api::{SshKeyMaterial as Material, SshKeySource as Source};
     let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "malformed_key: This key file is damaged");
+    let comment = params.comment.as_deref();
     let mut encrypted = false;
     let mut verified = false;
     let mut seed = None;
     let mut public = match &params.source {
-        Source::PublicBlob(value) => PublicKey::from_bytes(&value.data).map_err(|_| invalid())?,
-        Source::PublicLine(value) => PublicKey::from_openssh(&value.line).map_err(|_| invalid())?,
+        Source::PublicBlob(value) => match PublicKey::from_bytes(&value.data) {
+            Ok(key) => key,
+            Err(_) => return mldsa::public(&value.data, comment).ok_or_else(invalid),
+        },
+        Source::PublicLine(value) => match PublicKey::from_openssh(&value.line) {
+            Ok(key) => key,
+            Err(_) => return mldsa::line(&value.line, comment).ok_or_else(invalid),
+        },
         Source::P256Point(value) => PublicKey::from(ssh_key::public::EcdsaPublicKey::from_sec1_bytes(&value.point).map_err(|_| invalid())?),
         Source::Material(value) => match &value.key {
             Material::Ed25519(value) => {
@@ -31,18 +39,28 @@ pub fn inspect(params: &messages::api::SshKeyParams) -> std::io::Result<messages
             }
             Material::Openssh(value) => {
                 let text = std::str::from_utf8(&value.file).map_err(|_| invalid())?;
-                // Preserve pasted CRLF/indent normalization and the existing encrypted inspection contract.
-                let text = text.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+                // Match KeyFile.parse's optional UTF-8 BOM, including pasted PKCS#8 keys.
+                let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+                if text.trim_start().starts_with("-----BEGIN PRIVATE KEY-----")
+                    && let Some(result) = mldsa::private(&value.file, None, comment) {
+                    return result;
+                }
                 if !text.contains("-----BEGIN OPENSSH PRIVATE KEY-----") {
-                    // What is refused and what to do, in one sentence (upstream fadb9ce OpenSSHPrivateKey pemRefused, puttyRefused).
-                    let (code, message) = if text.lines().any(|line| line.starts_with("-----BEGIN ") && line.ends_with("PRIVATE KEY-----")) {
-                        ("unsupported_key", "Only OpenSSH key files can be imported: run “ssh-keygen -p -f <file>” on this one, which saves it in OpenSSH format, and import it again.")
+                    // Give format-specific recovery advice before trying the OpenSSH decoder.
+                    let (code, message) = if text.lines().map(str::trim).any(|line| line.starts_with("-----BEGIN ") && line.ends_with("PRIVATE KEY-----")) {
+                        ("unsupported_key", "Import an OpenSSH private key or an unencrypted PKCS#8 ML-DSA-65 or ML-DSA-87 seed. For older SSH keys, run “ssh-keygen -p -f <file>” to save in OpenSSH format.")
                     } else if text.contains("PuTTY-User-Key-File-") {
                         ("unsupported_key", "PuTTY key files (.ppk) can’t be imported: in PuTTYgen, choose Conversions › Export OpenSSH key and import that file.")
                     } else { ("not_openssh", "This is not an OpenSSH private key") };
                     return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{code}: {message}")));
                 }
-                let key = PrivateKey::from_openssh(text).map_err(|_| invalid())?;
+                // Wipe the normalized copy even when ssh-key hands a composite file back to Swift.
+                let mut normalized = text.lines().map(str::trim).collect::<Vec<_>>().join("\n").into_bytes();
+                let parsed = PrivateKey::from_openssh(&normalized);
+                crate::transport::zero(&mut normalized);
+                let Ok(key) = parsed else {
+                    return mldsa::private(&value.file, value.passphrase.as_deref(), comment).unwrap_or_else(|| Err(invalid()));
+                };
                 encrypted = key.is_encrypted();
                 if encrypted {
                     let Some(passphrase) = value.passphrase.as_deref().filter(|p| !p.is_empty()) else {
@@ -94,6 +112,14 @@ pub fn inspect(params: &messages::api::SshKeyParams) -> std::io::Result<messages
         fingerprint: public.fingerprint(HashAlg::Sha256).to_string(),
         comment: public.comment().as_str().map_err(|_| invalid())?.to_owned(), encrypted, passphrase_verified: !encrypted || verified, ed25519_seed: seed,
     })
+}
+
+/// The public blob for a key whose signer lives outside the helper.
+pub(crate) fn signer_blob(line: &str) -> std::io::Result<Vec<u8>> {
+    match PublicKey::from_openssh(line) {
+        Ok(key) => key.to_bytes().map_err(std::io::Error::other),
+        Err(error) => mldsa::line(line, None).map(|key| key.public_key).ok_or_else(|| std::io::Error::other(error)),
+    }
 }
 
 /// One authenticated private-key owner: a key file the app's engine parsed, or (iOS) a CryptoKit key that signs here.

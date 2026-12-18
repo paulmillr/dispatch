@@ -23,7 +23,7 @@ enum OpenSSHKeyError: Error, LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .notOpenSSH: "This isn't an OpenSSH private key. Keys start with “-----BEGIN OPENSSH PRIVATE KEY-----”."
+        case .notOpenSSH: "Choose an OpenSSH private key or an unencrypted PKCS#8 ML-DSA seed."
         case .malformed: "This key file is damaged."
         case .passphraseRequired: "This key is protected by a passphrase."
         case .wrongPassphrase: "The passphrase is incorrect."

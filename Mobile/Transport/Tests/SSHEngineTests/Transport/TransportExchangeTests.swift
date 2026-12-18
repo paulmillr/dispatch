@@ -89,7 +89,8 @@ final class TransportExchangeTests: XCTestCase {
 
   func testEveryKeyExchangeMethod() throws {
     let valueSizes: [KeyExchangeAlgorithm: Int] = [.curve25519: 32, .curve25519LibSSH: 32, .ecdhP256: 65, .ecdhP384: 97,
-                                                   .ecdhP521: 133, .mlkem768x25519: 1216]
+                                                   .ecdhP521: 133, .mlkem768x25519: 1216,
+                                                   .mlkem768P256: 1249, .mlkem1024P384: 1665]
     for method in KeyExchangeAlgorithm.allCases {
       let harness = try Self.connected(Self.only(kex: method))
       XCTAssertEqual(harness.client.negotiated?.keyExchange, method, "\(method)")

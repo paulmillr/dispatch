@@ -51,7 +51,7 @@ struct ImportKeySheet: View {
                 } header: {
                     Text("Private key")
                 } footer: {
-                    Text("An OpenSSH key file such as ~/.ssh/id_ed25519. It is stored in the Keychain on this \(MobileDevice.name) and can be used after the first unlock, even while locked.")
+                    Text("Choose an OpenSSH private key or an unencrypted PKCS#8 ML-DSA seed. It is stored in the Keychain on this \(MobileDevice.name) and can be used after the first unlock, even while locked.")
                 }
                 if let failure {
                     Section { Text(failure).foregroundStyle(.red) }

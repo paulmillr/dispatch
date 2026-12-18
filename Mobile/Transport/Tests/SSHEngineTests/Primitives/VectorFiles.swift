@@ -78,7 +78,7 @@ enum VectorFiles {
                sha256: "fe61d25f90e1bde4461d00eafe61049e5f29bd999f36b766df9cda90906ad53d")
   }
 
-  private static func decode<T: Decodable>(_ name: String, sha256: String) throws -> T {
+  static func decode<T: Decodable>(_ name: String, sha256: String) throws -> T {
     guard let directory = Bundle.module.url(forResource: "Vectors", withExtension: nil) else {
       throw Mismatch(description: "the test bundle has no Vectors directory")
     }

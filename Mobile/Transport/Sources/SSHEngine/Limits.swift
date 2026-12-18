@@ -42,13 +42,13 @@ public enum Limits {
 
   // MARK: Key exchange and host keys
 
-  /// The longest ephemeral public value or ciphertext in a key exchange message (mlkem768x25519's client value is
-  /// 1216 bytes, its server reply 1120; P-521's point 133).
+  /// The longest ephemeral public value or ciphertext in a key exchange message (ML-KEM-1024 with P-384
+  /// carries up to 1568 + 97 bytes in each direction).
   public static let keyExchangeValueBytes = 2048
   /// The longest host or user public key blob (an RSA 16384-bit key is about 2.1 KB).
   public static let publicKeyBlobBytes = 4096
-  /// The longest signature blob (an RSA 16384-bit signature is 2048 bytes plus its name).
-  public static let signatureBlobBytes = 4096
+  /// ML-DSA-87 (4627), two P-384 mpints (up to 53 each), algorithm name (16) and two lengths.
+  public static let signatureBlobBytes = 4627 + 2 * 53 + 16 + 8
   /// RSA modulus sizes accepted for host and user keys. 2048 is NIST's floor (OpenSSH refuses below 1024);
   /// 16384 is OpenSSH's ceiling.
   public static let rsaMinimumBits = 2048

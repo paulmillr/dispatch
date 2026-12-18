@@ -131,6 +131,31 @@ enum OpenSSHKeyFile {
 
     let material: FileKey.Material
     switch publicKey {
+    case .mldsa65, .mldsa87:
+      // Standalone ML-DSA has no OpenSSH private file format. Use RFC 9881.
+      throw KeyFileRefusal.keyType.error
+    case .mldsa87P384(let raw, let point):
+      let (repeated, secret) = try damagedUnlessDecoded { () throws(WireError) in
+        (try PublicKeyBlob.readComposite(&reader), try reader.readSecretString(limit: 32 + 4 + 49))
+      }
+      guard repeated == publicKey else { throw KeyFileProblem.mismatchedHalves.error }
+      guard secret.count >= 36 else { throw KeyFileProblem.damaged.error }
+      let scalar = try secret.slice(32..<secret.count).withTemporaryArray { (bytes) throws(SSHError) in
+        try damagedUnlessDecoded { () throws(WireError) in
+          try WireReader.decode(bytes) { (inner: inout WireReader) throws(WireError) in
+            try inner.readSecretMPInt(limit: 49)
+          }
+        }
+      }
+      let (ec, derived) = try ECKeys.privateKey(curve: .p384, scalar: scalar)
+      let ml: MLDSA87.PrivateKey
+      do {
+        ml = try secret.withUnsafeBytes { try MLDSA87.PrivateKey(seedRepresentation: $0.prefix(32), publicKey: nil) }
+      } catch { throw KeyFileProblem.damaged.error }
+      guard case .p384(let key) = ec, derived == point, ml.publicKey.rawRepresentation.elementsEqual(raw)
+      else { throw KeyFileProblem.mismatchedHalves.error }
+      material = .mldsa87P384(ml, key)
+
     case .ed25519(let point):
       // string public key (32) | string seed ‖ public key (64)
       let (key, secret) = try damagedUnlessDecoded { () throws(WireError) in

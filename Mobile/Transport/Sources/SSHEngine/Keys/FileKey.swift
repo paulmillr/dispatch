@@ -3,7 +3,7 @@ import Foundation
 import Security
 
 /// A private key from a key file (`KeyFile.parse`): the `UserKey` the engine signs with itself. The private half lives
-/// in a CryptoKit key (Ed25519, ECDSA) or a Security `SecKey` (RSA) and never leaves it; the file's bytes were wiped.
+/// in a CryptoKit key (Ed25519, ECDSA, ML-DSA) or a Security `SecKey` (RSA) and never leaves it; the file's bytes were wiped.
 /// Signs only with `algorithms` (RSA: rsa-sha2-512 and rsa-sha2-256, never ssh-rsa).
 public final class FileKey: UserKey, CustomStringConvertible {
   /// The private half. CryptoKit's keys and `SecKey` are immutable and safe to use from any thread.
@@ -13,6 +13,9 @@ public final class FileKey: UserKey, CustomStringConvertible {
     case p384(P384.Signing.PrivateKey)
     case p521(P521.Signing.PrivateKey)
     case rsa(SecKey)
+    case mldsa65(MLDSA65.PrivateKey)
+    case mldsa87(MLDSA87.PrivateKey)
+    case mldsa87P384(MLDSA87.PrivateKey, P384.Signing.PrivateKey)
   }
 
   public let publicKey: PublicKeyBlob
@@ -29,7 +32,7 @@ public final class FileKey: UserKey, CustomStringConvertible {
     self.comment = comment
   }
 
-  /// `ssh-ed25519`, `ecdsa-sha2-nistp256` (384, 521) or `ssh-rsa`.
+  /// The SSH public key type carried in the file.
   public var keyType: String { publicKey.keyType }
 
   /// The algorithms this key signs with, preferred first.
@@ -64,6 +67,15 @@ public final class FileKey: UserKey, CustomStringConvertible {
         signature = try ECDSASignature.inner(fromRaw: Array(try key.signature(for: data).rawRepresentation), curve: .p384)
       case .p521(let key):
         signature = try ECDSASignature.inner(fromRaw: Array(try key.signature(for: data).rawRepresentation), curve: .p521)
+      case .mldsa65(let key):
+        signature = Array(try key.signature(for: data))
+      case .mldsa87(let key):
+        signature = Array(try key.signature(for: data))
+      case .mldsa87P384(let ml, let ec):
+        let message = CompositeSignature.representative(data)
+        let pq = try ml.signature(for: message, context: CompositeSignature.label)
+        let classical = try ec.signature(for: message)
+        signature = Array(pq) + (try ECDSASignature.inner(fromRaw: Array(classical.rawRepresentation), curve: .p384))
       case .rsa(let key):
         guard let secAlgorithm = RSAKeys.secAlgorithm(algorithm),
           let signed = SecKeyCreateSignature(key, secAlgorithm, Data(data) as CFData, nil)

@@ -17,14 +17,14 @@ Dispatch for iPhone.
   through `dispatch_ssh_*`. Each call of the table runs one seam operation; key logins' memory is the app's
   (`HelperKeyLogins`, below).
 - `SSHEngine`: the Swift engine, Apple's frameworks only, no package dependency (`Sources/SSHEngine/README.md`, its
-  spec). One local change to upstream: `SSHSession.peerAddress`, the address the connection reached (the helper's UDP
-  route to a named host).
+  spec). Local changes include `SSHSession.peerAddress` for the helper's UDP route, the RFC 10042
+  NIST hybrids, and ML-DSA host and user signatures.
 - Test targets: `SSHEngineTests` (the engine by layer, its scripted hostile server, the parity suite through the
   public API) and `MobileTransportTests` (the API under private sshd daemons, the adapter).
 - `Integration/` is not in the package: the app's sources that use it (`MobileHostSessionDriver`, `HostConnection`,
   `HostLinkMapping`, `MobileMux`, `KeyLogins`), built into the iPhone app.
 
-Swift 6 language mode; macOS 26 (for `swift test`) and iOS 26, for CryptoKit's ML-KEM.
+Swift 6 language mode; macOS 26 (for `swift test`) and iOS 26, for CryptoKit's ML-KEM and ML-DSA.
 
 ## Key logins
 
@@ -67,3 +67,13 @@ API under private sshd daemons as the current user on loopback. The helper's own
 private loopback sshd through the helper with the app's credentials and as plain SSH (its shells' TERM, size, exit
 status, close and loss, a refused terminal, what a failed connection says). `LinkedHelperTests` (DispatchMobileTests)
 drive the linked helper from the app.
+
+### Post-quantum interoperability tests
+
+The engine suite always exercises all three RFC 10042 exchanges against its scripted server. To also run
+the independent checks, set `SSHENGINE_OPENSSL` to an absolute OpenSSL 3.5+ executable path and
+`SSHENGINE_PORTABLE` to an absolute OpenSSH build directory with `ssh`, `sshd` and `ssh-keygen` supporting
+`ssh-mldsa87-p384`. The daemon needs its matching `sshd-auth` and `sshd-session` at its configured paths.
+Run `swift test --filter 'MLDSATests|KeyExchangeTests'` in this directory. OpenSSL encapsulates ML-KEM-1024,
+derives the P-384 secret and checks pure signatures both ways. A private loopback sshd verifies composite
+logins with and without a public key query and signs the server exchange with a composite host key.

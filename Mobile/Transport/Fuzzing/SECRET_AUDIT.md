@@ -20,12 +20,12 @@ storage (`Contract/SecretBytes.swift:58-65`).
 
 1. Ephemeral private randomness starts in `SecretBytes`. X25519, NIST ECDH and
    ML-KEM then import it into framework private-key objects
-   (`Crypto/KeyExchangeMethods.swift:76-80,162-190,251-263`).
+   (`AgreementKey.generate` and `ClientExchange.makeInit` in `Crypto/KeyExchangeMethods.swift`).
 2. The exchange object retains those private-key objects only until it processes
-   the reply, then clears its property before deriving the shared value
-   (`Crypto/KeyExchangeMethods.swift:122-129,200-223,271-290`).
-3. CryptoKit's `SharedSecret`/`SymmetricKey` is copied directly into an encoded
-   `SecretBytes` (`Crypto/KeyExchangeMethods.swift:84-96,209-223,281-290`).
+   the reply. `ClientExchange.receiveReply` clears both references even on failure.
+3. The classical shared secret goes into `SecretBytes`. For hybrids, the ML-KEM
+   `SymmetricKey` and classical secret feed `SSHHasher` directly. Its digest and
+   the final SSH string live in `SecretBytes`.
 4. Key derivation reads K directly, writes each result into `SecretBytes`, and
    wipes its raw digest scratch allocation (`Crypto/KeyDerivation.swift:10-55`).
 5. The transport imports those direction keys into its ciphers and MACs
@@ -34,8 +34,7 @@ storage (`Contract/SecretBytes.swift:58-65`).
    the packet protectors are replaced at rekey or the connection is destroyed.
 
 Copies that Swift cannot wipe are CryptoKit's private keys and shared-secret
-objects (`Crypto/KeyExchangeMethods.swift:76-96,145-223,244-289`), ML-KEM's
-private key and result (`Crypto/KeyExchangeMethods.swift:244-289`), CryptoKit
+objects, including ML-KEM's private key and result (`Crypto/KeyExchangeMethods.swift`), CryptoKit
 hash state/digests (`Crypto/Hashing.swift:4-5,23-59`), `SymmetricKey` traffic and
 MAC keys (`Crypto/AESGCM.swift:38-45,73-80`, `Crypto/AESCTR.swift:47-55`), and
 CommonCrypto's internal AES schedule until `CCCryptorRelease`
@@ -64,7 +63,9 @@ behavior the package controls.
    `SecretBytes` (`Sources/SSHEngine/Keys/OpenSSHKeyFile.swift:132-173`,
    `Sources/SSHEngine/Keys/PEMKeyFile.swift:73-84,118-143`). Temporary PKCS#1
    import memory is wiped (`Sources/SSHEngine/Keys/RSAKeys.swift:12-25`).
-5. After parsing, the returned `FileKey` retains only a CryptoKit private key or
+   Composite keys import the ML-DSA seed from the wiped private section and
+   the P-384 scalar from a wiped mpint. Standalone ML-DSA imports a slice of the temporary DER buffer.
+5. After parsing, the returned `FileKey` retains only CryptoKit private keys or a
    Security `SecKey` (`Sources/SSHEngine/Keys/FileKey.swift:5-23`). It lives until
    that `FileKey` and all references to it are released.
 

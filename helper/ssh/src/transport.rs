@@ -74,9 +74,9 @@ pub(crate) fn owned_with(ssh: engine::Engine, params: &messages::api::SshOpenPar
                     let ask = ask.clone();
                     let outcome = match credential {
                         SshCredential::Key(key) => {
-                            let public = ssh_key::PublicKey::from_openssh(&key.public_key).and_then(|key| key.to_bytes()).map_err(io::Error::other)?;
+                            let public = engine::signer_blob(&key.public_key)?;
                             let reference = key.key.clone();
-                            // The engine signs Ed25519 and ECDSA keys this way (upstream ExternalSignerKey), never RSA.
+                            // The engine signs Ed25519, ECDSA and ML-DSA keys this way (upstream ExternalSignerKey), never RSA.
                             session.auth_signer(&user, &public, false, Box::new(move |data| {
                                 let params = SshSignParams { open: ask.parent(), key: reference.clone(), data, hash: None };
                                 let answer = ask.call::<commands::SshSign>(params.encoded());

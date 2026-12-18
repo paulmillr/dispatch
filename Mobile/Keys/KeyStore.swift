@@ -298,6 +298,9 @@ final class KeyStore {
         switch algorithm {
         case "ssh-ed25519": "id_ed25519"
         case "ssh-rsa": "id_rsa"
+        case "ssh-mldsa-65": "id_mldsa65"
+        case "ssh-mldsa-87": "id_mldsa87"
+        case "ssh-mldsa87-p384": "id_mldsa87_p384"
         case let other where other.hasPrefix("ecdsa-"): "id_ecdsa"
         default: "key"
         }

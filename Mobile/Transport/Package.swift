@@ -35,7 +35,7 @@ let package = Package(
     // Test-only high-level wrappers (SSHConnection, SSHExec, SSHShell, SSHKey) kept out of the shipping iOS product.
     .target(name: "MobileTransportSupport", dependencies: ["MobileTransport", "SSHEngine"], swiftSettings: strict),
     // MobileTransportSupport too: the parity tests drive the engine through its high-level wrappers against the scripted server.
-    // Primitives/Vectors: third-party test vectors, copied unchanged (its README gives their origins and licences).
+    // Primitives/Vectors: test vectors, including derived SSH fixtures (its README gives their origins and licences).
     .testTarget(name: "SSHEngineTests", dependencies: ["SSHEngine", "MobileTransport", "MobileTransportSupport"],
                 resources: [.copy("Primitives/Vectors")], swiftSettings: strict),
     .testTarget(name: "MobileTransportTests", dependencies: ["MobileTransport", "MobileTransportSupport"],

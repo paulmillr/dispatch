@@ -101,6 +101,63 @@ final class KeyStoreTests: RecordedCase {
         XCTAssertEqual(Data(info.publicKey), blob)
     }
 
+    func testCompositeOpenSSHImportKeepsBothPublicKeys() async throws {
+        let seed = Data(repeating: 7, count: 32)
+        let scalar = Data(repeating: 5, count: 48)
+        let ml = try MLDSA87.PrivateKey(seedRepresentation: seed, publicKey: nil)
+        let ec = try P384.Signing.PrivateKey(rawRepresentation: scalar)
+        let name = SSHKeyEncoding.string("ssh-mldsa87-p384")
+        let blob = name + SSHKeyEncoding.string(ml.publicKey.rawRepresentation + SSHKeyEncoding.string(ec.publicKey.x963Representation))
+        let secret = seed + SSHKeyEncoding.string(scalar)
+        var section = Data(repeating: 3, count: 8) + blob + SSHKeyEncoding.string(secret) + SSHKeyEncoding.string("example")
+        var pad: UInt8 = 1
+        while !section.count.isMultiple(of: 8) { section.append(pad); pad += 1 }
+        var body = Data("openssh-key-v1\0".utf8) + SSHKeyEncoding.string("none") + SSHKeyEncoding.string("none")
+        body += SSHKeyEncoding.string("") + Data([0, 0, 0, 1]) + SSHKeyEncoding.string(blob) + SSHKeyEncoding.string(section)
+        let file = Data("-----BEGIN OPENSSH PRIVATE KEY-----\n\(body.base64EncodedString())\n-----END OPENSSH PRIVATE KEY-----\n".utf8)
+        let keys = store()
+        let record = try await keys.importKey(file, label: nil)
+        XCTAssertEqual(record.kind, .imported("ssh-mldsa87-p384"))
+        XCTAssertEqual(record.blob, blob)
+        XCTAssertEqual(record.fingerprint, SSHKeyEncoding.fingerprint(blob))
+        let hydrated = try await record.hydrated()
+        XCTAssertEqual(hydrated.blob, blob)
+    }
+
+    func testEncryptedCompositeImportKeepsThePrivateCommentOutOfPublicMetadata() async throws {
+        // Throwaway ssh-keygen -t mldsa87-p384 -a 2 -C protected@example.invalid -N example
+        let file = try Data(contentsOf: System.checkout.appendingPathComponent("test/fixtures/ssh-composite-encrypted.txt"))
+        let keys = store()
+        let missing = await thrown { try await keys.importKey(file, label: nil) }
+        XCTAssertEqual(missing as? OpenSSHKeyError, .passphraseRequired)
+        let record = try await keys.importKey(file, label: nil, passphrase: "example")
+        XCTAssertEqual(record.fingerprint, "SHA256:eo5ZG6vfoSiJuXG/neLyUq0fNqlntZvpA9D188E5UoU")
+        XCTAssertEqual(record.label, "id_mldsa87_p384")
+        XCTAssertFalse(record.publicKey.contains("protected@example.invalid"))
+        let wrong = await thrown { try await keys.importKey(file, label: nil, passphrase: "wrong") }
+        XCTAssertEqual(wrong as? OpenSSHKeyError, .wrongPassphrase)
+        guard case .openSSH(_, let password, _)? = try await keys.material(for: record.id) else { return XCTFail() }
+        XCTAssertEqual(password?.data, Data("example".utf8))
+    }
+
+    func testMLDSASeedImportAndPublicKeyInspection() async throws {
+        for (oid, algorithm) in [("12", "ssh-mldsa-65"), ("13", "ssh-mldsa-87")] {
+            // RFC 9881 PKCS#8 seed, a different throwaway key under each parameter set.
+            let der = hex("3034020100300b06096086480165030403" + oid + "04228020" + String(repeating: "0c", count: 32))
+            let file = Data("-----BEGIN PRIVATE KEY-----\n\(der.base64EncodedString())\n-----END PRIVATE KEY-----\n".utf8)
+            let keys = store()
+            let withBOM = Data([0xef, 0xbb, 0xbf]) + file
+            let record = try await keys.importKey(file, label: "Example")
+            let reimported = try await keys.importKey(withBOM, label: nil)
+            XCTAssertEqual(record, reimported)
+            XCTAssertEqual(record.kind, .imported(algorithm))
+            XCTAssertEqual(record.typeLabel, KeyRecord.typeLabel(record.kind))
+            let info = try await AppHelper.call(Api.Commands.SshKey.self, .init(source: .publicLine(.init(line: record.publicKey))))
+            XCTAssertEqual(info.fingerprint, record.fingerprint)
+            XCTAssertEqual(info.fingerprint, SSHKeyEncoding.fingerprint(Data(info.publicKey)))
+        }
+    }
+
     func testBuiltInParserReadsAnUnencryptedEd25519File() async throws {
         let parsed = try await BuiltInOpenSSHKeyParser().parse(Data(Self.ed25519File.utf8), passphrase: nil)
         XCTAssertEqual(parsed.algorithm, "ssh-ed25519")
@@ -138,12 +195,12 @@ final class KeyStoreTests: RecordedCase {
         let parser = BuiltInOpenSSHKeyParser()
         let publicOnly = await thrown { try await parser.parse(Data(Self.ed25519Public.utf8), passphrase: nil) }
         XCTAssertEqual(publicOnly as? OpenSSHKeyError, .notOpenSSH)
-        // What is refused and what to do, in one sentence.
+        // Format-specific recovery advice for unsupported files.
         for pem in ["-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----",
                     "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----"] {
             let refused = await thrown { try await parser.parse(Data(pem.utf8), passphrase: nil) }
             XCTAssertEqual((refused as? OpenSSHKeyError)?.errorDescription,
-                           "Only OpenSSH key files can be imported: run “ssh-keygen -p -f <file>” on this one, which saves it in OpenSSH format, and import it again.")
+                           "Import an OpenSSH private key or an unencrypted PKCS#8 ML-DSA-65 or ML-DSA-87 seed. For older SSH keys, run “ssh-keygen -p -f <file>” to save in OpenSSH format.")
         }
         let ppk = "\u{FEFF}PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nComment: sam@ppk.example\n"
         let putty = await thrown { try await parser.parse(Data(ppk.utf8), passphrase: nil) }

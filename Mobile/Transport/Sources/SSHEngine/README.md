@@ -158,10 +158,13 @@ ChaCha20-Poly1305 last. So OpenSSH with OpenSSL stays on AES-GCM, Dropbear (no A
 AES-CTR with `hmac-sha2-256`, and the hand-written ChaCha20 and Poly1305 run only against a server that offers neither
 AES mode. Offered, in order:
 
-- Key exchange: `mlkem768x25519-sha256`, `curve25519-sha256`, `curve25519-sha256@libssh.org`,
+- Key exchange: `mlkem768x25519-sha256`, `mlkem1024nistp384-sha384`, `mlkem768nistp256-sha256`,
+  `curve25519-sha256`, `curve25519-sha256@libssh.org`,
   `ecdh-sha2-nistp256`, `-nistp384`, `-nistp521`; the first KEXINIT's list ends with `ext-info-c` and
   `kex-strict-c-v00@openssh.com` (a re-exchange's leaves both out).
-- Host keys: `ssh-ed25519`, `ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`, `rsa-sha2-512`, `rsa-sha2-256`.
+- Host keys: `ssh-ed25519`, `ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`, `rsa-sha2-512`, `rsa-sha2-256`,
+  `ssh-mldsa87-p384`, `ssh-mldsa-87`, `ssh-mldsa-65`. Appending the new algorithms preserves the choice
+  for previously pinned hosts. User keys use their own algorithm independently of host key preference.
 - Ciphers: `aes256-gcm@openssh.com`, `aes128-gcm@openssh.com`, `aes256-ctr`, `aes192-ctr`, `aes128-ctr`,
   `chacha20-poly1305@openssh.com`. MACs, for CTR only: `hmac-sha2-256`, `hmac-sha2-512`,
   `hmac-sha2-256-etm@openssh.com`, `hmac-sha2-512-etm@openssh.com`. Compression: `none` only.
@@ -209,7 +212,7 @@ All in `Limits.swift`, each commented. Shared with the russh engine (docs/securi
 from the length field alone; at most 2 EXT_INFO; a channel whose server announces a maximum packet size of 0 fails to
 open, and the connection ends with it (`peerMinimumPacket`); certificates refused (by name, so no nesting bound). The
 engine's own: name 64 bytes, name-list 8 KiB / 128 names, EXT_INFO 64 extensions of at most 8 KiB each (russh took
-10,000), key exchange values 2 KiB, host and user key blobs and signatures 4 KiB, RSA 2048 to 16384 bits with an
+10,000), key exchange values 2 KiB, host and user key blobs 4 KiB, signatures 4757 bytes, RSA 2048 to 16384 bits with an
 exponent of at most 8 bytes, version line 255 bytes after at most 64 other lines, keyboard-interactive 32 prompts and 32
 rounds, banners, prompts and DISCONNECT and DEBUG descriptions 16 KiB, channel-open failure descriptions and
 exit-signal messages 1 KiB (`channelMessageBytes`), language tags 256 bytes, 64 channels, 2 MiB window, 32 KiB
@@ -245,7 +248,7 @@ private `/usr/sbin/sshd`).
   re-exchanges (limits, the timer) wait for the connection phase (OpenSSH's sshd cannot take a KEXINIT before
   authentication); one the server starts is taken in any phase. `server-sig-algs`' value is the bare comma list, as
   OpenSSH sends it. `KeyExchangeOutput.encodedSharedSecret` is K as hashed: mpint for ECDH and X25519, string for
-  mlkem768x25519. Keepalives start with the connection phase (after USERAUTH_SUCCESS; no keepalive timer before
+  each RFC 10042 hybrid. Keepalives start with the connection phase (after USERAUTH_SUCCESS; no keepalive timer before
   it): RFC 4252 §6 makes a message of 80 or more before authentication an error the server must disconnect for, and
   Dropbear does; russh and OpenSSH's client start them once logged in too. Before the login only the handshake
   deadline (to the first exchange) and a direct key's answer deadline bound a dead link. An UNIMPLEMENTED naming a
@@ -259,7 +262,10 @@ private `/usr/sbin/sshd`).
   field order, RSA's n before e). Every type the engine signs is in `SignatureAlgorithm`; RSA signs rsa-sha2-512 or
   -256, never ssh-rsa. Key file bytes and passphrases arrive as `SecretBytes`; private fields are read with
   `readSecretString` and `readSecretMPInt` into wiped memory. An external signer's signature is checked against its
-  public key before it is sent.
+  public key before it is sent. Standalone ML-DSA uses draft-sfluhrer-ssh-mldsa-08 with an empty context
+  and RFC 9881 PKCS#8 seed imports. The OpenSSH composite uses draft-ietf-sshm-composite-sigs-01.
+  The ML-DSA component signs the representative with the composite label as context. ECDSA-P384
+  signs the same representative using SHA-384. Both signatures must verify.
 - **Auth.** The phase goes to the policy through `MessagePolicy.ServicePhase`/`UserauthWait` (`ClientCore` passes it
   to `poll`). A direct publickey request sends SERVICE_REQUEST and the signed USERAUTH_REQUEST back to back; for RSA
   it waits until `serverExtensions` is non-nil (the first packet after NEWKEYS, no round trip) to pick the hash.
