@@ -555,26 +555,15 @@ struct ChatQueuedMessage: Identifiable {
     #if canImport(AppKit)
     @MainActor func matches(_ session: ChatSession) -> Bool {
         process == session.process && host == session.host
-            && (binding == nil || (binding?.pid == session.binding?.pid
-                                  && binding?.start == session.binding?.start
-                                  && binding?.executable == session.binding?.executable))
+            && (binding == nil || ChatProcessIdentity(pid: binding?.pid, start: binding?.start, executable: binding?.executable)
+                .matches(pid: session.binding?.pid, start: session.binding?.start, executable: session.binding?.executable))
             && (generation == nil || generation == session.queueGeneration)
             && (conversation == nil || conversation == session.sessionID)
     }
     #endif
 }
 
-enum ChatQueuePause: Equatable {
-    case uncertain, destinationChanged, stopped, needsEdit(String)
-    var description: String {
-        switch self {
-        case .uncertain: "Queue paused: delivery could not be confirmed. Check the terminal, then edit or discard this message."
-        case .destinationChanged: "Queue paused: this message belongs to another conversation or agent. Edit it to send here, or discard it."
-        case .stopped: "Queue paused after Stop. Resume when ready."
-        case .needsEdit(let reason): reason
-        }
-    }
-}
+typealias ChatQueuePause = ChatQueuePauseReason
 
 /// A setting's choices, each with the title Settings lists it by (a dropdown on the Mac, a picker on iPhone).
 protocol TitledChoice: CaseIterable, Identifiable, Equatable {
@@ -616,7 +605,7 @@ struct ChatInputNotSent: LocalizedError {
         // A helper's refusal typed nothing unless it says `uncertain` (core api.rs Multiplexer.keys);
         // a connection that ended after the request may have lost the reply to a send that ran.
         if let failure = error as? HelperFailure {
-            return ["uncertain", "connection_closed", "limit", "invalid_response"].contains(failure.code)
+            return ChatDeliveryPolicy.isUncertainHelperCode(failure.code)
         }
         return true
     }

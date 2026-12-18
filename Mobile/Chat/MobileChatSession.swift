@@ -20,16 +20,7 @@ import SwiftUI
 /// reconnect (docs/ios.md, Helper contract).
 @MainActor @Observable
 final class MobileChatSession: Identifiable {
-    enum Phase: Equatable {
-        /// No live subscription: no route, no chat yet, or before the first open.
-        case detached
-        /// `chat.open` sent; the helper has not named the conversation yet.
-        case opening
-        /// The helper's history arrived: input goes to the agent.
-        case verified
-        /// Input is paused (the reason is shown); history and drafts stay.
-        case paused(String)
-    }
+    typealias Phase = ChatSessionPhase
 
     /// An approval card (M4b): the request, when it arrived, and the subscription it belongs to.
     struct Approval: Identifiable {
@@ -1084,30 +1075,30 @@ final class MobileChatSession: Identifiable {
         }
     }
 
-    enum Route: Equatable {
-        /// `chat.send` mode prompt: the agent is idle.
-        case prompt
-        /// `chat.send` mode steer: into the running turn (long-press send, M5a).
-        case steer
-        /// The device queue, mirrored into the helper's (`queue.add`): after this turn (M5a, M5c), or until the
-        /// terminal publishes its screen.
-        case queue
-        /// The device queue only: the conversation is not verified (M4c); it is mirrored once it is.
-        case outbox
+    typealias Route = ChatSendRoute
+
+    private var sendContext: ChatSendContext {
+        ChatSendContext(
+            phase: phase,
+            hasRoute: route != nil,
+            hasTerminal: terminal != nil,
+            working: working,
+            sending: sending,
+            hasQueuedRows: !queueRows.isEmpty,
+            waitingForUser: waitingForUser,
+            terminalAttached: terminalAttached,
+            loadingHistory: loadingHistory
+        )
     }
 
     /// Where the composer's text goes now. A command (`/…`, `!…`) goes at once whenever the agent can take input, even
     /// with messages queued, and is never steered (ChatCoordinator.sendFromComposer).
     func route(steer: Bool, command: Bool = false) -> Route {
-        guard phase == .verified, route != nil, terminal != nil else { return .outbox }
-        if command { return idle ? .prompt : .queue }
-        if steer, working, terminalAttached { return .steer }
-        if working || sending || !queueRows.isEmpty || waitingForUser || !terminalAttached { return .queue }
-        return .prompt
+        sendContext.route(steer: steer, command: command)
     }
 
     /// Nothing runs and nothing waits for the user: a command can go now.
-    private var idle: Bool { !working && !sending && !waitingForUser && terminalAttached && !loadingHistory }
+    private var idle: Bool { sendContext.isIdle }
 
     /// The composer's text and attachments, sent by `route(steer:)`. The draft leaves the composer only once its
     /// destination took it (for the queue, once it is saved on the device); a failure restores it, attachments too.
@@ -1484,39 +1475,46 @@ final class MobileChatSession: Identifiable {
         }
         guard self.generation == generation else { return }
         queue = snapshot
-        var claimed = Set<String>()
-        var head = true
+        let items = queueItems
+        let itemsByID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let snapshotByID = Dictionary(snapshot.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let undrained = dropTurn != nil && dropTurn == latest.openTurn?.id && working
-        for item in queueItems {
-            if let typed = item.conversation, let conversation, typed != conversation, item.pauseReason == nil {
-                outbox.update(item.id) {
+        let steps = ChatQueueReconciler.reconcile(
+            items: items.map { .init(id: $0.id, conversation: $0.conversation, process: $0.process, state: $0.state) },
+            snapshot: snapshot.map { .init(id: $0.id, revision: $0.revision) },
+            currentConversation: conversation,
+            currentProcess: binding.map { ChatProcessIdentity(pid: $0.pid, start: $0.start, executable: $0.executable) },
+            helperToken: helperToken,
+            nativeQueue: nativeQueue,
+            undrained: undrained,
+            isDelivered: { itemID in
+                guard let item = itemsByID[itemID] else { return false }
+                return self.delivered(item)
+            },
+            carries: { entry, itemID in
+                guard let helperItem = snapshotByID[entry.id], let item = itemsByID[itemID] else { return false }
+                return helperItem.carries(item)
+            }
+        )
+        for step in steps {
+            switch step.action {
+            case .pauseWrongConversation:
+                outbox.update(step.id) {
                     $0.state = .paused("Typed for an earlier conversation of \(self.agentName). Send it here or discard it.")
                 }
-                continue
-            }
-            if let process = item.process, !process.matches(binding), item.pauseReason == nil {
-                outbox.update(item.id) { $0.state = .paused(Self.otherProcess) }
-                continue
-            }
-            guard case .queued(let id, _, let helper) = item.state else { continue }
-            // A stored conversation's queue outlives its helper: the id names the item for every helper, and an item the
-            // host no longer holds was sent or removed there, never to be added again.
-            let durable = stored(item)
-            let match = snapshot.first { $0.id == id && !claimed.contains($0.id) && (helper == helperToken || nativeQueue || durable) }
-                ?? (durable ? nil : snapshot.first { !claimed.contains($0.id) && $0.carries(item) })
-            if let match {
-                claimed.insert(match.id)
-                outbox.update(item.id) { $0.state = .queued(id: match.id, revision: match.revision, helper: self.helperToken) }
-            } else if durable || delivered(item) || helper == helperToken {
-                outbox.remove(item.id)
-            } else if head && !undrained {
-                outbox.update(item.id) {
+            case .pauseWrongProcess:
+                outbox.update(step.id) { $0.state = .paused(Self.otherProcess) }
+            case .attachToHelper(let id, let revision, let helper):
+                outbox.update(step.id) { $0.state = .queued(id: id, revision: revision, helper: helper) }
+            case .remove:
+                outbox.remove(step.id)
+            case .markUncertain:
+                outbox.update(step.id) {
                     $0.state = .uncertain("The connection dropped while this message was next in line. Check the thread, then send or discard it.")
                 }
-            } else {
-                outbox.update(item.id) { $0.state = .waiting }
+            case .resetToWaiting:
+                outbox.update(step.id) { $0.state = .waiting }
             }
-            head = false
         }
         dropTurn = nil
         await drainQueue()
@@ -1524,7 +1522,7 @@ final class MobileChatSession: Identifiable {
 
     /// The host's queue store keeps this item: a helper-held queue of a conversation the agent named when it was added.
     private func stored(_ item: ChatOutboxItem) -> Bool {
-        !nativeQueue && !(item.conversation ?? "").isEmpty
+        ChatDeliveryPolicy.isHelperQueueStored(nativeQueue: nativeQueue, conversation: item.conversation)
     }
 
     /// The transcript shows the message as the user's, written after it was queued: its text and as many attachments
@@ -1557,19 +1555,21 @@ final class MobileChatSession: Identifiable {
         guard phase == .verified, route != nil else { return }
         adoptProcess()
         // Stop paused the device's items: nothing new goes ahead of them until Resume.
-        guard !queueItems.contains(where: { $0.state == .paused(Self.stopped) }) else { return }
-        let items = queueItems
-        let shell = items.firstIndex { $0.shell && $0.state == .waiting }
-        let waiting = items[..<(shell ?? items.endIndex)].filter { $0.state == .waiting }
-        let generation = generation, hold = !nativeQueue && waiting.count > 1
+        let plan = ChatQueueReconciler.planDrain(
+            items: queueItems.map { .init(id: $0.id, state: $0.state, isShell: $0.shell) },
+            hasStoppedPause: queueItems.contains(where: { $0.state == .paused(Self.stopped) }),
+            nativeQueue: nativeQueue
+        )
+        guard !plan.waitingToMirror.isEmpty || plan.shellCandidate != nil else { return }
+        let generation = generation, hold = plan.shouldHoldHelperQueue
         // The hold is released on the helper that took it, with the route it was taken for, whatever happened meanwhile
         // (a reconnect must not release the next helper's hold halfway through its own drain).
         let part = self.part, session = conversation
         if hold { try? await part?.hold(true, session: session) }
         var mirrored = true
-        for item in waiting {
+        for itemID in plan.waitingToMirror {
             guard self.generation == generation, phase == .verified else { mirrored = false; break }
-            guard await mirror(item.id) else { mirrored = false; break }
+            guard await mirror(itemID) else { mirrored = false; break }
         }
         if hold {
             do { try await part?.hold(false, session: session) } catch {
@@ -1580,19 +1580,31 @@ final class MobileChatSession: Identifiable {
                 }
             }
         }
-        guard mirrored, let shell, self.generation == generation, idle, queue.isEmpty,
-              !queueItems.prefix(while: { $0.id != items[shell].id }).contains(where: { $0.state == .adding || $0.helperID != nil })
+        guard mirrored, let shellID = plan.shellCandidate, self.generation == generation,
+              ChatQueueReconciler.canRunShell(
+                  shellID,
+                  in: queueItems.map { .init(id: $0.id, state: $0.state, isShell: $0.shell) },
+                  isIdle: idle,
+                  helperQueueEmpty: queue.isEmpty
+              )
         else { return }
-        await runShell(items[shell].id, generation: generation)
+        await runShell(shellID, generation: generation)
     }
 
     /// Items queued before the agent was bound belong to the process the verified conversation names; an item typed for
     /// another process is paused (ChatCoordinator.drainQueue, `matches`).
     private func adoptProcess() {
-        guard let process = ChatOutboxItem.Process(binding) else { return }
-        for item in queueItems where item.state == .waiting {
-            if item.process == nil { outbox.update(item.id) { $0.process = process } }
-            else if item.process != process { outbox.update(item.id) { $0.state = .paused(Self.otherProcess) } }
+        let steps = ChatQueueReconciler.adoptProcess(
+            items: queueItems.map { ($0.id, $0.state, $0.process) },
+            currentProcess: ChatOutboxItem.Process(binding)
+        )
+        for step in steps {
+            switch step.action {
+            case .adopt(let process):
+                outbox.update(step.id) { $0.process = process }
+            case .pauseWrongProcess:
+                outbox.update(step.id) { $0.state = .paused(Self.otherProcess) }
+            }
         }
     }
 

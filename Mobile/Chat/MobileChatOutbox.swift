@@ -17,34 +17,10 @@ struct ChatConversationKey: Hashable, Codable, Sendable {
 /// helper lost of it. It never sends a message twice: when the device cannot tell whether a message went out, it
 /// pauses it for the user (docs/architecture.md, Delivery).
 struct ChatOutboxItem: Identifiable, Codable, Equatable, Sendable {
-    enum State: Codable, Equatable, Sendable {
-        /// On the device only: waits for the link and a verified conversation.
-        case waiting
-        /// `queue.add` sent; its reply is outstanding.
-        case adding
-        /// In the queue of the helper process `helper` (a session's client token) as `id` at `revision`.
-        case queued(id: String, revision: UInt64, helper: UUID)
-        /// The helper may or may not have delivered it: the user checks the thread, then sends or discards it.
-        case uncertain(String)
-        /// Refused, stopped, or typed for another conversation: edit, send or discard.
-        case paused(String)
-    }
+    typealias State = ChatOutboxItemState
     /// The agent process a message was typed for (the topology binding's pid, start and executable), as the Mac's
     /// `ChatQueuedMessage.binding`: another process in the same pane never receives it.
-    struct Process: Codable, Equatable, Sendable {
-        let pid: UInt64?
-        let start: [UInt64]?
-        let executable: String?
-
-        init?(_ binding: HelperChat.Binding?) {
-            guard let binding, binding.pid != nil else { return nil }
-            (pid, start, executable) = (binding.pid, binding.start, binding.executable)
-        }
-
-        func matches(_ binding: HelperChat.Binding?) -> Bool {
-            binding?.pid == pid && binding?.start == start && binding?.executable == executable
-        }
-    }
+    typealias Process = ChatProcessIdentity
 
     var id = UUID()
     let key: ChatConversationKey
@@ -85,17 +61,20 @@ struct ChatOutboxItem: Identifiable, Codable, Equatable, Sendable {
 
     /// A shell command (`!…`): the helper's queue refuses them (`shell_command`), so they stay on the device and run
     /// by `chat.command` once they reach the head of an idle conversation's queue, as the Mac's local queue does.
-    var shell: Bool { command && text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("!") }
+    var shell: Bool { ChatDeliveryPolicy.isShellCommand(text, isCommand: command) }
 
-    var pauseReason: String? {
-        switch state {
-        case .uncertain(let reason), .paused(let reason): reason
-        case .waiting, .adding, .queued: nil
-        }
+    var pauseReason: String? { state.pauseReason }
+    var helperID: String? { state.helperID }
+}
+
+extension ChatProcessIdentity {
+    init?(_ binding: HelperChat.Binding?) {
+        guard let binding else { return nil }
+        self.init(verifiedPID: binding.pid, start: binding.start, executable: binding.executable)
     }
-    var helperID: String? {
-        if case .queued(let id, _, _) = state { return id }
-        return nil
+
+    func matches(_ binding: HelperChat.Binding?) -> Bool {
+        matches(pid: binding?.pid, start: binding?.start, executable: binding?.executable)
     }
 }
 

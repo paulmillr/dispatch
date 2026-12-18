@@ -1420,8 +1420,9 @@ extension ChatCoordinator {
     /// Whether the host's queue store keeps this conversation's queue: a helper-held queue (not
     /// the agent's own) of a conversation the agent has named.
     func storesQueue(_ session: ChatSession) -> Bool {
-        guard let helper = session.helper, !session.helperNativeQueue else { return false }
-        return !(helper.route.session ?? "").isEmpty && helper.route.session == session.sessionID
+        guard let helper = session.helper else { return false }
+        return ChatDeliveryPolicy.isHelperQueueStored(nativeQueue: session.helperNativeQueue, conversation: helper.route.session)
+            && helper.route.session == session.sessionID
     }
 
     /// Hand the oldest held row to the host's queue store, one at a time and in order. The row
@@ -1465,8 +1466,7 @@ extension ChatCoordinator {
                 // A refusal stored nothing: this Mac sends the row itself. Anything else (a reply lost
                 // with the connection, a storage error after the write) may hide an add the host kept
                 // and will send: never twice.
-                let refusals = ["invalid_input", "shell_command", "unavailable", "permission_denied", "expired"]
-                let uncertain = !((error as? HelperFailure).map { refusals.contains($0.code) } ?? false)
+                let uncertain = ChatDeliveryPolicy.isQueueUploadUncertain(helperCode: (error as? HelperFailure)?.code)
                 update { row in
                     row.pending = false
                     if uncertain { row.pause = .uncertain } else { row.local = true }
