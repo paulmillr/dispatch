@@ -129,6 +129,20 @@ extension XCTestCase {
 enum ChatThreads {
     fileprivate static var written: [ObjectIdentifier: Set<String>] = [:]
 
+    /// Finished turns of native Claude rows with these texts, one second apart from `start`.
+    static func turns(pairs: [(prompt: String, answer: String)], at start: TimeInterval = 946_719_000) -> [[String: Any]] {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return pairs.enumerated().flatMap { turn, pair -> [[String: Any]] in
+            let time = Date(timeIntervalSince1970: start + Double(turn))
+            return [["type": "user", "uuid": "u\(turn)", "promptId": "t\(turn)", "timestamp": formatter.string(from: time),
+                     "message": ["role": "user", "content": pair.prompt]],
+                    ["type": "assistant", "uuid": "a\(turn)", "timestamp": formatter.string(from: time.addingTimeInterval(0.5)),
+                     "message": ["role": "assistant", "model": "fable-5.1", "stop_reason": "end_turn",
+                                 "content": [["type": "text", "text": pair.answer]]]]]
+        }
+    }
+
     /// `count` finished turns of native Claude rows from `first` on: a prompt and its answer, `answer` words long.
     static func turns(_ count: Int, from first: Int = 0, prompt: String = "Question", answer: String = "Answer",
                       at start: TimeInterval = 946_719_000) -> [[String: Any]] {

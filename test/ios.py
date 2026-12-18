@@ -146,15 +146,23 @@ def build_xctest(command, platform, log):
         # XcodeGen, the Rust toolchain's iOS targets, the helper's locked crates and its XCFramework, which Xcode resolves
         # for every scheme of DispatchMobile.xcodeproj (the watch's too) before any build script. Asks once before any download.
         mobile_env = dict(os.environ, CONFIGURATION='Debug', DISPATCH_MOBILE_PLATFORM='iphonesimulator')
-        subprocess.run(['bash', 'scripts/setup.sh', '--mobile'], cwd=ROOT, env=mobile_env, check=True)
+        phases = []
+        def phase(name, run):
+            started = time.monotonic()
+            result = run()
+            phases.append(f'{name} {time.monotonic() - started:.1f}s')
+            return result
+        phase('setup', lambda: subprocess.run(['bash', 'scripts/setup.sh', '--mobile'], cwd=ROOT, env=mobile_env, check=True))
         if platform == 'ios':
             # Xcode resolves the binary framework before the app's build script can replace it.
-            subprocess.run(['python3', 'scripts/build-mobile-ssh.py', '--platform', 'iphonesimulator', '--profile', 'local'],
-                           cwd=ROOT, env=mobile_env, check=True)
-        subprocess.run(['python3', 'scripts/generate-project.py', '--mobile'], cwd=ROOT, check=True)
+            phase('helper', lambda: subprocess.run(['python3', 'scripts/build-mobile-ssh.py', '--platform', 'iphonesimulator',
+                                                    '--profile', 'local'], cwd=ROOT, env=mobile_env, check=True))
+        phase('project', lambda: subprocess.run(['python3', 'scripts/generate-project.py', '--mobile'], cwd=ROOT, check=True))
         with log.open('w') as stream:
-            built = subprocess.run([*command, 'build-for-testing'], cwd=ROOT, stdout=stream,
-                                   stderr=subprocess.STDOUT).returncode
+            built = phase('build', lambda: subprocess.run([*command, 'build-for-testing'], cwd=ROOT, stdout=stream,
+                                                          stderr=subprocess.STDOUT).returncode)
+        # Where a run's time goes before its tests (docs/benchmarks.md keeps no iPhone recipe for this).
+        print('Preparation: ' + ', '.join(phases), flush=True)
     return built
 
 
@@ -399,11 +407,18 @@ def plan_ios_shards(class_selectors, count, timings=None, live_classes=None, pri
     count = min(count, len(class_selectors))
     weights = {}
     for cls, sels in class_selectors.items():
-        if cls in timings:
+        timed = [timings[case] for case in class_cases.get(cls, []) if case in timings]
+        if timed and len(timed) == len(class_cases[cls]):
+            weights[cls] = max(0.1, sum(timed))
+        elif cls in timings:
             weights[cls] = max(0.1, float(timings[cls]))
         else:
             n = case_counts.get(cls, len(sels))
             weights[cls] = max(12.0, 2.5 * n) if cls in live_classes else max(1.0, 0.25 * n)
+    def part(cases_of, whole, weight):
+        # A piece's weight: its cases' own times when every one is known, else its share of the class's.
+        timed = [timings[case] for case in cases_of if case in timings]
+        return max(0.1, sum(timed)) if len(timed) == len(cases_of) else weight * len(cases_of) / len(whole)
     share = sum(weights.values()) / count
     for cls in [c for c in list(class_selectors) if c in primary_only and recorded and class_cases.get(c)
                 and any(case not in recorded for case in class_cases[c])]:
@@ -414,10 +429,10 @@ def plan_ios_shards(class_selectors, count, timings=None, live_classes=None, pri
         primary_only = (primary_only - {cls}) | ({f'{cls}#recorded'} if kept else set())
         if kept:
             class_selectors[f'{cls}#recorded'] = kept
-            weights[f'{cls}#recorded'] = weight * len(kept) / len(cases_of)
+            weights[f'{cls}#recorded'] = part(kept, cases_of, weight)
         if free:
             class_selectors[f'{cls}#live'] = free
-            weights[f'{cls}#live'] = weight * len(free) / len(cases_of)
+            weights[f'{cls}#live'] = part(free, cases_of, weight)
             class_cases[f'{cls}#live'] = free
     share = sum(weights.values()) / count
     for cls in [c for c in list(class_selectors) if c not in primary_only and weights[c] > share and len(class_cases.get(c, [])) > 1]:
@@ -425,9 +440,9 @@ def plan_ios_shards(class_selectors, count, timings=None, live_classes=None, pri
         class_selectors = {k: v for k, v in class_selectors.items() if k != cls}
         pieces = min(count, len(cases_of), max(2, -(-int(weight) // max(1, int(share)))))
         for index in range(pieces):
-            part = cases_of[index::pieces]
-            class_selectors[f'{cls}#{index + 1}'] = part
-            weights[f'{cls}#{index + 1}'] = weight * len(part) / len(cases_of)
+            piece = cases_of[index::pieces]
+            class_selectors[f'{cls}#{index + 1}'] = piece
+            weights[f'{cls}#{index + 1}'] = part(piece, cases_of, weight)
     shards = [{} for _ in range(count)]
     loads = [0.0] * count
     for cls in sorted(c for c in class_selectors if c in primary_only):
@@ -528,6 +543,11 @@ def run_sharded(args, platform, scheme, simulator_platform, primary_udid, record
         return run_single(args, platform, scheme, simulator_platform, primary_udid, name,
                           selectors, allowed, cases, suite, ran, xctest)
     udids = ensure_shard_simulators(primary_udid, recording_name, actual_shards, explicit=args.simulators)
+    # Boot the shard simulators now, beside the build and the fixtures: one xcodebuild boots shuts down again after its
+    # lane, so every run paid a cold boot (about 20 s) before that lane's first test. Booted here, they stay up for the
+    # next run, as the primary does.
+    booting = [subprocess.Popen(['xcrun', 'simctl', 'boot', udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+               for udid in udids[1:]]
     stamp = time.strftime('%Y%m%d-%H%M%S')
     build_log = ROOT / 'build/logs' / f'{platform}-test-{stamp}-build.log'
     build_log.parent.mkdir(parents=True, exist_ok=True)
@@ -545,8 +565,6 @@ def run_sharded(args, platform, scheme, simulator_platform, primary_udid, record
     plan = plans[0]
     print(f'iOS sharded run: {actual_shards} simulators, {len(class_selectors)} classes '
           f'(planned loads: {[round(l) for l in loads]}s)', flush=True)
-    fixture_lock = ROOT / 'build/ios-fixture-start.lock'
-    fixture_lock.parent.mkdir(parents=True, exist_ok=True)
     # Signals reach the main thread only: on Ctrl-C or SIGTERM it ends the lanes' xcodebuild runs and waits for their
     # `finally`s, which stop their live fixtures; a lane not started yet starts none. (Cut off at exit instead, a lane
     # left its fixture's sshd, tmux server and helpers running.)
@@ -568,12 +586,24 @@ def run_sharded(args, platform, scheme, simulator_platform, primary_udid, record
         lane_left = []
         status = 1
         try:
-            with fixture_lock.open('a') as guard:
-                fcntl.flock(guard, fcntl.LOCK_EX)
+            # The lanes' fixtures start together (each 13 s: its sshd, tmux and Claude fixture, all its own). Their ports
+            # are picked free and handed to sshd, so two lanes could in theory pick one: a start that failed stops what
+            # it began, and the lane tries once more.
+            base_env = lane_env
+            for attempt in (1, 2):
                 if interrupted.is_set():
                     raise KeyboardInterrupt
-                lane_env, stop = live_fixture(lane_selectors, lane_corpus, lane_env,
-                                              fixture_id=f'{os.getpid()}-s{index + 1}', stage=STAGE)
+                try:
+                    lane_env, stop = live_fixture(lane_selectors, lane_corpus, base_env,
+                                                  fixture_id=f'{os.getpid()}-s{index + 1}' + ('' if attempt == 1 else 'b'),
+                                                  stage=STAGE)
+                    break
+                except SystemExit:
+                    if attempt == 2:
+                        raise
+                    print(f'  [shard {index + 1}] the live fixture did not start; trying once more', flush=True)
+            subprocess.run(['xcrun', 'simctl', 'bootstatus', shard_udid, '-b'], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
             lane_cmd = ['xcodebuild', '-xctestrun', str(plan),
                         '-destination', f'platform={simulator_platform} Simulator,id={shard_udid}',
                         '-parallel-testing-enabled', 'NO', *XCTEST_LIMITS,
@@ -600,6 +630,8 @@ def run_sharded(args, platform, scheme, simulator_platform, primary_udid, record
             lane_ran[f'{TARGET}/{cls}/{match[2]}'] = match[3]
             if match[4] is not None:
                 lane_durations[cls] = lane_durations.get(cls, 0.0) + float(match[4])
+                # Each case's own time too (a replayed case takes a fraction of its live time): pieces are planned by it.
+                lane_durations[f'{TARGET}/{cls}/{match[2]}'] = float(match[4])
         print(f'  [shard {index + 1}/{actual_shards}] {len(lane_ran)} cases, exit={status} ({lane_log.name})', flush=True)
         return status, lane_ran, lane_durations, lane_left, lane_log, text
 

@@ -16,6 +16,7 @@ c81a2f4) has those lines; the other files' lines are made to their counts.
 
   python3 scripts/commits_fixture.py WORK HOME   makes them in WORK (HOME: the login's, for its git config)"""
 import hashlib
+import tempfile
 import shutil
 from pathlib import Path
 import subprocess
@@ -203,6 +204,37 @@ def build(folder, commits, branches, head, key, untracked=None):
     return hashes
 
 
+REPOSITORIES = ('web', 'linear-450', 'linear-3000')
+
+
+def cached(shared):
+    """The built repositories under build/fixture-cache, keyed by this script and the signing key: made once (in a
+    folder of its own, renamed into place, so lanes starting together never see a half-built one)."""
+    digest = hashlib.sha256(Path(__file__).read_bytes() + shared.read_bytes()).hexdigest()[:16]
+    target = Path(__file__).resolve().parent.parent / 'build/fixture-cache' / f'commits-{digest}'
+    if target.is_dir():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix='commits-', dir=target.parent))
+    try:
+        key = staging / 'key'
+        shutil.copyfile(shared, key)
+        key.chmod(0o600)
+        build(staging / 'web', SAMPLE, {'refs/heads/dark-mode': 'c81a2f4', 'refs/heads/main': '9b7ac11',
+                                        'refs/remotes/origin/main': '9b7ac11', 'refs/tags/v1.4.0': '41f0d9a'},
+              'refs/heads/dark-mode', key, {'docs/theming.md': 'Theming notes.\n'})
+        build(staging / 'linear-450', linear(450, 3), {'refs/heads/main': '0'}, 'refs/heads/main', key)
+        build(staging / 'linear-3000', linear(3000, None), {'refs/heads/main': '0'}, 'refs/heads/main', key)
+        key.unlink()
+        try:
+            staging.rename(target)
+        except OSError:
+            pass  # Another lane renamed its build first: the same repositories.
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return target
+
+
 def make(work, home):
     work, home = Path(work), Path(home)
     key = home / '.ssh/commits_ed25519'
@@ -217,11 +249,11 @@ def make(work, home):
     signers.write_text('alex@example.com,sam@example.com namespaces="git" ' + (key.with_suffix('.pub')).read_text())
     with open(home / '.gitconfig', 'a') as config:
         config.write(f'[gpg "ssh"]\n\tallowedSignersFile = {signers}\n')
-    build(work / 'web', SAMPLE, {'refs/heads/dark-mode': 'c81a2f4', 'refs/heads/main': '9b7ac11',
-                                 'refs/remotes/origin/main': '9b7ac11', 'refs/tags/v1.4.0': '41f0d9a'},
-          'refs/heads/dark-mode', key, {'docs/theming.md': 'Theming notes.\n'})
-    build(work / 'linear-450', linear(450, 3), {'refs/heads/main': '0'}, 'refs/heads/main', key)
-    build(work / 'linear-3000', linear(3000, None), {'refs/heads/main': '0'}, 'refs/heads/main', key)
+    # The three repositories are the same every time (fixed clock, the shared key's deterministic signatures): built once
+    # per version of this script and key, then cloned (APFS copy-on-write) into each fixture. Built afresh for every
+    # start, four simulator lanes starting together wrote 4 x 14,000 objects at once and waited on the disk.
+    for name in REPOSITORIES:
+        subprocess.run(['/bin/cp', '-c', '-R', '-p', str(cached(shared) / name), str(work / name)], check=True)
     empty = work / 'empty'
     empty.mkdir()
     git(empty, '-c', 'init.defaultBranch=main', 'init', '-q')

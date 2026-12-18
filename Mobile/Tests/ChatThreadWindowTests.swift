@@ -46,21 +46,41 @@ final class ChatThreadWindowTests: RecordedCase {
         }
     }
 
-    private func thread(sentences: Int = 5, queued: Bool = false, busy: Bool = false) async throws
+    /// `live`: the 40 turns go through Claude Code, for a case that sends the agent more (`busy` too).
+    private func thread(sentences: Int = 5, queued: Bool = false, busy: Bool = false, live: Bool = false) async throws
         -> (MobileChatSession, PageReads, UIWindow) {
         addTeardownBlock { try await AppReplay.retire { try await TestSupport.ask("claude-reply") } }
         try await Self.reply(0, sentences: sentences)
         let route = try await TestSupport.open().route
-        let row = try await TestSupport.claude("Prompt 00.", route: route)
         let outbox = ChatOutbox(store: ChatOutboxMemoryStore())
-        let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:\(row.terminal ?? 0)"), hostName: "fixture",
-                                     drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: outbox)
-        _ = try await TestSupport.open(chat, row, route: route)
-        try await Self.complete(chat, index: 0, sentences: sentences)
-        for index in 1..<40 {
-            try await Self.reply(index, sentences: sentences)
-            _ = try await chat.sendConfirmed(text: "Prompt " + String(format: "%02d", index) + ".").get()
-            try await Self.complete(chat, index: index, sentences: sentences)
+        func session(_ row: Api.ChatRow) -> MobileChatSession {
+            MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:\(row.terminal ?? 0)"), hostName: "fixture",
+                              drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: outbox)
+        }
+        let row: Api.ChatRow, chat: MobileChatSession
+        if busy || live {
+            // The agent must really work or answer more, so its 40 turns go through Claude Code and the local Messages
+            // endpoint (the real path stays covered here).
+            row = try await TestSupport.claude("Prompt 00.", route: route)
+            chat = session(row)
+            _ = try await TestSupport.open(chat, row, route: route)
+            try await Self.complete(chat, index: 0, sentences: sentences)
+            for index in 1..<40 {
+                try await Self.reply(index, sentences: sentences)
+                _ = try await chat.sendConfirmed(text: "Prompt " + String(format: "%02d", index) + ".").get()
+                try await Self.complete(chat, index: index, sentences: sentences)
+            }
+        } else {
+            // The same 40 turns written as the conversation's transcript (Claude paused): typing them took about 20 s a
+            // case. What is drawn and paged depends only on the rows, which are the live path's texts.
+            let (found, conversation) = try await claudeConversation("Prompt 00.", route: route)
+            row = found
+            try await writeTranscript(conversation, ChatThreads.turns(pairs: (0..<40).map {
+                ("Prompt " + String(format: "%02d", $0) + ".", Self.answer($0, sentences: sentences))
+            }))
+            chat = session(row)
+            _ = try await TestSupport.open(chat, row, route: route)
+            try await Self.complete(chat, index: 39, sentences: sentences)
         }
         XCTAssertEqual(chat.transcript.rows.count, 80)
         if busy {
@@ -261,7 +281,8 @@ extension ChatThreadWindowTests {
     /// Read back a screen and a half, then left for the space and opened again: the row read sits where it was, the
     /// thread does not follow its end, and the turn that came meanwhile counts into the jump button.
     func testOpeningAgainKeepsThePlaceRead() async throws {
-        let (chat, helper, window) = try await thread()
+        // A real turn comes while the tab is away: the agent answers, so the thread is a live one.
+        let (chat, helper, window) = try await thread(live: true)
         defer { window.isHidden = true }
         let pushed = PushedThread()
         window.rootViewController = UIHostingController(rootView: PushedThreadRoot(pushed: pushed, chat: chat))

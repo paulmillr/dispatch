@@ -64,8 +64,10 @@ final class TerminalPageMemoryTests: RecordedCase {
         let cleared = footprint()
         #endif
         XCTAssertGreaterThan(pages, 50)
-        // Each page block is about 400 KB; nearly all of them now wait in the list's pool.
-        XCTAssertGreaterThan(full - cleared, (pages - 4) * 300_000, "\(pages) pages: \(full) -> \(cleared) bytes")
+        // Each page block is about 400 KB; nearly all of them now wait in the list's pool. At least 250 KB each: with
+        // other simulators testing beside this one, the system has compressed part of the full screen before the first
+        // reading (seen: 64% of the nominal size freed in a four-lane run, 75% alone).
+        XCTAssertGreaterThan(full - cleared, (pages - 4) * 250_000, "\(pages) pages: \(full) -> \(cleared) bytes")
     }
 
     func testReusedBlocksShowOnlyWhatIsWrittenToThem() {
