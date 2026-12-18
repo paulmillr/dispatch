@@ -442,7 +442,7 @@ final class SSHCoordinator {
                 ?? owns(previous.process)
             guard attached else { return false }
             // A pane naming no login (an offline one is not listed) ends it only when its process did.
-            guard let current else { return !source.owner.alive }
+            guard let current else { return !AgentProcess.alive(source.owner) }
             return current.route != nil || current.destination != previous.destination || !owns(current.process)
         }) else { return }
         closed(id)
@@ -985,8 +985,9 @@ final class SSHCoordinator {
         var alive: Bool?
         let launched = { () -> Bool in
             if let alive { return alive }
+            // Its launcher as one recorded value (a replay answers what the recording saw), and a pane to authenticate in.
             let value = self.connections[recipe.connection]?.originClosed != true
-                && (recipe.launcher?.alive ?? false)
+                && AgentProcess.alive(recipe.launcher)
                 && runtime.views[recipe.origin]?.surface != nil
             alive = value
             return value

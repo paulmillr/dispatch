@@ -30,6 +30,8 @@ import shards
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL_ENVIRONMENT = load_test_environment()
 GUEST = "/Users/admin/dispatch-tests"
+# Suites that need the Linux SSH VM paired with this run: only the primary VM gets its profile.
+LINUX_SUITES = frozenset(name.split("/", 1)[1] for name in shards.PRIMARY_ONLY)
 # Where the guest keeps Codex (its Homebrew npm layout). The host copy is always the pinned one (pinned_tool('codex')).
 CODEX = Path("/opt/homebrew/lib/node_modules/@openai/codex/node_modules/"
              "@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex")
@@ -55,6 +57,19 @@ def run(*args, **kwargs):
 
 def guest(vm, *args, **kwargs):
     return run("tart", "exec", vm, *args, **kwargs)
+
+
+def raise_pty_limit(vm):
+    """The large herdr test opens 500 ptys and macOS allows 511: raise the guest's limit with its passwordless sudo, or
+    say why the test may run out."""
+    current = guest(vm, "/usr/sbin/sysctl", "-n", "kern.tty.ptmx_max", capture_output=True, text=True).stdout.strip()
+    if current.isdigit() and int(current) >= 999:
+        return
+    try:
+        guest(vm, "/usr/bin/sudo", "-n", "/usr/sbin/sysctl", "-w", "kern.tty.ptmx_max=999", capture_output=True, text=True)
+    except subprocess.CalledProcessError as error:
+        print(f"Warning: kern.tty.ptmx_max={current} in {vm} and sudo refused to raise it ({(error.stderr or '').strip()}); "
+              "the large herdr test may run out of ptys.", file=sys.stderr, flush=True)
 
 
 def shell(vm, script, *args, **kwargs):
@@ -635,6 +650,8 @@ def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selectio
     result = None
     try:
         version = prepare_test_inputs(vm, profile, needs_codex=not fast, prebuilt=not guest_build)
+        if not fast:
+            raise_pty_limit(vm)
         profile.data['tool_versions'] = {} if fast else {'codex': version.strip()}
         for name, match in [('claude', 'Claude'), ('agy', 'Antigravity')]:
             if not fast and (not selected or 'DispatchTests' in selected or any(match in test for test in selected)):
@@ -784,6 +801,8 @@ def linux_connection(vm, server, tools=None):
                    endpoint["hostname"], shlex.join(command), **kwargs)
 
     start(vm)
+    # Through Lima's forwarded port on loopback, even for a VM with its own address (vzNAT, linux_udp): the relay is a
+    # background process, and macOS's local network privacy can refuse it that address (seen: the relayed ssh reset).
     with ssh_bridge(vm, endpoint["sshAddress"], endpoint["sshLocalPort"]) as (gateway, port):
         try:
             linux_profile(vm, remote, gateway, port, tools or {})

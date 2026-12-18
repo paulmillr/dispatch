@@ -75,11 +75,13 @@ struct TerminalMenuButton: UIViewRepresentable {
     @MainActor static func menu(_ controller: TerminalController) -> [UIMenuElement] {
         TerminalMenuItem.sections.map { section in
             UIMenu(options: .displayInline, children: section.map { item in
-                let action = UIAction(title: item.title, subtitle: item.note(),
+                let sending = !controller.canReset
+                let action = UIAction(title: item.title, subtitle: item.note(chatSending: sending),
                                       image: UIImage(systemName: item.symbol)) { [weak controller] _ in
                     controller?.perform(item)
                 }
                 if item == .paste, !UIPasteboard.general.hasStrings { action.attributes = .disabled }
+                if !item.enabled(chatSending: sending) { action.attributes = .disabled }
                 return action
             })
         }

@@ -266,6 +266,27 @@ final class MobileCompositionTests: RecordedCase {
 
 }
 
+extension MobileCompositionTests {
+    func testChatHoldsOneUseOfItsPresence() async throws {
+        let terminal = try await TestSupport.fixtureTerminal()
+        let presences = TerminalPresences()
+        let chat = TerminalChatPresence(presences: presences)
+        let key = ChatConversationKey(host: UUID(), node: "native:\(terminal.feed.terminal)")
+        let node = TerminalPresences.Key(host: key.host, node: key.node)
+        chat.retain(key, terminal: terminal.feed.terminal, route: terminal.feed.route)
+        chat.retain(key, terminal: terminal.feed.terminal, route: terminal.feed.route)
+        XCTAssertTrue(chat.attached(key))
+        presences.retain(node)  // the Terminal segment shows it too
+        chat.release(key)
+        XCTAssertTrue(chat.attached(key), "the segment still uses it")
+        presences.release(node)
+        XCTAssertFalse(chat.attached(key), "nobody uses it: detached")
+        XCTAssertNotNil(presences.presence(node), "kept with its last screen")
+        chat.release(key)
+        presences.close(node)
+    }
+}
+
 import DispatchWire
 
 extension MobileCompositionTests {

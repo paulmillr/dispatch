@@ -48,7 +48,7 @@ final class DemoScenarioTests: RecordedCase {
         presences.retain(.init(host: hosts[index].record.id, node: "p:web:dev"))
         let first = try XCTUnwrap(DemoScenario.liveLines("web-dev").first)
         try await TestSupport.eventually(timeout: .seconds(10)) {
-            let text = live.screen.text
+            let text = live.activeText
             return text.contains(String(first.prefix(20))) && !text.contains("is missing")
         }
         let shell = presences.open(.init(host: hosts[index].record.id, node: "p:web:zsh"), feed: ScriptedTerminalFeed([]),
@@ -56,7 +56,7 @@ final class DemoScenarioTests: RecordedCase {
         presences.retain(.init(host: hosts[index].record.id, node: "p:web:zsh"))
         try await TestSupport.eventually { shell.attached }
         shell.feed.send(Data("echo demo-typed".utf8))
-        try await TestSupport.eventually { shell.screen.text.contains("echo demo-typed") }
+        try await TestSupport.eventually { shell.activeText.contains("echo demo-typed") }
     }
 
     /// The Chat demo's screens (`DISPATCH_MOBILE_CHAT_DEMO`, the Spaces sample's agent tabs) show the real helper's recorded

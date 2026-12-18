@@ -102,7 +102,7 @@ final class WatchRequestServerTests: RecordedCase {
         addTeardownBlock { try await TestSupport.release(barrier) }
         let chatKey = try await listed(row)
         let chat = app.conversations.session(for: chatKey)
-        try await TestSupport.eventually { chat.phase == .verified && chat.working }
+        try await TestSupport.eventually { chat.phase == .verified && chat.working && chat.terminalAttached }
         return (WatchConversationKey(host: record.id.uuidString, node: chatKey.node), chat)
     }
 
@@ -124,7 +124,7 @@ final class WatchRequestServerTests: RecordedCase {
             let chat = app.conversations.session(for: chatKey)
             try await TestSupport.eventually(timeout: .seconds(30), diagnostic: """
                 phase \(chat.phase), approvals \(chat.approvals.count), waiting \(chat.waitingForUser), working \(chat.working), \
-                row \(String(describing: self.app.conversations.conversations.first { $0.key == chatKey }?.summary)), \
+                attached \(chat.terminalAttached), row \(String(describing: self.app.conversations.conversations.first { $0.key == chatKey }?.summary)), \
                 rows \(chat.transcript.rows.map(\.item.text))
                 """) { chat.approvals.contains { $0.pending.pending } }
             let id = try XCTUnwrap(chat.approvals.first { $0.pending.pending }).interaction.id
@@ -366,7 +366,7 @@ final class WatchRequestServerTests: RecordedCase {
         XCTAssertEqual(opened.phase, .live)
         let session = try XCTUnwrap(app.conversations.sessions[chatKey])
         try await TestSupport.eventually(timeout: .seconds(30)) {
-            session.transcript.rows.count >= 2 && !session.working
+            session.terminalAttached && session.transcript.rows.count >= 2 && !session.working
         }
         let route = try XCTUnwrap(app.hosts.session(record.id)?.route)
         let chat = try XCTUnwrap(session.chat)
@@ -663,7 +663,7 @@ extension WatchRequestServerTests {
         let key = WatchConversationKey(host: record.id.uuidString, node: conversation.key.node)
         let chat = app.conversations.session(for: conversation.key)
         try await TestSupport.eventually {
-            chat.phase == .verified && chat.transcript.rows.count >= 2 && !chat.working
+            chat.phase == .verified && chat.terminalAttached && chat.transcript.rows.count >= 2 && !chat.working
         }
         let chatID = try XCTUnwrap(chat.chat)
         func sends() -> [Api.ChatSendParams] {
@@ -721,7 +721,7 @@ extension WatchRequestServerTests {
         let key = WatchConversationKey(host: record.id.uuidString, node: conversation.key.node)
         let chat = app.conversations.session(for: conversation.key)
         try await TestSupport.eventually {
-            chat.phase == .verified && chat.transcript.rows.count >= 2 && !chat.working
+            chat.phase == .verified && chat.terminalAttached && chat.transcript.rows.count >= 2 && !chat.working
         }
         let chatID = try XCTUnwrap(chat.chat)
         func sends() -> [Api.ChatSendParams] {

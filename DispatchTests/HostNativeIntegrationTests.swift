@@ -15,13 +15,17 @@ final class HostNativeIntegrationTests: RecordedCase {
             try TestSupport.start(child)
             return try XCTUnwrap(AgentProcess.capture(child.processIdentifier))
         }
-        let before = process.alive
-        if process.alive { _ = await System.signal(process.pid, SIGTERM) }
+        let before = AgentProcess.alive(process)
+        // As one recorded value (`process.terminate`): a replay signals nothing and reads what the recording did.
+        _ = System.process("terminate", process) { () -> Bool in
+            if process.alive { kill(process.pid, SIGTERM) }
+            return true
+        }
         _ = try await AppReplay.call("test.host.wait", process) {
             child.wait()
             return true
         }
-        XCTAssertEqual([before, process.alive], [true, false])
+        XCTAssertEqual([before, AgentProcess.alive(process)], [true, false])
         if AppReplay.replaying { XCTAssertEqual(child.processIdentifier, 0) }
     }
 

@@ -476,6 +476,9 @@ final class HostSessionStoreTests: RecordedCase {
         let preview = try XCTUnwrap(runtime.views[tab.id]?.surface)
         XCTAssertTrue(preview.readHistory().hasPrefix("$ make"))
         XCTAssertEqual(preview.foregroundPID, 0)
+        // Its copy, find, scrollbar and links reach the view as a live pane's do.
+        let session = try XCTUnwrap((preview as? SwiftBackend)?.session)
+        XCTAssertNotNil(session.locked { session.surface.host }, "the saved output's surface has the view's host")
         XCTAssertEqual(runtime.restoredHistory[tab.id], "$ make", "Kept for the next quit until the shell starts")
         runtime.hosts.reconnect.forget(recipe.connection)
         runtime.hosts.reconnect.launchingRestoredShell(tab.id, recipe: recipe)

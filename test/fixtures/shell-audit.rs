@@ -2,6 +2,15 @@
 #[path = "../../helper/bin/src/startup/shell.rs"]
 mod startup;
 
+// What startup reads from the rest of the helper, as there (hooks.rs and assemble.rs need its protocol crate).
+mod hooks {
+    pub const ENDPOINT: &str = "DISPATCH_HELPER_ENDPOINT";
+    pub const CAPABILITY: &str = "DISPATCH_HELPER_CAPABILITY";
+}
+mod assemble {
+    pub const TYPED: [(&str, &str); 5] = [("agy", "agy"), ("claude", "claude"), ("codex", "codex"), ("pi", "pi"), ("herdr", "herdr")];
+}
+
 fn main() {
     let args: Vec<_> = std::env::args_os().collect();
     let integration = startup::Integration::typed(&[("codex".into(), "codex".into())]);

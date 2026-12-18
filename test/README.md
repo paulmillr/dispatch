@@ -29,9 +29,22 @@ python3 test/vm.py test ChatTests     # XCTest in the dedicated macOS VM
 bash test/run.sh ChatTests           # XCTest on the current desktop
 ```
 
-`shell-config-audit.py` compiles the production Swift wrapper/launch generators and
-Rust startup generator, then runs real shells with temporary homes and dummy
-commands. It needs macOS, `swiftc`, and `rustc`; set `AUDIT_BASH` and `AUDIT_FISH` to
+The Mac and iPhone suites can run at the same time: the Mac tests run in the Tart VMs (from `build/`), the iPhone
+tests on host simulators (from `build/ios`, sharded over up to 8 simulators). `test/all.py` runs them together, so the
+iPhone suite (and with `--with-watch`/`--with-rust` the Watch and helper suites) finishes within the Mac VM wall time:
+
+An iPhone `--capture` can run beside the Mac suite too: it stores with the Debug helper's own build
+(`build/helper-rust/variants/local-capture`), not the shared `build/helper-rust/bin`, which the Mac suite's host Release
+build replaces.
+
+```sh
+python3 test/all.py --suite full --vm dispatch-tests --shard-vm dispatch-tests-2  # Mac (2 VMs) + iPhone, concurrently
+python3 test/vm.py --vm dispatch-tests test --suite full --shard-vm dispatch-tests-2  # or each on its own, in two shells
+bash test/run.sh --platform ios --suite full
+```
+
+`shell-config-audit.py` compiles the production Rust startup generator, then runs
+real shells with temporary homes and dummy commands. It needs macOS and `rustc`; set `AUDIT_BASH` and `AUDIT_FISH` to
 additional shell binaries, and `RUSTC` if the compiler is not on PATH. It does not
 download tools. The audit's findings are ordinary regressions now (`AUDIT_STRICT=1`
 only matters for a case marked `known_bug`): Apple Bash profiles read once, Fish

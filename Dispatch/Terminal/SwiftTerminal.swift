@@ -2,8 +2,8 @@ import AppKit
 import Term
 import TermApple
 
-/// The Swift terminal (Vendor/Term): each terminal is a Session (its PTY, IO queue and Metal
-/// renderer) behind Dispatch's TerminalView, configured by the same text Ghostty reads.
+/// The Swift terminal (Vendor/Term): each terminal is a Session (its surface and Metal renderer) behind Dispatch's
+/// TerminalView, configured by the same text Ghostty reads; helper panes draw through PaneBackend, restored history here.
 @MainActor
 final class SwiftEngine: TerminalEngine {
     private var config: Config
@@ -56,6 +56,7 @@ final class SwiftEngine: TerminalEngine {
 @MainActor
 final class SwiftBackend: TerminalBackend {
     let session: Session
+    /// The view's copy, find, scrollbar and link events (the surface holds its host weakly).
     private let host: PreviewHost
     private let renderer: NSView
     /// The display the view was last on (setDisplayID).
@@ -63,7 +64,7 @@ final class SwiftBackend: TerminalBackend {
     /// Follows `MotionRate.terminalOutput` (its `changed`).
     private var paceObserver: NSObjectProtocol?
 
-    /// A read-only preview terminal showing `history`.
+    /// A read-only preview terminal showing `history`; `view` (nil in tests) hears its surface's events.
     init?(config: Config, view: TerminalView? = nil, renderer: NSView, scale: Double, history: [UInt8]? = nil) {
         guard let session = try? Session(config: config, scale: scale, machine: System.machine.launch) else { return nil }
         (self.session, self.renderer, self.host) = (session, renderer, PreviewHost(view: view))

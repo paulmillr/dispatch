@@ -50,6 +50,8 @@ final class MobileComposition {
     private var pushing: [TabRef: ChatConversationKey] = [:]
     /// The route each host's presences last reattached through (once per connection, on its first live tree).
     private var reattached: [UUID: UInt64] = [:]
+    /// The scene's last phase (`scenePhaseChanged`).
+    private var scenePhase: ScenePhase?
 
     init(hosts: HostSessions, tabs: MobileTabs = MobileTabs(), presences: TerminalPresences = .shared,
          markers: ChatMarkers = .shared, outbox: ChatOutbox = .shared, drafts: ChatDraftRepository = .shared,
@@ -62,7 +64,8 @@ final class MobileComposition {
         self.settings = settings
         self.modelMemory = modelMemory
         self.feedsTabs = feedsTabs
-        conversations = ChatConversations(markers: markers, outbox: outbox, drafts: drafts)
+        conversations = ChatConversations(presence: TerminalChatPresence(presences: presences), markers: markers,
+                                          outbox: outbox, drafts: drafts)
         conversations.foreground = hosts.active
         navigator = SpacesNavigator(model: tabs, memory: splitMemory)
         navigator.gitFacts = gitFacts
@@ -461,6 +464,13 @@ final class MobileComposition {
         alerts?.appActive = phase == .active
         // Agents warms its first rows only in the foreground (`ChatConversations.foreground`), as the hosts connect.
         conversations.foreground = hosts.active
+        // Agents' rows read once as the app becomes active: the helpers push their lists' changes, but a connection kept
+        // through the background linger is the same route, which `update` would not read again.
+        if phase == .active, scenePhase != .active, feedsTabs {
+            let conversations = conversations
+            Task { await conversations.refreshAll() }
+        }
+        scenePhase = phase
         if phase == .background {
             conversations.markers.flush()
             cache.flush()
@@ -791,7 +801,7 @@ final class MobileComposition {
     }
 }
 
-/// A tab's Terminal segment: its node's presence, attached through the host's current route.
+/// A tab's Terminal segment: its node's presence (shared with Chat), attached through the host's current route.
 private struct TerminalSegment: View {
     let hosts: HostSessions
     let presences: TerminalPresences
@@ -803,7 +813,7 @@ private struct TerminalSegment: View {
         // One branch online and offline: a link that drops or comes back keeps the same view (its host view, keyboard
         // and capsule state) showing the same presence.
         if let presence = presence(key) {
-            // Attached while on screen; hidden, it keeps its last screen detached.
+            // Attached while on screen (and while a chat needs it); hidden, it keeps its last screen detached.
             TerminalSegmentView(presence: presence).id(key)
                 .onAppear { presences.retain(key) }
                 .onDisappear { presences.release(key) }
@@ -867,8 +877,39 @@ private struct ShellSegment: View {
     }
 }
 
+/// Chat's terminal side over the Terminal area's presences: a verified conversation keeps its terminal attached (the
+/// helper reads its screen only while a client attaches it: docs/ios.md, Helper contract) as one of the presence's
+/// users; its release lets the attachment go unless the Terminal segment shows it.
+@MainActor
+final class TerminalChatPresence: ChatTerminalPresence {
+    let presences: TerminalPresences
+    /// The conversations holding a use of their presence (retain may come again with a new id after a reconnect).
+    private var holding: Set<ChatConversationKey> = []
+    init(presences: TerminalPresences) { self.presences = presences }
+
+    func retain(_ key: ChatConversationKey, terminal: UInt64, route: UInt64) {
+        let node = TerminalPresences.Key(host: key.host, node: key.node)
+        // The feed first, so the use attaches through this route and id, never the previous connection's.
+        _ = presences.open(node, feed: MobilePaneFeed(route: route, terminal: terminal), terminal: terminal, route: route)
+        if holding.insert(key).inserted { presences.retain(node, viewing: false) }
+    }
+
+    func release(_ key: ChatConversationKey) {
+        guard holding.remove(key) != nil else { return }
+        presences.release(.init(host: key.host, node: key.node), viewing: false)
+    }
+
+    func attached(_ key: ChatConversationKey) -> Bool {
+        presences.presence(.init(host: key.host, node: key.node))?.attached == true
+    }
+
+    func sending(_ key: ChatConversationKey, _ busy: Bool) {
+        presences.presence(.init(host: key.host, node: key.node))?.chat(key, sending: busy)
+    }
+}
+
 extension TerminalPresences {
-    /// The app's presences, for the Terminal segments.
+    /// The app's presences, shared by the Terminal segments and Chat.
     static let shared = TerminalPresences()
 
     /// After a reconnect: each of the host's presences in use whose node the new tree names attaches through `route`

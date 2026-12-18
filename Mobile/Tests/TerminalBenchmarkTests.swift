@@ -63,7 +63,9 @@ final class TerminalBenchmarkTests: RecordedCase {
         let summary = try await cat(bytes: 4 << 20, chunk: 29)
         print("Terminal benchmark (cat 4 MiB in 29-byte notifications): \(summary)")
         add(XCTAttachment(string: summary.description))
-        XCTAssertLessThan(summary.batches, summary.events / 2)
+        // Coalesced: far fewer batches than notifications. How many arrive per batch follows how fast the parser keeps up
+        // (about two since the presence stopped computing screens on every output, which had slowed the parser).
+        XCTAssertLessThan(summary.batches, summary.events * 3 / 4)
     }
 
     private func cat(bytes size: Int, chunk: Int, rate: Int? = nil) async throws -> Summary {

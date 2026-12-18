@@ -443,7 +443,9 @@ final class ChatRedesignTests: RecordedCase {
         let chat = try await opened()
         let route = try XCTUnwrap(chat.route)
         XCTAssertTrue(chat.openSide(.btw, question: "Which handler runs first?"))
-        try await TestSupport.eventually(timeout: .seconds(30)) { chat.side?.session != nil }
+        try await TestSupport.eventually(timeout: .seconds(30), diagnostic: "side failure \(chat.side?.failure ?? "nil"), chat failure \(chat.failure ?? "nil")") {
+            chat.side?.session != nil
+        }
         let fork = try XCTUnwrap(chat.side?.session)
         XCTAssertEqual(chat.openForks, [fork])
         chat.update(link: .reconnecting(attempt: 1, since: Date()), route: nil)

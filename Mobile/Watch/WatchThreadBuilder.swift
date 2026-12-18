@@ -151,6 +151,9 @@ enum WatchThreadBuilder {
         if session.approvalInTerminal, session.phase == .verified {
             notes.append("Codex is asking for approval in its terminal. To get its approvals here, pick Trust all under “Hooks need review” there.")
         }
+        if session.phase == .verified, !session.terminalAttached {
+            notes.append("Attaching the terminal… messages wait in the queue until it shows.")
+        }
         if let result = session.commandResult {
             notes.append(result.title + (result.text.isEmpty ? "" : "\n" + result.text))
         }

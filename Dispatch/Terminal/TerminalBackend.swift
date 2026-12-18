@@ -10,7 +10,8 @@ protocol TerminalEngine: AnyObject {
     func configure(_ text: String, dark: Bool) throws
     /// Every renderer follows settings changes, including helper-owned panes. The registration is weak.
     func register(_ backend: any TerminalBackend)
-    /// A read-only terminal showing `history` with no process (a restored or gone tab).
+    /// A read-only terminal showing `history` with no process (a restored or gone tab); `view` gets its copy, find,
+    /// scrollbar and link events.
     func preview(view: TerminalView, renderer: NSView, scale: Double, history: [UInt8]) -> (any TerminalBackend)?
 }
 

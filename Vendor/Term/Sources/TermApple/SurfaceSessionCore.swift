@@ -274,11 +274,15 @@ public final class MetalSurfaceSession: @unchecked Sendable {
         state.dirty = .full
     }
 
+    /// Renderer rebuilds so far: a host holding a previous snapshot (synchronized output) takes a new one after a rebuild.
+    public private(set) var rebuilds = 0
+
     /// Fonts at `config`'s size and `scale`, padding in pixels, invalidated GPU atlas textures, and a clean render state.
     /// Caller must hold `drawLock` and `lock`.
     public func rebuild() {
         guard let next = try? SurfaceSessionCore.cells(config, scale) else { return }
         cells = next
+        rebuilds &+= 1
         metal.invalidateTextures()
         surface.setCell(SurfaceSessionCore.cell(cells), padding: SurfaceSessionCore.padding(config, scale))
         state = RenderState()
@@ -302,11 +306,12 @@ public final class MetalSurfaceSession: @unchecked Sendable {
         return snapshot
     }
 
-    /// Shapes dirty rows from `snapshot`, clears `state.dirty`, and builds `FrameUniforms`.
+    /// Shapes dirty rows from `snapshot`, clears `state.dirty` (unless `keepDirty`: the frame redraws held cells and
+    /// the next snapshot still owes what changed meanwhile), and builds `FrameUniforms`.
     /// Caller must hold `drawLock` (without holding `lock`, so output parsing continues concurrently).
-    public func prepareFrame(from snapshot: SurfaceSnapshotCoordinator.Snapshot) -> PreparedFrame {
+    public func prepareFrame(from snapshot: SurfaceSnapshotCoordinator.Snapshot, keepDirty: Bool = false) -> PreparedFrame {
         let contents = cells.contents(preedit: snapshot.preedit, state: &state)
-        state.dirty = .false
+        if !keepDirty { state.dirty = .false }
         var uniforms = FrameUniforms(size: snapshot.size, cell: SurfaceSessionCore.cell(cells),
                                      cols: contents.cols, rows: contents.rows, background: contents.background,
                                      opacity: look.backgroundOpacity, block: contents.block)
@@ -337,9 +342,10 @@ public final class MetalSurfaceSession: @unchecked Sendable {
         _ snapshot: SurfaceSnapshotCoordinator.Snapshot,
         into target: MTLTexture,
         useDisplayP3: Bool = false,
+        keepDirty: Bool = false,
         completed: (() -> Void)? = nil
     ) -> MTLCommandBuffer? {
-        draw(prepareFrame(from: snapshot), into: target, useDisplayP3: useDisplayP3, completed: completed)
+        draw(prepareFrame(from: snapshot, keepDirty: keepDirty), into: target, useDisplayP3: useDisplayP3, completed: completed)
     }
 
     /// Called under `lock`; the wakeup clears its claim under the same lock before requesting another frame.

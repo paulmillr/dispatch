@@ -1,9 +1,9 @@
-// A terminal session for a host's view, like Ghostty's embedded surface (termio's IO threads + the
-// renderer thread): a process on a pty feeds the surface on the pty's parse thread; frames are drawn
-// with Metal into IOSurfaces that `layer` shows, on the session's render thread, paced by the
+// A terminal session for a host's view, like Ghostty's embedded surface (its renderer thread): the
+// host feeds the surface what its process printed (a helper's pane state, a restored history); frames
+// are drawn with Metal into IOSurfaces that `layer` shows, on the session's render thread, paced by the
 // display (Frames); the main queue only gets the host's work (messages from the program, the
 // scrollbar, the cursor blink) and the synchronous frame a resize asks for. The
-// surface is used under `lock` from all three (Ghostty's renderer mutex), recursively on the main
+// surface is used under `lock` from all of them (Ghostty's renderer mutex), recursively on the main
 // queue (the host's callbacks come back into the surface); what frames read besides the terminal
 // (fonts, GPU state, draw options) under `drawLock` (Ghostty's draw mutex), always taken first.
 // Hosts call the surface inside `locked` and `pump()` after it.
@@ -56,6 +56,11 @@ public final class Session {
     /// pressure (HiddenResources); `released`: it is (drawLock), no frame is drawn until shown again.
     @_spi(Test) public var hiddenResources: HiddenResources { core.hiddenResources }
     var released = false
+    /// Synchronized output (DEC mode 2026): while the program holds a frame, frames redraw the last complete snapshot,
+    /// taken at this geometry (grid, screen, renderer rebuild); the hold expires a second after it began (`lock`).
+    private var snapshotGeometry: (grid: (cols: Int, rows: Int), screen: (width: Int, height: Int), rebuilds: Int)?
+    private var syncHold: (id: UInt64, deadline: DispatchTime)?
+    private var syncCheckPending = false
 
     /// `scale`: the view's backing scale. The size is Ghostty's initial 800x600 pixels until the
     /// host sets it. `blocks`: where its pages come from and go (the process's shared ones: a
@@ -136,8 +141,43 @@ public final class Session {
     /// have changed the screen). `urgent`: the host's own action (a key, a scroll, a resize, a
     /// selection), drawn at the next refresh; false for the work output brought (FrameDemand).
     public func pump(urgent: Bool = true) {
-        core.locked { core.drainMessages() }
+        core.locked {
+            core.drainMessages()
+            updateSyncHold()
+        }
         frames?.request(urgent: urgent)
+    }
+
+    /// Parsing, pumping and drawing can each see a new hold first. Keep one scheduled check across holds. (`lock`)
+    private func updateSyncHold() {
+        guard let id = core.surface.terminal.synchronizedOutputID else {
+            syncHold = nil
+            return
+        }
+        guard syncHold?.id != id else { return }
+        let deadline = DispatchTime.now() + .seconds(1)
+        syncHold = (id, deadline)
+        if !syncCheckPending {
+            syncCheckPending = true
+            checkSync(at: deadline)
+        }
+    }
+
+    private func checkSync(at deadline: DispatchTime) {
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: deadline) { [weak self] in
+            guard let self else { return }
+            let expired = self.core.locked {
+                self.updateSyncHold()
+                if let next = self.syncHold?.deadline, next > .now() {
+                    self.checkSync(at: next)
+                    return false
+                }
+                self.syncCheckPending = false
+                self.syncHold = nil
+                return self.core.surface.terminal.expireSynchronizedOutput()
+            }
+            if expired { self.frames?.request() }
+        }
     }
 
     /// One frame into `target` (tests: their own texture); `completed` when the GPU is done.
@@ -218,12 +258,23 @@ public final class Session {
     /// Only what reads the terminal happens under the lock (Ghostty's renderer: RenderState.update
     /// under the mutex, the cells rebuilt after it). A changed scrollbar goes to the host through the main queue's pump. (drawLock)
     func frame(into target: MTLTexture, completed: (() -> Void)?) -> MTLCommandBuffer? {
-        let (snapshot, due) = core.locked { () -> (SurfaceSnapshotCoordinator.Snapshot, UInt64?) in
+        let (snapshot, due, held) = core.locked { () -> (SurfaceSnapshotCoordinator.Snapshot, UInt64?, Bool) in
             // Animations advance before the snapshot (a new frame changes what is drawn).
             let now = DispatchTime.now().uptimeNanoseconds
             let due = core.surface.terminal.animationTick((now - clock) / 1_000_000)
+            // Keep the previous complete cells and images until the application ends its frame.
+            // A new renderer or a new grid needs its first snapshot even during synchronized output.
+            let surface = core.surface
+            let geometry = (grid: surface.terminal.grid, screen: surface.size.screen, rebuilds: core.rebuilds)
+            updateSyncHold()
+            if syncHold != nil, let previous = snapshotGeometry, previous.grid == geometry.grid,
+               previous.screen == geometry.screen, previous.rebuilds == geometry.rebuilds {
+                return (.init(preedit: surface.preedit, size: surface.size, scrollbar: surface.terminal.scrollbar,
+                              searchRefreshDelay: nil), due, true)
+            }
+            snapshotGeometry = geometry
             let snapshot = core.captureSnapshot(blinkVisible: blinkVisible, now: now, updateKittyImages: true)
-            return (snapshot, due)
+            return (snapshot, due, false)
         }
         if let due {
             if animation == nil {
@@ -237,7 +288,7 @@ public final class Session {
             scrollbar = snapshot.scrollbar
             DispatchQueue.main.async { [weak self] in self?.pump(urgent: false) }
         }
-        return core.draw(snapshot, into: target, useDisplayP3: true, completed: completed)
+        return core.draw(snapshot, into: target, useDisplayP3: true, keepDirty: held, completed: completed)
     }
 
     // MARK: the host's view

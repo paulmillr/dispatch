@@ -267,13 +267,18 @@ extension ChatThreadUpdatesTests {
     }
 
     /// `currentStep` is read again only when the open turn, its tool items or its last message change, never for
-    /// streamed words; the note the rows show follows the words. (The Codex fixture runs the tool before its reply.)
+    /// streamed words; the note the rows show follows the words (`TabsNote.line`: their first line, at most 160
+    /// characters). (The Codex fixture runs the tool before its reply; the tool's output reaches its item by a read of
+    /// its own, which may land after the reply's first words: a tool change.)
     func testTheStepLineIsReadOnlyForToolChanges() async throws {
         let chat = try await openedCodex()
         XCTAssertNotNil(chat.send(text: "Run the tool, then: " + Self.long("steps"), steer: false))
         // The tool read the steps: the step line names it (no steps before it).
         try await TestSupport.eventually(timeout: .seconds(30)) { chat.latest.openTurn?.items.contains { $0.kind == .tool } == true }
         XCTAssertNotNil(chat.currentStep, "The tool's item read the steps")
+        try await TestSupport.eventually(timeout: .seconds(30)) {
+            chat.latest.openTurn?.items.contains { $0.kind == .tool && $0.completed && !$0.output.isEmpty } == true
+        }
         // The reply's first words read once; the words after them, never.
         var first = ""
         try await TestSupport.eventually(timeout: .seconds(30)) { first = self.streaming(chat) ?? ""; return !first.isEmpty }
@@ -281,7 +286,7 @@ extension ChatThreadUpdatesTests {
         var later = ""
         try await TestSupport.eventually(timeout: .seconds(30)) { later = self.streaming(chat) ?? ""; return later.count > first.count + 24 }
         XCTAssertEqual(chat.stepRefreshes, before, "Streamed words read no steps")
-        XCTAssertEqual(chat.currentNote, later.trimmingCharacters(in: .whitespacesAndNewlines))
+        XCTAssertEqual(chat.currentNote, TabsNote.line(later))
     }
 
     /// A stream on screen, as frames would lay it out: how many times its rows and its turns' summaries are built, records

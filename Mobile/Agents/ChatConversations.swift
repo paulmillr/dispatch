@@ -445,6 +445,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     /// composition's notifications while the app is open (`AgentAlerts.arrived`). Rows restored from the cache or
     /// coming back with a connection are not arrivals: they are stale until their host's first fetch answers.
     @ObservationIgnored var arrived: ((_ previous: ChatConversation, _ current: ChatConversation?) -> Void)?
+    @ObservationIgnored let presence: (any ChatTerminalPresence)?
     let markers: ChatMarkers
     let outbox: ChatOutbox
     let drafts: ChatDraftRepository
@@ -477,9 +478,10 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     /// At most this often a session's change rebuilds the rows.
     static let rebuildDelay: Duration = .milliseconds(100)
 
-    init(source: any ChatConversationSource = ChatListOperation(), markers: ChatMarkers = .shared, outbox: ChatOutbox = .shared,
-         drafts: ChatDraftRepository = .shared, transcripts: ChatTranscriptStore = ChatTranscriptStore()) {
+    init(source: any ChatConversationSource = ChatListOperation(), presence: (any ChatTerminalPresence)? = nil, markers: ChatMarkers = .shared,
+         outbox: ChatOutbox = .shared, drafts: ChatDraftRepository = .shared, transcripts: ChatTranscriptStore = ChatTranscriptStore()) {
         self.source = source
+        self.presence = presence
         self.markers = markers
         self.outbox = outbox
         self.drafts = drafts
@@ -634,7 +636,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
                    uniquingKeysWith: { first, _ in first })
     }
 
-    /// Every connected host's rows, fetched again: pull to refresh.
+    /// Every connected host's rows, fetched again: pull to refresh and the app becoming active.
     func refreshAll() async {
         await withTaskGroup(of: Void.self) { group in
             for id in hosts.keys where hosts[id]?.route != nil {
@@ -703,12 +705,16 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         if requested.remove(id) != nil { await refresh(host: id) }
     }
 
-    /// The conversation's session, created on first use (or taken over from the Agents list's warm ones) and kept while
-    /// its thread is shown or among the last shown.
+    /// The conversation's session, created on first use (or taken over from the Agents list's warm ones, its terminal
+    /// attached now) and kept while its thread is shown or among the last shown.
     func session(for key: ChatConversationKey) -> MobileChatSession {
         if let session = sessions[key] {
-            // A warm session a tap took over whose push was abandoned: flush its deferred row rebuild now.
-            if session.defersRebuild, !pending.contains(key), !onScreen.contains(key) { session.firstFrameShown() }
+            // A warm session a tap took over whose push was abandoned: whoever asks now needs its terminal, and its
+            // deferred row rebuild runs. Not one being pushed or shown (its screen asks for it too): that one waits for
+            // its first frame (`firstFrameShown`).
+            if session.defersRebuild || session.defersTerminal, !pending.contains(key), !onScreen.contains(key) {
+                session.firstFrameShown()
+            }
             return session
         }
         if let session = takeWarm(key, deferRebuild: false) { return session }
@@ -730,7 +736,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
 
     private func make(_ key: ChatConversationKey) -> MobileChatSession {
         let host = hosts[key.host]
-        let session = MobileChatSession(key: key, hostName: host?.name ?? "", drafts: drafts, outbox: outbox)
+        let session = MobileChatSession(key: key, hostName: host?.name ?? "", presence: presence, drafts: drafts, outbox: outbox)
         let node = host?.topology?.order.first { $0.key == key.node && $0.kind == .pane }
         let pane = node.flatMap { host?.topology?.panes[$0.id] }
         session.update(terminal: node?.id, chat: pane?.chat, process: pane?.chatProcess)
@@ -776,7 +782,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         if let session = sessions[key] {
             if session.phase != .verified { session.holdUpdates(for: holdLimit) }
         } else if let session = takeWarm(key, deferRebuild: true) {
-            // Verified or on its way: its rows are the first frame's; its row rebuild waits for the first frame.
+            // Verified or on its way: its rows are the first frame's; its terminal and row rebuild wait for the first frame.
             if session.phase != .verified { session.holdUpdates(for: holdLimit) }
         } else {
             _ = open(key, hold: true)
@@ -842,7 +848,8 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         if let route = hosts[key.host]?.route {
             if pushedLists[key.host]?.route == route {
                 applyPushedList(host: key.host)
-            } else if hosts[key.host]?.pushesList != true {
+            } else {
+                // No list pushed over this route yet (or its subscription is down): read the row.
                 cached.insert(key)
                 Task { await refresh(host: key.host) }
             }
@@ -929,6 +936,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
             guard let host = hosts[key.host], host.link == .connected, host.route != nil,
                   conversation(key) != nil, outbox.items(for: key).isEmpty else { continue }
             let session = make(key)
+            session.deferTerminal()
             session.phaseChanged = { [weak self] session in self?.warmPhaseChanged(key, session) }
             warm[key] = session
             warmStarted[key] = now()
@@ -967,7 +975,8 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         return claim(key, deferRebuild: deferRebuild)
     }
 
-    /// A warm session becomes an open one (`sessions`), as if it had been opened now: its row follows it from here.
+    /// A warm session becomes an open one (`sessions`), as if it had been opened now: its row follows it from here. Its
+    /// terminal attaches at once for whoever asked, or as its thread's first frame is committed for a tap (`deferRebuild`).
     private func claim(_ key: ChatConversationKey, deferRebuild: Bool) -> MobileChatSession {
         let session = warm.removeValue(forKey: key)!
         cooling[key] = nil
@@ -976,10 +985,11 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
         session.phaseChanged = { [weak self] _ in self?.advancePrewarm() }
         sessions[key] = session
         if deferRebuild {
-            // A tap's: the row follows the session once the thread's first frame is committed (`firstFrameShown`), so
-            // its rebuild (100 ms on) does not land in the push's layout.
+            // A tap's: the terminal attaches and the row follows the session once the thread's first frame is committed
+            // (`firstFrameShown`), so neither the attach nor the rebuild (100 ms on) lands in the push's layout.
             session.deferFirstFrameRebuild()
         } else {
+            session.attachTerminal()
             scheduleRebuild()
         }
         advancePrewarm()

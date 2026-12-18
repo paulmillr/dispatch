@@ -501,10 +501,11 @@ final class ChatLink {
       guard !committed, !link.closed, link.following?.watch === watch, epoch == AppHelper.objects.epoch,
             let header, records != nil || header.listing == nil else { return }
       if case .chat(let chat) = source {
-        if requireSelected {
+        // A follow the route's list asked for (`named`) needs that list to name the chat still; any other follow of a link
+        // that follows the list (`tracked`) waits for it to name the chat too. A link opened on its chat (the phone's
+        // conversations) has no list to ask.
+        if requireSelected || (link.pane != nil && link.tracked) {
           guard link.selected(chat) else { return }
-        } else if link.tracked, let current = link.paneChat, current != chat {
-          return
         }
       }
       committed = true

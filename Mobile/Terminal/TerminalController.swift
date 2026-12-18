@@ -281,8 +281,13 @@ final class TerminalController {
     /// Clear screen (⌘K on a keyboard): the Mac's `clear_screen`.
     func clearScreen() { hostView.clearScreen(nil) }
 
+    /// Reset terminal can run: not while Chat is sending through this terminal (a reattach mid-send would leave the
+    /// send uncertain).
+    var canReset: Bool { !presence.chatSending }
+
     /// Reset terminal: a full reset, repainted from the server's screen where there is one (`TerminalPresence`).
     func resetTerminal() {
+        guard canReset else { return }
         closeSearch()
         presence.resetTerminal()
     }
@@ -383,13 +388,17 @@ enum TerminalMenuItem: CaseIterable {
         }
     }
 
-    /// The line under the title: Clear screen's chord, for a keyboard user.
-    func note() -> String? {
+    /// The line under the title: Clear screen's chord, for a keyboard user; why Reset terminal waits.
+    func note(chatSending: Bool = false) -> String? {
         switch self {
         case .clearScreen: "⌘K on a keyboard"
+        case .resetTerminal where chatSending: "Not while the agent is sending"
         default: nil
         }
     }
+
+    /// Reset terminal waits while Chat sends through the terminal.
+    func enabled(chatSending: Bool) -> Bool { !(self == .resetTerminal && chatSending) }
 
     /// The menu's sections, top to bottom (the order stays when the menu opens above its key).
     static let sections: [[TerminalMenuItem]] = [[.search, .paste, .selectAll], [.clearScreen, .resetTerminal]]

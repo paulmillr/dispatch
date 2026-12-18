@@ -208,8 +208,9 @@ final class GitCommitsPresentationTests: RecordedCase {
         let tagged = mockupCommits.filter { $0.refs.contains { $0.kind == .tag } }
         session.log = GitLog(commits: tagged, exhausted: true, scope: .branch, filter: "", loadedAt: now,
                              ref: "refs/heads/feat/webhook-signatures", tagged: true)
-        // OCR reads the footer's "·" as "•": the filter's own label below says it.
-        try await read(["feat/webhook-signatures", "v2.4.0", "1 loaded"], in: window, named: "git-commits-filtered")
+        // OCR reads the footer's "·" as "•": the filter's own label below says it. The tag chip's small "v" reads as either
+        // case, so its version stands for it.
+        try await read(["feat/webhook-signatures", "2.4.0", "1 loaded"], in: window, named: "git-commits-filtered")
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("git-commits-uncommitted", in: window).isEmpty,
                       "no uncommitted row over another branch's tags")
         XCTAssertTrue(PresentationTestSupport.accessibilityLabels("git-log-filter", in: window)

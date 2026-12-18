@@ -822,7 +822,11 @@ actor AppHelper {
         // The object's open first (`opening`): a close the helper hears before it is refused.
         await opening?.value
         do { try await shared.send(C.self, params, route: route, epoch: epoch, closing: object) }
-        catch {
+        catch where Self.alreadyEnded(error) {
+          // The helper no longer has it: a capability this connection gave up (Chat switched off) ends that part's
+          // objects there without a notice, so the close has nothing left to do.
+          diagnostic("App object close: already ended on the helper" + (context.map { " " + $0 } ?? ""))
+        } catch {
           if let context { diagnostic("App object close failure: " + context + " error=\(error)") }
           AppReplay.fail(error)
         }
@@ -830,6 +834,12 @@ actor AppHelper {
       tasks[object] = task
       return task
     }
+  }
+
+  /// A close the helper refused because the object is no longer this connection's (surface.rs `unowned`).
+  static func alreadyEnded(_ error: any Error) -> Bool {
+    guard case .outcome(.error(let message))? = error as? LinkError else { return false }
+    return message == "permission_denied: this connection does not own that object"
   }
 
   /// `command` to the helper of `epoch` (an object's: `Objects.epoch`, `Objects.close`), if it still runs: what an

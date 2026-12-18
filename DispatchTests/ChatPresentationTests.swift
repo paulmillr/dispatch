@@ -1006,7 +1006,8 @@ extension ChatPresentationTests {
             let stop = try XCTUnwrap(frame("Stop agent"))
             XCTAssertLessThanOrEqual(send.maxX, width, "Send must stay inside a \(width) pt pane")
             sendWidths[width] = send.width
-            if width >= 375 {
+            // With the paperclip and microphone (a live chat's: `acceptsAttachments`) the compact row needs about 395 pt.
+            if width >= 490 {
                 XCTAssertEqual(model.midY, send.midY, accuracy: 2, "Model and Send share one row at \(width) pt")
                 XCTAssertEqual(stop.midY, send.midY, accuracy: 2, "Stop shares the row at \(width) pt")
             } else {

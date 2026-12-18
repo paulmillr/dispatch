@@ -229,8 +229,8 @@ login, and a helper that cannot be installed, started or used leaves the connect
   (`local.power`, spec "Low-power mode": every background period of that helper and its hosts at half the rate,
   interactive commands immediate; `HostSessions.frugalToHelper`, also at launch when frugal). The phone's own reads
   follow: the stats take the newest push every 30 s, viewed or not (the sheet's banner names the reason, "Low Data Mode
-  · sampling every 30 s"); Agents' poll reads only on the minute's ticks (as always: every host's helper pushes its chat
-  list's changes); the uncommitted changes' and the branches' polls go every other tick (`HostTraffic.cadence`). `Frugal.active` and
+  · sampling every 30 s"); Agents has no poll to slow (every host's helper pushes its chat list's changes); the
+  uncommitted changes' and the branches' polls go every other tick (`HostTraffic.cadence`). `Frugal.active` and
   `Frugal.changed` (posted on the main queue) are the API for other senders. What is pre-warmed, kept or drawn does not
   change with it.
 - Lost link or helper: `reconnecting` at once (keepalive 15 s × 3), backoff 1 s up to 60 s, raced by `retryNow()`
@@ -350,9 +350,9 @@ they let the helper do on the host is in [security](security.md#dispatch-for-iph
   the helper's agent discovery, so a reconnect's tabs come back as the agents they are, not plain terminals the next
   topology turns into agents. herdr's still come unbound first; `HostSession.bindingGrace` covers both.
 - **Agent activity.** The hello names `agents.activity`: the followed backend's `agent.changed` carries a summary
-  when a listed agent's state, newest message or turn changes (at most one per terminal per 500 ms), and the phone
-  reads the host's `chat.list` again once per burst (`ChatConversations.activityChanged`, 400 ms). Older helpers send
-  none, and Pi's transcript is not watched: the foreground poll reads such a host every 15 s tick (Agents).
+  when a listed agent's state, newest message or turn changes (at most one per terminal per 500 ms), and the helper
+  pushes the host's `chat.list` over the route's `.list` subscription, every harness's (`ChatLink.watchList`), which
+  the phone applies as it comes (`ChatConversations.receive`). Nothing polls; the backstops are in Agents.
 - **Pacing.** The hello names `notify.pace`, which changes nothing by itself. `HostSession.notificationPace` (nil, the
   default: off) sends `notify.pace {ms}` to the current helper when it changes and to each new one once ready; the
   helper then holds the notifications nothing waits for (an agent's activity text or newest answer, pane titles, and
@@ -621,12 +621,13 @@ The policies below are the ones a change must keep; the screens themselves are d
   (leading), Close and Mute (trailing, a full swipe closing; no Close nor full swipe on an offline host). A closing
   row leaves at once with its tab (`MobileWorkspace.closes`) and comes back with it. The empty state says why: no host (Add host),
   connecting, no host reached (each problem, Try Again), Chat off or plain SSH, or no agent running (New chat).
-  Rows not open as a thread come from `chat.list`: on every new connection or binding change, the helper's activity
-  push, pull to refresh, the foreground (at once), and the foreground poll on the shared clock (`AgentsPoll`, Traffic):
-  once a minute (every fourth tick) for a host whose helper pushes, every 15 s tick for one whose helper does not
-  (no `agents.activity`) or with a bound Pi agent (`chat.list`'s `key`; the helper does not watch Pi's transcript),
-  only once a minute under frugal mode. The poll catches what the push cannot: Pi, a change of `attention` alone, and a
-  connection kept through the background linger. A request made while one is on its way runs after it; a failed one keeps the rows, stale. `activity` "waiting" (Claude at a prompt in its
+  Rows not open as a thread come from `chat.list`: the list the helper pushes over the route's `.list` subscription
+  (its first on each connection, then every change: `HostSessionEvent.chatList`), pull to refresh, and one read of
+  every connected host as the app becomes active (`MobileComposition.scenePhaseChanged`: a connection kept through the
+  background linger is the same route). Nothing reads on a clock. A subscription that ends while its connection stays
+  up opens again after a pause (`MobileHostSessionDriver`: 1 s doubling up to 30 s, back to 1 s after one that
+  delivered), so the rows never freeze on its last list; a released thread's row is read again unless a list was
+  pushed over the connection. A request made while one is on its way runs after it; a failed one keeps the rows, stale. `activity` "waiting" (Claude at a prompt in its
   terminal) is needs you; `state_error` and `history_error` keep the row's previous state and message; unread compares
   `reply_ms` (the newest message or turn end), not `time_ms`, with the seen marker, which a shown thread moves through
   its newest record counting its turn's end (`MobileTranscript.lastActivity`), so a thread read through its end is not
@@ -1162,7 +1163,9 @@ Found while building the thread and its animations; each cost a debugging sessio
   (`/tmp/dt-journal`): the installed app is seen through one link there, so what it sends names the same path in every
   run. A case with a recording replays it, one without runs live;
   the live fixture starts only when a selected case on it has none. `--capture` records the live cases in
-  `build/ios-captures/` and stores the passed ones (`dispatch-helper capture store`), `--replay` replays only that
+  `build/ios-captures/` and stores the passed ones scrubbed (`test/scrub.py store`, as the Mac's; the capture tool is
+  the Debug helper's own variant, `build/helper-rust/variants/local-capture`, which a Release build beside it leaves
+  alone), `--replay` replays only that
   capture's cases, `--live` ignores the corpus. The live fixture also keeps its remote helpers' raw captures under
   `<captures>/remote-helper/fixture-<pid>/<case-folder-hash>/` before deleting `/tmp/sim-<pid>` (`<captures>` defaults
   to `build/ios-captures`). Helper, reactor and UDP files stay byte-for-byte, unscrubbed, including failed/cut

@@ -948,9 +948,10 @@ final class TmuxEdgeCaseTests: RecordedCase {
             try PresentationTestSupport.save(bitmap, named: "tmux-session-switch", in: "ui-audit")
             // Exact terminal text was checked above (visibleText); here prove the restored line is visible in
             // the rendered window. Vision splits the marker at underscores or merges the next prompt into it
-            // (macOS 27: "SWITCHED sh-3.2$ SESSION_READY", macOS 26: "SWITCHED. _SESSION_READY").
+            // (macOS 27: "SWITCHED sh-3.2$ SESSION_READY", macOS 26: "SWITCHED. _SESSION_READY" or "SWITCHED_ _SESSION_READY").
             try PresentationTestSupport.assertText("SWITCHED_SESSION_READY", ["SWITCHED SESSION_READY", "SWITCHED_ SESSION_READY",
-                "SWITCHED sh-3.2$ SESSION_READY", "SWITCHED. _SESSION_READY"], in: PresentationTestSupport.Snapshot(bitmap: bitmap))
+                "SWITCHED sh-3.2$ SESSION_READY", "SWITCHED. _SESSION_READY", "SWITCHED_ _SESSION_READY"],
+                in: PresentationTestSupport.Snapshot(bitmap: bitmap))
         }
     }
 

@@ -377,6 +377,37 @@ final class ChatConversationsTests: RecordedCase {
         try await TestSupport.eventually { source.calls >= 2 }
     }
 
+    /// A host whose helper pushes its list is not read for its rows: the push is their first read. A thread released
+    /// before any list was pushed over the connection still reads its row (its subscription may be down); one released
+    /// after a push takes the pushed row, read nowhere.
+    func testAPushingHostsReleasedThreadReadsItsRowUntilAListIsPushed() async throws {
+        let source = Source()
+        source.set(3, summary(record: 1))
+        let route = try await TestSupport.open().route
+        let conversations = list(source)
+        conversations.keptSessions = 0
+        conversations.update(ChatHostSnapshot(id: host, name: "mba2", link: .connected, route: route,
+                                              topology: try topology(agents: [3: Self.e2e]), pushesList: true))
+        let key = ChatConversationKey(host: host, node: "tmux:s:$0:%3")
+        func showAndRelease() {
+            _ = conversations.session(for: key)
+            conversations.shown(key)
+            conversations.hidden(key)
+        }
+        showAndRelease()
+        XCTAssertNil(conversations.sessions[key])
+        try await TestSupport.eventually { source.calls == 1 }
+        conversations.receive(host: host, route: route, list: Api.ChatList(chats: [
+            Api.ChatRow(chat: Self.e2e, terminal: 3, harness: "claude", busy: true, preview: "Reading the routes.", timeMs: milliseconds(2)),
+        ]))
+        XCTAssertEqual(conversations.conversation(key)?.summary.busy, true, "the pushed row")
+        showAndRelease()
+        XCTAssertNil(conversations.sessions[key])
+        await mainQueueTurn()
+        XCTAssertEqual(source.calls, 1, "a list was pushed: nothing read")
+        XCTAssertEqual(conversations.conversation(key)?.summary.busy, true)
+    }
+
     func testMarkersOfAnOlderShapeKeepWhatTheyHave() throws {
         let file = Data(#"{"version":2,"seen":{"h:c":1700000000000,"h:bad":"x"},"extra":true}"#.utf8)
         let document = try JSONDecoder().decode(ChatMarkers.Document.self, from: file)
@@ -506,11 +537,11 @@ final class ChatConversationsTests: RecordedCase {
         ChatHostSnapshot(id: host, name: "mba2", link: link, route: link == .connected ? route ?? live.route : nil, topology: tree ?? live.tree())
     }
 
-    /// A list over the real helper.
-    private func opening(_ source: Source = Source(),
+    /// A list over the real helper, terminals counted as attached once retained.
+    private func opening(_ source: Source = Source(), presence: ChatTerminalPresenceStub = ChatTerminalPresenceStub(),
                          markers: ChatMarkers = ChatMarkers(store: ChatMarkerMemoryStore()),
                          outbox: ChatOutbox = ChatOutbox(store: ChatOutboxMemoryStore())) -> ChatConversations {
-        ChatConversations(source: source, markers: markers, outbox: outbox,
+        ChatConversations(source: source, presence: presence, markers: markers, outbox: outbox,
                           drafts: ChatDraftRepository(store: ChatDraftMemoryStore()))
     }
 
@@ -647,8 +678,9 @@ final class ChatConversationsTests: RecordedCase {
         let source = Source()
         source.set(three, summary(record: 1))
         source.set(five, summary(record: 2))
+        let presence = ChatTerminalPresenceStub()
         let markers = ChatMarkers(store: ChatMarkerMemoryStore())
-        let conversations = opening(source, markers: markers)
+        let conversations = opening(source, presence: presence, markers: markers)
         conversations.update(snapshot(live))
         try await TestSupport.eventually {
             conversations.conversation(self.k3(self.host))?.summary.preview != nil
@@ -673,6 +705,7 @@ final class ChatConversationsTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(30)) { conversations.warm[self.k5(self.host)]?.busy == true }
 
         XCTAssertTrue(conversations.sessions.isEmpty, "no one else sees them")
+        XCTAssertTrue(presence.retained.isEmpty, "no terminal attached")
         await conversations.refresh(host: host)
         conversations.rebuild()
         XCTAssertEqual(conversations.conversation(k5(host))?.summary.busy, false, "the row is chat.list's, not the session's")
@@ -759,11 +792,12 @@ final class ChatConversationsTests: RecordedCase {
         XCTAssertTrue(opens(live.chats[3], route: live.route, since: start).isEmpty)
     }
 
-    /// A tap takes the warm session over: verified, its rows in the first frame, its row rebuild deferred until the
-    /// first frame is committed; the row follows it from then on.
+    /// A tap takes the warm session over: verified, its rows in the first frame, its terminal attached and its row
+    /// rebuild run as the thread's first frame is committed; the row follows it from then on.
     func testATapTakesOverAWarmSessionAndAttachesItsTerminalAsItShows() async throws {
         let live = try await live()
-        let conversations = opening()
+        let presence = ChatTerminalPresenceStub()
+        let conversations = opening(presence: presence)
         let start = asked
         conversations.update(snapshot(live))
         conversations.agentsListShown([k5(host)])
@@ -776,17 +810,22 @@ final class ChatConversationsTests: RecordedCase {
         XCTAssertTrue(conversations.warm.isEmpty)
         XCTAssertFalse(warm.holding, "verified already: nothing to hold")
         XCTAssertTrue(warm.waitsForFirstFrame, "row rebuild waits for the first frame")
+        XCTAssertTrue(presence.retained.isEmpty, "not on screen yet")
         XCTAssertTrue(conversations.session(for: k5(host)) === warm, "the screen's own ask keeps it waiting")
         XCTAssertTrue(warm.waitsForFirstFrame)
+        XCTAssertTrue(presence.retained.isEmpty)
         conversations.agentsListHidden()
         conversations.shown(k5(host))
         // Its appearance may come before the push's layout: whatever it scheduled has run now, and rebuild still waits.
         await mainQueueTurn()
         XCTAssertTrue(warm.waitsForFirstFrame, "not inside the push")
+        XCTAssertTrue(presence.retained.isEmpty, "not inside the push")
         XCTAssertTrue(conversations.session(for: k5(host)) === warm)
         XCTAssertTrue(warm.waitsForFirstFrame, "nor when the screen asks for its session again")
+        XCTAssertTrue(presence.retained.isEmpty, "nor when the screen asks for its session again")
         warm.firstFrameShown()
         XCTAssertFalse(warm.waitsForFirstFrame, "after the first frame")
+        XCTAssertEqual(presence.retained[k5(host)], live.terminals[5], "after the first frame")
         XCTAssertTrue(conversations.rebuildPending, "and the row follows it from then")
         XCTAssertTrue(conversations.pending.isEmpty)
         XCTAssertEqual(opens(live.chats[5], route: live.route, since: start).count, 1, "nothing opened again")
@@ -850,10 +889,11 @@ final class ChatConversationsTests: RecordedCase {
     }
 
     /// A thread shown without its view entering a window (no first frame reported) still gets its held answers and
-    /// its deferred row rebuild, after `holdLimit` from its showing.
+    /// its deferred terminal and row rebuild, after `holdLimit` from its showing.
     func testAThreadShownWithoutItsFirstFrameGetsItAfterTheLimit() async throws {
         let live = try await live()
-        let conversations = opening()
+        let presence = ChatTerminalPresenceStub()
+        let conversations = opening(presence: presence)
         conversations.holdLimit = .milliseconds(100)
         conversations.update(snapshot(live))
         conversations.agentsListShown([k5(host)])
@@ -863,7 +903,8 @@ final class ChatConversationsTests: RecordedCase {
         conversations.agentsListHidden()
         conversations.shown(k5(host))
         XCTAssertTrue(warm.waitsForFirstFrame)
-        try await TestSupport.eventually { !warm.waitsForFirstFrame }
+        XCTAssertTrue(presence.retained.isEmpty)
+        try await TestSupport.eventually { !warm.waitsForFirstFrame && presence.retained[self.k5(self.host)] == live.terminals[5] }
     }
 
     /// A push whose thread never shows (its tab opened on another segment, say) stops protecting its session after

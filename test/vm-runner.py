@@ -298,12 +298,11 @@ class LinuxPairingTests(unittest.TestCase):
             finally:
                 events.append(('close',))
 
-        # Without its own address the bridge dials Lima's forwarded port; with one, that VM's sshd directly.
-        for own, dialed in ((None, ('desktop', '127.0.0.1', 12345)), ('192.168.105.2', ('desktop', '192.168.105.2', 22))):
+        # The bridge dials Lima's forwarded port (a VM's own address can be refused to a background relay).
+        for dialed in (('desktop', '127.0.0.1', 12345),):
             events.clear()
             with patch.object(vm, 'run') as run, patch.object(vm, 'start'), \
                     patch.object(vm.subprocess, 'check_output', return_value=json.dumps(endpoint)), \
-                    patch.object(vm, 'lima_address', return_value=own), \
                     patch.object(vm, 'ssh_bridge', side_effect=bridge), \
                     patch.object(vm, 'linux_profile', side_effect=RuntimeError('missing tool')), \
                     patch.object(vm, 'guest') as guest:

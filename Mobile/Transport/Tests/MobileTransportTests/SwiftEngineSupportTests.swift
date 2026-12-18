@@ -2,7 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 @testable import MobileTransport
-import MobileTransportSupport
+@testable import MobileTransportSupport
 import SSHEngine
 import XCTest
 

@@ -69,6 +69,7 @@ final class MobileChatSession: Identifiable {
     /// Called when `phase` changes (the Agents list's prewarming opens one conversation at a time,
     /// `ChatConversations.advancePrewarm`).
     @ObservationIgnored var phaseChanged: ((MobileChatSession) -> Void)?
+    @ObservationIgnored let presence: (any ChatTerminalPresence)?
 
     // The conversation, as the helper names it.
     private(set) var conversation: String?
@@ -224,14 +225,14 @@ final class MobileChatSession: Identifiable {
 
     /// The helper's queue snapshot (`chat.queue`, `queue.list`); what the phone shows is `queueRows`.
     private(set) var queue: [HelperChat.Queued] = []
-    private(set) var queueBusy = false
+    private(set) var queueBusy = false { didSet { reportSending() } }
     /// Queue rows a remove or Send now is on its way for (`QueueRow.id`): out of `queueRows` at once, back if refused.
     private(set) var leaving: Set<String> = []
     private(set) var queueError: String?
 
     // Sending.
     private(set) var optimisticPrompt: ChatItem?
-    private(set) var sending = false
+    private(set) var sending = false { didSet { reportSending() } }
     /// Stop went (`stop`): from the press until the agent is idle, so the row says so at once.
     private(set) var stopping = false
     @ObservationIgnored private var stopToken: UUID?
@@ -277,9 +278,12 @@ final class MobileChatSession: Identifiable {
     @ObservationIgnored private var sendTicket = 0
     /// The chat part on this terminal's chat while open (side conversations start their forks on it).
     @ObservationIgnored private(set) var part: ChatLink?
+    @ObservationIgnored private var retained = false
     @ObservationIgnored private var reconciling = false
     /// Device queue items with a helper operation in flight (a snapshot without them proves nothing yet).
-    @ObservationIgnored private var inFlight: Set<UUID> = []
+    @ObservationIgnored private var inFlight: Set<UUID> = [] { didSet { reportSending() } }
+    /// What the terminal presence last heard: whether this conversation is sending through it (Reset terminal waits).
+    @ObservationIgnored private var reportedSending = false
     /// A drain is running; another request runs it once more when it ends.
     @ObservationIgnored private var draining = false
     @ObservationIgnored private var drainAgain = false
@@ -289,10 +293,11 @@ final class MobileChatSession: Identifiable {
     /// Called with every applied change the conversation list cares about (state, records, approvals).
     @ObservationIgnored var changed: ((MobileChatSession) -> Void)?
 
-    init(key: ChatConversationKey, hostName: String,
+    init(key: ChatConversationKey, hostName: String, presence: (any ChatTerminalPresence)? = nil,
          drafts: ChatDraftRepository = .shared, outbox: ChatOutbox = .shared) {
         self.key = key
         self.hostName = hostName
+        self.presence = presence
         self.drafts = ChatDraftCollection(repository: drafts)
         self.outbox = outbox
     }
@@ -483,6 +488,19 @@ final class MobileChatSession: Identifiable {
     var waitingForUser: Bool {
         approvals.contains { $0.pending.pending } || questions.contains { $0.blocking && !$0.submitted }
     }
+    /// Tells the terminal presence when sending starts and ends (`ChatTerminalPresence.sending`).
+    private func reportSending() {
+        let busy = sending || queueBusy || !inFlight.isEmpty
+        guard busy != reportedSending else { return }
+        reportedSending = busy
+        presence?.sending(key, busy)
+    }
+
+    /// The terminal is attached, so the helper reads its screen: chat input can be verified (ChatTerminalPresence).
+    var terminalAttached: Bool {
+        guard let presence else { return true }
+        return terminal != nil && route != nil && presence.attached(key)
+    }
     /// Codex asks an approval in its own terminal (the helper's `dialog` "approval"): its hooks are not trusted yet (or
     /// off, or fell back), so the thread says where it waits and how to bring the next ones here (docs/ios.md, Helper
     /// contract: "Surface native trust steps"). Never a guess: a Codex chat with nothing to approve says nothing.
@@ -587,6 +605,24 @@ final class MobileChatSession: Identifiable {
         defersRebuild = true
     }
 
+    /// Opened ahead of a tap (the Agents list's prewarming): the terminal is not attached until the thread shows
+    /// (`attachTerminal`), so a conversation nobody looks at holds no terminal attachment.
+    @ObservationIgnored private(set) var defersTerminal = false
+
+    func deferTerminal() {
+        guard !retained else { return }
+        defersTerminal = true
+    }
+
+    /// The verified conversation's terminal, held through the presence (`ChatTerminalPresence.retain`) once: at
+    /// verification, or for a session that deferred it, when its thread shows.
+    func attachTerminal() {
+        defersTerminal = false
+        guard phase == .verified, let route, let terminal, !retained else { return }
+        presence?.retain(key, terminal: terminal, route: route)
+        retained = true
+    }
+
     /// Notifications held back while a pushed thread builds its first frame (`holdUpdates`), in the helper's order.
     @ObservationIgnored private var held: [() -> Void]?
     @ObservationIgnored private var holdTicket = 0
@@ -622,10 +658,12 @@ final class MobileChatSession: Identifiable {
     var holding: Bool { held != nil }
 
     /// The thread's first frame is committed (`ChatThreadView.attached`, one turn after it entered a window; else the
-    /// backstop `ChatConversations.shown` starts): what the helper sent meanwhile applies, and a row rebuild deferred
-    /// for this showing (a warm session a tap took over) runs. Neither is done inside the push's layout.
+    /// backstop `ChatConversations.shown` starts): what the helper sent meanwhile applies, and a terminal and a row
+    /// rebuild deferred for this showing (a warm session a tap took over) attach and run. None of it is done inside the
+    /// push's layout.
     func firstFrameShown() {
         endHold()
+        if defersTerminal { attachTerminal() }
         guard defersRebuild else { return }
         defersRebuild = false
         // The row follows the session from now (a rebuild left out of the push, `ChatConversations.claim`).
@@ -633,7 +671,7 @@ final class MobileChatSession: Identifiable {
     }
 
     /// Something waits for the first frame (`firstFrameShown`).
-    var waitsForFirstFrame: Bool { holding || defersRebuild }
+    var waitsForFirstFrame: Bool { holding || defersRebuild || defersTerminal }
 
     private func deliver(_ update: @escaping () -> Void) {
         if held != nil { held?.append(update) } else { update() }
@@ -665,6 +703,8 @@ final class MobileChatSession: Identifiable {
     private func closeObservation() {
         part?.close()
         part = nil
+        if retained { presence?.release(key) }
+        retained = false
     }
 
     /// Input pauses; requests from the old subscription can no longer be answered.
@@ -770,6 +810,7 @@ final class MobileChatSession: Identifiable {
         if let error = history.state_error, error.code == "setup" {
             phase = .paused(error.localizedDescription)
         }
+        if !wasVerified, phase == .verified, !defersTerminal { attachTerminal() }
         if history.history_pending {
             loadingHistory = latest.isEmpty && named != nil
             historyPending = loadingHistory
@@ -1059,13 +1100,13 @@ final class MobileChatSession: Identifiable {
     func route(steer: Bool, command: Bool = false) -> Route {
         guard phase == .verified, route != nil, terminal != nil else { return .outbox }
         if command { return idle ? .prompt : .queue }
-        if steer, working { return .steer }
-        if working || sending || !queueRows.isEmpty || waitingForUser { return .queue }
+        if steer, working, terminalAttached { return .steer }
+        if working || sending || !queueRows.isEmpty || waitingForUser || !terminalAttached { return .queue }
         return .prompt
     }
 
     /// Nothing runs and nothing waits for the user: a command can go now.
-    private var idle: Bool { !working && !sending && !waitingForUser && !loadingHistory }
+    private var idle: Bool { !working && !sending && !waitingForUser && terminalAttached && !loadingHistory }
 
     /// The composer's text and attachments, sent by `route(steer:)`. The draft leaves the composer only once its
     /// destination took it (for the queue, once it is saved on the device); a failure restores it, attachments too.
@@ -1221,6 +1262,7 @@ final class MobileChatSession: Identifiable {
     private func unsentReason(_ error: any Error) -> String {
         switch (error as? HelperFailure)?.code {
         case "input": "Not sent: \(agentName) was not ready for input. Send it again or discard it."
+        case "terminal_unavailable": "Not sent: the terminal was not attached. Send it again or discard it."
         default: "Not sent: \(error.localizedDescription) Send it again or discard it."
         }
     }
@@ -1303,6 +1345,8 @@ final class MobileChatSession: Identifiable {
     /// Helper refusals in the thread's words.
     private func explain(_ error: any Error) -> String {
         switch (error as? HelperFailure)?.code {
+        case "terminal_unavailable":
+            "The terminal is not attached yet, so \(agentName) cannot take input. Your draft is preserved."
         case "input":
             "\(agentName) is not ready for input yet. Your draft is preserved."
         default: error.localizedDescription

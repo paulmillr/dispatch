@@ -11,6 +11,11 @@ struct TerminalCell {
     var wide: Cell.Wide
 }
 
+extension TerminalPresence {
+    /// The active screen's text, as the emulator holds it.
+    var activeText: String { session.locked { String(decoding: session.surface.readText(.active), as: UTF8.self) } }
+}
+
 extension TerminalSession {
     /// A session at a known grid: `columns` x `rows` cells of the default font at scale 3, no padding beyond the
     /// configuration's.

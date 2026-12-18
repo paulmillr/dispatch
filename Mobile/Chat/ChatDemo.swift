@@ -59,7 +59,7 @@ enum ChatDemo {
             let chat = ChatConversations.conversation(UInt32(11 + index * 2))
             markers.document.seen[ChatMarkers.seenKey(host: host, conversation: chat)] = index == 4 ? .max : 0
         }
-        let conversations = ChatConversations(markers: ChatMarkers(store: markers),
+        let conversations = ChatConversations(presence: ChatTerminalPresenceStub(), markers: ChatMarkers(store: markers),
                                               outbox: memory, drafts: ChatDraftRepository(store: DraftStore()))
         let link: HostLink = screen == "M4c" ? .reconnecting(attempt: 3, since: Date().addingTimeInterval(-14)) : .connected
         if screen == "M4c" {

@@ -86,10 +86,10 @@ enum ChatFixture {
 @MainActor
 extension XCTestCase {
     /// A session of `row`'s conversation, its terminal and chat known, its host not reached: before its `chat.open`.
-    func unopened(_ row: Api.ChatRow, key: ChatConversationKey? = nil,
+    func unopened(_ row: Api.ChatRow, key: ChatConversationKey? = nil, presence: (any ChatTerminalPresence)? = nil,
                   outbox: ChatOutbox = ChatOutbox(store: ChatOutboxMemoryStore())) -> MobileChatSession {
         let chat = MobileChatSession(key: key ?? ChatConversationKey(host: UUID(), node: "native:\(row.terminal ?? 0)"),
-                                     hostName: "fixture",
+                                     hostName: "fixture", presence: presence,
                                      drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: outbox)
         chat.update(terminal: row.terminal.map(UInt64.init), chat: row.chat)
         addTeardownBlock { @MainActor in chat.update(link: .disconnected, route: nil) }
@@ -392,9 +392,9 @@ extension MobileChatSession {
 extension MobileChatSession {
     static func scripted(_ helper: ScriptedHelper, host: UUID = UUID(), outbox: ChatOutbox = ChatOutbox(store: ChatOutboxMemoryStore()),
                          drafts: ChatDraftRepository = ChatDraftRepository(store: ChatDraftMemoryStore()),
-                         connected: Bool = true) -> MobileChatSession {
+                         presence: (any ChatTerminalPresence)? = nil, connected: Bool = true) -> MobileChatSession {
         let session = MobileChatSession(key: ChatConversationKey(host: host, node: ChatFixture.node), hostName: "mba2",
-                                        drafts: drafts, outbox: outbox)
+                                        presence: presence, drafts: drafts, outbox: outbox)
         session.update(terminal: 7, binding: ChatFixture.topologyBinding)
         if connected { session.update(link: .connected, client: helper.client) }
         else { session.update(link: .reconnecting(attempt: 1, since: Date()), client: nil) }

@@ -54,10 +54,10 @@ final class HelperInputQueue<Keys: Sendable>: Sendable {
       guard let reply = await ordered(item) else { return nil }
       return { await reply() }
     }
-    self.idle = {
-      if Thread.isMainThread { MainActor.assumeIsolated { idle() } }
-      else { Task { @MainActor in idle() } }
-    }
+    // Always on a later main-actor turn, never inside the caller's (a `cancel()` on the main thread): the Mac's idle
+    // retires the pane's flight (Pane.flight), which `Pane.flush`/`drain` read before a route closes. Run at once, it
+    // retired the flight in the middle of the close that cancelled it and changed the order of the closes after it.
+    self.idle = { Task { @MainActor in idle() } }
   }
 
   /// Runs `work`, suspending until it calls `out` (or returns), and returns a reply closure awaiting its completion.

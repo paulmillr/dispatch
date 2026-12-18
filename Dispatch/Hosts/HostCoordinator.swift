@@ -44,8 +44,8 @@ final class HostCoordinator {
     }
 
     var hasActiveSSHConnections: Bool {
-        !pendingHosts.isEmpty || bindings.values.contains { !$0.integrated }
-            || reconnect.states.values.contains { $0.reconnecting }
+        // A login a pane's helper only observed (not integrated) has no process of the app's to end: it never counted.
+        !pendingHosts.isEmpty || reconnect.states.values.contains { $0.reconnecting }
     }
 
     var remoteSurfaces: Set<UUID> {

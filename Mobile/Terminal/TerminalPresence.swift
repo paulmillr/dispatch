@@ -4,8 +4,9 @@ import Synchronization
 import UIKit
 @preconcurrency import Term
 
-/// One terminal node of a host on the phone, attached whether or not a view shows it. The presence attaches its feed,
-/// draws helper states (or parses scripted output in DEBUG/tests) into its `TerminalSession` (frames only while a
+/// One terminal node of a host on the phone, attached whether or not a view shows it: the Chat segment holds it too,
+/// since the helper verifies chat input against the screen it reads only while a client attaches the terminal
+/// (docs/ios.md, Helper contract). The presence attaches its feed, draws helper states (or parses scripted output in DEBUG/tests) into its `TerminalSession` (frames only while a
 /// `TerminalHostView` shows it), answers the program through the feed, and keeps the scroll model and what the header
 /// shows (title, directory, the end).
 @MainActor @Observable
@@ -20,12 +21,20 @@ final class TerminalPresence {
     /// The attachment ended: the process exited or the attachment failed.
     private(set) var ended: TerminalFeedEvent?
     private(set) var attached = false
+    /// The conversations sending through this terminal now (`chat.send`, a queue start, an answer: the helper verifies
+    /// them against the screen of this attachment). Reset terminal waits for them.
+    private(set) var chatSends: Set<AnyHashable> = []
+    var chatSending: Bool { !chatSends.isEmpty }
     /// The view's own grid, the size `resize` asks for.
     @ObservationIgnored private var available: TerminalFeedSize?
     /// The view's grid waiting for its run to settle (`resizeQuiet`) before the feed gets it.
     @ObservationIgnored private var resizing: Task<Void, Never>?
     /// The grid the feed last got (or attached at).
     @ObservationIgnored private var sent: TerminalFeedSize?
+    /// No view uses it, only a chat (`TerminalPresences` sets it before `start`): its attach is hidden.
+    @ObservationIgnored var hidden = false
+    /// Attached hidden, no size sent yet: the first view sends the one it lays out.
+    @ObservationIgnored private var unsized = false
     /// A run of grid changes (a live window resize, a pinch, the keyboard's frames) reaches the server once, at its
     /// last size, when none has come for this long: each resize makes tmux and the program redraw, and the redraws of
     /// sizes the view has already left arrived after it and repainted the screen at the wrong size, several times over.
@@ -132,6 +141,14 @@ final class TerminalPresence {
         request(size)
     }
 
+    /// A view uses it now: a hidden attach gets its size (the view sends `show(true)` itself as it comes on screen).
+    func viewed() {
+        hidden = false
+        guard attached, unsized else { return }
+        unsized = false
+        resize(available ?? session.currentSize)
+    }
+
     /// The feed gets `size` once the run it belongs to settles (`resizeQuiet`); a run that ends where it began sends
     /// nothing.
     private func request(_ size: TerminalFeedSize) {
@@ -157,8 +174,12 @@ final class TerminalPresence {
         // A later attachment repaints the whole screen; the last one stays shown until its first output arrives, so a
         // terminal shown again (or reattached after a reconnect) never flashes empty.
         let repaint = attachments > 1
-        sent = session.currentSize
-        let stream = feed.attach(session.currentSize)
+        // Only a chat holds it: attached hidden (the helper paces a pane nobody shows) and at no size of its own (a
+        // tmux window another client shares keeps its size) until a view shows it (`viewed`).
+        unsized = hidden
+        sent = hidden ? nil : session.currentSize
+        let stream = hidden ? (feed as? MobilePaneFeed)?.attach(session.currentSize, hidden: true) ?? feed.attach(session.currentSize)
+            : feed.attach(session.currentSize)
         inbox = TerminalInbox(limit: Self.inboxLimit)
         let session = session, inbox = inbox, attachment = attachments, feed = feed
         let (signals, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -246,13 +267,21 @@ final class TerminalPresence {
     /// Reset terminal (the key bar's menu): a new attachment of the same feed, whose first output repaints a terminal
     /// fully reset (RIS) from the server's screen and history, as a reattach does. A presence not attached resets the
     /// emulator alone (Ghostty's `reset`).
+    /// A send in flight (`chatSending`) refuses it: the reattach would end the attach the helper is verifying the
+    /// send against.
     func resetTerminal() {
+        guard !chatSending else { return }
         guard attached else {
             session.fullReset()
             return
         }
         // A reattach of the same feed: the server's history position starts over.
         reattach(feed)
+    }
+
+    /// A conversation (`token`) started or finished sending through this terminal.
+    func chat(_ token: AnyHashable, sending: Bool) {
+        if sending { chatSends.insert(token) } else { chatSends.remove(token) }
     }
 
     /// The same terminal through a new feed: node ids are per helper process, so after a reconnect Tabs finds the
@@ -398,13 +427,13 @@ final class TerminalInbox: Sendable {
     }
 }
 
-/// The presences of the terminals the phone shows, by host and topology key: a reconnect hands the same presence the
-/// new helper's feed.
+/// The presences of the terminals the phone shows or chats with, by host and topology key: the Terminal segment and
+/// the Chat stream share one per node, and a reconnect hands the same presence the new helper's feed.
 ///
 /// A presence is attached only while something uses it (`retain`/`release`): the Terminal segment while it is on
-/// screen, or a live plain shell tab. When the last user lets go the attachment ends
-/// but the presence keeps its last screen, so showing the terminal again draws it at
-/// once while the new attachment repaints it. A reconnect reattaches only presences in use.
+/// screen, a live plain shell tab, or a conversation while its chat needs the terminal attached (`TerminalChatPresence`).
+/// When the last user lets go the attachment ends but the presence keeps its last screen, so showing the terminal
+/// again draws it at once while the new attachment repaints it. A reconnect reattaches only presences in use.
 @MainActor
 final class TerminalPresences {
     struct Key: Hashable, Sendable {
@@ -414,8 +443,9 @@ final class TerminalPresences {
     }
 
     private var presences: [Key: TerminalPresence] = [:]
-    /// How many users each presence has (absent: none).
+    /// How many users each presence has (absent: none), and how many of them show it (the others are chats).
     private var users: [Key: Int] = [:]
+    private var viewers: [Key: Int] = [:]
 
     func presence(_ key: Key) -> TerminalPresence? { presences[key] }
 
@@ -446,6 +476,7 @@ final class TerminalPresences {
         #endif
         if let existing = presences[key] {
             let part = existing.feed as? MobilePaneFeed
+            existing.hidden = !viewed(key)
             if terminal.map({ $0 != part?.terminal }) == true || route.map({ $0 != part?.route }) == true {
                 existing.reattach(feed())
                 if inUse(key) { existing.start() }
@@ -455,22 +486,31 @@ final class TerminalPresences {
             return existing
         }
         let presence = TerminalPresence(feed: feed(), grid: grid)
+        presence.hidden = !viewed(key)
         presences[key] = presence
         if inUse(key) { presence.start() }
         return presence
     }
 
-    /// One more user of the node's presence: it attaches (when it exists and its attachment has not ended).
-    func retain(_ key: Key) {
+    /// Whether a view uses the node's presence (not only a chat).
+    private func viewed(_ key: Key) -> Bool { (viewers[key] ?? 0) > 0 }
+
+    /// One more user of the node's presence: it attaches (when it exists and its attachment has not ended). `viewing`:
+    /// a view that shows it; a chat's hold is not (its attach starts hidden: `TerminalPresence.hidden`).
+    func retain(_ key: Key, viewing: Bool = true) {
         users[key, default: 0] += 1
+        if viewing { viewers[key, default: 0] += 1 }
         guard let presence = presences[key] else { return }
+        if viewing { presence.viewed() }
         if !presence.attached, presence.ended == nil {
+            presence.hidden = !viewed(key)
             presence.start()
         }
     }
 
     /// One user fewer: the last one detaches the presence, which keeps its screen for the next time it shows.
-    func release(_ key: Key) {
+    func release(_ key: Key, viewing: Bool = true) {
+        if viewing, let count = viewers[key] { viewers[key] = count > 1 ? count - 1 : nil }
         guard let count = users[key] else { return }
         if count > 1 {
             users[key] = count - 1
@@ -483,6 +523,7 @@ final class TerminalPresences {
     /// The node closed: stop observing it and forget it.
     func close(_ key: Key) {
         users[key] = nil
+        viewers[key] = nil
         presences.removeValue(forKey: key)?.stop()
     }
 

@@ -355,6 +355,7 @@ def stop(root, captures=None):
     if claude:
         kill(claude, 'serve --state ' + str(root / 'cl'))
     stop_sshd(root)
+    stop_strays(root)
     git_gate(root, '')
     # Folders the login may not list (files_fixture's `bad/x`) would stop the root's removal: they get their modes back.
     for folder, names, _ in os.walk(root):
@@ -886,6 +887,39 @@ def helper_age(process):
     except ValueError:
         started = datetime.datetime.min
     return started, process['pid']
+
+
+def home_helpers(root):
+    """The pids of processes running a helper installed in the fixture's private home (`<home>/.dispatch/...`), whatever
+    their arguments: only this fixture's, never anything else on this Mac."""
+    live = root / 'live.json'
+    home = (Path(json.loads(live.read_text())['home']) if live.is_file() else root / 'home').resolve()
+    found = []
+    for row in subprocess.check_output(['/bin/ps', '-axo', 'pid=,command='], text=True).splitlines():
+        words = row.strip().split(None, 1)
+        if len(words) == 2 and words[1].split() and Path(words[1].split()[0]).resolve().is_relative_to(home / '.dispatch'):
+            found.append(int(words[0]))
+    return found
+
+
+def stop_strays(root):
+    """Helpers that outlived their SSH session (the daemonized `dispatch-helper udp`, an agent launch it kept): ended,
+    after a grace period killed, so a stopped fixture leaves nothing of its own running."""
+    pids = home_helpers(root)
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + 3
+    while pids and time.monotonic() < deadline:
+        time.sleep(0.05)
+        pids = [pid for pid in pids if pid in home_helpers(root)]
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 def udp_helpers(root):

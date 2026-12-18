@@ -49,8 +49,12 @@ from ios_simulator import find_simulator  # noqa: E402
 JOURNAL = Path('/tmp/dt-journal')
 CORPUS = ROOT / 'replays/ios'
 STAGE = ROOT / 'build/ios-captures'
-# The capture tool (dispatch-helper capture store), the Debug helper the phone's build bundles.
-TOOL = ROOT / 'build/helper-rust/bin/darwin-arm64'
+# The capture tool (dispatch-helper capture store): the Debug helper built with captures, from its own variant. The
+# shared bin/ holds whatever was built last, and a Release build (vm.py's host build) replaces it with one that has no
+# `capture` (seen: a Mac suite running beside an iPhone capture stored nothing).
+TOOL = next((path for path in (ROOT / 'build/helper-rust/variants/local-capture/darwin-arm64',
+                               ROOT / 'build/helper-rust/bin/darwin-arm64') if path.is_file()),
+            ROOT / 'build/helper-rust/bin/darwin-arm64')
 TARGET = 'DispatchMobileTests'
 SCRIPTS = 'DispatchMobileScripts'
 SCRIPT_TESTS = ROOT / 'test/ios-release.test.py'
@@ -491,6 +495,10 @@ def run_sharded(args, platform, scheme, simulator_platform, primary_udid, record
           f'(planned loads: {[round(l) for l in loads]}s)', flush=True)
     fixture_lock = ROOT / 'build/ios-fixture-start.lock'
     fixture_lock.parent.mkdir(parents=True, exist_ok=True)
+    # Signals reach the main thread only: on Ctrl-C or SIGTERM it ends the lanes' xcodebuild runs and waits for their
+    # `finally`s, which stop their live fixtures; a lane not started yet starts none. (Cut off at exit instead, a lane
+    # left its fixture's sshd, tmux server and helpers running.)
+    lanes, lanes_lock, interrupted = {}, threading.Lock(), threading.Event()
 
     def run_lane(index, shard_udid, shard_map):
         lane_selectors = [sel for cls in sorted(shard_map) for sel in shard_map[cls]]
@@ -510,6 +518,8 @@ def run_sharded(args, platform, scheme, simulator_platform, primary_udid, record
         try:
             with fixture_lock.open('a') as guard:
                 fcntl.flock(guard, fcntl.LOCK_EX)
+                if interrupted.is_set():
+                    raise KeyboardInterrupt
                 lane_env, stop = live_fixture(lane_selectors, lane_corpus, lane_env,
                                               fixture_id=f'{os.getpid()}-s{index + 1}', stage=STAGE)
             lane_cmd = ['xcodebuild', '-xctestrun', str(plan),
@@ -517,9 +527,15 @@ def run_sharded(args, platform, scheme, simulator_platform, primary_udid, record
                         '-parallel-testing-enabled', 'NO', *XCTEST_LIMITS,
                         *[f'-only-testing:{sel}' for sel in lane_selectors],
                         'test-without-building']
-            with lane_log.open('w') as stream:
-                status = subprocess.run(lane_cmd, cwd=ROOT, env=lane_env,
-                                        stdout=stream, stderr=subprocess.STDOUT).returncode
+            with lane_log.open('w') as stream, lanes_lock:
+                if interrupted.is_set():
+                    raise KeyboardInterrupt
+                lanes[index] = subprocess.Popen(lane_cmd, cwd=ROOT, env=lane_env, stdout=stream, stderr=subprocess.STDOUT)
+            try:
+                status = lanes[index].wait()
+            finally:
+                with lanes_lock:
+                    lanes.pop(index, None)
         finally:
             if stop:
                 lane_left = stop()
@@ -539,17 +555,32 @@ def run_sharded(args, platform, scheme, simulator_platform, primary_udid, record
     all_left = []
     combined_durations = {}
     last_log, last_text = build_log, ''
-    with ThreadPoolExecutor(max_workers=actual_shards) as pool:
-        futures = [pool.submit(run_lane, i, u, m) for i, (u, m) in enumerate(zip(udids, shard_maps))]
+    pool = ThreadPoolExecutor(max_workers=actual_shards)
+    futures = [pool.submit(run_lane, i, u, m) for i, (u, m) in enumerate(zip(udids, shard_maps))]
+    try:
+        results = [future.result() for future in futures]
+    except BaseException:
+        interrupted.set()
+        with lanes_lock:
+            running = list(lanes.values())
+        for process in running:
+            process.terminate()
         for future in futures:
-            lane_status, lane_ran, lane_durations, lane_left, lane_log, lane_text = future.result()
-            overall_status = overall_status or lane_status
-            ran.update(lane_ran)
-            for cls, sec in lane_durations.items():
-                combined_durations[cls] = combined_durations.get(cls, 0.0) + sec
-            all_left.extend(lane_left)
-            if lane_status:
-                last_log, last_text = lane_log, lane_text
+            try:
+                future.result()
+            except BaseException:
+                pass
+        raise
+    finally:
+        pool.shutdown(wait=True)
+    for lane_status, lane_ran, lane_durations, lane_left, lane_log, lane_text in results:
+        overall_status = overall_status or lane_status
+        ran.update(lane_ran)
+        for cls, sec in lane_durations.items():
+            combined_durations[cls] = combined_durations.get(cls, 0.0) + sec
+        all_left.extend(lane_left)
+        if lane_status:
+            last_log, last_text = lane_log, lane_text
     if combined_durations:
         save_ios_timings(combined_durations)
     return finish(ran, selectors, allowed, cases, suite, overall_status, last_log, last_text,
@@ -606,8 +637,17 @@ def replays(args, platform, *, journal=None):
 
 def store(corpus, failed=False):
     """The capture's passed cases (`failed`: all of them) into `corpus` (capture store); prints what it left out."""
-    stored = subprocess.run([str(TOOL), 'capture', 'store', str(STAGE), str(corpus)] + (['--failed'] if failed else []),
-                            stdout=subprocess.PIPE, text=True)
+    if Path(corpus).resolve().is_relative_to((ROOT / 'replays').resolve()):
+        # The corpus is public: scrubbed first, as the Mac's (test/xcode.py), so its pre-push check passes.
+        import scrub
+        try:
+            stored = scrub.store(STAGE, corpus, TOOL, failed)
+        except SystemExit as error:
+            print(error, file=sys.stderr, flush=True)
+            return False
+    else:
+        stored = subprocess.run([str(TOOL), 'capture', 'store', str(STAGE), str(corpus)] + (['--failed'] if failed else []),
+                                stdout=subprocess.PIPE, text=True)
     print(''.join(line + '\n' for line in stored.stdout.splitlines() if not line.startswith('pass\t')), end='', flush=True)
     return stored.returncode == 0
 

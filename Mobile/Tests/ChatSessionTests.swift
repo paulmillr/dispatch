@@ -120,6 +120,19 @@ final class ChatSessionTests: RecordedCase {
         XCTAssertTrue(helper.requests("queue.add").isEmpty)
     }
 
+    func testAnUnattachedTerminalSaysSoInsteadOfARawError() async throws {
+        let helper = ScriptedHelper()
+        script(helper) { request in
+            request.method == "chat.send" ? .error(code: "terminal_unavailable", message: "The terminal shows no screen to act on") : nil
+        }
+        let chat = try await opened(helper, records: [])
+        chat.drafts.edit(text: "hello")
+        chat.send()
+        try await TestSupport.eventually { chat.failure != nil }
+        XCTAssertEqual(chat.failure, "The terminal is not attached yet, so Claude Code cannot take input. Your draft is preserved.")
+        XCTAssertEqual(helper.requests("chat.send").count, 1)
+    }
+
     private let conversation = "00000000-0000-4000-8000-000000000201"
 
     /// The phone's session of a conversation started with `prompt` on the fixture's host, open.
@@ -132,6 +145,57 @@ final class ChatSessionTests: RecordedCase {
     }
 
     private func texts(_ chat: MobileChatSession) -> [String] { chat.transcript.rows.map(\.item.text) }
+
+    /// Screen ownership is unconditional in the typed helper protocol; the real pane still stays attached for Chat.
+    func testATerminalOfAHelperReadingItsScreensIsRetainedWithTheHellosFeatures() async throws {
+        let route = try await TestSupport.open().route
+        let row = try await TestSupport.claude("Say hello for the case", route: route)
+        let terminal = try XCTUnwrap(row.terminal)
+        let key = ChatConversationKey(host: System.uuid(), node: "native:\(terminal)")
+        let presences = TerminalPresences()
+        let retained = TerminalPresences.Key(host: key.host, node: key.node)
+        addTeardownBlock { @MainActor in presences.close(retained) }
+        let chat = MobileChatSession(key: key, hostName: "fixture", presence: TerminalChatPresence(presences: presences),
+                                     drafts: ChatDraftRepository(store: ChatDraftMemoryStore()),
+                                     outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
+        let before = AppHelper.asked.withLock { $0.count }
+        _ = try await TestSupport.open(chat, row, route: route)
+        try await TestSupport.eventually(timeout: .seconds(30)) { chat.terminalAttached && !chat.working && chat.transcript.rows.count == 2 }
+        XCTAssertTrue(presences.inUse(retained))
+        XCTAssertEqual((presences.presence(retained)?.feed as? MobilePaneFeed)?.terminal, UInt64(terminal))
+        XCTAssertTrue(chat.terminalAttached)
+        XCTAssertEqual(chat.route(steer: false), .prompt)
+        let attached: [Api.PtyOpenParams] = AppHelper.asked.withLock { asks in asks.dropFirst(before).compactMap { ask in
+            guard ask.route == route, case .pty(.open(let p)) = ask.command else { return nil }
+            return p
+        } }
+        XCTAssertEqual(attached.map(\.pane), [terminal])
+    }
+
+    /// The conversation is real; only the presence's attachment is held back (a stub), as in the upstream presence test.
+    func testInputWaitsForThePublishedScreenOfItsTerminal() async throws {
+        let route = try await TestSupport.open().route
+        let row = try await TestSupport.claude("Say hello for the case", route: route)
+        let terminal = try XCTUnwrap(row.terminal)
+        let presence = ChatTerminalPresenceStub()
+        presence.publishes = false
+        let chat = MobileChatSession(key: ChatConversationKey(host: System.uuid(), node: "native:\(terminal)"),
+                                     hostName: "fixture", presence: presence,
+                                     drafts: ChatDraftRepository(store: ChatDraftMemoryStore()),
+                                     outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
+        chat.update(link: .connected, route: route)
+        chat.update(terminal: UInt64(terminal), chat: row.chat)
+        XCTAssertTrue(presence.retained.isEmpty, "Nothing attaches before ownership is verified")
+        _ = try await TestSupport.open(chat, row, route: route)
+        try await TestSupport.eventually(timeout: .seconds(30)) { chat.transcript.rows.count == 2 && !chat.working }
+        XCTAssertEqual(presence.retained, [chat.key: UInt64(terminal)], "A verified conversation keeps its terminal attached")
+        XCTAssertFalse(chat.terminalAttached)
+        XCTAssertEqual(chat.route(steer: false), .queue, "No screen yet: the message queues instead of failing")
+        presence.publishes = true
+        XCTAssertEqual(chat.route(steer: false), .prompt)
+        chat.update(link: .reconnecting(attempt: 1, since: Date()), route: nil)
+        XCTAssertTrue(presence.retained.isEmpty)
+    }
 
     func testAMessageTypedForAnotherConversationWaitsForTheUser() async throws {
         let route = try await TestSupport.open().route
@@ -1581,6 +1645,44 @@ final class ChatSessionTests: RecordedCase {
         XCTAssertEqual(chat.transcript.rows.count, 2)
     }
 
+    /// A session opened ahead of a tap attaches no terminal until its thread's first frame is committed: the composer
+    /// queues meanwhile, as it does while a terminal attaches, the first frame is laid out without attaching, and the
+    /// terminal attaches just after it; the thread never says it is attaching one.
+    func testADeferredTerminalAttachesAfterTheFirstFrame() async throws {
+        let route = try await TestSupport.open().route
+        let (row, _) = try await claudeConversation("Say hello for the deferred terminal", route: route)
+        let presence = ChatTerminalPresenceStub()
+        let chat = unopened(row, presence: presence)
+        chat.deferTerminal()
+        chat.update(link: .connected, route: route)
+        try await TestSupport.eventually(timeout: .seconds(30)) { chat.phase == .verified && !chat.loadingHistory }
+        XCTAssertTrue(presence.retained.isEmpty, "no terminal attached")
+        XCTAssertFalse(chat.terminalAttached)
+        XCTAssertTrue(chat.defersTerminal)
+        XCTAssertEqual(chat.route(steer: false), .queue, "a send waits for the attachment")
+
+        AccessibilityLabelTests.enableAccessibility()
+        let found = await TestSupport.windowScene()
+        let window = UIWindow(windowScene: try XCTUnwrap(found))
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.rootViewController = UIHostingController(rootView: NavigationStack {
+            ChatThreadView(session: chat, space: "app", directory: "/work/app")
+        })
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        // The first frame was laid out in this turn, its view in the window: nothing attached inside it.
+        XCTAssertTrue(presence.retained.isEmpty, "not inside the first frame's layout")
+        XCTAssertTrue(chat.defersTerminal)
+        try await TestSupport.eventually { presence.retained[chat.key] == UInt64(row.terminal ?? 0) }
+        XCTAssertFalse(chat.defersTerminal)
+        XCTAssertTrue(chat.terminalAttached)
+        XCTAssertEqual(chat.route(steer: false), .prompt)
+        XCTAssertFalse(AccessibilityLabelTests.elements(in: window).contains {
+            $0.accessibilityLabel?.hasPrefix("Attaching the terminal") == true
+        })
+    }
+
     /// A queued bubble's Edit (M5c): the message into the composer, the draft there set aside; Cancel brings the draft
     /// back untouched, the composer's ✓ saves the text in the message's place (by its revision). A message that went out
     /// meanwhile keeps the edit as the draft, with the reason.
@@ -1806,7 +1908,10 @@ extension ChatSessionTests {
         try await TestSupport.eventually { chat.uploads.isEmpty && chat.drafts.current.attachments.count == 1 }
         let stored = try XCTUnwrap(chat.drafts.current.attachments.first?.path)
         let route = try XCTUnwrap(chat.route)
-        _ = try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: HelperGrant.capabilities(chat: false)), route: route)
+        // Sending refused (agent.submit gone) while the chat stays readable: taking Chat away whole (agent.inspect) has
+        // the helper drop the session's chat objects unannounced, and their closes at teardown are then refused.
+        let refusingSends = HelperGrant.capabilities(chat: true).filter { $0 != Api.PermissionCapabilityNames.agentSubmit }
+        _ = try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: refusingSends), route: route)
         chat.drafts.edit(text: "Compare with this")
         chat.send()
         XCTAssertTrue(chat.drafts.current.attachments.isEmpty)

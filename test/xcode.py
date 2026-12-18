@@ -38,13 +38,12 @@ PREBUILT_PRODUCTS = ('build/Build/Products/Debug/Dispatch.app', 'build/Build/Pro
 # Machine facts (home, temp dir, the bundle and checkout, the account, the machine's name and memory, variables) come
 # from System: read anywhere else they name this Mac in recorded requests, or meet recorded values with live ones, which
 # then replay nowhere else (docs/replay.md). The terminal engine gets them from the app; only its standalone parts (the
-# passwd entry, the HOME fallback, its own view) and its live Kitty media file access (the temp dir) read them itself.
+# passwd entry, the HOME fallback) read them itself; Kitty media files are the helper's to read.
 MACHINE = re.compile(r'ProcessInfo\.processInfo\.environment|NSHomeDirectory\(|homeDirectoryForCurrentUser|temporaryDirectory|resolvingSymlinksInPath'
                      r'|NSTemporaryDirectory\(|NSUserName\(|Bundle\.main\.(?!object\(|bundleIdentifier)|fileURLWithPath: #filePath'
                      r'|gethostname\(|physicalMemory|processInfo\.hostName|getpwuid|Machine\.current')
 SYSTEM = {'Dispatch/Helper/System.swift', 'Dispatch/Helper/AppReplay.swift', 'Vendor/Term/Sources/TermApple/Launch.swift',
-          'Vendor/Term/Sources/TermApple/Theme.swift', 'Vendor/Term/Sources/TermApple/TerminalView.swift',
-          'Vendor/Term/Sources/TermApple/KittyMedia.swift'}
+          'Vendor/Term/Sources/TermApple/Theme.swift'}
 # A repeated key traps `Dictionary(uniqueKeysWithValues:)`, and the app's keys often come from a helper, a host, a model or
 # a transcript, any of which may repeat one: app sources use `uniquingKeysWith:`, or say on the line why the keys are
 # unique (`// unique-keys: <why>`). Test sources are not checked.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-shell audit using production Swift/Rust startup generators.
+"""Real-shell audit using the production Rust startup generator.
 
 macOS: python3 test/shell-config-audit.py -v
 Optional: AUDIT_FISH=/path/to/fish AUDIT_BASH=/path/to/bash RUSTC=/path/to/rustc

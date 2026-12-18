@@ -30,6 +30,21 @@ struct AgentProcess: Equatable, Codable, Sendable {
         return AgentProcess(executable: executable, pid: pid, startedSeconds: info.startedSeconds, startedMicroseconds: info.startedMicroseconds)
     }
     var alive: Bool { Self.capture(pid) == self }
+    /// Whether `process` still runs, read as one recorded value (`process.alive`): a replay answers what the recording
+    /// saw, never this Mac's process table. nil: no process.
+    static func alive(_ process: AgentProcess?) -> Bool {
+        guard let process else { return false }
+        return System.process("alive", process) { process.alive }
+    }
+    /// The process's working directory, while it is still the process captured (an SSH launcher's, for its new shells).
+    var directory: String? { System.process("directory", self) { () -> String? in
+        guard alive else { return nil }
+        var info = proc_vnodepathinfo()
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, Int32(MemoryLayout.size(ofValue: info))) == MemoryLayout.size(ofValue: info),
+              alive else { return nil }
+        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return path.hasPrefix("/") ? path : nil
+    } }
     func owns(foreground: UInt64) -> Bool { alive && foreground > 1 && UInt64(max(0, System.process("group", pid) { getpgid(pid) })) == foreground }
 }
 

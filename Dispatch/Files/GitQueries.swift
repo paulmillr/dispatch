@@ -333,8 +333,7 @@ enum GitStatusEnricher {
             if known == nil, asked < sizedBinaries {
                 asked += 1
                 do {
-                    let found = try await queries.sizes(change)
-                    known = Sized(old: found.old, new: found.new, stamp: stamp)
+                    if let found = try await queries.sizes(change) { known = Sized(old: found.old, new: found.new, stamp: stamp) }
                 } catch {
                     try Task.checkCancellation()
                 }

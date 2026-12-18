@@ -189,6 +189,8 @@ final class SSHStatisticsStore {
     final class Series {
         let scope: SSHIntegrationScope
         var latest: SSHStatisticsSample?
+        /// The connection `latest` came from: only its own next sample keeps its CPU rate (`start`).
+        @ObservationIgnored var latestConnection: SSHConnectionID?
         var disks: [SSHStatisticsDisk]?
         var processes: [HostProcess]?
         var processesPartial = false
@@ -424,12 +426,14 @@ final class SSHStatisticsStore {
                         guard !Task.isCancelled, entry.generation == generation, entry.providers[provider.id] === provider else { return }
                         let counters = sample.counters
                         var latest = sample
-                        // Keep the last CPU rate visible if a sample arrives without a fresh rate,
-                        // while leaving the history point missing.
-                        if latest.cpu == nil, let previous = entry.latest {
+                        // A cadence switch can sample twice within one remote counter tick: keep the last CPU rate on
+                        // screen, leaving the history point missing. Only the same connection's: `remove` keeps `latest`
+                        // across a reconnect, whose host may have restarted since.
+                        if latest.cpu == nil, entry.latestConnection == provider.id, let previous = entry.latest {
                             latest.cpu = previous.cpu; latest.cores = previous.cores
                         }
                         entry.latest = latest
+                        entry.latestConnection = provider.id
                         var point = Point(date: sample.date, cpu: sample.cpu)
                         if let used = counters.memoryUsed, let total = counters.memoryTotal, total > 0, used <= total {
                             point.memoryPercent = Double(used) / Double(total) * 100
