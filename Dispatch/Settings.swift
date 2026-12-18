@@ -220,7 +220,8 @@ enum InterfaceFont: String, Codable, CaseIterable {
 }
 
 struct Preferences: Codable, Equatable {
-    var spaceOrder: SpaceOrder = .flat
+    /// The sidebar's order: spaces under a header per host by default (tree), or one list (flat, urgency).
+    var spaceOrder: SpaceOrder = .tree
     /// Tabs follow the agent's conversation, a running program's title, then the folder.
     var automaticTabNames: Bool = true
     var fontFamily: String = TerminalFontCatalog.defaultFamily

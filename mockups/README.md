@@ -42,8 +42,9 @@ what they reach elsewhere, at the app's defaults. The terminal and chat colours 
 under the theme's overrides, as the app derives them. When one of those sources gains a dependency, the build names it:
 add it to `Shims.swift`.
 
-**The kit** (`Kit/`), at the app's defaults (content size 14, icons sidebar, flat order, git branches hidden, Liquid
-Glass, chat in San Francisco, Settings › Tool steps at Current step):
+**The kit** (`Kit/`), at the app's defaults (content size 14, icons sidebar, git branches hidden, Liquid Glass, chat in
+San Francisco, Settings › Tool steps at Current step), except for the sidebar's order: flat unless a screen sets `tree`
+(the app's default):
 
 | Piece | Draws |
 |---|---|

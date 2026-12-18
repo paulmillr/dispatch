@@ -191,7 +191,7 @@ final class AppUpdaterTests: RecordedCase {
         current.automaticUpdates = true
         current.setupShown = true
         current.fontSize = 18
-        current.spaceOrder = .tree
+        current.spaceOrder = .flat
         current.hostColors = ["build.example": .red]
         let restored = SettingsView.restoredDefaults(keeping: current)
         XCTAssertEqual(restored.automaticUpdates, true)

@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The main window's sidebar at the app's defaults (SpaceSidebar.swift, SidebarSpaceTile.swift, NewSpaceButton.swift):
-// icons style, flat order, 264 wide. Metrics at content size 14 (AppTypography.expanded = ×1.12).
+// icons style, flat order (the app's default is tree: `tree`), 264 wide. Metrics at content size 14 (AppTypography.expanded = ×1.12).
 
 struct SpaceItem: Identifiable {
     var id: String { name }
