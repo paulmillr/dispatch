@@ -145,6 +145,8 @@ struct ChatMarkdown: View {
     }
     private static var documents = ChatTextCache<String, Document>(limit: .init(count: documentLimit.count, bytes: documentLimit.bytes))
     private static var inlines = ChatTextCache<String, AttributedString>(limit: .init(count: inlineLimit.count, bytes: inlineLimit.bytes))
+    /// Latest incremental parse, allowing growing streaming replies to reuse sealed blocks in O(tail) time.
+    private static var lastIncremental: IncrementalMarkdownDocument?
     /// Parses done, for tests.
     private(set) static var documentParses = 0
     private(set) static var inlineParses = 0
@@ -155,8 +157,9 @@ struct ChatMarkdown: View {
     static func document(_ text: String) -> Document {
         if let cached = documents[text] { return cached }
         documentParses += 1
-        let rendered = TextRendering.rich(text)
-        let document = Document(blocks: ChatMarkdownBlock.parse(rendered.text), truncated: rendered.truncated)
+        let parsed = IncrementalMarkdownDocument.parse(text, previous: lastIncremental)
+        lastIncremental = parsed
+        let document = Document(blocks: parsed.blocks, truncated: parsed.truncated)
         documents.insert(document, for: text, source: text)
         return document
     }

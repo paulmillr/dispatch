@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// The phone's frugal mode (docs/ios.md, Frugal mode): one phone-wide switch that every periodic sender reads, on while
@@ -12,20 +13,22 @@ import Foundation
 @MainActor
 enum Frugal {
     /// Why the phone is frugal, the strongest reason first.
-    enum Reason: String, Equatable, Sendable {
-        case lowPower, lowData
-
-        /// How the stats sheet names it ("Low Power Mode · sampling every 30 s").
-        var label: String {
-            switch self {
-            case .lowPower: "Low Power Mode"
-            case .lowData: "Low Data Mode"
-            }
-        }
-    }
+    typealias Reason = FrugalReason
 
     /// Posted on the main queue whenever `active` or `reason` changes.
     static let changed = Notification.Name("yachts.dispatch.mobile.frugal-changed")
+
+    /// Shared power & pacing budget for the phone now.
+    static var budget: PowerBudget {
+        observe()
+        let activeReason = reason
+        return PowerBudget(PowerCondition(
+            isLowPowerMode: activeReason == .lowPower,
+            onBattery: true,
+            isConstrainedNetwork: activeReason == .lowData || (pinned == nil && constrained),
+            isAppActive: true
+        ))
+    }
 
     /// Whether the phone is frugal now.
     static var active: Bool { reason != nil }
@@ -70,7 +73,12 @@ enum Frugal {
     private static var pinned: Reason??
 
     private static var current: Reason? {
-        lowPower ? .lowPower : constrained ? .lowData : nil
+        PowerBudget(PowerCondition(
+            isLowPowerMode: lowPower,
+            onBattery: true,
+            isConstrainedNetwork: constrained,
+            isAppActive: true
+        )).frugalReason
     }
 
     private static func observe() {

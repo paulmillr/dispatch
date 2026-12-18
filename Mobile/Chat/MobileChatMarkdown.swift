@@ -70,25 +70,35 @@ struct MobileChatMarkdownView: View {
     /// The blocks' runs of text in drawing order, each passed through `marker` (which counts and highlights matches);
     /// `code` is inline code's font and `emphasis` emphasized text's in the chat font (`MobileChatMarkdown.text`); tables
     /// and the first two heading levels draw in system styles, which italicize themselves.
+    private static func renderBlock(
+        _ block: ChatMarkdownBlock,
+        code: Font?,
+        emphasis: Font?,
+        syntax: CodeSyntax.Colors,
+        marker: inout ChatSearchMarker
+    ) -> Content {
+        switch block.kind {
+        case .code(let language):
+            let preview = TextRendering.prefix(block.text, scalars: 32_768)
+            return .code(lines: CodeSyntax.lines(preview.text, language: language, colors: syntax).map { marker.mark($0) },
+                         truncated: preview.truncated)
+        case .rule:
+            return .rule
+        case .table(let rows):
+            return .table(rows.map { row in row.map { marker.mark(MobileChatMarkdown.text($0, code: code)) } })
+        case .heading(let level):
+            let emphasis = level > 2 ? emphasis?.weight(.semibold) : nil
+            return .text(block.kind, marker.mark(MobileChatMarkdown.text(block.text, code: code, emphasis: emphasis)))
+        default:
+            return .text(block.kind, marker.mark(MobileChatMarkdown.text(block.text, code: code, emphasis: emphasis)))
+        }
+    }
+
     static func contents(_ text: String, code: Font? = nil, emphasis: Font? = nil, syntax: CodeSyntax.Colors = .standard,
                          marker: inout ChatSearchMarker) -> (blocks: [Content], truncated: Bool) {
         let rendered = TextRendering.rich(text)
-        let blocks = ChatMarkdownBlock.parse(rendered.text).map { block -> Content in
-            switch block.kind {
-            case .code(let language):
-                let preview = TextRendering.prefix(block.text, scalars: 32_768)
-                return .code(lines: CodeSyntax.lines(preview.text, language: language, colors: syntax).map { marker.mark($0) },
-                             truncated: preview.truncated)
-            case .rule:
-                return .rule
-            case .table(let rows):
-                return .table(rows.map { row in row.map { marker.mark(MobileChatMarkdown.text($0, code: code)) } })
-            case .heading(let level):
-                let emphasis = level > 2 ? emphasis?.weight(.semibold) : nil
-                return .text(block.kind, marker.mark(MobileChatMarkdown.text(block.text, code: code, emphasis: emphasis)))
-            default:
-                return .text(block.kind, marker.mark(MobileChatMarkdown.text(block.text, code: code, emphasis: emphasis)))
-            }
+        let blocks = ChatMarkdownBlock.parse(rendered.text).map {
+            renderBlock($0, code: code, emphasis: emphasis, syntax: syntax, marker: &marker)
         }
         return (blocks, rendered.truncated)
     }
@@ -97,19 +107,51 @@ struct MobileChatMarkdownView: View {
     /// the rows around it change, and parsing, the link checks and highlighting were most of what a bubble cost.
     /// `partial`: text that may still grow (a streaming reply, the part of one typed so far) is kept apart, a few
     /// parses at most, so a stream's parse per update never fills the finished bubbles' cache and starts it over.
+    /// Sealed blocks above the streaming tail are reused directly instead of re-highlighting and re-parsing them.
     static func contents(_ text: String, code: Font?, emphasis: Font?, syntax: CodeSyntax.Colors = .standard,
                          partial: Bool = false) -> (blocks: [Content], truncated: Bool) {
         let key = Parsed(text: text, code: code, emphasis: emphasis, syntax: syntax.id)
         if let parsed = (partial ? partials[key] : parsed[key]) { return parsed }
         var none = ChatSearchMarker(query: "", current: nil)
-        let contents = contents(text, code: code, emphasis: emphasis, syntax: syntax, marker: &none)
-        // Each cache starts over once full rather than tracking use.
-        if partial { partials.insert(contents, for: key, source: text) } else { parsed.insert(contents, for: key, source: text) }
-        return contents
+        let result: (blocks: [Content], truncated: Bool)
+        if partial {
+            let style = StreamStyle(code: code, emphasis: emphasis, syntax: syntax.id)
+            let previous = (lastPartialStream?.style == style) ? lastPartialStream : nil
+            let doc = IncrementalMarkdownDocument.parse(text, previous: previous?.document)
+            let reusedCount: Int
+            if let previous,
+               previous.document.sealedCount > 0,
+               previous.rendered.count >= previous.document.sealedCount,
+               doc.sealedCount >= previous.document.sealedCount,
+               doc.blocks.prefix(previous.document.sealedCount).elementsEqual(previous.document.blocks.prefix(previous.document.sealedCount)) {
+                reusedCount = previous.document.sealedCount
+            } else {
+                reusedCount = 0
+            }
+            var renderedBlocks: [Content] = reusedCount > 0 ? Array(previous!.rendered.prefix(reusedCount)) : []
+            renderedBlocks.reserveCapacity(doc.blocks.count)
+            for block in doc.blocks.dropFirst(reusedCount) {
+                renderedBlocks.append(renderBlock(block, code: code, emphasis: emphasis, syntax: syntax, marker: &none))
+            }
+            lastPartialStream = (style: style, document: doc, rendered: renderedBlocks)
+            result = (renderedBlocks, doc.truncated)
+            partials.insert(result, for: key, source: text)
+        } else {
+            result = contents(text, code: code, emphasis: emphasis, syntax: syntax, marker: &none)
+            parsed.insert(result, for: key, source: text)
+        }
+        return result
     }
 
     /// How many parses each cache holds (checks).
     static var cached: (finished: Int, partial: Int) { (parsed.count, partials.count) }
+
+    private struct StreamStyle: Hashable {
+        let code: Font?
+        let emphasis: Font?
+        let syntax: String
+    }
+    private static var lastPartialStream: (style: StreamStyle, document: IncrementalMarkdownDocument, rendered: [Content])?
 
     private struct Parsed: Hashable {
         let text: String
