@@ -1,4 +1,5 @@
 import CryptoKit
+import DispatchCore
 import Foundation
 
 /// The iPhone app's `System` (the Mac's is Dispatch/Helper/System.swift, AppKit only): the shared sources ask it for
@@ -32,11 +33,16 @@ enum System {
     }
 
     static var inherited: [String: String] { ProcessInfo.processInfo.environment }
-    static func environment(_ name: String) -> String? { inherited[name] }
+    static func environment(_ name: String) -> String? {
+        if let env = AppEnvironment.current { return env.environment(name) }
+        return inherited[name]
+    }
 
     /// Every id the app makes: replay makes the same ones, per site (its file, function and what it is for) in order.
     static func uuid(for key: String = "", _ file: String = #fileID, _ function: String = #function) -> UUID {
-        AppReplay.made(file + ":" + function + "\u{0}" + key) ?? UUID()
+        let site = file + ":" + function + "\u{0}" + key
+        if let env = AppEnvironment.current { return env.uuid(site: site) }
+        return AppReplay.made(site) ?? UUID()
     }
 
     /// A new key's 32 random bytes: in a case derived from that case's id for this site, as `uuid` is, so a replay
@@ -48,15 +54,32 @@ enum System {
 
     /// The time (the OS's clock, which replay does not wait for): replay answers the times the recording read at that
     /// site, in order.
-    static func date(_ file: String = #fileID, _ function: String = #function) -> Date { AppReplay.made(kind: "date." + file + ":" + function) { Date() } }
+    static func date(_ file: String = #fileID, _ function: String = #function) -> Date {
+        if let env = AppEnvironment.current { return env.now() }
+        return AppReplay.made(kind: "date." + file + ":" + function) { Date() }
+    }
 
     /// iOS's Low Power Mode, which slows host stats sampling (`HostStatistics.cadence`). Debug's `-DispatchLowPower YES`
     /// pins it on for screenshots.
     static var lowPowerMode: Bool {
+        if let env = AppEnvironment.current { return env.isLowPowerMode() }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "DispatchLowPower") { return true }
         #endif
         return ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    /// Builds a platform-live `AppEnvironment` bound to this app container's paths, environment, and power state.
+    static func makeAppEnvironment() -> AppEnvironment {
+        AppEnvironment(
+            clock: SystemClock(),
+            ids: RandomIDGenerator(),
+            readEnvironment: { ProcessInfo.processInfo.environment[$0] },
+            isLowPowerMode: { ProcessInfo.processInfo.isLowPowerModeEnabled },
+            supportDirectory: Home.support,
+            tempDirectory: temporary,
+            resourcesDirectory: resources
+        )
     }
 
     /// Nested test checks share the outer condition's replay checkpoint, as on the Mac.

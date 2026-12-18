@@ -20,39 +20,40 @@ final class ChatLink {
   private var objects: [AppHelper.Objects.Key] = []
   private let operations = ChatOperations()
   private var closed = false
+  /// Instance-scoped route chat-list hub replacing process-global mutable dictionaries on `ChatLink`.
+  @MainActor
+  final class Hub {
+    let registry = ChatListRegistry()
+    var tracking: [UInt64: [Weak]] = [:]
+    var holders: [UInt64: ChatLink] = [:]
+
+    init() {}
+
+    func reset() {
+      holders.removeAll()
+      tracking.removeAll()
+      registry.reset()
+    }
+  }
+
+  static let defaultHub = Hub()
+  let hub: Hub
   /// The host's chat list's object (a pane's chat is found there). A route's holder (a link of no pane of its own:
   /// `share`) keeps one for all the route's pane links and list observers.
   private var list: AppHelper.Objects.Key?
-  /// Each pane's chat as the route's list names it now (its first row for the pane), with the epoch of the helper
-  /// whose list it was: what a pane's link follows.
-  private static var chats: [UInt64: (epoch: UInt64, panes: [UInt16: UInt32])] = [:]
-  /// The pane links that follow their pane's chat (`open` was asked), by route, in the order they asked (an order that
-  /// is the same in every run: what each list makes them do, and which one opens the next list, goes in that order),
-  /// and the one whose list they read.
-  private static var tracking: [UInt64: [Weak]] = [:]
-  private static var holders: [UInt64: ChatLink] = [:]
-  private struct ListObserver {
-    let receive: (Api.ChatList) -> Void
-    let lost: () -> Void
-  }
-  /// Route-level list observers (e.g. iOS Agents list) sharing the route's holder with pane links, in registration order.
-  private static var listObservers: [UInt64: [(id: UInt64, observer: ListObserver)]] = [:]
-  private static var nextObserver: UInt64 = 0
-  /// The route's newest list, with the helper epoch it came from (replayed to a new observer joining an open holder).
-  private static var lastLists: [UInt64: (epoch: UInt64, list: Api.ChatList)] = [:]
   #if DEBUG
   /// Tests: each route's holder and the list it keeps (nil: none open yet).
-  static var heldLists: [UInt64: AppHelper.Objects.Key?] { holders.mapValues(\.list) }
+  static var heldLists: [UInt64: AppHelper.Objects.Key?] { defaultHub.holders.mapValues(\.list) }
   /// Tests: each case starts with no route's list held or followed. A link an earlier case left alive and unclosed
   /// stays tracked and keeps its route's holder (and list) open, so when a case's list closes would depend on which
   /// cases ran before it in the process.
   static func resetShared() {
-    holders.removeAll(); tracking.removeAll(); chats.removeAll(); listObservers.removeAll(); lastLists.removeAll(); nextObserver = 0
+    defaultHub.reset()
   }
   #endif
   /// A holder's list open in flight: a link asking meanwhile waits for it.
   private var holding: Task<Void, any Error>?
-  private final class Weak { weak var link: ChatLink?; init(_ link: ChatLink) { self.link = link } }
+  final class Weak { weak var link: ChatLink?; init(_ link: ChatLink) { self.link = link } }
   /// Its follow of the listed chat failed because the host's discovery had not completed: the next list tries again.
   private var undiscovered = false
   private final class Watch {
@@ -129,10 +130,14 @@ final class ChatLink {
   var receive: ((HelperChat.Event) -> Void)?
   var failed: ((any Error) -> Void)?
 
-  init(route: UInt64, pane: UInt16?, chat: UInt32?) { (self.route, self.pane, source) = (route, pane, chat.map(Source.chat)) }
+  init(route: UInt64, pane: UInt16?, chat: UInt32?, hub: Hub = ChatLink.defaultHub) {
+    (self.route, self.pane, source, self.hub) = (route, pane, chat.map(Source.chat), hub)
+  }
 
   /// An archived transcript's recent page, by the selector its archive gave (key, raw path, session: passed back as is).
-  init(route: UInt64, transcript: Api.ChatKeyTranscript) { (self.route, pane, source) = (route, nil, .transcript(transcript)) }
+  init(route: UInt64, transcript: Api.ChatKeyTranscript, hub: Hub = ChatLink.defaultHub) {
+    (self.route, pane, source, self.hub) = (route, nil, .transcript(transcript), hub)
+  }
 
   /// A chat by its id, or an archived transcript at one page (its `earlier`; nil: the recent page).
   enum Source: Hashable {
@@ -303,32 +308,29 @@ final class ChatLink {
     opening = watch
     defer { if opening === watch { opening = nil } }
     if let source { return try await follow(source) }
-    if pane != nil, !tracked { Self.tracking[route, default: []].append(Weak(self)) }
+    if pane != nil, !tracked { hub.tracking[route, default: []].append(Weak(self)) }
     // A list already there names its chat now; one this link opens names it when it comes (`listed`).
-    if try await !Self.share(route: route, refresh: refresh) { named() }
+    if try await !Self.share(route: route, refresh: refresh, hub: hub) { named() }
   }
 
   /// Subscribes to the route's shared chat list (`chat.open` of `.list`) until cancelled or the link ends.
   /// Shares the route's holder with any pane links on `route` so only one `.list` object exists per route.
-  static func watchList(route: UInt64, _ receive: @escaping @MainActor @Sendable (Api.ChatList) -> Void) async {
-    nextObserver += 1
-    let id = nextObserver
+  static func watchList(route: UInt64, hub: Hub = ChatLink.defaultHub, _ receive: @escaping @MainActor @Sendable (Api.ChatList) -> Void) async {
     let (done, finish) = AsyncStream<Void>.makeStream()
     var delivered = false
-    listObservers[route, default: []].append((id, ListObserver(
+    let id = hub.registry.addObserver(route: route, .init(
       receive: { list in delivered = true; receive(list) },
       lost: { finish.finish() }
-    )))
+    ))
     defer {
-      listObservers[route]?.removeAll { $0.id == id }
-      if listObservers[route]?.isEmpty == true { listObservers[route] = nil }
-      _ = releaseHolderIfUnused(route: route)
+      hub.registry.removeObserver(route: route, id: id)
+      _ = releaseHolderIfUnused(route: route, hub: hub)
     }
-    do { _ = try await share(route: route, refresh: false) } catch { return }
+    do { _ = try await share(route: route, refresh: false, hub: hub) } catch { return }
     guard !Task.isCancelled else { return }
-    if !delivered, let cached = lastLists[route], cached.epoch == AppHelper.objects.epoch {
+    if !delivered, let cached = hub.registry.cachedList(route: route, epoch: AppHelper.objects.epoch) {
       delivered = true
-      receive(cached.list)
+      receive(cached)
     }
     for await _ in done {}
   }
@@ -337,18 +339,18 @@ final class ChatLink {
   /// closed with the last: no link's close moves it): opened unless it is open on the current helper; a refresh opens a
   /// new one and ends the old. Every list that comes is each link's to follow (`listed`). Returns whether it was opened now.
   @discardableResult
-  private static func share(route: UInt64, refresh: Bool) async throws -> Bool {
+  private static func share(route: UInt64, refresh: Bool, hub: Hub) async throws -> Bool {
     while true {
       try Task.checkCancellation()
-      let holder = holders[route] ?? ChatLink(route: route, pane: nil, chat: nil)
-      holders[route] = holder
+      let holder = hub.holders[route] ?? ChatLink(route: route, pane: nil, chat: nil, hub: hub)
+      hub.holders[route] = holder
       if let holding = holder.holding {
         try await holding.value
         if !refresh {
-          if holders[route] === holder, !holder.closed, let list = holder.list, list.epoch == AppHelper.objects.epoch { return false }
+          if hub.holders[route] === holder, !holder.closed, let list = holder.list, list.epoch == AppHelper.objects.epoch { return false }
           continue
         }
-        if holders[route] !== holder || holder.closed { continue }
+        if hub.holders[route] !== holder || holder.closed { continue }
       }
       if !refresh, !holder.closed, let list = holder.list, list.epoch == AppHelper.objects.epoch { return false }
       let task = Task { try await holder.hold() }
@@ -361,69 +363,60 @@ final class ChatLink {
 
   /// The holder's list, opened (again): the one it replaces ends.
   private func hold() async throws {
-    let (route, replaced) = (route, list)
-    failed = { [weak self] error in Self.listLost(route: route, holder: self, error: error) }
+    let (route, replaced, hub) = (route, list, hub)
+    failed = { [weak self] error in Self.listLost(route: route, holder: self, hub: hub, error: error) }
     _ = try await open(.list) { notify in
       guard case .chat(.list(let state)) = notify else { return }
-      Self.listed(route: route, epoch: AppHelper.objects.epoch, state.list)
+      Self.listed(route: route, epoch: AppHelper.objects.epoch, hub: hub, state.list)
     }
     if let replaced, replaced != list { end(replaced) }
   }
 
-  private static func listLost(route: UInt64, holder: ChatLink?, error: any Error) {
-    guard let holder, holders[route] === holder else { return }
-    holders.removeValue(forKey: route)
+  private static func listLost(route: UInt64, holder: ChatLink?, hub: Hub, error: any Error) {
+    guard let holder, hub.holders[route] === holder else { return }
+    hub.holders.removeValue(forKey: route)
     _ = holder.close()
-    chats[route] = nil
-    lastLists[route] = nil
-    let links = (tracking[route] ?? []).compactMap(\.link)
-    let observers = listObservers[route]?.map(\.observer.lost) ?? []
+    let links = (hub.tracking[route] ?? []).compactMap(\.link)
     for link in links { link.failed?(error) }
-    for lost in observers { lost() }
+    hub.registry.markLost(route: route)
   }
 
   @discardableResult
-  private static func releaseHolderIfUnused(route: UInt64) -> [Task<Void, Never>] {
-    tracking[route]?.removeAll { $0.link == nil }
-    let hasLinks = tracking[route]?.isEmpty == false
-    let hasObservers = listObservers[route]?.isEmpty == false
+  private static func releaseHolderIfUnused(route: UInt64, hub: Hub) -> [Task<Void, Never>] {
+    hub.tracking[route]?.removeAll { $0.link == nil }
+    let hasLinks = hub.tracking[route]?.isEmpty == false
+    let hasObservers = hub.registry.hasObservers(route: route)
     guard !hasLinks, !hasObservers else { return [] }
-    tracking[route] = nil
-    lastLists[route] = nil
-    guard let holder = holders.removeValue(forKey: route) else { return [] }
+    hub.tracking[route] = nil
+    hub.registry.clearCachedList(route: route)
+    guard let holder = hub.holders.removeValue(forKey: route) else { return [] }
     return holder.close()
   }
 
   /// A list of `route` came (nil: larger than the link carries): each pane's first row names its chat, and each pane
   /// link follows its chat when it appears or changes (one that waited for the host's discovery tries again).
-  private static func listed(route: UInt64, epoch: UInt64, _ list: Api.ChatList?) {
-    let links = (tracking[route] ?? []).compactMap(\.link)
-    let observers = listObservers[route]?.map(\.observer.receive) ?? []
+  private static func listed(route: UInt64, epoch: UInt64, hub: Hub, _ list: Api.ChatList?) {
+    let links = (hub.tracking[route] ?? []).compactMap(\.link)
     // A list the helper could not send cannot name a pane's chat: said, not waited on.
     guard let list else {
-      chats[route] = nil
-      lastLists[route] = nil
-      let lost = listObservers[route]?.map(\.observer.lost) ?? []
-      for link in links { link.failed?(HelperFailure.tooLarge) }
-      for notify in lost { notify() }
+      hub.registry.update(route: route, epoch: epoch, list: nil) {
+        for link in links { link.failed?(HelperFailure.tooLarge) }
+      }
       return
     }
-    var panes: [UInt16: UInt32] = [:]
-    for row in list.chats { if let terminal = row.terminal, panes[terminal] == nil { panes[terminal] = row.chat } }
-    chats[route] = (epoch, panes)
-    lastLists[route] = (epoch, list)
-    tracking[route] = tracking[route]?.filter { $0.link != nil }
-    for link in links { link.named() }
-    for observer in observers { observer(list) }
+    hub.tracking[route] = hub.tracking[route]?.filter { $0.link != nil }
+    hub.registry.update(route: route, epoch: epoch, list: list) {
+      for link in links { link.named() }
+    }
   }
 
   /// Whether it follows its pane's chat (`open` was asked).
-  private var tracked: Bool { Self.tracking[route]?.contains { $0.link === self } == true }
+  private var tracked: Bool { hub.tracking[route]?.contains { $0.link === self } == true }
 
   /// The chat the route's newest list names for the pane (nil: none, or a list of an earlier helper).
   private var paneChat: UInt32? {
-    guard let pane, let named = Self.chats[route], named.epoch == AppHelper.objects.epoch else { return nil }
-    return named.panes[pane]
+    guard let pane else { return nil }
+    return hub.registry.chatID(route: route, pane: pane, epoch: AppHelper.objects.epoch)
   }
 
   private func selected(_ chat: UInt32) -> Bool { paneChat == chat }
@@ -1016,9 +1009,9 @@ final class ChatLink {
   @discardableResult
   func close() -> [Task<Void, Never>] {
     closed = true
-    Self.tracking[route]?.removeAll { $0.link === self || $0.link == nil }
+    hub.tracking[route]?.removeAll { $0.link === self || $0.link == nil }
     // The route's list goes with its last pane link or list observer.
-    let shared = pane != nil ? Self.releaseHolderIfUnused(route: route) : []
+    let shared = pane != nil ? Self.releaseHolderIfUnused(route: route, hub: hub) : []
     pendingIdle = nil
     identified = nil
     following = nil

@@ -9,6 +9,49 @@ import os
 /// "How protocol works?": the app's whole surface is `call` and `onNotify`). The part files (Dispatch/Helper) are the only
 /// code that calls it.
 actor AppHelper {
+  typealias Objects = HelperObjectTable
+  typealias Settings = HelperTransportSettings
+
+  /// A stream of the helper's notifications (a host route, a login): each stream's last handling, which its next waits for.
+  enum Stream: Hashable, Sendable { case route(UInt64), login(UInt64) }
+
+  #if canImport(AppKit)
+  /// Platform-injected SSH lifecycle hooks so `AppHelper` never reaches back into `TerminalRuntime.shared`.
+  struct SSHHooks: Sendable {
+    var connecting: @MainActor @Sendable (UInt64, Api.SshDestination) -> Void = { _, _ in }
+    var ended: @MainActor @Sendable (UInt64, String) -> Void = { _, _ in }
+    var typed: @MainActor @Sendable (UInt64, Host, Api.SshOpened) -> Void = { _, _, _ in }
+    var consent: (@MainActor @Sendable (Api.PermissionRequest) async -> Api.PermissionDecision)? = nil
+  }
+  #endif
+
+  /// Instance-scoped mutable state owned by an `AppHelper` (and its journal peer), replacing process-global statics.
+  final class Context: Sendable {
+    /// The objects the app opened (mux.open, pty.open, ...), by their id: each one's notifications go to who opened it.
+    let objects = HelperObjectTable()
+    /// The hosts' routes, by the SSH connection ssh.open opened them for: their workspaces call them (Mux).
+    let routes = OSAllocatedUnfairLock(initialState: [SSHConnectionID: UInt64]())
+    /// The logins of the ssh.open calls in flight, by call number.
+    let logins = OSAllocatedUnfairLock(initialState: [UInt64: Login]())
+    /// What each host route last said it runs on (ssh.open's route, ssh.opened) and why it is not UDP.
+    let carriers = OSAllocatedUnfairLock(initialState: [UInt64: (transport: Api.HostTransport, reason: String?)]())
+    let streams = OSAllocatedUnfairLock(initialState: [Stream: Task<Void, Never>]())
+    /// Object closes are admitted before their tasks run, and stay owned until their actual replies arrive.
+    let releases = OSAllocatedUnfairLock(initialState: [Objects.Key: Task<Void, Never>]())
+    let settings = OSAllocatedUnfairLock(initialState: Settings())
+    #if DEBUG
+    let asked = OSAllocatedUnfairLock(initialState: [(route: UInt64, command: Api.Command, refused: Bool)]())
+    #if os(iOS)
+    let scripted = OSAllocatedUnfairLock(initialState: (
+      next: UInt64(1) << 49, links: [UInt64: (Helper, AsyncStream<[UInt8]>.Continuation)]()))
+    #endif
+    #endif
+    #if canImport(AppKit)
+    let sshHooks = OSAllocatedUnfairLock(initialState: SSHHooks())
+    #endif
+    init() {}
+  }
+
   static let shared = AppHelper()
   #if DEBUG
   /// The routes of the iPhone's simulator demo (DemoScenario.route): past any a helper numbers, answered in process.
@@ -17,8 +60,9 @@ actor AppHelper {
   static let demoSide: UInt32 = 0x2b1
   #if os(iOS)
   /// Unnamed scripted-app connections have their own silent peer, separate from the linked and simulator demo helpers.
-  private static let scripted = OSAllocatedUnfairLock(initialState: (
-    next: UInt64(1) << 49, links: [UInt64: (Helper, AsyncStream<[UInt8]>.Continuation)]()))
+  private static var scripted: OSAllocatedUnfairLock<(next: UInt64, links: [UInt64: (Helper, AsyncStream<[UInt8]>.Continuation)])> {
+    shared.context.scripted
+  }
 
   static func openScriptedRoute(send: @escaping @Sendable ([UInt8]) -> Void = { _ in }) -> UInt64 {
     let (chunks, end) = AsyncStream<[UInt8]>.makeStream()
@@ -32,6 +76,7 @@ actor AppHelper {
 
   static func prepareScriptedRoute(_ route: UInt64) async {
     guard let (helper, _) = scripted.withLock({ $0.links[route] }) else { return }
+    let objects = shared.context.objects
     let epoch = objects.epoch
     await helper.onNotify { notify, source in
       guard source == route else { return }
@@ -47,13 +92,23 @@ actor AppHelper {
     guard let (_, end) = scripted.withLock({ $0.links.removeValue(forKey: route) }) else { return }
     end.finish()
     Stats.end(route: route)
-    objects.end(route: route)
+    shared.context.objects.end(route: route)
   }
   #endif
   #endif
-  static let journal = AppHelper(journal: true)
+  static let journal = AppHelper(journal: true, context: shared.context, peer: shared)
   private let journal: Bool
-  init(journal: Bool = false) { self.journal = journal }
+  nonisolated let context: Context
+  private let transport: any HelperTransport
+  private weak var peer: AppHelper?
+
+  init(journal: Bool = false, context: Context = Context(), transport: (any HelperTransport)? = nil, peer: AppHelper? = nil) {
+    self.journal = journal
+    self.context = context
+    self.transport = transport ?? PlatformHelperTransport()
+    self.peer = peer
+  }
+
   /// Its own queue: a helper start and a journal row go on also when every thread of Swift's cooperative pool is held by a
   /// synchronous wait on the helper (a replay's query blocks its caller until the link answers).
   private nonisolated let serial = Serial("app-helper")
@@ -62,12 +117,12 @@ actor AppHelper {
   /// What the app asked its helpers, in order (route, command): a test checks the app's own policy (asked once, asked on
   /// the tick, nothing asked) whatever answered, live or replayed; `refused` once the helper answered it with an error
   /// (an agent's `input` refusal typed nothing). TestSupport.isolate empties it per case.
-  static let asked = OSAllocatedUnfairLock(initialState: [(route: UInt64, command: Api.Command, refused: Bool)]())
+  static var asked: OSAllocatedUnfairLock<[(route: UInt64, command: Api.Command, refused: Bool)]> { shared.context.asked }
   #endif
   /// The objects the app opened (mux.open, pty.open, ...), by their id: each one's notifications go to who opened it.
-  static let objects = Objects()
+  static var objects: Objects { shared.context.objects }
   /// The hosts' routes, by the SSH connection ssh.open opened them for: their workspaces call them (Mux).
-  static let routes = OSAllocatedUnfairLock(initialState: [SSHConnectionID: UInt64]())
+  static var routes: OSAllocatedUnfairLock<[SSHConnectionID: UInt64]> { shared.context.routes }
   /// What answers a host login's questions: the helper's calls on route 0 while its ssh.open is pending (ssh.trust,
   /// sign, password, keyboard_interactive; on the iPhone permission.ask too), each naming that call by its number.
   struct Login: Sendable {
@@ -75,13 +130,10 @@ actor AppHelper {
     var state: @MainActor @Sendable (Api.SshAuthentication) async -> Void = { _ in }
   }
   /// The logins of the ssh.open calls in flight, by call number.
-  static let logins = OSAllocatedUnfairLock(initialState: [UInt64: Login]())
+  static var logins: OSAllocatedUnfairLock<[UInt64: Login]> { shared.context.logins }
   /// What each host route last said it runs on (ssh.open's route, ssh.opened) and why it is not UDP: the carrier a
   /// login actually got, which a silent fallback to ssh would hide (the test lifecycle logs it per case).
-  static let carriers = OSAllocatedUnfairLock(initialState: [UInt64: (transport: Api.HostTransport, reason: String?)]())
-  /// A stream of the helper's notifications (a host route, a login): each stream's last handling, which its next waits for.
-  private enum Stream: Hashable { case route(UInt64), login(UInt64) }
-  private static let streams = OSAllocatedUnfairLock(initialState: [Stream: Task<Void, Never>]())
+  static var carriers: OSAllocatedUnfairLock<[UInt64: (transport: Api.HostTransport, reason: String?)]> { shared.context.carriers }
   /// The helpers the app ships, one per platform: ssh.open installs the host's from these.
   static var payload: [Api.SshPayload] { payload(in: System.resources.appendingPathComponent("helper", isDirectory: true)) }
 
@@ -141,8 +193,6 @@ actor AppHelper {
   @TaskLocal private static var lease: Lease?
   private var next = UInt64(0)
   private nonisolated let requests = OSAllocatedUnfairLock(initialState: [HostKey: [UInt64: (stream: AsyncStream<Void>, more: AsyncStream<Void>.Continuation)]]())
-  /// Object closes are admitted before their tasks run, and stay owned until their actual replies arrive.
-  private static let releases = OSAllocatedUnfairLock(initialState: [Objects.Key: Task<Void, Never>]())
 
   struct Host: Sendable {
     let epoch: UInt64
@@ -160,26 +210,12 @@ actor AppHelper {
     var refused = false
   }
 
-  /// The app's settings its helper takes, which it passes on to its hosts (parts/local.rs): Low Power Mode (spec
-  /// "Low-power mode", local.power: background periods slow down) and Settings › General › Experiments & troubleshooting › Slow connection mode
-  /// (local.output: a terminal whose state waits untaken pauses its program). A helper hears one only once it differs
-  /// from the helper's default (off), then on every change, back to off too: a session that never changes them says
-  /// nothing of them, so its recordings stay as they were.
-  struct Settings: Equatable, Sendable {
-    var lowPower = false
-    var outputWindow = false
-    /// Settings › Remote helper › Idle UDP session (Preferences.moshServerNetworkTimeout): not a call but the local
-    /// helper's launch environment (`launchEnvironment`), so a helper started after a change has it.
-    var moshServerNetworkTimeout: Int? = nil
-  }
-
   /// mosh.md "Server over server": MOSH_SERVER_NETWORK_TMOUT, in seconds, as the app's setting has it; the local helper
   /// passes it on in each udp.open. Unset names nothing, not even an inherited value: the helper keeps its 24 hours.
   static func launchEnvironment(_ environment: inout [String: String], _ settings: Settings) {
     environment["MOSH_SERVER_NETWORK_TMOUT"] = settings.moshServerNetworkTimeout.map(String.init)
   }
-  private static let settings = OSAllocatedUnfairLock(initialState: Settings())
-  static var currentSettings: Settings { settings.withLock { $0 } }
+  static var currentSettings: Settings { shared.context.settings.withLock { $0 } }
   /// What its running helper was told (`Settings`); a helper starts with the defaults.
   private var told = Settings()
 
@@ -191,12 +227,16 @@ actor AppHelper {
 
   /// Changes the app's settings (`Settings`): the running helper hears what changed, one started later what is not off.
   static func set(_ change: @escaping @Sendable (inout Settings) -> Void) {
-    guard settings.withLock({ value in
+    shared.updateSettings(change)
+  }
+
+  nonisolated func updateSettings(_ change: @escaping @Sendable (inout Settings) -> Void) {
+    guard context.settings.withLock({ value in
       let before = value
       change(&value)
       return value != before
     }) else { return }
-    Task { await shared.tell() }
+    Task { await self.tell() }
   }
 
   /// Low Power Mode, followed from the first helper start on both platforms. A test run's helpers keep the default
@@ -216,12 +256,12 @@ actor AppHelper {
 
   private func tell(_ helper: Helper) async {
     guard !journal else { return }
-    let wanted = Self.settings.withLock { $0 }
+    let wanted = context.settings.withLock { $0 }
     let commands = Self.telling(told, wanted)
     told = wanted
     for command in commands {
       #if DEBUG
-      Self.asked.withLock { $0.append((0, command, false)) }
+      context.asked.withLock { $0.append((0, command, false)) }
       #endif
       switch command {
       case .local(.power(let params)): _ = await helper.post(Api.Commands.LocalPower.self, params)
@@ -253,14 +293,20 @@ actor AppHelper {
   static func call<C: Api.Call>(_ command: C.Type, _ params: C.Params, route: UInt64 = 0, epoch: UInt64? = nil,
                                 numbered: @escaping @Sendable (UInt64) -> Void = { _ in },
                                 sent: (@Sendable (Double) -> Void)? = nil) async throws -> C.Result {
+    try await shared.call(command, params, route: route, epoch: epoch, numbered: numbered, sent: sent)
+  }
+
+  nonisolated func call<C: Api.Call>(_ command: C.Type, _ params: C.Params, route: UInt64 = 0, epoch: UInt64? = nil,
+                                     numbered: @escaping @Sendable (UInt64) -> Void = { _ in },
+                                     sent: (@Sendable (Double) -> Void)? = nil) async throws -> C.Result {
     #if DEBUG
     // A demo host's (the iPhone's simulator demo, DemoHelper): what would change a host is unavailable, nothing is asked.
-    if demoRoutes.contains(route) { throw HelperFailure(code: "unavailable", message: "This is a demo host.") }
+    if Self.demoRoutes.contains(route) { throw HelperFailure(code: "unavailable", message: "This is a demo host.") }
     #if os(iOS)
-    if let helper = scripted.withLock({ $0.links[route]?.0 }) {
-      guard epoch == nil || epoch == objects.epoch else { throw LinkError.lost }
+    if let helper = context.scripted.withLock({ $0.links[route]?.0 }) {
+      guard epoch == nil || epoch == context.objects.epoch else { throw LinkError.lost }
       do { return try await helper.call(command, params, route: route, numbered: numbered, sent: sent) }
-      catch LinkError.outcome(let outcome) { throw failure(outcome, command: C.name) }
+      catch LinkError.outcome(let outcome) { throw Self.failure(outcome, command: C.name) }
     }
     #endif
     #endif
@@ -268,21 +314,21 @@ actor AppHelper {
     defer { AppReplay.complete(admitted) }
     #if DEBUG
     let asking = C.command(params)
-    let index = asked.withLock { $0.append((route, asking, false)); return $0.count - 1 }
+    let index = context.asked.withLock { $0.append((route, asking, false)); return $0.count - 1 }
     #endif
-    let owner = epoch ?? objects.epoch
+    let owner = epoch ?? context.objects.epoch
     do {
       if AppReplay.fixture, epoch == nil, route == 0 {
-        let helper = try await shared.helper(recording: true)
-        let owner = objects.epoch
-        return try await request(route: route, epoch: owner) {
-          guard try await shared.helper(epoch: owner, recording: true) === helper else { throw LinkError.lost }
+        let helper = try await self.helper(recording: true)
+        let owner = context.objects.epoch
+        return try await self.request(route: route, epoch: owner) {
+          guard try await self.helper(epoch: owner, recording: true) === helper else { throw LinkError.lost }
           return try await helper.call(command, params, route: route,
                                        numbered: AppReplay.numbered(helper, route: route, name: C.name, then: numbered), sent: sent)
         }
       }
-      return try await request(route: route, epoch: owner) {
-        let helper = try await shared.helper(epoch: owner)
+      return try await self.request(route: route, epoch: owner) {
+        let helper = try await self.helper(epoch: owner)
         return try await helper.call(command, params, route: route,
                                      numbered: AppReplay.numbered(helper, route: route, name: C.name, then: numbered), sent: sent)
       }
@@ -290,9 +336,9 @@ actor AppHelper {
     catch LinkError.routeEnded { throw LinkError.lost }
     catch LinkError.outcome(let outcome) {
       #if DEBUG
-      asked.withLock { if index < $0.count, $0[index].route == route { $0[index].refused = true } }
+      context.asked.withLock { if index < $0.count, $0[index].route == route { $0[index].refused = true } }
       #endif
-      throw failure(outcome, command: C.name)
+      throw Self.failure(outcome, command: C.name)
     }
   }
 
@@ -313,16 +359,21 @@ actor AppHelper {
   /// their cleanup; detach still drains before relinquishing ownership.
   static func request<T>(route: UInt64, epoch: UInt64, cleanup: Bool = false, isolation: isolated (any Actor)? = #isolation,
                          _ body: () async throws -> T) async throws -> T {
+    try await shared.request(route: route, epoch: epoch, cleanup: cleanup, isolation: isolation, body)
+  }
+
+  nonisolated func request<T>(route: UInt64, epoch: UInt64, cleanup: Bool = false, isolation: isolated (any Actor)? = #isolation,
+                              _ body: () async throws -> T) async throws -> T {
     #if DEBUG && os(iOS)
     // Composite operations on a scripted route use its own link, not the live helper's route ownership.
-    if scripted.withLock({ $0.links[route] != nil }) {
-      guard epoch == objects.epoch else { throw LinkError.lost }
+    if context.scripted.withLock({ $0.links[route] != nil }) {
+      guard epoch == context.objects.epoch else { throw LinkError.lost }
       return try await body()
     }
     #endif
-    let admitted = try await shared.admit(HostKey(epoch: epoch, route: route), parent: lease, cleanup: cleanup)
-    defer { shared.complete(admitted) }
-    return try await $lease.withValue(admitted) { try await body() }
+    let admitted = try await self.admit(HostKey(epoch: epoch, route: route), parent: Self.lease, cleanup: cleanup)
+    defer { self.complete(admitted) }
+    return try await Self.$lease.withValue(admitted) { try await body() }
   }
 
   private func admit(_ host: HostKey, parent: Lease?, cleanup: Bool) throws -> Lease {
@@ -353,18 +404,18 @@ actor AppHelper {
     // A case lease admitted before stop still belongs to this lifetime: stop waits
     // for that borrow before ending it. It cannot admit work after final case close.
     guard (journal || recording || !AppReplay.stopped), !AppReplay.closed else { throw HelperFailure(code: "closed", message: "The helper has closed; start a new runtime before requesting more I/O.") }
-    if let epoch, Self.objects.epoch != epoch { throw LinkError.lost }
+    if let epoch, context.objects.epoch != epoch { throw LinkError.lost }
     if let current, current.running() {
       guard taking == nil || taking === current.helper else { throw LinkError.lost }
       return current.helper
     }
     if current != nil {
       await end()
-      if let epoch, Self.objects.epoch != epoch { throw LinkError.lost }
+      if let epoch, context.objects.epoch != epoch { throw LinkError.lost }
     }
     _ = await closing?.value
     closing = nil
-    if let epoch, Self.objects.epoch != epoch { throw LinkError.lost }
+    if let epoch, context.objects.epoch != epoch { throw LinkError.lost }
     if stopped { stopping = nil; stopped = false }
     if let current {
       guard taking == nil || taking === current.helper else { throw LinkError.lost }
@@ -373,13 +424,13 @@ actor AppHelper {
     if let starting {
       let helper = try await starting.value
       guard taking == nil || taking === helper else { throw LinkError.lost }
-      if let epoch, Self.objects.epoch != epoch { throw LinkError.lost }
+      if let epoch, context.objects.epoch != epoch { throw LinkError.lost }
       return helper
     }
     let task = Task {
       guard let taking else { return try await self.start() }
-      guard journal, let epoch else { throw LinkError.lost }
-      let (lifetime, began) = try await Self.shared.take(taking, epoch: epoch)
+      guard journal, let epoch, let owner = self.peer else { throw LinkError.lost }
+      let (lifetime, began) = try await owner.take(taking, epoch: epoch)
       (current, started) = (lifetime, began)
       serial.task { [weak self] in
         _ = await lifetime.ended.value
@@ -391,14 +442,14 @@ actor AppHelper {
     defer { starting = nil }
     let helper = try await task.value
     guard taking == nil || taking === helper else { throw LinkError.lost }
-    if let epoch, Self.objects.epoch != epoch { throw LinkError.lost }
+    if let epoch, context.objects.epoch != epoch { throw LinkError.lost }
     return helper
   }
 
   /// Before case code runs, SystemValues may classify the first physical peer as its recorder.
   /// Transfer the owned lifetime without reopening its transport or changing the objects' epoch.
   private func take(_ helper: Helper, epoch: UInt64) throws -> (Lifetime, ContinuousClock.Instant) {
-    guard !journal, !stopped, starting == nil, closing == nil, Self.objects.epoch == epoch,
+    guard !journal, !stopped, starting == nil, closing == nil, context.objects.epoch == epoch,
           hosts.isEmpty, ownedRoutes.isEmpty, let current, current.helper === helper, current.running() else { throw LinkError.lost }
     self.current = nil
     return (current, started)
@@ -412,148 +463,30 @@ actor AppHelper {
   }
 
   private func start() async throws -> Helper {
-    var replayIndex: Int?
-    #if os(iOS) || (DEBUG && DISPATCH_LINKED_HELPER)
-    #if os(iOS)
-    let embedded = true
-    #else
-    let embedded = AppReplay.replaying || (journal && AppReplay.capture != nil)
-    #endif
-    if embedded {
-    // No processes on the iPhone: the helper runs in this app, through its C entry (no local ptys in that build),
-    // recording into the case AppReplay records; a replay's start is the recorded case's next one, served by the replay
-    // crate's peer in the same library (test builds), as replay-peer serves the Mac's app.
-    let opened: (helper: Helper, ended: Task<String?, Never>)?
-    #if DEBUG
-    if AppReplay.replaying {
-      guard let start = AppReplay.start() else { throw HelperFailure(code: "replay", message: "A replay needs its recorded case.") }
-      replayIndex = start.index
-      opened = Helper.replayed(case: start.case.path, start: start.index)
-    } else if journal, let capture = AppReplay.capture {
-      if let recorder = Helper.journal(capture: capture) {
-        AppReplay.observing(recorder.observe, bind: recorder.bind)
-        opened = (recorder.helper, recorder.ended)
-      } else { opened = nil }
-    } else if let capture=AppReplay.capture {
-      let epoch=Self.objects.epoch
-      if let observed=Helper.observedLinked(capture:capture,binding:{AppReplay.observing(linked:$0,epoch:epoch)}) {
-        replayIndex=observed.index;opened=(observed.helper,observed.ended)
-      } else {opened=nil}
-    } else { opened = Helper.linked(capture: AppReplay.capture) }
-    #else
-    opened = Helper.linked()
-    #endif
-    guard let (helper, closed) = opened else { throw HelperFailure(code: "linked", message: "The linked helper did not start.") }
-    let epoch = Self.objects.epoch
-    if !journal { await helper.onNotify { notify, route in Self.notify(notify, route: route, epoch: epoch) } }
-    await helper.serve(Self.serve)
-    await AppReplay.started(helper, replay: replayIndex, epoch: epoch, recorder: journal)
-    // How it ended, once closed: a replay's peer says where the app left the recording, and the case fails with it.
-    let ended = Task<Int32?, Never> {
-      guard let why = await closed.value else { return 0 }
-      if AppReplay.replaying { AppReplay.fail(HelperFailure(code: "replay", message: why)) }
-      else if journal, AppReplay.capture != nil { AppReplay.fail(HelperFailure(code:"capture",message:why)) }
-      return 1
-    }
-    (current, started) = ((helper, { helper.source.running }, ended), .now)
-    await greet(helper)
-    return helper
-    }
-    #endif
-    #if !os(iOS)
-    let process = Process(), input = Pipe(), output = Pipe()
-    // A replay's start is the recorded case's next one, answered from its recording (the replay crate's replay-peer,
-    // which a Debug test run names): the app's helper link without a helper.
-    if AppReplay.replaying {
-      guard let peer = System.environment("DISPATCH_REPLAY_PEER"), let start = AppReplay.start() else {
-        throw HelperFailure(code: "replay", message: "A replay needs DISPATCH_REPLAY_PEER and its recorded case.")
-      }
-      replayIndex = start.index
-      process.executableURL = URL(fileURLWithPath: peer)
-      process.arguments = [start.case.path, String(start.index)]
-    } else {
-      process.executableURL = Self.executable
-      process.arguments = [journal ? "journal" : "local"]
-    }
-    #if DEBUG
-    // A test's Git observations come from its fixture: the helper asks it, and a replay asks it what the recording did.
-    if System.testing, let arguments = try GitFixture.arguments() { process.arguments! += arguments }
-    #endif
-    var environment = System.inherited
-    // Every shell this helper starts names the app's executables, which its wrappers and agent hooks run (upstream
-    // HerdrLaunch.nativeEnvironment, merged into each terminals.create): the helper passes these on (native/startup.rs
-    // INTEGRATION). An app started from a Dispatch terminal inherits that terminal's; its own replace them.
-    environment["DISPATCH_EXECUTABLE"] = System.executable.path
-    environment["DISPATCH_HELPER_EXECUTABLE"] = Self.executable.path
-    // A recording journal's rows go to this helper: it records into the journal's case, whenever it starts (AppReplay).
-    if let capture = AppReplay.capture { environment["DISPATCH_CAPTURE"] = capture }
-    // A test's helper (and the shells it starts) lives in the test's home, not the account's.
-    if System.testing { environment["HOME"] = System.home.path }
-    Self.launchEnvironment(&environment, Self.currentSettings)
-    process.environment = environment
-    process.currentDirectoryURL = System.home
-    process.standardInput = input
-    process.standardOutput = output
-    let (exited, more) = AsyncStream<Int32>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    process.terminationHandler = { process in
-      more.yield(process.terminationStatus)
-      more.finish()
-    }
-    // Helper owns these descriptors; Foundation's Pipe handles are closed once the process has its ends.
-    let read = fcntl(output.fileHandleForReading.fileDescriptor, F_DUPFD_CLOEXEC, 0)
-    let write = fcntl(input.fileHandleForWriting.fileDescriptor, F_DUPFD_CLOEXEC, 0)
-    defer {
-      for handle in [input.fileHandleForReading, input.fileHandleForWriting, output.fileHandleForReading, output.fileHandleForWriting] {
-        try? handle.close()
-      }
-    }
-    do {
-      guard read >= 0, write >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-      try process.run()
-    } catch {
-      if read >= 0 { Darwin.close(read) }
-      if write >= 0 { Darwin.close(write) }
-      throw error
-    }
-    let epoch = Self.objects.epoch
-    #if DEBUG
-    let observation = AppReplay.observing(process: process.processIdentifier, epoch: epoch)
-    let helper = observation.map { Helper.observed(input: read, output: write, observe: $0.observe) } ?? Helper(input: read, output: write)
-    if let observation { replayIndex = observation.index }
-    #else
-    let helper = Helper(input: read, output: write)
-    #endif
-    if !journal { await helper.onNotify { notify, route in Self.notify(notify, route: route, epoch: epoch) } }
-    await helper.serve(Self.serve)
-    await AppReplay.started(helper, replay: replayIndex, epoch: epoch)
-    let ended = serial.task { () -> Int32? in
-      var status: Int32?
-      for await code in exited { status = code }
-      #if DEBUG
-      if let status { observation?.observe(process.terminationReason == .uncaughtSignal ? 6 : 5, Int64(status), []) }
-      #endif
-      return status
-    }
-    nonisolated(unsafe) let child = process
-    (current, started) = ((helper, { child.isRunning && helper.source.running }, ended), .now)
+    let epoch = context.objects.epoch
+    let role: HelperTransportRole = journal ? .journal : .runtime
+    let currentSettings = context.settings.withLock { $0 }
+    let connection = try await transport.open(
+      role: role,
+      epoch: epoch,
+      settings: currentSettings,
+      onNotify: { [weak self] notify, route in self?.notify(notify, route: route, epoch: epoch) },
+      serve: { [weak self] command, route in await self?.serve(command, route: route) ?? .unsupported }
+    )
+    let helper = connection.helper
+    (current, started) = ((helper, connection.isRunning, connection.ended), .now)
     serial.task { [weak self] in
-      let status = await ended.value
-      // A replay's start failed where the app did not do what the recording did (replay-peer names it): the case fails
-      // at once, also when the app itself stopped that start.
-      if AppReplay.replaying, let status, status != 0 {
-        AppReplay.fail(HelperFailure(code: "replay", message: "The replaying helper failed (exit status \(status))."))
-      }
+      _ = await connection.ended.value
       await self?.lost(helper)
     }
     await greet(helper)
     return helper
-    #endif
   }
 
   /// A notification's handling that hops to its actor, after the one before it of its stream (mosh.md: updates keep
   /// their order inside a stream; streams stay independent): a later notice is never applied before an earlier one.
-  private static func ordered(_ stream: Stream, _ body: @escaping @Sendable () async -> Void) {
-    streams.withLock { streams in
+  private nonisolated func ordered(_ stream: Stream, _ body: @escaping @Sendable () async -> Void) {
+    context.streams.withLock { streams in
       let previous = streams[stream]
       streams[stream] = AppReplay.receive {
         await previous?.value
@@ -564,11 +497,11 @@ actor AppHelper {
 
   /// A notification, in the order the helper sent them, on the link's own reader (handlers hop to their actor
   /// themselves): a host's end to its watcher, the rest to the object (ids are the app's, one space over every route).
-  private static func notify(_ notify: Api.Notify, route: UInt64, epoch: UInt64) {
-    guard objects.epoch == epoch else { return }
+  private nonisolated func notify(_ notify: Api.Notify, route: UInt64, epoch: UInt64) {
+    guard context.objects.epoch == epoch else { return }
     if route == 0, case .ssh(.authentication(let authentication)) = notify {
       ordered(.login(authentication.open)) {
-        guard objects.epoch == epoch, let login = logins.withLock({ $0[authentication.open] }) else { return }
+        guard self.context.objects.epoch == epoch, let login = self.context.logins.withLock({ $0[authentication.open] }) else { return }
         await login.state(authentication)
       }
       return
@@ -576,15 +509,17 @@ actor AppHelper {
     #if canImport(AppKit)
     // A pane's login before its tree shows it (its `dispatch-helper ssh`): what its ssh.ended may need.
     if route == 0, case .ssh(.connecting(let connecting)) = notify {
-      Task { @MainActor in TerminalRuntime.shared.ssh.connecting(route: connecting.route, scope: connecting.scope) }
+      let hook = context.sshHooks.withLock { $0.connecting }
+      Task { @MainActor in hook(connecting.route, connecting.scope) }
       return
     }
     #endif
     if route == 0, case .ssh(.ended(let ended)) = notify {
       #if canImport(AppKit)
-      Task { @MainActor in TerminalRuntime.shared.ssh.ended(route: ended.route, why: ended.why) }
+      let hook = context.sshHooks.withLock { $0.ended }
+      Task { @MainActor in hook(ended.route, ended.why) }
       #endif
-      ordered(.route(ended.route)) { await AppHelper.shared.ended(ended.route, Ending(why: ended.why, refused: ended.refused), epoch: epoch) }
+      ordered(.route(ended.route)) { await self.ended(ended.route, Ending(why: ended.why, refused: ended.refused), epoch: epoch) }
       return
     }
     // A route's round trip (ssh.rtt): its host's latency (the Mac's stats view, the iPhone's host session).
@@ -592,28 +527,29 @@ actor AppHelper {
     #if canImport(AppKit)
     // A host opened from a pane (its `dispatch-helper ssh`): a route the app did not ask for, a host as ssh.open's.
     if route == 0, case .ssh(.opened(let opened)) = notify {
+      let hook = context.sshHooks.withLock { $0.typed }
       ordered(.route(opened.route)) {
-        guard let host = await AppHelper.shared.opened(opened, epoch: epoch) else { return }
+        guard let host = await self.opened(opened, epoch: epoch) else { return }
         await MainActor.run {
-          guard objects.epoch == epoch else { return }
-          TerminalRuntime.shared.ssh.typed(opened.route, host: (host, opened))
+          guard self.context.objects.epoch == epoch else { return }
+          hook(opened.route, host, opened)
         }
       }
       return
     }
     #endif
     if case .stats = notify { Stats.listen() }
-    objects.deliver(notify, route: route, epoch: epoch)
+    context.objects.deliver(notify, route: route, epoch: epoch)
   }
 
   /// The helper's calls: a host login's question goes to the login of the ssh.open it names; nothing else is served.
-  private static func serve(_ command: Api.Command, route: UInt64) async -> Api.Outcome {
+  private nonisolated func serve(_ command: Api.Command, route: UInt64) async -> Api.Outcome {
     #if os(macOS)
     // Consent (permission.ask) is the app's choice per consent scope, whoever's login asks: an ssh.open of the app's
     // or a pane's `dispatch-helper ssh`, whose question names its own call, not one of the app's.
-    if route == 0, case .permission(.ask(let ask)) = command {
-      let ssh = await MainActor.run { TerminalRuntime.shared.ssh }
-      return .ok(await ssh.consent(ask).encoded())
+    if route == 0, case .permission(.ask(let ask)) = command,
+       let consent = context.sshHooks.withLock({ $0.consent }) {
+      return .ok(await consent(ask).encoded())
     }
     #endif
     let open: UInt64? = switch command {
@@ -624,7 +560,7 @@ actor AppHelper {
     case .permission(.ask(let ask)): ask.parent
     default: nil
     }
-    guard route == 0, let open, let login = logins.withLock({ $0[open] }) else { return .unsupported }
+    guard route == 0, let open, let login = context.logins.withLock({ $0[open] }) else { return .unsupported }
     return await login.question(command)
   }
 
@@ -632,7 +568,7 @@ actor AppHelper {
   private func lost(_ helper: Helper) {
     guard current?.helper === helper else { return }
     current = nil
-    if !journal { Self.objects.end(); Stats.end() }
+    if !journal { context.objects.end(); Stats.end() }
     for host in hosts.values { host.more.yield(Ending(why: "helper ended")); host.more.finish() }
     hosts = [:]
     ownedRoutes = [:]
@@ -640,7 +576,7 @@ actor AppHelper {
 
   /// Whether the app shows a pane now (mux.show).
   func show(_ pane: UInt16, _ shown: Bool, route: UInt64, epoch: UInt64) async throws {
-    guard let current, current.running(), Self.objects.epoch == epoch else { return }
+    guard let current, current.running(), context.objects.epoch == epoch else { return }
     // The link's clock (spec: time relative to the protocol's start); captures compare it by its presence only.
     let at = UInt64((ContinuousClock.now - started) / .milliseconds(1))
     try await send(Api.Commands.MuxShow.self, .init(pane: pane, shown: shown, at: at), route: route, epoch: epoch)
@@ -649,7 +585,7 @@ actor AppHelper {
   /// ssh.open: the host's route, and its end. `login` answers what opening it asks (the app's own credentials).
   func open(_ given: Api.SshOpenParams, login: Login? = nil) async throws -> Host {
     var params = given
-    let epoch = Self.objects.epoch
+    let epoch = context.objects.epoch
     if let logical = params.client {
       if clients.epoch != epoch { clients = (epoch, [:]) }
       // Concurrent hosts reach this actor in either order: record each logical client's wire identity by its input.
@@ -658,13 +594,13 @@ actor AppHelper {
       params.client = client
     }
     let number = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
-    defer { if let n = number.withLock({ $0 }) { _ = Self.logins.withLock { $0.removeValue(forKey: n) } } }
-    let opened = try await Self.call(Api.Commands.SshOpen.self, params, epoch: epoch, numbered: { n in
+    defer { if let n = number.withLock({ $0 }) { _ = context.logins.withLock { $0.removeValue(forKey: n) } } }
+    let opened = try await self.call(Api.Commands.SshOpen.self, params, epoch: epoch, numbered: { n in
       number.withLock { $0 = n }
-      if let login { Self.logins.withLock { $0[n] = login } }
+      if let login { self.context.logins.withLock { $0[n] = login } }
     })
-    Self.carriers.withLock { $0[opened.route] = (opened.transport, opened.reason) }
-    guard Self.objects.epoch == epoch else { throw LinkError.lost }
+    context.carriers.withLock { $0[opened.route] = (opened.transport, opened.reason) }
+    guard context.objects.epoch == epoch else { throw LinkError.lost }
     guard ownedRoutes[opened.route] != .closed, ownedRoutes[opened.route] != .retained else { throw LinkError.lost }
     if let known = hosts[opened.route] {
       ownedRoutes[opened.route] = .active
@@ -679,8 +615,8 @@ actor AppHelper {
   /// A host typed in a pane (ssh.opened): its route and its end, as `open` gives them. A later ssh.opened for the
   /// same route (the launcher's later state: its login terminal, a carrier decision) is the same host, its end the same.
   func opened(_ opened: Api.SshOpened, epoch: UInt64) -> Host? {
-    Self.carriers.withLock { $0[opened.route] = (opened.transport, opened.reason) }
-    guard Self.objects.epoch == epoch, ownedRoutes[opened.route] != .closed, ownedRoutes[opened.route] != .retained else { return nil }
+    context.carriers.withLock { $0[opened.route] = (opened.transport, opened.reason) }
+    guard context.objects.epoch == epoch, ownedRoutes[opened.route] != .closed, ownedRoutes[opened.route] != .retained else { return nil }
     ownedRoutes[opened.route] = .active
     if let known = hosts[opened.route] { return Host(epoch: epoch, route: opened.route, host: opened.host, reason: opened.reason, ended: known.ended) }
     let (ended, more) = AsyncStream<Ending>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -689,7 +625,7 @@ actor AppHelper {
   }
 
   func close(_ host: Host) async throws {
-    guard Self.objects.epoch == host.epoch else { return }
+    guard context.objects.epoch == host.epoch else { return }
     let key = HostKey(epoch: host.epoch, route: host.route)
     if let lease = Self.lease, lease.host == key, requests.withLock({ $0[key]?[lease.id] != nil }) {
       throw HelperFailure(code: "owner", message: "A route cannot close inside its own accepted request.")
@@ -697,9 +633,9 @@ actor AppHelper {
     for _ in 0... {
       guard let task = hostClosings[key] else { break }
       try await task.value
-      guard Self.objects.epoch == host.epoch else { return }
+      guard context.objects.epoch == host.epoch else { return }
     }
-    guard Self.objects.epoch == host.epoch, ownedRoutes[host.route] != .closed,
+    guard context.objects.epoch == host.epoch, ownedRoutes[host.route] != .closed,
           ownedRoutes[host.route] == .retained || hosts[host.route] != nil else { return }
     let task = Task {
       defer { hostClosings.removeValue(forKey: key) }
@@ -709,14 +645,14 @@ actor AppHelper {
       #if os(macOS)
       await PaneBackend.flush(route: host.route, epoch: host.epoch)
       #endif
-      guard Self.objects.epoch == host.epoch else { return }
+      guard context.objects.epoch == host.epoch else { return }
       ownedRoutes[host.route] = .closed
-      try await Self.call(Api.Commands.SshClose.self, Api.SshRoute(route: host.route), epoch: host.epoch)
+      try await self.call(Api.Commands.SshClose.self, Api.SshRoute(route: host.route), epoch: host.epoch)
       // The route is gone: a reader still waiting on one of its objects (a list whose first value waits for its
       // summaries) hears it ended, as when the helper ends the route (`ended`), instead of waiting for good.
-      Self.objects.end(route: host.route)
+      context.objects.end(route: host.route)
       try await self.drain(host)
-      guard Self.objects.epoch == host.epoch else { return }
+      guard context.objects.epoch == host.epoch else { return }
       Stats.end(route: host.route)
       hosts.removeValue(forKey: host.route)?.more.finish()
     }
@@ -726,7 +662,7 @@ actor AppHelper {
 
   /// The returned ownership is retained only after this epoch's helper acknowledged retirement.
   func detach(_ host: Host) async throws -> Host {
-    guard Self.objects.epoch == host.epoch else { throw LinkError.lost }
+    guard context.objects.epoch == host.epoch else { throw LinkError.lost }
     let key = HostKey(epoch: host.epoch, route: host.route)
     if let lease = Self.lease, lease.host == key, requests.withLock({ $0[key]?[lease.id] != nil }) {
       throw HelperFailure(code: "owner", message: "A route cannot detach inside its own accepted request.")
@@ -734,17 +670,17 @@ actor AppHelper {
     for _ in 0... {
       guard let task = hostClosings[key] else { break }
       try await task.value
-      guard Self.objects.epoch == host.epoch else { throw LinkError.lost }
+      guard context.objects.epoch == host.epoch else { throw LinkError.lost }
     }
-    guard Self.objects.epoch == host.epoch else { throw LinkError.lost }
+    guard context.objects.epoch == host.epoch else { throw LinkError.lost }
     if ownedRoutes[host.route] == .retained { return host }
     guard ownedRoutes[host.route] == .active, hosts[host.route] != nil else { throw LinkError.lost }
     let task = Task {
       defer { hostClosings.removeValue(forKey: key) }
       try await self.drain(host)
-      guard Self.objects.epoch == host.epoch else { throw LinkError.lost }
-      try await Self.call(Api.Commands.SshDetach.self, Api.SshDetachParams(route: host.route), epoch: host.epoch)
-      guard Self.objects.epoch == host.epoch else { throw LinkError.lost }
+      guard context.objects.epoch == host.epoch else { throw LinkError.lost }
+      try await self.call(Api.Commands.SshDetach.self, Api.SshDetachParams(route: host.route), epoch: host.epoch)
+      guard context.objects.epoch == host.epoch else { throw LinkError.lost }
       ownedRoutes[host.route] = .retained
       hosts.removeValue(forKey: host.route)?.more.finish()
     }
@@ -765,18 +701,18 @@ actor AppHelper {
 
   private func drainReleases(_ host: Host) async {
       for _ in 0... {
-        guard Self.objects.epoch == host.epoch else { return }
-        let tasks = Self.releases.withLock { $0.filter { $0.key.epoch == host.epoch && $0.key.route == host.route }.map(\.value) }
+        guard context.objects.epoch == host.epoch else { return }
+        let tasks = context.releases.withLock { $0.filter { $0.key.epoch == host.epoch && $0.key.route == host.route }.map(\.value) }
         guard !tasks.isEmpty else { break }
         for task in tasks { await task.value }
       }
-      guard Self.objects.epoch == host.epoch else { return }
+      guard context.objects.epoch == host.epoch else { return }
   }
 
   private func ended(_ route: UInt64, _ ending: Ending, epoch: UInt64) {
-    guard Self.objects.epoch == epoch else { return }
+    guard context.objects.epoch == epoch else { return }
     Stats.end(route: route)
-    Self.objects.end(route: route)
+    context.objects.end(route: route)
     guard let host = hosts.removeValue(forKey: route)?.more else { return }
     host.yield(ending)
     host.finish()
@@ -784,7 +720,7 @@ actor AppHelper {
 
   /// A remote route can admit calls only after this helper opened it. Ending a host does not erase its ownership.
   private func owns(_ route: UInt64, epoch: UInt64) -> Bool {
-    Self.objects.epoch == epoch && (route == 0 || ownedRoutes[route] != nil && ownedRoutes[route] != .closed)
+    context.objects.epoch == epoch && (route == 0 || ownedRoutes[route] != nil && ownedRoutes[route] != .closed)
   }
 
   /// Whether a helper runs now.
@@ -795,24 +731,30 @@ actor AppHelper {
   @discardableResult
   static func release<C: Api.Call>(_ object: Objects.Key, _ command: C.Type, _ params: C.Params, route: UInt64, context: String? = nil,
                                    after opening: Task<Void, Never>? = nil) -> Task<Void, Never>? where C: SendableMetatype, C.Params: Sendable {
+    shared.release(object, command, params, route: route, context: context, after: opening)
+  }
+
+  @discardableResult
+  nonisolated func release<C: Api.Call>(_ object: Objects.Key, _ command: C.Type, _ params: C.Params, route: UInt64, context label: String? = nil,
+                                        after opening: Task<Void, Never>? = nil) -> Task<Void, Never>? where C: SendableMetatype, C.Params: Sendable {
     precondition(object.route == route, "An object closes on its original route")
-    guard let epoch = objects.close(object) else { return nil }
+    guard let epoch = self.context.objects.close(object) else { return nil }
     guard let admitted = AppReplay.admit() else { return nil }
-    return releases.withLock { tasks in
+    return self.context.releases.withLock { tasks in
       let task = Task {
         defer {
-          releases.withLock { $0[object] = nil }
+          self.context.releases.withLock { $0[object] = nil }
           AppReplay.complete(admitted)
         }
         // The object's open first (`opening`): a close the helper hears before it is refused.
         await opening?.value
-        do { try await shared.send(C.self, params, route: route, epoch: epoch, closing: object) }
+        do { try await self.send(C.self, params, route: route, epoch: epoch, closing: object) }
         catch where Self.alreadyEnded(error) {
           // The helper no longer has it: a capability this connection gave up (Chat switched off) ends that part's
           // objects there without a notice, so the close has nothing left to do.
-          diagnostic("App object close: already ended on the helper" + (context.map { " " + $0 } ?? ""))
+          diagnostic("App object close: already ended on the helper" + (label.map { " " + $0 } ?? ""))
         } catch {
-          if let context { diagnostic("App object close failure: " + context + " error=\(error)") }
+          if let label { diagnostic("App object close failure: " + label + " error=\(error)") }
           AppReplay.fail(error)
         }
       }
@@ -839,13 +781,13 @@ actor AppHelper {
       // An open rejected before route admission could not have reached a part. Retire its local object only.
       guard owns(route, epoch: epoch) else { return }
     }
-    guard let current, current.running(), Self.objects.epoch == epoch else { return }
+    guard let current, current.running(), context.objects.epoch == epoch else { return }
     #if DEBUG
     let asking = C.command(params)
-    Self.asked.withLock { $0.append((route, asking, false)) }
+    context.asked.withLock { $0.append((route, asking, false)) }
     #endif
     do {
-      try await Self.request(route: route, epoch: epoch, cleanup: closing != nil) {
+      try await self.request(route: route, epoch: epoch, cleanup: closing != nil) {
         _ = try await current.helper.call(command, params, route: route,
                                         numbered: AppReplay.numbered(current.helper, route: route, name: C.name, then: numbered))
       }
@@ -903,10 +845,10 @@ actor AppHelper {
   private func end() async -> Int32? {
     if closing == nil, let current {
       if !journal {
-        let epoch = Self.objects.epoch
+        let epoch = context.objects.epoch
         // Accepted object closes keep this helper and epoch until their replies arrive.
         for _ in 0... {
-          let tasks = Self.releases.withLock { $0.filter { $0.key.epoch == epoch }.map(\.value) }
+          let tasks = context.releases.withLock { $0.filter { $0.key.epoch == epoch }.map(\.value) }
           guard !tasks.isEmpty else { break }
           for task in tasks { await task.value }
         }
@@ -926,102 +868,167 @@ actor AppHelper {
     }
     return await closing?.value
   }
+}
 
-  /// The ids the app gives what it opens, one space over every part (pty/mux/chat/... `object`: u32), and who hears
-  /// each one's notifications (nil: the helper ended); a part's notifications about no object (stats) go to its listeners.
-  final class Objects: Sendable {
-    struct Key: Hashable, Sendable { let id: UInt32; let epoch: UInt64; let route: UInt64 }
-    typealias Handler = @Sendable (Key, Api.Notify?) -> Void
-    typealias Listener = @Sendable (Api.Notify, UInt64) -> Void
-    /// `epoch`: the helper the open objects are on; it moves on when that helper ends (`end`).
-    private let table = OSAllocatedUnfairLock(initialState: (next: UInt32(0), open: [UInt32: (route: UInt64, handler: Handler)](), parts: [UInt16: [(id: UUID, listener: Listener)]](), epoch: UInt64(0)))
+/// Platform-native `HelperTransport` boundary: isolates C-ABI linked helper startup (iOS / `DISPATCH_LINKED_HELPER`),
+/// subprocess spawning (macOS `dispatch-helper local`/`journal`), and `AppReplay` peer/capture binding from `AppHelper`.
+private final class PlatformHelperTransport: HelperTransport, @unchecked Sendable {
+  private let serial = Serial("platform-helper-transport")
 
-    /// Every notification of `part` about no object, with the route it came on.
-    @discardableResult
-    func listen(part: UInt16, _ listener: @escaping Listener) -> UUID {
-      let id = UUID()
-      table.withLock { $0.parts[part, default: []].append((id, listener)) }
-      return id
+  func open(
+    role: HelperTransportRole,
+    epoch: UInt64,
+    settings: HelperTransportSettings,
+    onNotify: @escaping @Sendable (Api.Notify, UInt64) -> Void,
+    serve: @escaping @Sendable (Api.Command, UInt64) async -> Api.Outcome
+  ) async throws -> HelperTransportConnection {
+    #if os(iOS)
+    return try await openEmbedded(role: role, epoch: epoch, onNotify: onNotify, serve: serve)
+    #else
+    #if DEBUG && DISPATCH_LINKED_HELPER
+    if AppReplay.replaying || (role == .journal && AppReplay.capture != nil) {
+      return try await openEmbedded(role: role, epoch: epoch, onNotify: onNotify, serve: serve)
     }
-
-    func open(route: UInt64, _ handler: @escaping Handler) -> Key {
-      table.withLock { table in
-        table.next &+= 1
-        precondition(table.open[table.next] == nil, "object ids wrapped around onto an open one")
-        table.open[table.next] = (route, handler)
-        return Key(id: table.next, epoch: table.epoch, route: route)
-      }
-    }
-
-    /// `object` out of the table: the epoch of the helper it was open on, none when that helper had ended.
-    @discardableResult
-    func close(_ object: Key) -> UInt64? {
-      table.withLock { table in
-        guard table.epoch == object.epoch, table.open[object.id]?.route == object.route else { return nil }
-        let open = table.open.removeValue(forKey: object.id) != nil
-        return open ? table.epoch : nil
-      }
-    }
-
-    var epoch: UInt64 { table.withLock { $0.epoch } }
-
-    func deliver(_ notify: Api.Notify, route: UInt64, epoch: UInt64) {
-      guard let object = Self.object(notify) else {
-        for listener in table.withLock({ table in table.epoch == epoch ? (table.parts[notify.id.part] ?? []).map(\.listener) : [] }) { listener(notify, route) }
-        return
-      }
-      let handler = table.withLock { table -> Handler? in
-        guard table.epoch == epoch, let value = table.open[object], value.route == route else { return nil }
-        return value.handler
-      }
-      handler?(Key(id: object, epoch: epoch, route: route), notify)
-    }
-
-    /// The host routes that ended on this epoch's helper (`end(route:)`): route numbers are never reused by a helper.
-    private let gone = OSAllocatedUnfairLock(initialState: (epoch: UInt64(0), routes: Set<UInt64>()))
-
-    /// Whether host `route` of `epoch`'s helper ended: nothing opens on it any more.
-    func ended(_ route: UInt64, epoch: UInt64) -> Bool { route != 0 && gone.withLock { $0.epoch == epoch && $0.routes.contains(route) } }
-
-    /// One host ended: its pending readers hear Lost, while the helper and every other host keep their identities.
-    func end(route: UInt64) {
-      let epoch = table.withLock { $0.epoch }
-      gone.withLock { if $0.epoch != epoch { $0 = (epoch, []) }; $0.routes.insert(route) }
-      let handlers = table.withLock { table in
-        table.open.keys.sorted().filter { table.open[$0]?.route == route }.compactMap { id -> (Key, Handler)? in
-          guard let value = table.open.removeValue(forKey: id) else { return nil }
-          return (Key(id: id, epoch: table.epoch, route: route), value.handler)
-        }
-      }
-      for (key, handler) in handlers { handler(key, nil) }
-    }
-
-    /// The link ended: every open object hears it. Ids are per link (`object`: "the app's pick" on its connection), so
-    /// the next link numbers from the start again and a test's ids never depend on what ran before it (replay matches them).
-    func end() {
-      let handlers = table.withLock { table in defer { (table.open, table.next) = ([:], 0); table.epoch &+= 1 }; return table.open.map { (Key(id: $0.key, epoch: table.epoch, route: $0.value.route), $0.value.handler) } }
-      for (key, handler) in handlers { handler(key, nil) }
-    }
-
-    /// Which object a notification is about; nil: none (a part's own, or one this app does not open).
-    static func object(_ notify: Api.Notify) -> UInt32? {
-      switch notify {
-      case .pty(.state(let v)): v.object
-      case .pty(.event(let v)): v.object
-      case .pty(.history(let v)): v.object
-      case .mux(.backends(let v)): v.object
-      case .mux(.tree(let v)): v.object
-      case .mux(.gone(let v)): v.object
-      case .files(.listing(let v)): v.object
-      case .files(.progress(let v)): v.object
-      case .git(.state(let v)): v.object
-      case .chat(.list(let v)): v.object
-      case .chat(.listing(let v)): v.object
-      case .chat(.records(let v)): v.object
-      case .chat(.catalog(let v)): v.object
-      case .chat(.text(let v)): v.object
-      default: nil
-      }
-    }
+    #endif
+    return try await openSubprocess(role: role, epoch: epoch, settings: settings, onNotify: onNotify, serve: serve)
+    #endif
   }
+
+  #if os(iOS) || (DEBUG && DISPATCH_LINKED_HELPER)
+  private func openEmbedded(
+    role: HelperTransportRole,
+    epoch: UInt64,
+    onNotify: @escaping @Sendable (Api.Notify, UInt64) -> Void,
+    serve: @escaping @Sendable (Api.Command, UInt64) async -> Api.Outcome
+  ) async throws -> HelperTransportConnection {
+    let journal = (role == .journal)
+    var replayIndex: Int?
+    // No processes on the iPhone: the helper runs in this app, through its C entry (no local ptys in that build),
+    // recording into the case AppReplay records; a replay's start is the recorded case's next one, served by the replay
+    // crate's peer in the same library (test builds), as replay-peer serves the Mac's app.
+    let opened: (helper: Helper, ended: Task<String?, Never>)?
+    #if DEBUG
+    if AppReplay.replaying {
+      guard let start = AppReplay.start() else { throw HelperFailure(code: "replay", message: "A replay needs its recorded case.") }
+      replayIndex = start.index
+      opened = Helper.replayed(case: start.case.path, start: start.index)
+    } else if journal, let capture = AppReplay.capture {
+      if let recorder = Helper.journal(capture: capture) {
+        AppReplay.observing(recorder.observe, bind: recorder.bind)
+        opened = (recorder.helper, recorder.ended)
+      } else { opened = nil }
+    } else if let capture = AppReplay.capture {
+      if let observed = Helper.observedLinked(capture: capture, binding: { AppReplay.observing(linked: $0, epoch: epoch) }) {
+        replayIndex = observed.index; opened = (observed.helper, observed.ended)
+      } else { opened = nil }
+    } else { opened = Helper.linked(capture: AppReplay.capture) }
+    #else
+    opened = Helper.linked()
+    #endif
+    guard let (helper, closed) = opened else { throw HelperFailure(code: "linked", message: "The linked helper did not start.") }
+    if !journal { await helper.onNotify(onNotify) }
+    await helper.serve(serve)
+    await AppReplay.started(helper, replay: replayIndex, epoch: epoch, recorder: journal)
+    // How it ended, once closed: a replay's peer says where the app left the recording, and the case fails with it.
+    let ended = Task<Int32?, Never> {
+      guard let why = await closed.value else { return 0 }
+      if AppReplay.replaying { AppReplay.fail(HelperFailure(code: "replay", message: why)) }
+      else if journal, AppReplay.capture != nil { AppReplay.fail(HelperFailure(code: "capture", message: why)) }
+      return 1
+    }
+    return HelperTransportConnection(helper: helper, isRunning: { helper.source.running }, ended: ended)
+  }
+  #endif
+
+  #if !os(iOS)
+  private func openSubprocess(
+    role: HelperTransportRole,
+    epoch: UInt64,
+    settings: HelperTransportSettings,
+    onNotify: @escaping @Sendable (Api.Notify, UInt64) -> Void,
+    serve: @escaping @Sendable (Api.Command, UInt64) async -> Api.Outcome
+  ) async throws -> HelperTransportConnection {
+    let journal = (role == .journal)
+    var replayIndex: Int?
+    let process = Process(), input = Pipe(), output = Pipe()
+    // A replay's start is the recorded case's next one, answered from its recording (the replay crate's replay-peer,
+    // which a Debug test run names): the app's helper link without a helper.
+    if AppReplay.replaying {
+      guard let peer = System.environment("DISPATCH_REPLAY_PEER"), let start = AppReplay.start() else {
+        throw HelperFailure(code: "replay", message: "A replay needs DISPATCH_REPLAY_PEER and its recorded case.")
+      }
+      replayIndex = start.index
+      process.executableURL = URL(fileURLWithPath: peer)
+      process.arguments = [start.case.path, String(start.index)]
+    } else {
+      process.executableURL = AppHelper.executable
+      process.arguments = [journal ? "journal" : "local"]
+    }
+    #if DEBUG
+    // A test's Git observations come from its fixture: the helper asks it, and a replay asks it what the recording did.
+    if System.testing, let arguments = try GitFixture.arguments() { process.arguments! += arguments }
+    #endif
+    var environment = System.inherited
+    // Every shell this helper starts names the app's executables, which its wrappers and agent hooks run (upstream
+    // HerdrLaunch.nativeEnvironment, merged into each terminals.create): the helper passes these on (native/startup.rs
+    // INTEGRATION). An app started from a Dispatch terminal inherits that terminal's; its own replace them.
+    environment["DISPATCH_EXECUTABLE"] = System.executable.path
+    environment["DISPATCH_HELPER_EXECUTABLE"] = AppHelper.executable.path
+    // A recording journal's rows go to this helper: it records into the journal's case, whenever it starts (AppReplay).
+    if let capture = AppReplay.capture { environment["DISPATCH_CAPTURE"] = capture }
+    // A test's helper (and the shells it starts) lives in the test's home, not the account's.
+    if System.testing { environment["HOME"] = System.home.path }
+    AppHelper.launchEnvironment(&environment, settings)
+    process.environment = environment
+    process.currentDirectoryURL = System.home
+    process.standardInput = input
+    process.standardOutput = output
+    let (exited, more) = AsyncStream<Int32>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    process.terminationHandler = { process in
+      more.yield(process.terminationStatus)
+      more.finish()
+    }
+    // Helper owns these descriptors; Foundation's Pipe handles are closed once the process has its ends.
+    let read = fcntl(output.fileHandleForReading.fileDescriptor, F_DUPFD_CLOEXEC, 0)
+    let write = fcntl(input.fileHandleForWriting.fileDescriptor, F_DUPFD_CLOEXEC, 0)
+    defer {
+      for handle in [input.fileHandleForReading, input.fileHandleForWriting, output.fileHandleForReading, output.fileHandleForWriting] {
+        try? handle.close()
+      }
+    }
+    do {
+      guard read >= 0, write >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+      try process.run()
+    } catch {
+      if read >= 0 { Darwin.close(read) }
+      if write >= 0 { Darwin.close(write) }
+      throw error
+    }
+    #if DEBUG
+    let observation = AppReplay.observing(process: process.processIdentifier, epoch: epoch)
+    let helper = observation.map { Helper.observed(input: read, output: write, observe: $0.observe) } ?? Helper(input: read, output: write)
+    if let observation { replayIndex = observation.index }
+    #else
+    let helper = Helper(input: read, output: write)
+    #endif
+    if !journal { await helper.onNotify(onNotify) }
+    await helper.serve(serve)
+    await AppReplay.started(helper, replay: replayIndex, epoch: epoch)
+    nonisolated(unsafe) let child = process
+    let ended = serial.task { () -> Int32? in
+      var status: Int32?
+      for await code in exited { status = code }
+      #if DEBUG
+      if let status { observation?.observe(child.terminationReason == .uncaughtSignal ? 6 : 5, Int64(status), []) }
+      #endif
+      // A replay's start failed where the app did not do what the recording did (replay-peer names it): the case fails
+      // at once, also when the app itself stopped that start.
+      if AppReplay.replaying, let status, status != 0 {
+        AppReplay.fail(HelperFailure(code: "replay", message: "The replaying helper failed (exit status \(status))."))
+      }
+      return status
+    }
+    return HelperTransportConnection(helper: helper, isRunning: { child.isRunning && helper.source.running }, ended: ended)
+  }
+  #endif
 }

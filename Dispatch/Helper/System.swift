@@ -94,7 +94,10 @@ enum System {
 
     /// This process's environment (what processes it starts inherit), as the app has set it up (Home.isolate).
     static var inherited: [String: String] { ProcessInfo.processInfo.environment }
-    static func environment(_ name: String) -> String? { inherited[name] }
+    static func environment(_ name: String) -> String? {
+        if let env = AppEnvironment.current { return env.environment(name) }
+        return inherited[name]
+    }
 
     /// Where processes find programs; while testing (Home.isolate sets it) the checkout's test tools, a test VM's,
     /// Homebrew's, then the system's.
@@ -105,12 +108,30 @@ enum System {
     /// Every id the app makes (rows, layout, tabs, paths, tokens): replay makes the same ones, per site (its file, function
     /// and what it is for) in order.
     static func uuid(for key: String = "", _ file: String = #fileID, _ function: String = #function) -> UUID {
-        AppReplay.made(file + ":" + function + "\u{0}" + key) ?? UUID()
+        let site = file + ":" + function + "\u{0}" + key
+        if let env = AppEnvironment.current { return env.uuid(site: site) }
+        return AppReplay.made(site) ?? UUID()
     }
 
     /// Recording reads the wall clock. Replay uses one logical clock within its recorded causal steps, so extra
     /// timer reads cannot consume future dates or jump back to the machine's current date.
-    static func date(_ file: String = #fileID, _ function: String = #function) -> Date { AppReplay.made(kind: "date." + file + ":" + function) { Date() } }
+    static func date(_ file: String = #fileID, _ function: String = #function) -> Date {
+        if let env = AppEnvironment.current { return env.now() }
+        return AppReplay.made(kind: "date." + file + ":" + function) { Date() }
+    }
+
+    /// Builds a platform-live `AppEnvironment` bound to this process's paths, environment, and power state.
+    static func makeAppEnvironment() -> AppEnvironment {
+        AppEnvironment(
+            clock: SystemClock(),
+            ids: RandomIDGenerator(),
+            readEnvironment: { ProcessInfo.processInfo.environment[$0] },
+            isLowPowerMode: { ProcessInfo.processInfo.isLowPowerModeEnabled },
+            supportDirectory: Home.support,
+            tempDirectory: temporary,
+            resourcesDirectory: resources
+        )
+    }
 
     /// This process's id as the recording saw it (tests stand in for an agent with their own process).
     static var pid: pid_t { AppReplay.made(kind: "pid") { getpid() } }

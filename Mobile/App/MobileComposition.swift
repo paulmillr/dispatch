@@ -21,6 +21,8 @@ final class MobileComposition {
     let settings: MobileSettings
     /// New chat's last agent and the model menus seen (`chat-models.json`).
     let modelMemory: ChatModelMemory
+    /// Platform-boundary services (clock, IDs, paths, environment, power mode).
+    let environment: AppEnvironment
     /// Set by `app()`; tests make their own.
     var refresh: BackgroundRefresh?
     /// Notifications and the badge while the app is open (`AgentAlerts`); set by `app()`, tests make their own.
@@ -57,7 +59,8 @@ final class MobileComposition {
     init(hosts: HostSessions, tabs: MobileTabs = MobileTabs(), presences: TerminalPresences = .shared,
          markers: ChatMarkers = .shared, outbox: ChatOutbox = .shared, drafts: ChatDraftRepository = .shared,
          cache: HostCache = HostCache(url: nil), settings: MobileSettings = MobileSettings(), modelMemory: ChatModelMemory = .shared,
-         feedsTabs: Bool = true, splitMemory: UserDefaults? = nil) {
+         feedsTabs: Bool = true, splitMemory: UserDefaults? = nil,
+         environment: AppEnvironment = System.makeAppEnvironment()) {
         self.hosts = hosts
         self.tabs = tabs
         self.presences = presences
@@ -65,6 +68,7 @@ final class MobileComposition {
         self.settings = settings
         self.modelMemory = modelMemory
         self.feedsTabs = feedsTabs
+        self.environment = environment
         conversations = ChatConversations(presence: TerminalChatPresence(presences: presences), markers: markers,
                                           outbox: outbox, drafts: drafts)
         conversations.foreground = hosts.active

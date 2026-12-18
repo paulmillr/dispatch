@@ -16,10 +16,15 @@ enum Stats {
   final class Reader: Sendable {
     let route: UInt64
     let topic: Topic
+    private let hub: Hub
     private let cursor = OSAllocatedUnfairLock(initialState: Revision())
-    init(route: UInt64 = 0, topic: Topic = .disk) { self.route = route; self.topic = topic }
+    init(route: UInt64 = 0, topic: Topic = .disk, hub: Hub = Stats.shared) {
+      self.route = route
+      self.topic = topic
+      self.hub = hub
+    }
     func next() async throws -> Pushed {
-      let pushed = try await Stats.next(route: route, topic: topic, after: cursor.withLock { $0 })
+      let pushed = try await hub.next(route: route, topic: topic, after: cursor.withLock { $0 })
       cursor.withLock { $0 = Revision(epoch: pushed.epoch, value: pushed.versions[topic] ?? 0) }
       return pushed
     }
@@ -48,8 +53,117 @@ enum Stats {
   }
 
   typealias Watcher = (epoch: UInt64, more: AsyncStream<Pushed>.Continuation)
-  private static let state = OSAllocatedUnfairLock(initialState: (listening: false, pushed: [UInt64: Pushed](),
-                          waiting: [UInt64: [UUID: Watcher]]()))
+
+  /// Instance-scoped stats & RTT hub replacing process-global mutable dictionaries on `Stats`.
+  final class Hub: Sendable {
+    let helper: AppHelper
+    private let state = OSAllocatedUnfairLock(initialState: (listening: false, pushed: [UInt64: Pushed](),
+                              waiting: [UInt64: [UUID: Watcher]]()))
+    private let rtts = OSAllocatedUnfairLock(initialState: [UInt64: UInt32]())
+    private let watchers = OSAllocatedUnfairLock(initialState: [UInt64: [UUID: AsyncStream<UInt32?>.Continuation]]())
+
+    init(helper: AppHelper = .shared) {
+      self.helper = helper
+    }
+
+    func next(route: UInt64 = 0, topic: Topic = .disk, after: Revision = .init()) async throws -> Pushed {
+      try Task.checkCancellation()
+      #if DEBUG
+      if AppHelper.demoRoutes.contains(route), let pushed = Stats.demo?(route, after) { return pushed }
+      #endif
+      listen()
+      // Starting the existing helper is distinct from asking it to increase a host's sampling rate.
+      _ = try await helper.helper(recording: route == 0 && AppReplay.fixture)
+      let objects = helper.context.objects
+      let epoch = objects.epoch, id = UUID()
+      let previous = after.epoch == epoch ? after.value : 0
+      let (values, more) = AsyncStream<Pushed>.makeStream(bufferingPolicy: .bufferingNewest(1))
+      state.withLock { state in
+        state.waiting[route, default: [:]][id] = (epoch, more)
+        if let pushed = state.pushed[route], pushed.epoch == epoch { more.yield(pushed) }
+      }
+      defer { state.withLock { $0.waiting[route]?[id] = nil }; more.finish() }
+      guard objects.epoch == epoch else { throw LinkError.lost }
+      for await pushed in values {
+        try Task.checkCancellation()
+        guard objects.epoch == epoch, pushed.epoch == epoch else { throw LinkError.lost }
+        if (pushed.versions[topic] ?? 0) > previous { return pushed }
+      }
+      try Task.checkCancellation()
+      throw LinkError.lost
+    }
+
+    func viewing(route: UInt64 = 0, sleep: @Sendable (Duration) async throws -> Void = Stats.interestWait) async {
+      do {
+        try Task.checkCancellation()
+        _ = try await helper.helper(recording: route == 0 && AppReplay.fixture)
+        let epoch = helper.context.objects.epoch
+        while !Task.isCancelled {
+          try await helper.call(Api.Commands.StatsGet.self, .init(), route: route, epoch: epoch)
+          try await sleep(.seconds(60))
+        }
+      } catch { }
+    }
+
+    func heard(_ rtt: Api.SshRtt) {
+      rtts.withLock { $0[rtt.route] = rtt.rtt }
+      for watcher in watchers.withLock({ Array(($0[rtt.route] ?? [:]).values) }) { watcher.yield(rtt.rtt) }
+    }
+
+    func trips(route: UInt64, replayCached: Bool = true) -> AsyncStream<UInt32?> {
+      AsyncStream(bufferingPolicy: .bufferingNewest(1)) { more in
+        let id = UUID()
+        watchers.withLock { $0[route, default: [:]][id] = more }
+        more.onTermination = { [weak self] _ in self?.watchers.withLock { $0[route]?[id] = nil } }
+        if replayCached, let rtt = rtts.withLock({ $0[route] }) { more.yield(rtt) }
+      }
+    }
+
+    func listen() {
+      let objects = helper.context.objects
+      state.withLock { setup in
+        guard !setup.listening else { return }
+        objects.listen(part: Api.Commands.StatsGet.part) { [weak self] notify, route in
+          guard let self else { return }
+          let epoch = objects.epoch
+          let scope = AppReplay.Scope(consumer: "stats.cache", epoch: epoch, route: route, object: 0)
+          AppReplay.apply(scope) {
+            let (pushed, watchers) = self.state.withLock { state -> (Pushed?, [Watcher]) in
+              var pushed = state.pushed[route].flatMap { $0.epoch == epoch ? $0 : nil } ?? Pushed(epoch: epoch)
+              guard pushed.apply(notify) else { return (nil, []) }
+              state.pushed[route] = pushed
+              return (pushed, Array((state.waiting[route] ?? [:]).values))
+            }
+            guard let pushed else { return }
+            for watcher in watchers {
+              if watcher.epoch == epoch { watcher.more.yield(pushed) } else { watcher.more.finish() }
+            }
+          }
+        }
+        setup.listening = true
+      }
+    }
+
+    func end(route: UInt64? = nil) {
+      let readers = state.withLock { state -> [Watcher] in
+        let routes = route.map { [$0] } ?? Array(Set(state.pushed.keys).union(state.waiting.keys))
+        return routes.flatMap { route -> [Watcher] in
+          state.pushed[route] = nil
+          return Array((state.waiting.removeValue(forKey: route) ?? [:]).values)
+        }
+      }
+      for reader in readers { reader.more.finish() }
+      rtts.withLock { if let route { $0[route] = nil } else { $0.removeAll() } }
+      let trips = watchers.withLock { values -> [AsyncStream<UInt32?>.Continuation] in
+        if let route { return Array((values.removeValue(forKey: route) ?? [:]).values) }
+        defer { values.removeAll() }
+        return values.values.flatMap { $0.values }
+      }
+      for trip in trips { trip.finish() }
+    }
+  }
+
+  static let shared = Hub()
 
   #if DEBUG
   /// A demo host's pushes (the iPhone's simulator demo, HostStatsDemo.install): on its route nothing reaches a helper.
@@ -59,29 +173,7 @@ enum Stats {
   /// Read current state or await a revision after this reader's cursor. Waiting creates no view interest;
   /// a healthy background host may send only once in five minutes. Other topics never delay this one's readers.
   static func next(route: UInt64 = 0, topic: Topic = .disk, after: Revision = .init()) async throws -> Pushed {
-    try Task.checkCancellation()
-    #if DEBUG
-    if AppHelper.demoRoutes.contains(route), let pushed = demo?(route, after) { return pushed }
-    #endif
-    listen()
-    // Starting the existing helper is distinct from asking it to increase a host's sampling rate.
-    _ = try await AppHelper.shared.helper(recording: route == 0 && AppReplay.fixture)
-    let epoch = AppHelper.objects.epoch, id = UUID()
-    let previous = after.epoch == epoch ? after.value : 0
-    let (values, more) = AsyncStream<Pushed>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    state.withLock { state in
-      state.waiting[route, default: [:]][id] = (epoch, more)
-      if let pushed = state.pushed[route], pushed.epoch == epoch { more.yield(pushed) }
-    }
-    defer { state.withLock { $0.waiting[route]?[id] = nil }; more.finish() }
-    guard AppHelper.objects.epoch == epoch else { throw LinkError.lost }
-    for await pushed in values {
-      try Task.checkCancellation()
-      guard AppHelper.objects.epoch == epoch, pushed.epoch == epoch else { throw LinkError.lost }
-      if (pushed.versions[topic] ?? 0) > previous { return pushed }
-    }
-    try Task.checkCancellation()
-    throw LinkError.lost
+    try await shared.next(route: route, topic: topic, after: after)
   }
 
   /// The wait between a viewer's stats.get calls (recorded on the Mac as its other waits are).
@@ -92,77 +184,23 @@ enum Stats {
   #endif
   /// Only an open stats surface owns this task. The helper owns sample cadence and Low Power Mode scaling.
   static func viewing(route: UInt64 = 0, sleep: @Sendable (Duration) async throws -> Void = interestWait) async {
-    do {
-      try Task.checkCancellation()
-      _ = try await AppHelper.shared.helper(recording: route == 0 && AppReplay.fixture)
-      let epoch = AppHelper.objects.epoch
-      while !Task.isCancelled {
-        try await AppHelper.call(Api.Commands.StatsGet.self, .init(), route: route, epoch: epoch)
-        try await sleep(.seconds(60))
-      }
-    } catch { }
+    await shared.viewing(route: route, sleep: sleep)
   }
 
   /// Each route's link round trip as its helper said it last (ssh.rtt, ms), the newest only; none: no estimate yet.
-  private static let rtts = OSAllocatedUnfairLock(initialState: [UInt64: UInt32]())
-  private static let watchers = OSAllocatedUnfairLock(initialState: [UInt64: [UUID: AsyncStream<UInt32?>.Continuation]]())
-  static func heard(_ rtt: Api.SshRtt) {
-    rtts.withLock { $0[rtt.route] = rtt.rtt }
-    for watcher in watchers.withLock({ Array(($0[rtt.route] ?? [:]).values) }) { watcher.yield(rtt.rtt) }
-  }
+  static func heard(_ rtt: Api.SshRtt) { shared.heard(rtt) }
+
   /// `route`'s round trips (ms) as its helper says them when they change: the newest so far first (unless
   /// `replayCached` is false, e.g. on wake), then each new one (`nil` when the helper clears its estimate).
   static func trips(route: UInt64, replayCached: Bool = true) -> AsyncStream<UInt32?> {
-    AsyncStream(bufferingPolicy: .bufferingNewest(1)) { more in
-      let id = UUID()
-      watchers.withLock { $0[route, default: [:]][id] = more }
-      more.onTermination = { _ in watchers.withLock { $0[route]?[id] = nil } }
-      if replayCached, let rtt = rtts.withLock({ $0[route] }) { more.yield(rtt) }
-    }
+    shared.trips(route: route, replayCached: replayCached)
   }
 
   /// Hears independent topic updates, including the first unsolicited sample before any consumer exists.
-  static func listen() {
-    state.withLock { setup in
-      guard !setup.listening else { return }
-      AppHelper.objects.listen(part: Api.Commands.StatsGet.part) { notify, route in
-        let epoch = AppHelper.objects.epoch
-        let scope = AppReplay.Scope(consumer: "stats.cache", epoch: epoch, route: route, object: 0)
-        AppReplay.apply(scope) {
-          let (pushed, watchers) = state.withLock { state -> (Pushed?, [Watcher]) in
-            var pushed = state.pushed[route].flatMap { $0.epoch == epoch ? $0 : nil } ?? Pushed(epoch: epoch)
-            guard pushed.apply(notify) else { return (nil, []) }
-            state.pushed[route] = pushed
-            return (pushed, Array((state.waiting[route] ?? [:]).values))
-          }
-          guard let pushed else { return }
-          for watcher in watchers {
-            if watcher.epoch == epoch { watcher.more.yield(pushed) } else { watcher.more.finish() }
-          }
-        }
-      }
-      setup.listening = true
-    }
-  }
+  static func listen() { shared.listen() }
 
   /// The existing helper/route lifecycle ends its readers and forgets values from that connection.
-  static func end(route: UInt64? = nil) {
-    let readers = state.withLock { state -> [Watcher] in
-      let routes = route.map { [$0] } ?? Array(Set(state.pushed.keys).union(state.waiting.keys))
-      return routes.flatMap { route -> [Watcher] in
-        state.pushed[route] = nil
-        return Array((state.waiting.removeValue(forKey: route) ?? [:]).values)
-      }
-    }
-    for reader in readers { reader.more.finish() }
-    rtts.withLock { if let route { $0[route] = nil } else { $0.removeAll() } }
-    let trips = watchers.withLock { values -> [AsyncStream<UInt32?>.Continuation] in
-      if let route { return Array((values.removeValue(forKey: route) ?? [:]).values) }
-      defer { values.removeAll() }
-      return values.values.flatMap { $0.values }
-    }
-    for trip in trips { trip.finish() }
-  }
+  static func end(route: UInt64? = nil) { shared.end(route: route) }
 
   #if canImport(AppKit)
   /// A send as the app's sample, its processes and storage when asked. The

@@ -6,6 +6,8 @@ struct MainView: View {
     @Bindable var workspace: Workspace
     @Bindable var settings: SettingsStore
     let controller: AppDelegate
+    @Environment(\.terminalRuntime) private var environmentRuntime
+    private var runtime: TerminalRuntime { environmentRuntime ?? controller.runtime }
 
     @MotionReduced private var reduceMotion
     /// The full-screen edge reveal is showing its host mark, or the mark's picker is open.
@@ -24,7 +26,7 @@ struct MainView: View {
     /// Outside full screen, the strips along the top edge are the title row, as pills. Vertical tabs has no strips:
     /// the sidebar lists the tabs and the content takes the window's full height.
     private var titlebarTabs: Bool {
-        !controller.windowState.isFullScreen && TerminalRuntime.shared.error == nil && workspace.current != nil
+        !controller.windowState.isFullScreen && runtime.error == nil && workspace.current != nil
             && !workspace.verticalTabs
     }
 
@@ -61,7 +63,7 @@ struct MainView: View {
     private var revealHost: StripHost? {
         guard controller.windowState.isFullScreen, !sidebarVisible, !hasLeadingTabRow,
               let space = workspace.current else { return nil }
-        if let host = TerminalRuntime.shared.ssh.stripHost(active: space.activeTab, among: space.tabs) { return host }
+        if let host = runtime.ssh.stripHost(active: space.activeTab, among: space.tabs) { return host }
         return workspace.lastingSpaceCount > 1 ? StripHost(record: .local, tint: nil) : nil
     }
 
@@ -159,7 +161,8 @@ struct MainView: View {
             }
         }
         .onChange(of: workspace.focusRequest) { _, _ in
-            DispatchQueue.main.async { TerminalRuntime.shared.focusActive() }
+            let runtime = self.runtime
+            DispatchQueue.main.async { runtime.focusActive() }
         }
         .background(WindowTitleSync(workspace: workspace, settings: settings, controller: controller))
         .onChange(of: StripTab.titleRowHeight(typography), initial: true) { _, height in
@@ -213,7 +216,7 @@ struct MainView: View {
     private var glassStrips: Bool { LiquidGlassStore.shared.active }
 
     private func groupedTmux(_ space: Space) -> Bool { (space.windowPresentation?.groups.count ?? 1) > 1 }
-    private func tmuxTint(_ space: Space) -> HostTint? { space.activeTab.flatMap { TerminalRuntime.shared.ssh.tint(for: $0) } }
+    private func tmuxTint(_ space: Space) -> HostTint? { space.activeTab.flatMap { runtime.ssh.tint(for: $0) } }
 
     /// Matches `WindowTabBar`'s frame, so tmux and native rows line up.
     private var tmuxStripHeight: CGFloat {
@@ -248,12 +251,12 @@ struct MainView: View {
     }
 
     private var activeHostOffline: Bool {
-        workspace.activeSurfaceID.map { TerminalRuntime.shared.hosts.reconnect.state(for: $0) != nil } ?? false
+        workspace.activeSurfaceID.map { runtime.hosts.reconnect.state(for: $0) != nil } ?? false
     }
 
     private var content: some View {
         Group {
-            if let error = TerminalRuntime.shared.error {
+            if let error = runtime.error {
                 ContentUnavailableView("Terminal unavailable", systemImage: "exclamationmark.triangle", description: Text(error))
             } else if let space = workspace.current {
                 GlassStripStack(overlaid: showTmuxTabs && glassStrips) {
@@ -296,7 +299,7 @@ struct MainView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Translucent terminals paint their own backgrounds over the desktop; chat and files paint theirs. With no
         // space (or no terminal) there is nothing to see through.
-        .background(settings.values.terminalOpacity < 1 && workspace.current != nil && TerminalRuntime.shared.error == nil
+        .background(settings.values.terminalOpacity < 1 && workspace.current != nil && runtime.error == nil
                     ? Color.clear : Chrome.palette.terminal)
         .anchorPreference(key: MainBackdrop.ContentFrame.self, value: .bounds) { $0 }
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in paneArea = size; measureLayoutRoom() }
@@ -702,9 +705,9 @@ final class FullScreenSidebarRevealView: NSView {
 
 /// The window's title follows the active tab's label. Leaf views read it, so a title change re-renders them
 /// instead of MainView and everything below it.
-@MainActor private func windowTitle(_ workspace: Workspace, settings: SettingsStore) -> String {
+@MainActor private func windowTitle(_ workspace: Workspace, settings: SettingsStore, runtime: TerminalRuntime = .shared) -> String {
     guard let space = workspace.current else { return "Dispatch" }
-    let runtime = TerminalRuntime.shared, automatic = settings.values.automaticTabNames
+    let automatic = settings.values.automaticTabNames
     let tab = space.containers.first { $0.id == space.selectedContainer }.map { runtime.label(for: $0, automatic: automatic) }
         ?? space.activeTab.map { runtime.label(for: workspace.liveTab($0.id) ?? $0, automatic: automatic) }
     return "\(tab ?? "Terminal") — \(workspace.liveName(space))"
@@ -714,9 +717,10 @@ private struct MainTitleText: View {
     let workspace: Workspace
     let settings: SettingsStore
     let offline: Bool
+    @Environment(\.terminalRuntime) private var environmentRuntime
 
     var body: some View {
-        Text(windowTitle(workspace, settings: settings))
+        Text(windowTitle(workspace, settings: settings, runtime: environmentRuntime ?? .shared))
             + Text(offline ? " · offline" : "").foregroundColor(Color(red: 217/255, green: 179/255, blue: 106/255))
     }
 }
@@ -727,7 +731,7 @@ private struct WindowTitleSync: View {
     let controller: AppDelegate
 
     var body: some View {
-        Color.clear.onChange(of: windowTitle(workspace, settings: settings)) { _, title in controller.window.title = title }
+        Color.clear.onChange(of: windowTitle(workspace, settings: settings, runtime: controller.runtime)) { _, title in controller.window.title = title }
     }
 }
 

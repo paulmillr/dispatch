@@ -1,12 +1,33 @@
 import DispatchCore
 import AppKit
 import Dictation
+import SwiftUI
 import Term
 
 @MainActor
 final class TerminalRuntime {
     // Avoid resolving the initializer graph in every file that uses the runtime.
     static let shared: TerminalRuntime = TerminalRuntime()
+    /// The helper client this runtime uses (defaults to `AppHelper.shared`).
+    let helper: AppHelper
+
+    init(helper: AppHelper = .shared) {
+        self.helper = helper
+        installSSHHooks()
+    }
+
+    private func installSSHHooks() {
+        let ssh = self.ssh
+        helper.context.sshHooks.withLock { hooks in
+            hooks.connecting = { [weak ssh] route, scope in ssh?.connecting(route: route, scope: scope) }
+            hooks.ended = { [weak ssh] route, why in ssh?.ended(route: route, why: why) }
+            hooks.typed = { [weak ssh] route, host, opened in ssh?.typed(route, host: (host, opened)) }
+            hooks.consent = { [weak ssh] ask in
+                guard let ssh else { return .init(capabilities: nil) }
+                return await ssh.consent(ask)
+            }
+        }
+    }
     /// The terminal engine (TerminalBackend.swift), while the runtime runs.
     private(set) var engine: (any TerminalEngine)?
     /// Dispatch's terminal config as Ghostty reads it: the chrome's colors.
@@ -474,7 +495,7 @@ final class TerminalRuntime {
                 ("statistics history", {
                     if final { await SSHStatisticsStore.shared.close(); await HostStats.shared.close() }
                 }),
-                ("helper processes", { await AppHelper.shared.stop() }),
+                ("helper processes", { await self.helper.stop() }),
             ]
             for (name, part) in parts { stopping = name; await part() }
             stopping = nil
@@ -495,5 +516,16 @@ final class TerminalRuntime {
     enum RuntimeError: LocalizedError {
         case message(String)
         var errorDescription: String? { if case .message(let value) = self { value } else { nil } }
+    }
+}
+
+private struct TerminalRuntimeKey: EnvironmentKey {
+    static let defaultValue: TerminalRuntime? = nil
+}
+
+extension EnvironmentValues {
+    var terminalRuntime: TerminalRuntime? {
+        get { self[TerminalRuntimeKey.self] }
+        set { self[TerminalRuntimeKey.self] = newValue }
     }
 }
