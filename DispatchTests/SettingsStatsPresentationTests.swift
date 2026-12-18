@@ -814,7 +814,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
             }
             // Check the already-recognized pass-1 text across all scroll pages before triggering variant retries.
             for label in labels {
-                XCTAssertTrue(text.contains(label) || (try snapshots.contains { try $0.reads([label]) }), "Missing \(label) in \(tab):\n\(text)")
+                XCTAssertTrue(try text.contains(label) || snapshots.contains { try $0.reads([label]) }, "Missing \(label) in \(tab):\n\(text)")
             }
             if tab == "General" {
                 XCTAssertFalse(text.contains("Option as Alt"), "Keyboard behaviour lives under Keyboard")
