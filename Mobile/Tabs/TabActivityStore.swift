@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// The last activity known in each terminal, per host and topology key, kept lightly on the device: the changes the
@@ -11,10 +12,15 @@ final class TabActivityStore {
     /// before), so most rows showed the last launch: it is dropped, and only times something happened go in this one.
     static let shared: TabActivityStore = {
         try? FileManager.default.removeItem(at: Home.support.appendingPathComponent("tab-activity.json"))
-        return TabActivityStore(url: Home.support.appendingPathComponent("tab-activity-2.json"))
+        let legacy = Home.support.appendingPathComponent("tab-activity-2.json")
+        if let cache = AppLocalStores.shared?.cache {
+            return TabActivityStore(store: cache, legacyURL: legacy)
+        }
+        return TabActivityStore(url: legacy)
     }()
 
     private let url: URL?
+    private let store: SQLiteKeyValueStore?
     private var dates: [UUID: [String: Date]] = [:]
     private var pending: Task<Void, Never>?
     let limit: Int
@@ -23,12 +29,41 @@ final class TabActivityStore {
     /// `url` nil keeps everything in memory (tests, previews).
     init(url: URL?, limit: Int = 400, age: TimeInterval = 60 * 24 * 3600) {
         self.url = url
+        self.store = nil
         self.limit = limit
         self.age = age
         if let url, let data = try? Data(contentsOf: url) {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .secondsSince1970
             dates = (try? decoder.decode([UUID: [String: Date]].self, from: data)) ?? [:]
+        }
+    }
+
+    init(store: SQLiteKeyValueStore, legacyURL: URL? = nil, limit: Int = 400, age: TimeInterval = 60 * 24 * 3600) {
+        self.url = nil
+        self.store = store
+        self.limit = limit
+        self.age = age
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        if let legacyURL {
+            _ = try? store.migrateLegacyFileIfNeeded(namespace: LocalStores.Namespace.tabActivity, legacyURL: legacyURL) { raw in
+                let decoded = try decoder.decode([UUID: [String: Date]].self, from: raw)
+                var out: [String: Data] = [:]
+                for (host, entries) in decoded {
+                    out[host.uuidString] = try encoder.encode(entries)
+                }
+                return out
+            }
+        }
+        if let rows = try? store.loadAll(namespace: LocalStores.Namespace.tabActivity) {
+            for (hostKey, data) in rows {
+                guard let host = UUID(uuidString: hostKey),
+                      let entries = try? decoder.decode([String: Date].self, from: data) else { continue }
+                dates[host] = entries
+            }
         }
     }
 
@@ -50,8 +85,17 @@ final class TabActivityStore {
         schedule()
     }
 
+    /// Settings' Remove all data: drops all remembered activity times and cancels any pending write.
+    func removeAll() {
+        pending?.cancel()
+        pending = nil
+        dates = [:]
+        if let store { try? store.removeAll(namespace: LocalStores.Namespace.tabActivity) }
+        if let url { try? FileManager.default.removeItem(at: url) }
+    }
+
     private func schedule() {
-        guard url != nil, pending == nil else { return }
+        guard (url != nil || store != nil), pending == nil else { return }
         pending = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             self?.save()
@@ -62,7 +106,6 @@ final class TabActivityStore {
     func save() {
         pending?.cancel()
         pending = nil
-        guard let url else { return }
         let cutoff = Date().addingTimeInterval(-age)
         dates = dates.compactMapValues { entries in
             let kept = entries.filter { $0.value >= cutoff }
@@ -70,7 +113,15 @@ final class TabActivityStore {
         }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
-        guard let data = try? encoder.encode(dates) else { return }
+        if let store {
+            var batch: [String: Data] = [:]
+            for (host, entries) in dates {
+                if let data = try? encoder.encode(entries) { batch[host.uuidString] = data }
+            }
+            try? store.replaceAll(batch, namespace: LocalStores.Namespace.tabActivity)
+            return
+        }
+        guard let url, let data = try? encoder.encode(dates) else { return }
         // Like every file of the app: owner-only, atomic, out of device backups (docs/security.md).
         try? PrivateFile.write(data, to: url, excludedFromBackup: true)
     }

@@ -1,3 +1,4 @@
+import DispatchCore
 import DispatchWire
 import Foundation
 
@@ -123,6 +124,9 @@ final class HostCache {
 
     private(set) var entries: [UUID: HostCacheEntry]
     let url: URL?
+    private let store: SQLiteKeyValueStore?
+    private var dirty: Set<UUID> = []
+    private var removed: Set<UUID> = []
     private let now: () -> Date
     private let delay: Duration
     private var pending: Task<Void, Never>?
@@ -130,11 +134,42 @@ final class HostCache {
     /// `url` nil keeps the cache in memory (tests, previews, Debug runs that save nothing).
     init(url: URL? = HostCache.file, now: @escaping () -> Date = Date.init, delay: Duration = .milliseconds(500)) {
         self.url = url
+        self.store = nil
         self.now = now
         self.delay = delay
         let saved = url.flatMap { MobileFiles.read(Document.self, from: $0, version: 1, keep: false)?.hosts } ?? [:]
         entries = Dictionary(saved.compactMap { key, entry in UUID(uuidString: key).map { ($0, entry) } },
                              uniquingKeysWith: { first, _ in first })
+    }
+
+    /// SQLite/WAL cache store (one row per host UUID, with one-time migration from legacy `host-cache.json`).
+    init(store: SQLiteKeyValueStore, legacyURL: URL? = HostCache.file,
+         now: @escaping () -> Date = Date.init, delay: Duration = .milliseconds(500)) {
+        self.url = nil
+        self.store = store
+        self.now = now
+        self.delay = delay
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        if let legacyURL {
+            _ = try? store.migrateLegacyFileIfNeeded(namespace: LocalStores.Namespace.hostCache, legacyURL: legacyURL) { raw in
+                let document = try decoder.decode(Document.self, from: raw)
+                var out: [String: Data] = [:]
+                for (key, entry) in document.hosts {
+                    out[key] = try encoder.encode(entry)
+                }
+                return out
+            }
+        }
+        var loaded: [UUID: HostCacheEntry] = [:]
+        if let rows = try? store.loadAll(namespace: LocalStores.Namespace.hostCache) {
+            for (key, data) in rows {
+                guard let id = UUID(uuidString: key),
+                      let entry = try? decoder.decode(HostCacheEntry.self, from: data) else { continue }
+                loaded[id] = entry
+            }
+        }
+        entries = loaded
     }
 
     func entry(_ host: UUID) -> HostCacheEntry? { entries[host] }
@@ -198,6 +233,8 @@ final class HostCache {
 
     func remove(host: UUID) {
         guard entries.removeValue(forKey: host) != nil else { return }
+        dirty.remove(host)
+        removed.insert(host)
         schedule()
     }
 
@@ -206,6 +243,9 @@ final class HostCache {
         pending?.cancel()
         pending = nil
         entries = [:]
+        dirty = []
+        removed = []
+        if let store { try? store.removeAll(namespace: LocalStores.Namespace.hostCache) }
         if let url { try? FileManager.default.removeItem(at: url) }
     }
 
@@ -224,11 +264,13 @@ final class HostCache {
         }
         entry.saved = now()
         entries[host] = entry
+        dirty.insert(host)
+        removed.remove(host)
         schedule()
     }
 
     private func schedule() {
-        guard url != nil, pending == nil else { return }
+        guard (url != nil || store != nil), pending == nil else { return }
         let delay = delay
         pending = Task { [weak self] in
             try? await Task.sleep(for: delay)
@@ -239,6 +281,29 @@ final class HostCache {
     }
 
     private func save() {
+        if let store {
+            let changed = dirty
+            let gone = removed
+            guard !changed.isEmpty || !gone.isEmpty else { return }
+            let encoder = JSONEncoder()
+            do {
+                try store.database.inTransaction {
+                    for id in gone {
+                        try store.remove(namespace: LocalStores.Namespace.hostCache, key: id.uuidString)
+                    }
+                    for id in changed {
+                        if let entry = entries[id], let data = try? encoder.encode(entry) {
+                            try store.save(data, namespace: LocalStores.Namespace.hostCache, key: id.uuidString, updatedAt: entry.saved)
+                        }
+                    }
+                }
+                dirty.subtract(changed)
+                removed.subtract(gone)
+            } catch {
+                // Keep dirty/removed sets intact so the next flush retries.
+            }
+            return
+        }
         guard let url else { return }
         let hosts = Dictionary(uniqueKeysWithValues: entries.map { ($0.key.uuidString, $0.value) }) // unique-keys: a dictionary keyed by UUID, its uuidString
         try? MobileFiles.write(Document(hosts: hosts), to: url)

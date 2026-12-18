@@ -496,6 +496,7 @@ final class MobileTabs {
     /// Settings' Remove all data: the per-host values go (the filter and the OFFLINE group's state stay, as appearance does).
     func removeDeviceState() {
         deviceState.removeAll()
+        activity.removeAll()
         for key in SpacesDeviceState.legacyKeys { defaults.removeObject(forKey: key) }
         recent = nil
         collapsed = []

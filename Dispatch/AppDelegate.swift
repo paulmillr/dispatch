@@ -275,6 +275,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if terminationGranted { return .terminateNow }
         if Self.systemQuit {
             saveHostSession()
+            ChatDraftRepository.shared.flush()
+            AppLocalStores.checkpointAndClose()
             return .terminateNow
         }
         let reply = requestTermination { [weak self] allowed in
@@ -352,6 +354,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         attention.stop()
         HostStats.shared.stop()
         TerminalRuntime.shared.stop(final: true)
+        ChatDraftRepository.shared.flush()
+        AppLocalStores.checkpointAndClose()
         ChatAttachmentPreview.shared.removeAll()
         FilesClipboardFolder.removeAll()
     }

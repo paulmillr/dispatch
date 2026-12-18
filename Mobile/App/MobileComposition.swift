@@ -403,8 +403,13 @@ final class MobileComposition {
         #endif
         // The iPad's shown tab and sidebar (`SpacesNavigator.restoreSplit`) are kept where the cache is.
         // Spaces' filter and OFFLINE group too: a scripted or live-test run starts from the defaults and leaves nothing.
+        let hostCache: HostCache = if saving, let cacheStore = AppLocalStores.shared?.cache {
+            HostCache(store: cacheStore)
+        } else {
+            HostCache(url: saving ? HostCache.file : nil)
+        }
         let composition = MobileComposition(hosts: hosts, tabs: saving ? MobileTabs() : MobileTabs(defaults: Self.ephemeralDefaults),
-                                            cache: HostCache(url: saving ? HostCache.file : nil),
+                                            cache: hostCache,
                                             splitMemory: saving ? .standard : nil)
         if saving {
             // Review's comments (an earlier build's) have no screen any more: their file goes.
@@ -474,7 +479,10 @@ final class MobileComposition {
         scenePhase = phase
         if phase == .background {
             conversations.markers.flush()
+            conversations.drafts.flush()
+            TabActivityStore.shared.save()
             cache.flush()
+            AppLocalStores.checkpointAndClose()
             // What the open threads show, saved for reading offline: finished in the background time iOS gives.
             let task = UIApplication.shared.beginBackgroundTask(withName: "chat-history")
             conversations.saveHistory { UIApplication.shared.endBackgroundTask(task) }
@@ -485,6 +493,7 @@ final class MobileComposition {
     /// The app refresh task (`BGAppRefreshTask`, docs/ios.md, Background refresh).
     func backgroundRefresh() async {
         await refresh?.run()
+        AppLocalStores.checkpointAndClose()
     }
 
     /// The tab holding a conversation's terminal.

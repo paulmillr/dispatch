@@ -54,15 +54,36 @@ import Observation
         }
     }
 
-    static let shared = ChatModelMemory(url: Home.support.appendingPathComponent("chat-models.json"))
+    static let shared: ChatModelMemory = {
+        if let cache = AppLocalStores.shared?.cache {
+            return ChatModelMemory(store: cache, legacyURL: Home.support.appendingPathComponent("chat-models.json"))
+        }
+        return ChatModelMemory(url: Home.support.appendingPathComponent("chat-models.json"))
+    }()
     private(set) var document = Document()
     @ObservationIgnored private let url: URL?
+    @ObservationIgnored private let store: SQLiteKeyValueStore?
 
     /// `url` nil keeps everything in memory (tests, previews).
     init(url: URL?) {
         self.url = url
+        self.store = nil
         if let url, let data = try? Data(contentsOf: url), let document = try? JSONDecoder().decode(Document.self, from: data) {
             self.document = document
+        }
+    }
+
+    init(store: SQLiteKeyValueStore, legacyURL: URL? = nil) {
+        self.url = nil
+        self.store = store
+        if let legacyURL {
+            _ = try? store.migrateLegacyFileIfNeeded(namespace: LocalStores.Namespace.chatModels, legacyURL: legacyURL) { raw in
+                guard (try? JSONDecoder().decode(Document.self, from: raw)) != nil else { return [:] }
+                return ["document": raw]
+            }
+        }
+        if let saved = try? store.loadJSON(Document.self, namespace: LocalStores.Namespace.chatModels, key: "document") {
+            self.document = saved
         }
     }
 
@@ -88,10 +109,15 @@ import Observation
     /// Settings' Remove all data: forgets every choice and deletes the file.
     func removeAll() {
         document = Document()
+        if let store { try? store.removeAll(namespace: LocalStores.Namespace.chatModels) }
         if let url { try? FileManager.default.removeItem(at: url) }
     }
 
     private func save() {
+        if let store {
+            try? store.saveJSON(document, namespace: LocalStores.Namespace.chatModels, key: "document")
+            return
+        }
         guard let url, let data = try? JSONEncoder().encode(document) else { return }
         try? PrivateFile.write(data, to: url, excludedFromBackup: true)
     }

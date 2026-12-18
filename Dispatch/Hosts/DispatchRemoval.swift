@@ -74,6 +74,7 @@ enum DispatchRemoval {
         let outcome = await run(on: .local, dry: false, attempts: 10)
         var problems: [String] = []
         if data {
+            AppLocalStores.wipeAll()
             do {
                 if FileManager.default.fileExists(atPath: Home.support.path) { try FileManager.default.removeItem(at: Home.support) }
             } catch { problems.append("\(Home.support.path): \(error.localizedDescription)") }
@@ -102,6 +103,7 @@ enum DispatchRemoval {
     /// install, setup sheet included. SSH hosts are left alone. A failure is reported before the app opens again.
     static func resetLocal() async {
         let outcome = await run(on: .local, dry: false, attempts: 10)
+        AppLocalStores.wipeAll()
         let problems = await resetData(targets: await resetTargets())
         if !outcome.removed || !problems.isEmpty {
             let alert = NSAlert()

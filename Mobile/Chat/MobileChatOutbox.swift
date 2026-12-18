@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 
@@ -133,12 +134,55 @@ struct ChatOutboxItem: Identifiable, Codable, Equatable, Sendable {
     func save(_ items: [ChatOutboxItem]) throws { self.items = items }
 }
 
+@MainActor final class ChatOutboxSQLiteStore: ChatOutboxPersistence {
+    private struct LegacyDocument: Codable { var version = 2; var items: [ChatOutboxItem] }
+    private let store: SQLiteKeyValueStore
+    private let legacyURL: URL?
+
+    init(store: SQLiteKeyValueStore, legacyURL: URL? = Home.support.appendingPathComponent("chat-queue.json")) {
+        self.store = store
+        self.legacyURL = legacyURL
+    }
+
+    func load() throws -> [ChatOutboxItem] {
+        if let legacyURL {
+            _ = try store.migrateLegacyFileIfNeeded(namespace: LocalStores.Namespace.outbox, legacyURL: legacyURL) { raw in
+                let document = try JSONDecoder().decode(LegacyDocument.self, from: raw)
+                guard document.version == 2 else { throw CocoaError(.fileReadUnknown) }
+                return ["items": try JSONEncoder().encode(document.items)]
+            }
+        }
+        guard let data = try store.load(namespace: LocalStores.Namespace.outbox, key: "items") else { return [] }
+        return try JSONDecoder().decode([ChatOutboxItem].self, from: data)
+    }
+
+    func save(_ items: [ChatOutboxItem]) throws {
+        let data = try JSONEncoder().encode(ChatOutboxFileStore.stored(items))
+        try store.save(data, namespace: LocalStores.Namespace.outbox, key: "items")
+    }
+}
+
+@MainActor private final class ChatOutboxFailingStore: ChatOutboxPersistence {
+    let error: Error
+    init(error: Error) { self.error = error }
+    func load() throws -> [ChatOutboxItem] { throw error }
+    func save(_ items: [ChatOutboxItem]) throws { throw error }
+}
+
 /// Every conversation's queued messages in order, saved on each change (private file, excluded from backups). An add
 /// interrupted by the app ending (no reply seen) comes back uncertain, never waiting. A file that cannot be read is
 /// never written over (as `ChatDraftRepository` does): nothing more is queued until Remove all data, and the composer
 /// says why.
 @MainActor @Observable final class ChatOutbox {
-    static let shared = ChatOutbox(store: ChatOutboxFileStore())
+    static let shared: ChatOutbox = {
+        if let durable = AppLocalStores.shared?.durable {
+            return ChatOutbox(store: ChatOutboxSQLiteStore(store: durable))
+        }
+        if let error = AppLocalStores.openError {
+            return ChatOutbox(store: ChatOutboxFailingStore(error: error))
+        }
+        return ChatOutbox(store: ChatOutboxFileStore())
+    }()
     private(set) var items: [ChatOutboxItem] = []
     private(set) var error: String?
     @ObservationIgnored private let store: any ChatOutboxPersistence

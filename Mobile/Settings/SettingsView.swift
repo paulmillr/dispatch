@@ -341,5 +341,6 @@ extension MobileComposition {
         tabs.removeDeviceState()
         SafetyHistory.shared.erase()
         MobileFiles.removeUnreadable()
+        AppLocalStores.wipeAll()
     }
 }

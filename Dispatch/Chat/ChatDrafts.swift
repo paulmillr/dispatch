@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 
@@ -86,9 +87,63 @@ struct ChatDraftBucket: Codable {
     }
 }
 
+@MainActor final class ChatDraftSQLiteStore: ChatDraftPersistence {
+    private let store: SQLiteKeyValueStore
+    private let legacyURL: URL?
+
+    init(store: SQLiteKeyValueStore, legacyURL: URL? = Home.support.appendingPathComponent("drafts.json")) {
+        self.store = store
+        self.legacyURL = legacyURL
+    }
+
+    func load() throws -> [String: ChatDraftBucket] {
+        if let legacyURL {
+            _ = try store.migrateLegacyFileIfNeeded(namespace: LocalStores.Namespace.drafts, legacyURL: legacyURL) { raw in
+                let document = try JSONDecoder().decode(ChatDraftFileStore.Document.self, from: raw)
+                guard document.version == 1 else { throw CocoaError(.fileReadUnknown) }
+                let encoder = JSONEncoder()
+                return try document.buckets.mapValues { try encoder.encode($0) }
+            }
+        }
+        let rows = try store.loadAll(namespace: LocalStores.Namespace.drafts)
+        let decoder = JSONDecoder()
+        var buckets: [String: ChatDraftBucket] = [:]
+        buckets.reserveCapacity(rows.count)
+        for (scope, data) in rows {
+            buckets[scope] = try decoder.decode(ChatDraftBucket.self, from: data)
+        }
+        return buckets
+    }
+
+    func save(_ buckets: [String: ChatDraftBucket]) throws {
+        let encoder = JSONEncoder()
+        var encoded: [String: Data] = [:]
+        encoded.reserveCapacity(buckets.count)
+        for (scope, bucket) in buckets {
+            encoded[scope] = try encoder.encode(bucket)
+        }
+        try store.replaceAll(encoded, namespace: LocalStores.Namespace.drafts)
+    }
+}
+
+@MainActor private final class ChatDraftFailingStore: ChatDraftPersistence {
+    let error: Error
+    init(error: Error) { self.error = error }
+    func load() throws -> [String: ChatDraftBucket] { throw error }
+    func save(_ buckets: [String: ChatDraftBucket]) throws { throw error }
+}
+
 /// One repository serializes all conversations, including completions for a departed conversation.
 @MainActor @Observable final class ChatDraftRepository {
-    static let shared = ChatDraftRepository(store: ChatDraftFileStore())
+    static let shared: ChatDraftRepository = {
+        if let durable = AppLocalStores.shared?.durable {
+            return ChatDraftRepository(store: ChatDraftSQLiteStore(store: durable))
+        }
+        if let error = AppLocalStores.openError {
+            return ChatDraftRepository(store: ChatDraftFailingStore(error: error))
+        }
+        return ChatDraftRepository(store: ChatDraftFileStore())
+    }()
     /// Not observed: typing rewrites the active bucket on every keystroke. Recoverable drafts follow
     /// `inactiveRevision` and `activeScopes`, since only buckets no chat shows can be recovered.
     @ObservationIgnored private(set) var buckets: [String: ChatDraftBucket] = [:]

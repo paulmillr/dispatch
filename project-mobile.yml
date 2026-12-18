@@ -189,6 +189,7 @@ targets:
       - Dispatch/Chat/ToolReadCommand.swift
       - Dispatch/Files/FilePreviewImage.swift
       - Dispatch/Helper/AppReplay.swift
+      - Dispatch/Hosts/AppLocalStores.swift
       - Dispatch/Hosts/HostRegistry.swift
       - Dispatch/Hosts/TerminalHistoryStore.swift
       - Dispatch/SSH/SSHInvocation.swift
