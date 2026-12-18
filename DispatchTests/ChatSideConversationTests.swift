@@ -300,7 +300,7 @@ final class ChatSideConversationTests: RecordedCase {
         let capture = try await PresentationTestSupport.capture(app.window, named: "main-question", in: "btw-queue-validation")
         XCTAssertTrue(try capture.text().contains("Codex has a question"))
         NSApp.sendEvent(TerminalTestSupport.keyEvent(36, "\r", in: app.window, modifiers: .command))
-        try await TestSupport.eventually(timeout: .seconds(3)) { mainQuestion.submitted }
+        try await TestSupport.eventually(timeout: .seconds(3), diagnostic: "⌘⏎ sent nothing: index \(mainQuestion.index), canSubmit \(mainQuestion.actions.canSubmit), answers \(mainQuestion.answers?.count ?? -1), first responder \(String(describing: app.window.firstResponder)), key \(app.window.isKeyWindow), draft \(session.draft)") { mainQuestion.submitted }
         try await TestSupport.eventually(timeout: .seconds(15)) { session.questions.isEmpty && !session.busy }
         XCTAssertEqual(session.draft, "unfinished main draft")
         try await TestSupport.eventually(timeout: .seconds(15)) {
