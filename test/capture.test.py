@@ -23,12 +23,22 @@ spec.loader.exec_module(capture)
 class Collection(unittest.TestCase):
     def setUp(self):
         root=Path(__file__).resolve().parent.parent
-        self.fixture = Path(os.environ.get('DISPATCH_CAPTURE_TEST_SOURCE', root/'test/fixtures/helper-login/capture.rpl.zst'))
         temporary=Path(os.environ.get('TMPDIR',root/'build/capture-tests'))
         temporary.mkdir(parents=True,exist_ok=True)
         self.directory = tempfile.TemporaryDirectory(dir=temporary)
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
+        source = os.environ.get('DISPATCH_CAPTURE_TEST_SOURCE')
+        if source:
+            self.fixture = Path(source)
+        else:
+            # Collection reads a capture as bytes only; what matters is its shape: zstd frames (RFC 8878), the first a
+            # running helper's startup checkpoint, the next what it appends. Each frame here holds one raw block.
+            def frame(content):
+                return (b'\x28\xb5\x2f\xfd' + bytes([0x20, len(content)])
+                        + ((len(content) << 3) | 1).to_bytes(3, 'little') + content)
+            self.fixture = self.root / 'capture.rpl.zst'
+            self.fixture.write_bytes(frame(b'startup checkpoint ' * 8) + frame(b'appended after startup ' * 6))
         self.remote = self.root / 'remote'
         self.remote.mkdir()
         self.source = self.remote / 'helper-17-1.rpl.zst'

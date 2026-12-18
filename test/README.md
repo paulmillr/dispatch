@@ -732,7 +732,7 @@ The corpus in `replays/` is a separate git repository, ignored here; without it 
 The workflows, the corpus, the build's corpus check and the `capture` tool
 (inspect, grep, check, store, prune) are in [docs/replay.md](../docs/replay.md).
 
-Collection regression checks use an existing real native capture:
+Collection regression checks build a small two-frame capture of their own; to run them on a real native capture instead:
 
 ```sh
 TMPDIR="$PWD/build/capture-tests" DISPATCH_CAPTURE_TEST_SOURCE=/path/to/helper-capture.rpl.zst \

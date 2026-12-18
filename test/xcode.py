@@ -469,12 +469,15 @@ def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=No
     if recording:
         # The corpus keeps the run's passed tests (each replays on this helper, its ends agree).
         destination = root / 'build/captured-replays' if no_scrub else replays or root / 'replays'
-        if not corpus(root, recording, destination, root / 'build/Build/Products/Debug/Dispatch.app/Contents/Resources/dispatch-helper'):
+        with profile.stage('capture_store'):
+            stored = corpus(root, recording, destination, root / 'build/Build/Products/Debug/Dispatch.app/Contents/Resources/dispatch-helper')
+        if not stored:
             status = status or 1
             runner_error = (runner_error + '; ' if runner_error else '') + 'Some passed tests were not stored in the corpus'
     # A secondary VM shard leaves the one release launch to the primary; a host-orchestrated VM run
     # builds Release on the host in parallel with XCTest and runs release.py --app separately.
-    if (not required and selection['suite'] in ('full', 'exhaustive') and runner_error is None
+    # An interrupted run (130) launches nothing more.
+    if (not required and selection['suite'] in ('full', 'exhaustive') and runner_error is None and status != 130
             and os.environ.get('DISPATCH_TEST_SHARD_PRIMARY', '1') == '1'
             and os.environ.get('DISPATCH_TEST_SKIP_RELEASE_LAUNCH') != '1'):
         with profile.stage('release_launch') as stage:

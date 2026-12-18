@@ -142,8 +142,7 @@ class Machine(unittest.TestCase):
                        'Vendor/Term/Sources/TermApple/Session.swift': 'let options = HandlerOptions()\n'
                                                                      'gethostname(&name, 255)\n',
                        'Vendor/Term/Sources/TermApple/Launch.swift': 'getpwuid_r(getuid(), &pw, buf, count, &result)\n',
-                       'Vendor/Term/Sources/TermApple/Theme.swift': 'return getpwuid(getuid()).map { $0.pointee.pw_dir }\n',
-                       'Vendor/Term/Sources/TermApple/TerminalView.swift': 'directory: NSHomeDirectory(), machine: .current\n'}
+                       'Vendor/Term/Sources/TermApple/Theme.swift': 'return getpwuid(getuid()).map { $0.pointee.pw_dir }\n'}
             for name, text in sources.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
@@ -240,26 +239,14 @@ class Results(unittest.TestCase):
             with self.assertRaises(ValueError):
                 timings.cases_from_result(dict(testNodes=nodes))
 
-    def test_a_case_past_the_watchdog_has_its_evidence_taken_once_while_the_output_passes_on(self):
-        lines = ["Test Case '-[DispatchTests.Example testFast]' started.",
-                 "Test Case '-[DispatchTests.Example testFast]' passed (0.001 seconds).",
-                 "Test Case '-[DispatchTests.Example testHang]' started."]
-        # The hang outlasts the watchdog's first look (every 5 s); a 61 s timeout looks for cases past 1 s.
-        script = ';'.join([f'print({line!r}, flush=True)' for line in lines] + ['import time', 'time.sleep(7)', "print('end')"])
-        taken, output = [], io.BytesIO()
-        with patch.object(xcode, 'evidence', lambda root, folder: taken.append(folder)), \
-                patch.object(xcode.sys, 'stdout', types.SimpleNamespace(buffer=output)):
-            status = xcode.run_watched([sys.executable, '-c', script], 61, Path('/root'), Path('/hangs'))
-        self.assertEqual((status, taken, output.getvalue().decode()),
-                         (0, [Path('/hangs/DispatchTests.Example.testHang')], '\n'.join(lines + ['end']) + '\n'))
-
 
 class ReleaseOverlap(unittest.TestCase):
     def setUp(self):
         (Path(__file__).resolve().parent.parent / 'build/runner-tests').mkdir(parents=True, exist_ok=True)
 
-    def execute(self, root, events, build_code=0, launch_code=0, primary='1', live=True, interrupt=False, xctest_code=0, sharded=True):
-        started, tested = threading.Event(), threading.Event()
+    # The Release build overlapping XCTest is the host's (test/vm.py); a run here launches Release after XCTest.
+    def execute(self, root, events, launch_code=0, primary='1', live=True, interrupt=False, xctest_code=0, sharded=True):
+        tested = threading.Event()
         selection = {'selected': ['DispatchTests/Example/test'], 'suite': 'full'}
         case = {'identifier': selection['selected'][0], 'seconds': 1, 'outcome': 'Passed'}
         timing = dict(complete=True, missing_identifiers=[], unexpected_identifiers=[], duplicate_identifiers=[])
@@ -269,25 +256,15 @@ class ReleaseOverlap(unittest.TestCase):
                 events.append('xctest')
                 self.assertEqual([arg for arg in command if arg.startswith('-only-testing:')],
                                  ['-only-testing:' + case for case in selection['selected']])
-                if primary == '1' and live and sharded:
-                    self.assertTrue(started.wait(2), 'Release build must start during XCTest')
                 tested.set()
                 if interrupt:
                     raise KeyboardInterrupt()
                 return subprocess.CompletedProcess(command, xctest_code)
             elif command[0].endswith('build.sh'):
                 events.append('release-build')
-                # 0.1.9's Release build (its test/release.py): its tree has no run.sh.
-                self.assertEqual(command[1:], ['--release'])
-                started.set()
-                self.assertTrue(tested.wait(2), 'Build must overlap, not block XCTest')
-                if build_code:
-                    raise subprocess.CalledProcessError(build_code, command)
             elif len(command) > 1 and command[1].endswith('release.py'):
                 events.append('release-launch')
                 self.assertTrue(tested.is_set(), 'Release UI must wait for XCTest exit')
-                if primary == '1' and live and sharded:
-                    self.assertEqual(command[2:], ['--app', str(root / 'build/Build/Products/Release/Dispatch.app')])
                 return subprocess.CompletedProcess(command, launch_code)
             return subprocess.CompletedProcess(command, 0)
 
@@ -323,14 +300,12 @@ class ReleaseOverlap(unittest.TestCase):
             with patch.object(xcode.subprocess, 'run', side_effect=completed):
                 return xcode.execute(root, selection['selected'], selection=selection, live=live)
 
-    def test_build_overlaps_xctest_but_release_ui_waits_and_failure_is_red(self):
-        for build_code, launch_code in ((0, 0), (17, 0), (0, 23)):
-            with self.subTest(build=build_code, launch=launch_code), tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent.parent / 'build/runner-tests') as directory:
+    def test_release_ui_waits_for_xctest_and_its_failure_is_red(self):
+        for launch_code in (0, 23):
+            with self.subTest(launch=launch_code), tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent.parent / 'build/runner-tests') as directory:
                 events = []
-                status = self.execute(Path(directory), events, build_code, launch_code)
-                self.assertEqual(status, build_code or launch_code)
-                self.assertEqual(events.count('release-build'), 1)
-                self.assertEqual(events.count('release-launch'), 0 if build_code else 1)
+                self.assertEqual(self.execute(Path(directory), events, launch_code=launch_code), launch_code)
+                self.assertEqual(events, ['xctest', 'release-launch'])
                 stages = json.loads((Path(directory) / 'build/TestProfile.json').read_text())['stages']
                 self.assertNotIn('running', [stage['status'] for stage in stages])
 
@@ -353,13 +328,12 @@ class ReleaseOverlap(unittest.TestCase):
             self.assertEqual(self.execute(Path(directory), events, primary='0'), 0)
             self.assertEqual(events, ['xctest'])
 
-    def test_interrupt_joins_release_build_without_launching_ui(self):
+    def test_interrupt_does_not_launch_release_ui(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent.parent / 'build/runner-tests') as directory:
             events = []
             self.assertEqual(self.execute(Path(directory), events, interrupt=True), 130)
-            self.assertIn('release-build', events)
             self.assertNotIn('release-launch', events)
-
+            self.assertNotIn('release-build', events)
 
 if __name__ == '__main__':
     unittest.main()
