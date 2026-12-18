@@ -1166,7 +1166,11 @@ Found while building the thread and its animations; each cost a debugging sessio
   `build/ios-captures/` and stores the passed ones scrubbed (`test/scrub.py store`, as the Mac's; the capture tool is
   the Debug helper's own variant, `build/helper-rust/variants/local-capture`, which a Release build beside it leaves
   alone), `--replay` replays only that
-  capture's cases, `--live` ignores the corpus. The live fixture also keeps its remote helpers' raw captures under
+  capture's cases, `--live` ignores the corpus. Not every passing case replays: a chat on a host that does not push its
+  list (the tests' scripted hosts; the app's own driver always pushes) reads its rows again on every topology change
+  that rebinds a chat, and how many reads a read in flight absorbs depends on timing, so a replay sends another number of
+  `chat.open` list reads than were recorded and stalls ("phase opening"). Such recordings are left out of the corpus
+  (the case runs live); check a new capture with a full replay run before keeping it. The live fixture also keeps its remote helpers' raw captures under
   `<captures>/remote-helper/fixture-<pid>/<case-folder-hash>/` before deleting `/tmp/sim-<pid>` (`<captures>` defaults
   to `build/ios-captures`). Helper, reactor and UDP files stay byte-for-byte, unscrubbed, including failed/cut
   recordings. An export error fails teardown and retains the fixture root for recovery; earlier exports are never
