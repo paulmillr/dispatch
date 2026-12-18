@@ -665,7 +665,7 @@ extension ChatToolGroupingTests {
         try await Task.sleep(for: .milliseconds(300))
         let snapshot = try await PresentationTestSupport.capture(window, named: "message-details", in: "chat-formatting-validation")
         let text = try snapshot.text()
-        for expected in ["Codex", "Copy", "Reply", "Show in Terminal", "**event ID**", "Finished", "Model", "gpt-5.5", "high",
+        for expected in ["Codex", "Copy", "Reply", "Show in Terminal", "**event ID**", "Finished", "Model", "gpt 5.5", "high",
                          "STEPS 2", "Record"] {
             XCTAssertTrue(text.contains(expected), "\(expected) in \(text)")
         }

@@ -240,3 +240,75 @@ fn a_model_codex_does_not_list_closes_the_menu_before_failing() {
     assert_eq!(key(walked(&mut walk, "Model-Z", &whole)), Some(term::Key::Escape));
     assert!(matches!(walked(&mut walk, "Model-Z", COMPOSER), Step::Fail(error) if error.to_string().starts_with("menu:")));
 }
+
+/// Codex 0.178's /status panel, one tab at a time (as drawn over the transcript).
+fn panel_tab(rows: &str) -> String {
+    screen(&format!("
+› hello
+
+• Local fixture reply: hello
+
+  >_ Session status                                                                v0.178.0
+
+   Overview   Configuration   Session
+
+{rows}
+
+  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close
+"))
+}
+
+#[test]
+fn status_panel_of_codex_0_178_is_read_over_its_tabs() {
+    let overview = panel_tab("  Server:              unix:///tmp/example/control.sock (v0.178.0)
+  Model:               dispatch-fixture (reasoning none)
+  Token usage:         130 total  (100 input + 30 output)
+  Limits:              not available for this account");
+    let configuration = panel_tab("  Model:               dispatch-fixture (reasoning none)
+  Model provider:      dispatch_fixture
+  Directory:           ~/work/example
+  Permissions:         Workspace (Ask for approval)
+  Agents.md:           <none>");
+    let session = panel_tab("  Thread name:         Dispatch fixture conversation
+  Collaboration mode:  Default
+  Session:             00000000-0000-4000-8000-000000000001");
+    // Not the inline report older versions print.
+    assert!(status(&session).is_none() && status(&configuration).is_none());
+    let mut fields = Vec::new();
+    for tab in [&overview, &configuration] {
+        fields.extend(panel(tab).expect("a panel tab"));
+        assert!(gathered(&fields).is_none(), "the session is on the last tab");
+    }
+    fields.extend(panel(&session).expect("the session tab"));
+    let status = gathered(&fields).expect("/status over three tabs");
+    assert_eq!(status.session, "00000000-0000-4000-8000-000000000001");
+    assert_eq!(status.name.as_deref(), Some("Dispatch fixture conversation"));
+    assert_eq!(status.mode.as_deref(), Some("default"));
+    assert!(status.text.contains("Permissions: Workspace (Ask for approval)"));
+    // The panel closed, the composer back: no panel.
+    assert!(panel(&screen("\n› hello\n")).is_none());
+}
+
+#[test]
+fn status_command_walks_the_panel_tabs_then_closes_it() {
+    let binding = Binding { session: "00000000-0000-4000-8000-000000000001".into() };
+    let mut reading = Reading::new("/status").expect("/status");
+    let before = Screen { text: screen("\n› hello\n") };
+    assert!(matches!(reading.step(&binding, &before, None, None), Step::Keys(_)));
+    let tab = |rows: &str| Screen { text: panel_tab(rows) };
+    let overview = tab("  Model:               dispatch-fixture (reasoning none)");
+    let configuration = tab("  Permissions:         Workspace (Ask for approval)");
+    let session = tab("  Thread name:         Named\n  Collaboration mode:  Default\n  Session:             00000000-0000-4000-8000-000000000001");
+    assert!(matches!(key(reading.step(&binding, &overview, None, None)), Some(term::Key::Right)));
+    assert!(matches!(reading.step(&binding, &overview, None, None), Step::Wait), "the same tab is not moved past twice");
+    assert!(matches!(key(reading.step(&binding, &configuration, None, None)), Some(term::Key::Right)));
+    assert!(matches!(key(reading.step(&binding, &session, None, None)), Some(term::Key::Escape)));
+    assert!(matches!(reading.step(&binding, &session, None, None), Step::Wait), "closing");
+    // Closed, the screen is the one before the command.
+    let closed = Screen { text: screen("\n› hello\n") };
+    match reading.step(&binding, &closed, None, None) {
+        Step::Done(menu) => assert!(menu.result.expect("a result").1.contains("Session: 00000000-0000-4000-8000-000000000001")),
+        _ => panic!("the status once the panel closed"),
+    }
+    assert_eq!(reading.reported().and_then(|status| status.name.as_deref()), Some("Named"));
+}

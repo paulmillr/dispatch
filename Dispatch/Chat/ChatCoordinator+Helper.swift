@@ -1144,7 +1144,8 @@ extension ChatCoordinator {
                 } catch { chat.installed(key, endpoint: .remote(connection), error: error) }
             }
             // A turned-off integration stays off on this host too (its helper starts with hooks enabled).
-            for key in chat.disabledIntegrations { _ = try? await HelperChat.setup(.remote(connection), key: key, enabled: false, terminal: nil) }
+            // Sorted: a Set's order changes with every launch, and the host sees these calls in this order.
+            for key in chat.disabledIntegrations.sorted() { _ = try? await HelperChat.setup(.remote(connection), key: key, enabled: false, terminal: nil) }
         }
     }
 

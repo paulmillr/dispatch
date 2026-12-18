@@ -340,12 +340,6 @@ final class ChatPresentationTests: RecordedCase {
         XCTAssertFalse(emptyDrafts.contains("keep"), emptyDrafts)
         let editor = try XCTUnwrap(PresentationTestSupport.views(of: ChatComposer.ComposerTextView.self, in: XCTUnwrap(window.contentView)).first)
         window.makeFirstResponder(editor)
-        let save = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
-                                                windowNumber: window.windowNumber, context: nil, characters: "s",
-                                                charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
-        XCTAssertTrue(editor.performKeyEquivalent(with: save))
-        try await TestSupport.eventually { editor.string.isEmpty }
-        XCTAssertEqual(session.drafts.saved.map(\.text), ["Ready to send"])
         XCTAssertTrue(window.firstResponder === editor)
         for width in [1000, 480, 300, 1000] {
             window.setContentSize(NSSize(width: width, height: 450))
@@ -354,16 +348,10 @@ final class ChatPresentationTests: RecordedCase {
             let text = try snapshot.text().lowercased()
             for label in ["astra", "send"] { XCTAssertTrue(text.contains(label), text) }
             XCTAssertFalse(text.contains("keep"), text)
-            // Folded, drafts are an icon and count and the effort its meter: only the wide footer has their words.
-            let full = width == 1000
-            XCTAssertEqual(text.contains("drafts"), full, text)
+            // The footer has no drafts, so 480 pt holds it all in words; folded (300), the effort is its meter.
+            let full = width >= 480
+            XCTAssertFalse(text.contains("draft"), text)
             XCTAssertEqual(text.contains("high"), full, text)
-            if !full {
-                func frame(_ label: String) throws -> NSRect {
-                    try XCTUnwrap(PresentationTestSupport.accessibilityFrames(matching: { _ in true }, label: label, in: window).first { !$0.isEmpty })
-                }
-                XCTAssertEqual(try frame("1 saved draft").midY, try frame("Send message").midY, accuracy: 2, "Drafts must share the Send button's footer row")
-            }
             XCTAssertFalse(text.contains("codex"), text)
             XCTAssertFalse(text.contains("gpt-6-astra"), text)
             for label in ["editor", "steer"] { XCTAssertFalse(text.contains(label), text) }
@@ -384,7 +372,8 @@ final class ChatPresentationTests: RecordedCase {
             XCTAssertTrue(window.firstResponder === editor,
                           "Responder: \(String(describing: window.firstResponder)); editor window: \(String(describing: editor.window)); key: \(String(describing: NSApp.keyWindow)); visible: \(NSApp.windows.filter(\.isVisible).map { String(describing: type(of: $0)) })")
         }
-        XCTAssertTrue(editor.performKeyEquivalent(with: save))
+        // A sent (consumed) draft leaves editor mode with it: the next starts out of it.
+        session.drafts.discard()
         try await TestSupport.eventually { editor.string.isEmpty && !session.drafts.current.multiline }
         let compact = try await PresentationTestSupport.capture(window, named: "composer-editor-exited", in: "chat-validation").text().lowercased()
         XCTAssertFalse(compact.contains("editor"), compact)
@@ -456,20 +445,10 @@ final class ChatPresentationTests: RecordedCase {
         XCTAssertFalse(empty.contains("stop")); XCTAssertTrue(empty.contains("queue"))
         let editor = try XCTUnwrap(window.firstResponder as? ChatComposer.ComposerTextView)
         let shortcut = TerminalTestSupport.keyEvent(44, "/", in: window, modifiers: .command)
-        XCTAssertTrue(editor.performKeyEquivalent(with: shortcut))
-        var popover: NSWindow?
-        try await TestSupport.eventually {
-            for candidate in NSApp.windows where candidate !== window && candidate.isVisible && candidate.contentView != nil {
-                if (try? await PresentationTestSupport.capture(candidate).text().contains("save draft")) == true {
-                    popover = candidate
-                    return true
-                }
-            }
-            return false
-        }
-        let sheet = try await PresentationTestSupport.capture(XCTUnwrap(popover), named: "shortcut-sheet", in: "chat-footer-validation").text()
-        XCTAssertTrue(sheet.contains("joins this turn")); XCTAssertTrue(sheet.contains("save draft"))
-        popover?.performClose(nil)
+        // ⌘/ is the app's keyboard sheet (the sidebar's), whose chat rows are Send and Steer alone.
+        XCTAssertFalse(editor.performKeyEquivalent(with: shortcut))
+        XCTAssertEqual(ShortcutRow.chatSend.map(\.key), ["⏎", "⌥⌘⏎"])
+        XCTAssertTrue(ShortcutRow.chatSend[1].explanation.hasPrefix("steer"), ShortcutRow.chatSend[1].explanation)
         // Remounting also proves the onboarding state is persisted, not tied to a view instance.
         mount()
         try await Task.sleep(for: .milliseconds(150))
@@ -597,17 +576,6 @@ final class ChatPresentationTests: RecordedCase {
         }
         _ = try await PresentationTestSupport.capture(window, named: "large-font-short-pane-edited", in: "chat-validation")
         let savedText = editor.string, savedSelection = editor.selectedRange()
-        session.drafts.keep()
-        let saved = try XCTUnwrap(session.drafts.saved.first)
-        try await TestSupport.eventually { editor.string.isEmpty }
-        editor.insertText("Another draft", replacementRange: editor.selectedRange())
-        session.drafts.select(saved.id)
-        try await TestSupport.eventually { editor.string == savedText && editor.selectedRange() == savedSelection }
-        try await TestSupport.eventually(diagnostic: "Restoring a draft must reveal its saved insertion point") {
-            let caret = editor.firstRect(forCharacterRange: editor.selectedRange(), actualRange: nil)
-            let viewport = window.convertToScreen(scroll.contentView.convert(scroll.contentView.bounds, to: nil))
-            return caret.minY >= viewport.minY - 1 && caret.maxY <= viewport.maxY + 1
-        }
         scroll.contentView.scroll(to: .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
         let browsingOrigin = scroll.contentView.bounds.origin.y
@@ -626,13 +594,13 @@ final class ChatPresentationTests: RecordedCase {
         XCTAssertTrue(editor.hasMarkedText())
         let composingText = editor.string
         try await TestSupport.eventually { session.draft == composingText }
-        session.drafts.select(nil)
-        try await TestSupport.eventually(diagnostic: "Switching drafts must end composition and display the selected draft") {
-            editor.string == "Another draft" && !editor.hasMarkedText()
+        // A failed send coming back replaces the editor's text: composition ends and the restored draft shows.
+        session.drafts.restore(ChatDraft(text: "Another draft"))
+        try await TestSupport.eventually(diagnostic: "A restored draft must end composition and show") {
+            editor.string == "Another draft\n\n" + composingText && !editor.hasMarkedText()
         }
         editor.insertText("!", replacementRange: editor.selectedRange())
-        XCTAssertEqual(session.draft, "Another draft!")
-        XCTAssertEqual(session.drafts.saved.first { $0.id == saved.id }?.text, composingText)
+        XCTAssertEqual(session.draft, "Another draft\n\n" + composingText + "!")
     }
 
     func testAttentionPreservesMountedComposerFocusSelectionAndDraft() async throws {
@@ -1050,21 +1018,12 @@ extension ChatPresentationTests {
         try await TestSupport.eventually { frame("Queue message")?.width == sendWidths[490] }
         let folded = try await PresentationTestSupport.capture(window, named: "working-490", in: "chat-footer-validation").text().lowercased()
         XCTAssertFalse(folded.contains("thinking"), "The activity's label folds with the keycap: \(folded)")
-        // Hidden in the compact row, the ⌘/ chip still anchors its sheet.
-        window.setContentSize(NSSize(width: 375, height: 400))
-        // Only the hidden anchor is left, behind the reply button's leading edge.
-        try await TestSupport.eventually {
-            guard let send = frame("Queue message") else { return false }
-            return frame("Composer shortcuts").map { abs($0.minX - send.minX) < 1 } ?? true
-        }
-        session.shortcutsPresented = true
-        try await TestSupport.eventually { NSApp.windows.contains { $0 !== window && $0.isVisible && $0.contentView != nil } }
-        session.shortcutsPresented = false
+        XCTAssertNil(frame("Composer shortcuts"), "The composer has no ⌘/ chip: ⌘/ opens the workspace sheet")
     }
 
-    /// An idle footer with a shell and a draft left by another conversation folds them onto one row, in words only
-    /// where they fit.
-    func testRecoveredDraftFoldsOntoOneFooterRow() async throws {
+    /// A draft typed before the conversation changed stays in the composer; the footer has no draft controls, and its
+    /// shell and model share Send's row at every width.
+    func testDraftFollowsIntoTheNewConversationWithoutFooterControls() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         defer { coordinator.stop() }
@@ -1074,7 +1033,7 @@ extension ChatPresentationTests {
         session.shells = [ChatShell(id: "shell", started: .now)]
         session.draft = "Typed before the conversation changed"
         session.sessionID = "footer-recovered"
-        XCTAssertFalse(session.drafts.recoverable.isEmpty)
+        XCTAssertEqual(session.draft, "Typed before the conversation changed")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 400),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -1089,9 +1048,10 @@ extension ChatPresentationTests {
             try await TestSupport.eventually { frame("Send message").map { $0.maxX <= width } ?? false }
             try await Task.sleep(for: .milliseconds(250))
             let text = try await PresentationTestSupport.capture(window, named: "recovered-draft-\(Int(width))", in: "chat-footer-validation").text().lowercased()
-            XCTAssertEqual(text.contains("unsent draft"), words, text)
+            XCTAssertFalse(text.contains("unsent draft"), text)
+            _ = words
             let send = try XCTUnwrap(frame("Send message"))
-            for label in ["1 unsent draft", "Choose model", ChatComposerShells.title(1)] {
+            for label in ["Choose model", ChatComposerShells.title(1)] {
                 XCTAssertEqual(try XCTUnwrap(frame(label), label).midY, send.midY, accuracy: 2, "\(label) shares Send's row at \(width) pt")
             }
         }

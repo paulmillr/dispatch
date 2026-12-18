@@ -867,9 +867,10 @@ enum ClaudeScreen {
     static func question(_ screen: String) -> Bool {
         guard screen.utf8.count <= 65_536 else { return false }
         let lines = screen.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let footer = lines.last(where: { !$0.isEmpty }), footer.hasPrefix("Enter to select ·"),
-              footer.contains("Esc to cancel") else { return false }
-        return lines.contains { $0.contains("Type something.") } && lines.contains { $0.contains("Chat about this") }
+        // 2.1.352 lowercases the hints, leads with "↑/↓ to navigate" and drops "Chat about this".
+        guard let footer = lines.last(where: { !$0.isEmpty })?.lowercased(), footer.contains("enter to select ·"),
+              footer.contains("esc to cancel") else { return false }
+        return lines.contains { $0.contains("Type something") }
     }
 
     /// A lost or unhandled hook leaves Claude's own permission menu active.
@@ -877,11 +878,11 @@ enum ClaudeScreen {
     static func permission(_ screen: String) -> Bool {
         guard screen.utf8.count <= 65_536 else { return false }
         let lines = screen.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let footer = lines.last(where: { !$0.isEmpty }), footer.hasPrefix("Esc to cancel"),
+        // "Esc to cancel …", or from 2.1.352 "tab to amend · esc to cancel"; a short pane cuts its last rows ("No").
+        guard let footer = lines.last(where: { !$0.isEmpty })?.lowercased(), footer.contains("esc to cancel"),
               let question = lines.lastIndex(of: "Do you want to proceed?") else { return false }
         let choices = lines.suffix(from: question + 1)
         return choices.contains { $0.range(of: #"^(?:❯ )?[1-9]\. Yes(?:$|,)"#, options: .regularExpression) != nil }
-            && choices.contains { $0.range(of: #"^(?:❯ )?[1-9]\. No$"#, options: .regularExpression) != nil }
             && choices.contains { $0.hasPrefix("❯ ") }
     }
 }

@@ -103,6 +103,21 @@ final class ChatEndToEndTests: RecordedCase {
             }
         }
         XCTAssertTrue(session.turns.flatMap(\.items).contains { $0.kind == .user && $0.text == paste }, diagnostic())
+        // An attached file goes as its stored path after the text (the text fallback: agy reads it with its own tools).
+        let note = state.appendingPathComponent("notes.txt")
+        try await System.write(Data("fixture notes\n".utf8), to: note)
+        runtime.chat.attach([.file(note)], to: session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.draftUploads.isEmpty && session.drafts.current.attachments.map(\.name) == ["notes.txt"]
+        }
+        session.draft = "read the notes"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains {
+                $0.kind == .assistant && $0.text.hasPrefix("Antigravity fixture reply: read the notes\n\n") && $0.text.contains("/notes.txt")
+            }
+        }
+        XCTAssertNil(session.submissionFailure, diagnostic())
         runtime.chat.openModelPicker(session, column: .model)
         let picker = try XCTUnwrap(session.modelPicker)
         try await TestSupport.eventually(diagnostic: diagnostic()) { !picker.loading }

@@ -90,18 +90,20 @@ import XCTest
             TerminalTestSupport.keyEvent(code, value, in: window, modifiers: flags)
         }
         editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
-        for event in [key(53, "\u{1b}"), key(1, "s", .command), key(2, "d", .command),
-                      key(44, "/", .command), key(35, "p", .command)] {
+        for event in [key(53, "\u{1b}"), key(2, "d", .command), key(35, "p", .command)] {
             NSApp.sendEvent(event)
             XCTAssertTrue(window.firstResponder === editor)
             XCTAssertEqual(side.draft, "first\nsecond")
         }
         XCTAssertEqual(controller.workspace.activeTab?.id, tab)
         XCTAssertEqual(closes, 0)
-        NSApp.sendEvent(key(30, "]", .command))
+        // Tab and ⇧Tab indent the selected lines; ⌘[ ] are the tab steps, never indentation.
+        editor.setSelectedRange(NSRange(location: 6, length: 6))
+        NSApp.sendEvent(key(48, "\t"))
         XCTAssertEqual(side.draft, "first\n    second")
-        NSApp.sendEvent(key(33, "[", .command))
+        NSApp.sendEvent(key(48, "\u{19}", .shift))
         XCTAssertEqual(side.draft, "first\nsecond")
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
         NSApp.sendEvent(key(36, "\r"))
         NSApp.sendEvent(key(76, "\r", .shift))
         NSApp.sendEvent(key(36, "\r", .option))

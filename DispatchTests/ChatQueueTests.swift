@@ -932,18 +932,14 @@ extension ChatQueueTests {
         XCTAssertNil(session.editingQueuedID, "Not while the draft's upload runs")
         session.draft = "first draft"
 
-        // The user keeps that draft and starts another: the chip stays with the first.
-        session.drafts.keep()
-        XCTAssertNotEqual(session.drafts.current.id, first)
-        XCTAssertTrue(session.draftUploads.isEmpty, "The new draft shows none")
+        // The upload lands on the draft it was started for, the current one.
         let stored = attachment("chart.png")
         try ChatCoordinator.land(stored, upload: try XCTUnwrap(session.attachmentUploads.first), endpoint: .local, in: session)
         XCTAssertTrue(session.attachmentUploads.isEmpty)
-        XCTAssertTrue(session.drafts.current.attachments.isEmpty, "Not the draft shown now")
-        XCTAssertEqual(session.drafts.saved.first { $0.id == first }?.attachments, [stored])
+        XCTAssertEqual(session.drafts.current.id, first)
+        XCTAssertEqual(session.drafts.current.attachments, [stored])
 
         // The draft it was for is gone (discarded): the chip moves to the current draft, failed, and nothing is attached.
-        session.drafts.select(first)
         session.attachmentUploads = [upload("deck", for: session)]
         session.drafts.discard()
         XCTAssertThrowsError(try ChatCoordinator.land(attachment("deck.png"), upload: try XCTUnwrap(session.attachmentUploads.first),

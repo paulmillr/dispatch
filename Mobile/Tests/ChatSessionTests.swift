@@ -1047,7 +1047,7 @@ final class ChatSessionTests: RecordedCase {
     }
     private static let stored = "/Users/sam/.dispatch/attachments/0123456789abcdef0123456789abcdef/screenshot.png"
 
-    /// An upload lands in the draft it was started for, though the user switched drafts meanwhile; the strip shows
+    /// An upload lands in the draft it was started for, though a queue edit set it aside meanwhile; the strip shows
     /// uploads of the draft on screen only.
     func testAnUploadLandsInTheDraftItWasStartedFor() async throws {
         let chat = try await opened("Say hello for the case")
@@ -1055,15 +1055,15 @@ final class ChatSessionTests: RecordedCase {
         let first = chat.drafts.current.id
         chat.attach([.data(Self.png, name: "screenshot.png", kind: .image)])
         XCTAssertEqual(chat.draftUploads.count, 1)
-        // Switched before the host answers (the upload runs after this turn of the main actor).
-        chat.drafts.keep()
+        // Set aside before the host answers (the upload runs after this turn of the main actor).
+        chat.drafts.setAside()
         XCTAssertNotEqual(chat.drafts.current.id, first)
-        XCTAssertTrue(chat.draftUploads.isEmpty, "The new draft's strip is empty")
+        XCTAssertTrue(chat.draftUploads.isEmpty, "The composer's strip is empty")
         XCTAssertTrue(ComposerAttachments.chips(chat).isEmpty)
         try await TestSupport.eventually(timeout: .seconds(10)) { chat.uploads.isEmpty }
         XCTAssertTrue(chat.drafts.current.attachments.isEmpty, "Not the draft on screen")
-        XCTAssertEqual(chat.drafts.saved.first { $0.id == first }?.attachments.map(\.name), ["screenshot.png"])
-        chat.drafts.select(first)
+        chat.drafts.bringBackAside()
+        XCTAssertEqual(chat.drafts.current.id, first)
         XCTAssertEqual(ComposerAttachments.chips(chat).map(\.name), ["screenshot.png"])
 
         // That draft gone before the host answers: the chip comes to the current draft, failed, for Retry.
@@ -1732,7 +1732,7 @@ final class ChatSessionTests: RecordedCase {
         _ = try await AppHelper.call(Api.Commands.ChatQueueEdit.self, .init(chat: id, item: current.id, revision: current.revision), route: route)
         try await TestSupport.eventually { chat.queueRows.isEmpty }
         chat.endQueueEdit(save: true)
-        XCTAssertEqual(chat.drafts.current.text, "Too late", "Gone out meanwhile: the edit stays as the draft")
+        XCTAssertEqual(chat.drafts.current.text, "Too late\n\nhalf a thought", "Gone out meanwhile: the edit stays as the draft, the set-aside draft after it")
         XCTAssertNotNil(chat.queueEditNote)
         XCTAssertEqual(edits().count, 1)
         try await TestSupport.release(barrier)

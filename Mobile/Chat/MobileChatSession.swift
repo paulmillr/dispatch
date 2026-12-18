@@ -1815,7 +1815,6 @@ final class MobileChatSession: Identifiable {
     /// (kept among the saved drafts, brought back when the edit ends). The composer's send saves it in its place.
     struct QueueEdit: Equatable {
         let row: String
-        let aside: UUID?
     }
     private(set) var queueEdit: QueueEdit?
     /// Why the last edit's save did not land in the queue (the message had gone out meanwhile); the text stays a draft.
@@ -1838,15 +1837,14 @@ final class MobileChatSession: Identifiable {
         guard canEditQueued(row) else { return }
         if queueEdit != nil { endQueueEdit(save: false) }
         queueEditNote = nil
-        let aside = drafts.current.isEmpty ? nil : drafts.current.id
-        if aside != nil { drafts.keep() }
+        drafts.setAside()
         drafts.edit(text: row.text, multiline: row.text.contains("\n"))
-        queueEdit = QueueEdit(row: row.id, aside: aside)
+        queueEdit = QueueEdit(row: row.id)
     }
 
     /// Ends the edit: `save` puts the composer's text in the message's place (an empty text saves nothing). A message
-    /// that went out meanwhile keeps the edited text as the draft, with the reason; otherwise the draft set aside comes
-    /// back.
+    /// that went out meanwhile keeps the edited text as the draft, with the reason, the draft set aside after it;
+    /// otherwise the draft set aside comes back.
     func endQueueEdit(save: Bool) {
         guard let edit = queueEdit else { return }
         queueEdit = nil
@@ -1854,13 +1852,13 @@ final class MobileChatSession: Identifiable {
         if save, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard let row = queueRows.first(where: { $0.id == edit.row }) else {
                 queueEditNote = "That message was already sent. Your edit is kept here as a draft."
+                drafts.bringBackAside()
                 return
             }
             if text != row.text { editQueued(row, text: text) }
         }
-        drafts.select(nil)
         drafts.discard()
-        if let aside = edit.aside { drafts.select(aside) }
+        drafts.bringBackAside()
     }
 
     /// Resumes a queue paused after Stop: the helper's (`queue.restore`) and the device's own items.

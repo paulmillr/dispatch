@@ -164,8 +164,9 @@ extension Color {
 // MARK: Surfaces in the terminal's colour (Screens/SidebarTone.swift)
 
 extension EnvironmentValues {
-    /// The sidebar drawn in the terminal's (and chat's) background in place of its glass or the palette's sidebar.
-    @Entry var sidebarFollowsTerminal = false
+    /// The sidebar drawn in the terminal's (and chat's) background in place of its glass or the palette's sidebar: on,
+    /// as the app always draws it while the scheme is of the app's side.
+    @Entry var sidebarFollowsTerminal = true
     /// The tab strip's bar in the same background, so the whole window is the scheme's colour.
     @Entry var stripFollowsTerminal = false
     /// What glass pieces sit over when it is not the window: the terminal's background, under a following sidebar.

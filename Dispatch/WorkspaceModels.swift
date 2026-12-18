@@ -528,12 +528,17 @@ struct PaneArrangement: Equatable, Codable {
               let t = panes[p].tabs.firstIndex(where: { $0.id == id }) else { return nil }
         let tab = panes[p].removeTab(at: t)
         if panes[p].tabs.isEmpty {
+            let order = layout.paneIDs
             let pane = panes.remove(at: p).id
             if let next = layout.removing(pane) {
                 layout = next
                 preset = nil
                 splitFractions = splitFractions.filter { next.splitIDs.contains($0.key) }
-                if focusedPane == pane { focusedPane = next.paneIDs[0] }
+                // The pane beside it in pane order (⌥⌘[ ]'s), next or else previous, as a closed tab's neighbor.
+                if focusedPane == pane {
+                    focusedPane = TabSelection.replacement(for: pane, in: order).flatMap { next.paneIDs.contains($0) ? $0 : nil }
+                        ?? next.paneIDs[0]
+                }
             }
         }
         return tab

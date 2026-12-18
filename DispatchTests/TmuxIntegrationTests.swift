@@ -92,6 +92,9 @@ final class TmuxIntegrationTests: RecordedCase {
 
     func testProgramCopyReachesPasteboardByteForByte() async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        // A program's copy needs Programs can copy (off by default).
+        app.runtime.preferences.allowClipboardWrites = true
+        defer { app.runtime.preferences.allowClipboardWrites = false }
         try await app.attach(); try await app.ready()
         // Claude Code copies with `tmux load-buffer -w`; tmux never forwards that clipboard
         // sequence to a control client, only %paste-buffer-changed. show-buffer then prints

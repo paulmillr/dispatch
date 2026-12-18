@@ -382,7 +382,8 @@ final class SSHClaudeIntegrationTests: RecordedCase {
         // Native Escape interrupts the turn without another model request;
         // a hook Deny instead returns a tool error for the model to discuss.
         let got13 = try await System.read(state.appendingPathComponent("requests.jsonl"))
-        XCTAssertEqual(got13, requests)
+        // Claude 2.1.352 names the session again once a turn is interrupted: a request without tools, not the turn's.
+        XCTAssertEqual(Self.turnRequests(got13), Self.turnRequests(requests))
         let got14 = await System.exists(marker)
         XCTAssertFalse(got14)
         XCTAssertEqual(restored.draft, draft)
@@ -408,6 +409,16 @@ final class SSHClaudeIntegrationTests: RecordedCase {
         XCTAssertEqual(restored.sessionID, conversation)
         XCTAssertEqual(restored.remoteAgent, identity)
         XCTAssertFalse(restored.turns.flatMap(\.items).contains { $0.kind == .user && $0.text == draft })
+    }
+
+
+    /// The fixture's logged requests that carry the conversation's tools: Claude's own side requests (a session title)
+    /// send none.
+    static func turnRequests(_ log: Data) -> [Data] {
+        log.split(separator: 10).map { Data($0) }.filter { line in
+            let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+            return ((request?["body"] as? [String: Any])?["tools"] as? [Any])?.isEmpty == false
+        }
     }
 
     static func exercise(_ backend: String, app: TmuxWalkthrough, launch: String, transportOnly: Bool = false, timings: WalkthroughTimings? = nil,

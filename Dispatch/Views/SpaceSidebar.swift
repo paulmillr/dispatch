@@ -209,7 +209,7 @@ struct SpaceSidebar: View {
 
     private var glass: Bool { LiquidGlassStore.shared.active }
     /// Settings › Theme › Appearance › Match sidebar to terminal: the column's color in place of glass or the palette's.
-    private var fill: Color? { SidebarFill.color(settings.values) }
+    private var fill: Color? { SidebarFill.color }
     /// Nautical draws the sidebar as a vessel traffic service: a radar plot of the spaces over a traffic list.
     private var harbour: Bool { SidebarThemeStore.shared.current == .nautical }
     /// Whether the overflow control rides over the list as a bar (GlassScrollEdge) rather than below it.
@@ -987,12 +987,10 @@ struct SpaceSidebar: View {
     @ViewBuilder private func hostCell(_ host: HostRecord) -> some View {
         if host.id == .local { hostStatsButton }
         else {
+            // The glyph alone, as This Mac's: whether it is connected is in its tooltip and its information.
             hostButton(host) {
-                HStack(spacing: 5) {
-                    HostGlyph(host: host, size: footerIconSize).foregroundStyle(host.tint?.foreground ?? Chrome.ink)
-                    Circle().fill(workspace.hosts.state(host.id) == .connected ? host.tint?.border ?? Chrome.muted : Chrome.muted.opacity(0.45))
-                        .frame(width: 4, height: 4)
-                }.modifier(FooterHostCell(glass: glass, height: footerCellHeight))
+                HostGlyph(host: host, size: footerIconSize).foregroundStyle(host.tint?.foreground ?? Chrome.ink)
+                    .modifier(FooterHostCell(glass: glass, height: footerCellHeight))
             }.help("\(host.name) · \(workspace.hosts.state(host.id).shownLabel)")
                 .accessibilityIdentifier("host-strip-\(host.id.rawValue)")
         }
@@ -2062,16 +2060,14 @@ struct PointerTracker: NSViewRepresentable {
     }
 }
 
-/// Settings › Theme › Appearance › Match sidebar to terminal: the sidebar in the background the terminal and chat
-/// share (`ChatTheme.terminal`, the color scheme's), and its divider a hairline in the scheme's colors. Only while the
-/// scheme is as dark or light as the app: the sidebar's text keeps the app's colors, which a light scheme under a dark
-/// app (or the reverse) would leave unreadable.
+/// The sidebar in the background the terminal and chat share (`ChatTheme.terminal`, the color scheme's), and its
+/// divider a hairline in the scheme's colors. Only while the scheme is as dark or light as the app: the sidebar's text
+/// keeps the app's colors, which a light scheme under a dark app (or the reverse) would leave unreadable; then the
+/// sidebar keeps its own glass or flat fill.
 @MainActor enum SidebarFill {
-    static func color(_ preferences: Preferences) -> Color? { theme(preferences)?.terminal }
-    static func divider(_ preferences: Preferences) -> Color { theme(preferences)?.hairline ?? Chrome.palette.sidebarDivider }
-    private static func theme(_ preferences: Preferences) -> ChatTheme? {
-        // Off, the chat theme is not read: the sidebar and the window do not observe it.
-        guard preferences.sidebarFollowsTerminal else { return nil }
+    static var color: Color? { theme?.terminal }
+    static var divider: Color { theme?.hairline ?? Chrome.palette.sidebarDivider }
+    private static var theme: ChatTheme? {
         let theme = ChatThemeStore.shared.current
         return theme.isDark == Chrome.palette.isDark ? theme : nil
     }

@@ -80,14 +80,12 @@ struct ChatView: View {
             })
         .onTapGesture { (workspace ?? TerminalRuntime.shared.workspace)?.selectSurface(session.id) }
         .onChange(of: session.showChat) { _, visible in
-            if !visible { session.modelPicker?.abandon(); session.modelPicker = nil; session.shortcutsPresented = false }
+            if !visible { session.modelPicker?.abandon(); session.modelPicker = nil }
         }
-        .onChange(of: focused) { _, focused in if !focused { session.shortcutsPresented = false } }
         .onAppear { activity.bind(session) }
         .onChange(of: session.search.visible) { _, visible in
             if !visible, focused { session.focusRequest = System.uuid() }
         }
-        .onChange(of: session.shortcutsPresented) { _, shown in if !shown { session.focusRequest = System.uuid() } }
         .onChange(of: session.queuedMessages.count) { old, count in
             if count > old && !coordinator.queueTipShown { queueTipPresented = true; coordinator.queueTipShown = true }
         }
@@ -255,7 +253,7 @@ struct ChatView: View {
                                 case "edit": coordinator.editQueued(id, in: session)
                                 default: coordinator.removeQueued(id, from: session)
                                 }
-                            }, alternateSendChanged: { alternateSendHeld = $0 }, showShortcuts: { session.shortcutsPresented.toggle() },
+                            }, alternateSendChanged: { alternateSendHeld = $0 },
                             canAttach: { coordinator.canAttach(session) }, attach: { coordinator.attach($0, to: session) },
                             chooseAttachments: { ChatAttachButton.choose(session: session, coordinator: coordinator, window: $0) })
                             .background(ChatFlightAnchor(place: .composer, frames: session.flightFrames))
@@ -422,7 +420,6 @@ struct ChatView: View {
                     stopControls
                 }
                 HStack(spacing: 12) {
-                    savedDraftControls(.compact).focusedOnly(focused)
                     Spacer(minLength: 0)
                     trailingControls(.compact)
                 }
@@ -442,28 +439,20 @@ struct ChatView: View {
                         stopControls
                     }.fixedSize()
                 }
-                savedDraftControls(density).focusedOnly(focused)
             }
             Spacer(minLength: 12)
             trailingControls(density)
         }
     }
 
-    /// The paperclip, microphone and ⌘/ squares pad their glyphs already, so they sit closer than the row's items.
+    /// The paperclip and microphone squares pad their glyphs already, so they sit closer than the row's items.
     private func trailingControls(_ density: FooterDensity) -> some View {
         HStack(spacing: 8) {
             HStack(spacing: 2) {
                 attachControl
                 dictationControl
-                if density == .full { shortcutsControl.focusedOnly(focused) }
             }
             replyButton(showsKey: density == .full)
-                .background(alignment: .leading) {
-                    // Hidden, the chip still anchors the sheet ⌘/ opens.
-                    if density == .compact {
-                        shortcutsControl.opacity(0).allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
                 .focusedOnly(focused)
         }
     }
@@ -487,12 +476,6 @@ struct ChatView: View {
         if DictationStore.shared.enabled {
             ChatDictationButton(session: session)
                 .focusedOnly(focused || dictation.active(session.id) || dictation.error(for: session.id) != nil)
-        }
-    }
-
-    @ViewBuilder private func savedDraftControls(_ density: FooterDensity) -> some View {
-        if session.drafts.shape.hasSaved || !session.drafts.recoverable.isEmpty {
-            ChatDraftControls(session: session, compact: density == .compact)
         }
     }
 
@@ -543,11 +526,6 @@ struct ChatView: View {
                 .accessibilityHint(coordinator.interruptBlockReason(session) ?? "")
                 .accessibilityLabel(theme.radioLog ? "All stop" : "Stop agent").accessibilityIdentifier("chat-stop")
         }
-    }
-
-    private var shortcutsControl: some View {
-        ChatComposerShortcuts(session: session, steers: coordinator.sendWhileWorking == .steer,
-                              presented: $session.shortcutsPresented)
     }
 
     /// Why the button's steer would be refused now (a pending request, the model picker, …): it is disabled and says so.

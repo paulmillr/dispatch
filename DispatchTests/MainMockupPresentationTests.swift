@@ -54,8 +54,8 @@ final class MainMockupPresentationTests: RecordedCase {
         }
     }
 
-    /// Settings › Theme › Appearance › Match sidebar to terminal (mockups/Mac X1): with a coloured scheme the sidebar's
-    /// empty area is the terminal's background; off, it is the sidebar's own (glass, or flat the palette's).
+    /// The sidebar matches the terminal (mockups/Mac X1): with a coloured scheme of the app's side the sidebar's empty
+    /// area is the terminal's background.
     func testSidebarMatchesTerminalBackground() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
         defer { restoreRuntime() }
@@ -94,12 +94,8 @@ final class MainMockupPresentationTests: RecordedCase {
         func distance(_ a: NSColor, _ b: NSColor) -> CGFloat {
             max(abs(a.redComponent - b.redComponent), abs(a.greenComponent - b.greenComponent), abs(a.blueComponent - b.blueComponent))
         }
-        let off = try colors(try await capture(window, "main-sidebar-own-nord"))
-        XCTAssertGreaterThan(distance(off.sidebar, off.terminal), 0.03, "Off, the sidebar keeps its own fill: \(off)")
-        controller.settings.values.sidebarFollowsTerminal = true
-        try runtime.apply(controller.settings.values)
         let on = try colors(try await capture(window, "main-sidebar-follows-nord"))
-        XCTAssertLessThan(distance(on.sidebar, on.terminal), 0.02, "On, the sidebar is the terminal's background: \(on)")
+        XCTAssertLessThan(distance(on.sidebar, on.terminal), 0.02, "The sidebar is the terminal's background: \(on)")
     }
 
     func testMainEmptyReducedFlatTreeAndCustomSplitStates() async throws {

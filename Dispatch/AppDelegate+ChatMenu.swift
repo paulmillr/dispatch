@@ -26,7 +26,6 @@ final class ChatMenu: NSObject, NSMenuItemValidation {
         add("Stop Agent", #selector(stop))
         menu.addItem(.separator())
         add("Editor Mode", #selector(toggleEditor), "e")
-        add("Save Draft", #selector(saveDraft), "s")
         add("Attach Files…", #selector(attach), "A", [.command, .shift])
         menu.addItem(.separator())
         add("Choose Model…", #selector(chooseModel), "M", [.command, .shift])
@@ -57,7 +56,6 @@ final class ChatMenu: NSObject, NSMenuItemValidation {
         case #selector(toggleEditor):
             item.state = session.drafts.shape.multiline ? .on : .off
             return session.sideConversation == nil
-        case #selector(saveDraft): return !session.drafts.current.isEmpty
         case #selector(attach): return chat.canAttach(session)
         case #selector(chooseModel), #selector(chooseEffort): return chat.canPickModel(session) && !session.drafts.shape.multiline
         case #selector(commands): return session.drafts.shape.isEmpty && session.sideConversation == nil
@@ -75,7 +73,6 @@ final class ChatMenu: NSObject, NSMenuItemValidation {
         session.drafts.edit(multiline: !session.drafts.current.multiline)
         session.focusRequest = System.uuid()
     }
-    @objc func saveDraft() { session?.drafts.keep() }
     @objc func attach() {
         guard let session else { return }
         ChatAttachButton.choose(session: session, coordinator: chat, window: NSApp.keyWindow)

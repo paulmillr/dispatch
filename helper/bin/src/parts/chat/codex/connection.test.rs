@@ -182,3 +182,20 @@ fn a_shared_servers_loaded_thread_does_not_bind_a_fresh_tui() {
     assert!(!events.iter().any(|event| matches!(event,Event::Bound{..}|Event::Records{..})));
     result.unwrap();
 }
+
+/// A resume snapshot taken mid-reply: Codex 0.178's messages carry no `status`, a null `completedAtMs` while they
+/// stream (its later deltas must extend the item), older versions' `status`.
+#[test]
+fn a_snapshot_message_still_streaming_takes_its_later_deltas() {
+    let parse = |text: &str| Json::parse(text).unwrap();
+    assert!(running(&parse(r#"{"type":"agentMessage","text":"Local","startedAtMs":1,"completedAtMs":null}"#)));
+    assert!(!running(&parse(r#"{"type":"agentMessage","text":"Local","startedAtMs":1,"completedAtMs":2}"#)));
+    assert!(running(&parse(r#"{"type":"commandExecution","status":"inProgress"}"#)));
+    assert!(!running(&parse(r#"{"type":"agentMessage","status":"completed","completedAtMs":null}"#)));
+    let mut live = super::super::records::Live::default();
+    let item = parse(r#"{"type":"agentMessage","id":"msg","text":"Local fix","startedAtMs":1,"completedAtMs":null}"#);
+    let open = |item: &Json| object(vec![("turnId", Json::Text("turn".into())), ("item", item.clone())]);
+    live.read(if running(&item) { "item/started" } else { "item/completed" }, &open(&item)).unwrap();
+    let grown = live.read("item/agentMessage/delta", &parse(r#"{"turnId":"turn","itemId":"msg","delta":"ture reply"}"#)).unwrap();
+    assert_eq!(grown.first().map(|item| item.record.text.as_str()), Some("Local fixture reply"));
+}

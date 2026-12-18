@@ -123,12 +123,11 @@ final class CodexQueueTests: RecordedCase {
         let recovery = try XCTUnwrap(drafts.prepareRecovery(ChatDraft(text: "claimed queue entry")))
         XCTAssertEqual(drafts.current.text, "composer draft")
         drafts.bind(host: "local", agent: "codex", conversation: "second")
+        XCTAssertEqual(drafts.current.text, "composer draft", "the composer's draft goes along")
         drafts.edit(text: "second conversation")
         drafts.finish(recovery, success: false)
-        XCTAssertEqual(drafts.current.text, "second conversation")
-        drafts.bind(host: "local", agent: "codex", conversation: "first")
-        XCTAssertEqual(drafts.current.text, "composer draft")
-        XCTAssertEqual(drafts.saved.map(\.text), ["claimed queue entry"])
+        // The claimed entry comes back where the user is, ahead of the composer's text.
+        XCTAssertEqual(drafts.current.text, "claimed queue entry\n\nsecond conversation")
     }
 
     func testRealCodexQueueSynchronizesEditsDeletesInterruptAndResume() async throws {

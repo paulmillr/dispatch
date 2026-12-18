@@ -101,9 +101,8 @@ import XCTest
     func testComposerCommandShortcutsAndSidebarDoNotConflict() async throws {
         defer { AppReplay.retire { close() } }
         let text = editor("Keep this draft")
-        var submitted = 0, help = 0
+        var submitted = 0
         text.submit = { submitted += 1 }
-        text.showShortcuts = { help += 1 }
         let controller = AppDelegate()
         controller.window = window; controller.workspace.newLocalSpace()
         let previousMenu = NSApp.mainMenu
@@ -114,18 +113,21 @@ import XCTest
         window.makeFirstResponder(text)
         for multiline in [false, true] {
             session.drafts.edit(multiline: multiline)
-            XCTAssertTrue(text.performKeyEquivalent(with: key(44, "/", .command)))
+            // ⌘/ is the app's keyboard sheet, in editor mode too: the composer keeps none of it.
+            XCTAssertFalse(text.performKeyEquivalent(with: key(44, "/", .command)))
+            let shown = controller.windowState.shortcutsPresented
+            XCTAssertTrue(NSApp.mainMenu!.performKeyEquivalent(with: key(44, "/", .command)))
+            XCTAssertNotEqual(controller.windowState.shortcutsPresented, shown)
             XCTAssertTrue(text.performKeyEquivalent(with: key(36, "\r", .command)))
             let visible = controller.sidebarVisible
             XCTAssertTrue(NSApp.mainMenu!.performKeyEquivalent(with: key(42, "\\", .command)))
             XCTAssertNotEqual(controller.sidebarVisible, visible)
             XCTAssertEqual(session.draft, "Keep this draft")
         }
-        XCTAssertEqual(help, 2); XCTAssertEqual(submitted, 2)
+        XCTAssertEqual(submitted, 2)
         text.setMarkedText("入力", selectedRange: NSRange(location: 2, length: 0), replacementRange: text.selectedRange())
-        _ = text.performKeyEquivalent(with: key(44, "/", .command))
         _ = text.performKeyEquivalent(with: key(36, "\r", .command))
-        XCTAssertEqual(help, 2); XCTAssertEqual(submitted, 2, "IME composition must not send a draft")
+        XCTAssertEqual(submitted, 2, "IME composition must not send a draft")
     }
 
     func testQueueShortcutsFollowSelectionAndRespectDisabledActions() {
@@ -323,7 +325,7 @@ import XCTest
         text.selectAll(nil); text.insertText("single", replacementRange: text.selectedRange())
         XCTAssertTrue(session.drafts.current.multiline)
         text.keyDown(with: key(36, "\r")); XCTAssertEqual(session.draft, "single\n")
-        session.drafts.keep(); XCTAssertFalse(session.drafts.current.multiline)
+        session.drafts.discard(); XCTAssertFalse(session.drafts.current.multiline, "a new draft starts out of editor mode")
     }
     func testTabIndentsSelectionAndNeverQueues() {
         defer { AppReplay.retire { close() } }
@@ -389,6 +391,8 @@ import XCTest
             }
         }
     }
+    /// In editor mode ⌘D and ⌘P (and their ⇧ forms) stay the editor's, not the split and space-search items'; the tab
+    /// and space steps switch even while a draft is edited, leaving it as it is (Tab and ⇧Tab indent).
     func testMultilineEditorShortcutsTakePrecedenceOverApplicationMenus() async throws {
         defer { AppReplay.retire { close() } }
         let text = editor("first\nsecond")
@@ -402,7 +406,7 @@ import XCTest
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
         try await TestSupport.eventually { NSApp.keyWindow === self.window }
         window.makeFirstResponder(text)
-        for (code, character): (UInt16, String) in [(2, "d"), (44, "/"), (35, "p"), (33, "["), (30, "]")] {
+        for (code, character): (UInt16, String) in [(2, "d"), (35, "p")] {
             for shift in [false, true] {
                 let event = key(code, character, shift ? [.command, .shift] : .command)
                 XCTAssertFalse(NSApp.mainMenu!.performKeyEquivalent(with: event))
@@ -412,9 +416,16 @@ import XCTest
                 XCTAssertTrue(window.firstResponder === text)
             }
         }
-        XCTAssertEqual(text.string, "first\n    second", "Only Cmd+] should change this draft")
-        NSApp.sendEvent(key(33, "[", .command))
-        XCTAssertEqual(text.string, "first\nsecond")
+        // ⌘[ ] (tabs) and ⇧⌘[ ] (spaces) step from the editor as from anywhere: the editor keeps none of them, the
+        // menu takes them, and the draft stays as it is (Tab and ⇧Tab indent).
+        for (code, character): (UInt16, String) in [(33, "["), (30, "]")] {
+            for flags: NSEvent.ModifierFlags in [.command, [.command, .shift]] {
+                XCTAssertFalse(text.reservesMultilineShortcut(keyCode: code, modifiers: flags))
+                XCTAssertFalse(text.performKeyEquivalent(with: key(code, character, flags)))
+                XCTAssertTrue(NSApp.mainMenu!.performKeyEquivalent(with: key(code, character, flags)), "\(character) \(flags)")
+            }
+        }
+        XCTAssertEqual(text.string, "first\nsecond", "The steps leave the draft as it is")
         session.clearDraft()
         XCTAssertFalse(text.reservesMultilineShortcut(keyCode: 2, modifiers: .command))
     }
@@ -461,25 +472,17 @@ import XCTest
         undo.redo(); XCTAssertTrue(text.string.contains("[]λ😀"))
         XCTAssertTrue(text.completeBracket("]"), "Redo restores automatic closer tracking: \(text.automaticPairs), selection \(text.selectedRange())")
     }
-    func testSaveShortcutKeepsDraftAndOpensFreshBuffer() {
+    /// ⌘S is no composer key (drafts are kept as they are typed): the draft stays as it is.
+    func testCommandSLeavesTheDraftAlone() {
         defer { AppReplay.retire { close() } }
         let text = editor("first\nsecond")
-        let draft = session.drafts.current, generation = session.drafts.editorGeneration
-        text.keyDown(with: key(1, "s", .command))
-        XCTAssertEqual(session.drafts.saved, [draft])
-        XCTAssertTrue(session.drafts.current.isEmpty)
-        XCTAssertNotEqual(session.drafts.editorGeneration, generation)
-        XCTAssertTrue(text.performKeyEquivalent(with: key(1, "s", .command)))
-        XCTAssertEqual(session.drafts.saved.count, 1, "Saving an empty buffer does not create another draft")
-        session.draft = "next draft"
-        XCTAssertTrue(text.performKeyEquivalent(with: key(1, "s", .command)))
-        XCTAssertEqual(session.drafts.saved.map(\.text), ["first\nsecond", "next draft"])
-        XCTAssertTrue(session.drafts.current.isEmpty)
+        let draft = session.drafts.current
+        XCTAssertFalse(text.performKeyEquivalent(with: key(1, "s", .command)))
+        XCTAssertEqual(session.drafts.current, draft)
     }
     func testOptionArrowsMoveInTextWithoutSwitchingDrafts() {
         defer { AppReplay.retire { close() } }
         let text = editor("saved")
-        session.drafts.keep()
         text.selectAll(nil)
         text.insertText("first\nsecond\nthird", replacementRange: text.selectedRange())
         let draftID = session.drafts.current.id
@@ -489,7 +492,6 @@ import XCTest
             XCTAssertNotEqual(text.selectedRange().location, 8)
             XCTAssertEqual(session.drafts.current.id, draftID)
             XCTAssertEqual(session.draft, "first\nsecond\nthird")
-            XCTAssertEqual(session.drafts.saved.map(\.text), ["saved"])
         }
     }
     func testChatFontScalingKeepsComposerCodeAtSelectedSize() throws {

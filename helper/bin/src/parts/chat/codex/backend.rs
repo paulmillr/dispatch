@@ -22,6 +22,9 @@ pub struct Codex {
     discovery:super::discovery::Discovery,
     ending:bool,
     controls:BTreeMap<u32,Control>,
+    /// The session a finished /status reported for an unidentified chat (Codex 0.178's panel closes once read): the
+    /// chat backend binds from it, once (`take_reported`).
+    reported:BTreeMap<u32,String>,
     inputs:Vec<Input>,
     answers:BTreeMap<u64,(Binding,String)>,
     storage:std::path::PathBuf,
@@ -31,7 +34,7 @@ impl Codex {
     fn context_mut(&mut self,chat:u32)->Option<&mut Connection>{self.connections.get_mut(&chat).or_else(||self.catalogs.get_mut(&chat))}
     pub fn new(helper:Helper)->Self {
         let native=helper.native();
-        Self {tape:helper.tape(),native,policy:helper.policy(),access:helper.access(),connections:BTreeMap::new(),catalogs:BTreeMap::new(),events:Vec::new(),discovery:super::discovery::Discovery::new(helper.tape()),ending:false,controls:BTreeMap::new(),inputs:Vec::new(),answers:BTreeMap::new(),storage:helper.storage().join("agents")}
+        Self {tape:helper.tape(),native,policy:helper.policy(),access:helper.access(),connections:BTreeMap::new(),catalogs:BTreeMap::new(),events:Vec::new(),discovery:super::discovery::Discovery::new(helper.tape()),ending:false,controls:BTreeMap::new(),reported:BTreeMap::new(),inputs:Vec::new(),answers:BTreeMap::new(),storage:helper.storage().join("agents")}
     }
     pub(in crate::parts::chat) fn grants(&self)->Vec<crate::hooks::Grant>{
         self.connections.values().filter(|connection|!connection.closed&&connection.ready&&!connection.owned()&&connection.binding.session.is_some()).map(|connection|crate::hooks::Grant{harness:"codex".into(),binding:connection.binding.clone(),sources:std::iter::once(connection.binding.process.clone()).chain(connection.peer.clone()).collect()}).collect()
@@ -89,6 +92,9 @@ impl Codex {
         let bytes=self.tape.call(&format!("chat/codex/{}/input",binding.chat),"rollout",args,||super::discovery::observe(&binding.process))?;
         super::discovery::identity(&bytes,&binding.process,self.discovery.selected(&binding.process)).map(|(session,path,_)|(session,path))
     }
+    /// A command or model change of this backend drives the chat's TUI (the menus it opens are its own).
+    pub(in crate::parts::chat) fn controlling(&self,chat:u32)->bool{self.controls.contains_key(&chat)}
+    pub(in crate::parts::chat) fn take_reported(&mut self,chat:u32)->Option<String>{self.reported.remove(&chat)}
     pub(in crate::parts::chat) fn unidentified(&self)->Vec<Binding>{self.connections.values().filter(|connection|connection.unidentified()).map(|connection|connection.binding.clone()).collect()}
     pub(in crate::parts::chat) fn confirm(&mut self,binding:&Binding,session:Option<String>,now:u64)->io::Result<()>{if let Some(connection)=self.connections.get_mut(&binding.chat).filter(|connection|connection.unidentified()&&connection.binding==*binding)&&connection.confirmed!=session{connection.confirmed=session;if connection.confirmed.is_some(){connection.identify(now)?;}}Ok(())}
     pub(in crate::parts::chat) fn connected(&mut self,chat:u32,now:u64)->io::Result<bool> {
@@ -278,13 +284,17 @@ impl Codex {
                     control.keys(keys,now,selected);
                 }
                 menu::Step::Done(menu)=>{
+                    let mut stash=None;
                     if let Some(connection)=self.context_mut(chat){
                         if let Some(fast)=menu.fast{connection.value.fast=fast;}
                         if let Operation::Model(params)=&control.state.operation{connection.selected(&params.model,params.effort.as_deref(),now);}
                         if matches!(&control.state.operation,Operation::Command(reading) if reading.clears()){connection.value.goal=None;}
-                        if let Some(status)=control.screen.as_deref().and_then(menu::status){if connection.binding.session.as_deref()==Some(status.session.as_str()){connection.value.title=status.name;connection.value.mode=status.mode;}}
+                        let reported=match &control.state.operation{Operation::Command(reading)=>reading.reported().cloned(),_=>None};
+                        if let Some(status)=&reported&&connection.unidentified(){stash=Some(status.session.clone());}
+                        if let Some(status)=reported.or_else(||control.screen.as_deref().and_then(menu::status)){if connection.binding.session.as_deref()==Some(status.session.as_str()){connection.value.title=status.name;connection.value.mode=status.mode;}}
                         control.clear(&mut connection.value);let event=Event::Value{chat,value:connection.value.clone()};self.events.push(event);
                     }
+                    if let Some(session)=stash{self.reported.insert(chat,session);}
                     let sent=api::ChatSent{written:true,uncertain:false,reason:None};
                     self.events.extend(control.answered(&sent));
                     let outcome=match control.state.operation {

@@ -126,20 +126,10 @@ struct SSHHostsSettings: View {
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(logins) { entry in
-                            HStack(spacing: 10) {
-                                if host != nil {
-                                    Text(address(entry)).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
-                                        .lineLimit(1).truncationMode(.middle)
-                                        .help("\(address(entry))\nSSH executable: \(entry.scope.executable)\nSaved configuration: \(entry.scope.configurationFingerprint)")
-                                }
-                                if permissions.unsupported(entry.scope) {
-                                    Text("helper not supported here").font(typography, .caption).foregroundStyle(SettingsControlStyle.detail)
-                                        .padding(.horizontal, 5).padding(.vertical, 1)
-                                        .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(SettingsControlStyle.border) }
-                                        .help("This host’s platform has no Dispatch helper: it connects with plain SSH")
-                                } else {
-                                    chips(currentDraft(for: entry))
-                                }
+                            // The login beside its chips while both fit; else the chips go under it, the address whole.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 10) { login(entry, host: host) }
+                                VStack(alignment: .leading, spacing: 3) { login(entry, host: host) }
                             }
                         }
                         if logins.isEmpty, let destination = host?.destinations.first {
@@ -155,6 +145,23 @@ struct SSHHostsSettings: View {
                 .accessibilityHint("Shows the helper permissions for \(title)")
                 .accessibilityIdentifier("settings-host-\(id)")
             if open { editor(id: id, host: host, logins: logins) }
+        }
+    }
+
+    /// A login's address (under a saved host) and what its helper may do.
+    @ViewBuilder private func login(_ entry: Entry, host: HostRecord?) -> some View {
+        if host != nil {
+            Text(address(entry)).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
+                .lineLimit(1).truncationMode(.middle)
+                .help("\(address(entry))\nSSH executable: \(entry.scope.executable)\nSaved configuration: \(entry.scope.configurationFingerprint)")
+        }
+        if permissions.unsupported(entry.scope) {
+            Text("helper not supported here").font(typography, .caption).foregroundStyle(SettingsControlStyle.detail)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(SettingsControlStyle.border) }
+                .help("This host’s platform has no Dispatch helper: it connects with plain SSH")
+        } else {
+            chips(currentDraft(for: entry))
         }
     }
 

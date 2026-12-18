@@ -1181,7 +1181,7 @@ final class ChatModelPickerTests: RecordedCase {
                 XCTAssertEqual(try got.count, before + (afterAccepted ? 1 : 0), "Revoked queued messages reached the agent via \(backend)")
                 XCTAssertEqual(session.queuedMessages.map(\.text), afterAccepted ? [messages[1]] : messages)
                 XCTAssertEqual(session.draft, "Keep typing after cancellation")
-                XCTAssertFalse(session.drafts.saved.contains { $0.text == first }, "An accepted message must not become an unsent draft")
+                XCTAssertFalse(session.draft.contains(first), "An accepted message must not come back into the draft")
                 if afterAccepted {
                     XCTAssertEqual(session.transcriptRows.filter { $0.item?.kind == .user && $0.item?.text == first }.count, 1,
                         "Accepted input must remain visible exactly once in the read-only transcript")

@@ -16,7 +16,8 @@ struct ClaudeModelMenu: Equatable {
         guard screen.utf8.count <= 65_536 else { return nil }
         let lines = screen.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
         guard let start = lines.lastIndex(of: "Select model"),
-              let footer = lines.lastIndex(where: { $0.contains("s to use this session only") && $0.contains("Esc to cancel") }), footer > start,
+              // Claude 2.1.352 lowercases its hints ("… · s to use this session only · enter to save · esc to cancel").
+              let footer = lines.lastIndex(where: { $0.lowercased().contains("s to use this session only") && $0.lowercased().contains("esc to cancel") }), footer > start,
               lines.dropFirst(footer + 1).allSatisfy({ $0.isEmpty || $0.allSatisfy { "─▔".contains($0) } }) else { return nil }
         var choices: [AgentModelMenu.Choice] = [], selected: String?, effort: String?
         var hidden: Int?
@@ -199,6 +200,8 @@ struct ClaudeStartupConfiguration: Equatable {
 struct ClaudeModelConfirmation: Equatable {
     /// The footer Claude 2.1.331 draws under the two rows.
     static let footer = "Enter to confirm · Esc to cancel"
+    /// The footer, as 2.1.331 capitalizes it or later versions lowercase it.
+    static func isFooter(_ line: String) -> Bool { line.caseInsensitiveCompare(footer) == .orderedSame }
     let title: String
     let choices: [AgentModelMenu.Choice]
     let selected: String
@@ -213,8 +216,8 @@ struct ClaudeModelConfirmation: Equatable {
               yes.replacingOccurrences(of: "❯ ", with: "").hasPrefix("1. Yes, switch to "),
               no.replacingOccurrences(of: "❯ ", with: "") == "2. No, go back",
               // Nothing after the rows but, from Claude 2.1.331, its footer (once).
-              lines.last(where: { !$0.isEmpty && $0 != Self.footer }) == no,
-              lines.reversed().filter({ !$0.isEmpty }).prefix(while: { $0 == Self.footer }).count <= 1,
+              lines.last(where: { !$0.isEmpty && !Self.isFooter($0) }) == no,
+              lines.reversed().filter({ !$0.isEmpty }).prefix(while: Self.isFooter).count <= 1,
               rows.filter({ $0.hasPrefix("❯ ") }).count == 1 else { return nil }
         choices = rows.enumerated().map { index, row in
             .init(number: index + 1, name: String(row.replacingOccurrences(of: "❯ ", with: "").dropFirst(3)), detail: "", current: false, isDefault: false)

@@ -455,10 +455,15 @@ final class HerdrTests: RecordedCase {
         XCTAssertNotEqual(workspace.current?.shows("herdr"), true)
         XCTAssertNotEqual(workspace.current?.shows("tmux"), true)
         XCTAssertNil(workspace.activeTab?.launchCommand)
+        // Each space's terminal is the helper's before the next step: a test ending first never sends its create.
+        let plain = try XCTUnwrap(workspace.activeTab).id
+        try await TestSupport.eventually { herdr.app.runtime.views[plain]?.surface != nil }
         workspace.machineForTab = { _ in .ssh(.init(destination: "my-host", options: ["-p", "2222"])) }
         workspace.newNativeSpace()
         XCTAssertEqual(workspace.activeTab?.machine, .ssh(.init(destination: "my-host", options: ["-p", "2222"])))
         XCTAssertTrue(workspace.activeTab?.launchCommand?.contains("'my-host'") == true)
+        let remote = try XCTUnwrap(workspace.activeTab).id
+        try await TestSupport.eventually { herdr.app.runtime.views[remote]?.surface != nil }
     }
 
     func testOptimisticRenameSurvivesOldRepliesAndRollsBackAfterRead() async throws {

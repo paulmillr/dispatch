@@ -33,6 +33,42 @@ final class NativeTabCloseTests: RecordedCase {
         XCTAssertEqual(AppDelegate.closeQuestion(agent: nil, working: false, waiting: false), "Something is still running in it." + tail)
     }
 
+    /// ⌘W's neighbor (docs/architecture.md, Closing): an emptied pane hands focus to the pane beside it in pane order,
+    /// next or else previous, never back to the first.
+    func testAnEmptiedPaneHandsFocusToItsNeighbor() throws {
+        let a = TerminalTab(directory: "/"), b = TerminalTab(directory: "/"), c = TerminalTab(directory: "/")
+        var space = Space(name: "panes", tab: a)
+        space.panes[0].tabs += [b, c]
+        var layout = WorkspaceLayout(spaces: [space], selectedSpace: space.id)
+        let first = layout.spaces[0].panes[0].id
+        layout.splitTab(b.id, beside: first, edge: .right)
+        let middle = try XCTUnwrap(layout.location(ofTab: b.id).map { layout.spaces[0].panes[$0.pane].id })
+        layout.splitTab(c.id, beside: middle, edge: .right)
+        let last = try XCTUnwrap(layout.location(ofTab: c.id).map { layout.spaces[0].panes[$0.pane].id })
+        XCTAssertEqual(layout.spaces[0].layout.paneIDs, [first, middle, last])
+        layout.spaces[0].focusedPane = middle
+        _ = layout.detachTab(b.id)
+        XCTAssertEqual(layout.spaces[0].focusedPane, last, "the next pane")
+        _ = layout.detachTab(c.id)
+        XCTAssertEqual(layout.spaces[0].focusedPane, first, "the last one's neighbor is the one before")
+    }
+
+    /// An emptied space's selection goes to the space beside it as the sidebar lists them: by host in tree order (here
+    /// This Mac's spaces before the host's, whatever the stored order), in stored order when flat.
+    func testAnEmptiedSpaceSelectsItsNeighborInTheSidebarsOrder() {
+        for order in [SpaceOrder.tree, .flat] {
+            let workspace = Workspace()
+            workspace.spaceOrder = order
+            var local = Space(name: "first", directory: "/"), remote = Space(name: "remote", directory: "/")
+            let other = Space(name: "second", directory: "/")
+            remote.hostID = HostID(rawValue: "ssh:fictional-host")
+            local.usesDirectoryName = false
+            workspace.updateLayout { $0 = WorkspaceLayout(spaces: [local, remote, other], selectedSpace: local.id) }
+            workspace.updateLayout { $0.removeSpace(at: 0) }
+            XCTAssertEqual(workspace.selectedSpace, order == .tree ? other.id : remote.id, "\(order)")
+        }
+    }
+
     func testPreparedNativeCloseRestoresOnDisconnect() async throws {
         let app = try await TmuxWalkthrough(server: false); defer { await AppReplay.retire { await app.close() } }
         try await app.wait { app.workspace.activeTab?.terminal != nil }

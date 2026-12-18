@@ -101,8 +101,8 @@ final class ChatCommandTests: RecordedCase {
         XCTAssertFalse(session.awaitingPromptAck)
     }
 
-    /// The helper reports a new conversation on the same agent (/clear): the old conversation's draft is
-    /// kept for it, the new one starts empty, and messages queued for the old one wait for review.
+    /// The helper reports a new conversation on the same agent (/clear): the draft stays in the composer (it follows
+    /// the tab into the new conversation, none left behind), and messages queued for the old one wait for review.
     func testClearPreservesTargetAndPreviousConversationDraftButPausesOldQueue() throws {
         let coordinator = ChatCoordinator(enabled: true)
         let session = coordinator.session(for: System.uuid())
@@ -122,8 +122,8 @@ final class ChatCommandTests: RecordedCase {
                                       history_pending: false, capabilities: [])
         coordinator.receiveHelper(.history(page), session: session)
         XCTAssertEqual(session.sessionID, newID); XCTAssertEqual(session.process, process)
-        XCTAssertEqual(session.draft, ""); XCTAssertTrue(session.showChat)
-        XCTAssertEqual(session.drafts.repository.buckets[previousScope]?.working.text, "next draft")
+        XCTAssertEqual(session.draft, "next draft"); XCTAssertTrue(session.showChat)
+        XCTAssertNil(session.drafts.repository.buckets[previousScope])
         XCTAssertTrue(session.turns.isEmpty); XCTAssertNil(session.transcriptPath)
         XCTAssertNotNil(session.queuePaused); XCTAssertEqual(session.queuedMessages.count, 1)
         XCTAssertFalse(session.busy); XCTAssertFalse(session.awaitingPromptAck)

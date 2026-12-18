@@ -252,6 +252,22 @@ fn a_queued_prompt_reaching_a_busy_claude_waits_for_its_turn_to_end() {
 }
 
 
+/// Claude 2.1.352's /model: a line under the title, lowercase hints, the custom model last.
+#[test]
+fn claude_21352_model_menu_reads_with_lowercase_hints() {
+    let text = format!("{}\n  Select model\n  Your pick is the default for new sessions. For other models, use --model.\n\n    \
+        1. Default (recommended)  Use the default model (currently Opus 5.5) · $4/$20 per Mtok\n    \
+        2. Opus                   Opus 5.5 · For complex work and everyday tasks · $4/$20 per Mtok\n  \
+        ❯ 3. dispatch-fixture ✔     Custom model\n\n  \
+        ● High effort (default) ←/→ to adjust\n\n  \
+        ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel\n", "▔".repeat(40));
+    let view = read(&text).expect("Claude 2.1.352 model menu");
+    assert_eq!(view.choices.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Default", "Opus", "dispatch-fixture"]);
+    assert_eq!(view.selected, "dispatch-fixture");
+    assert_eq!(view.effort.as_deref(), Some("high"));
+    assert!(view.choices[2].current && view.choices[0].default);
+}
+
 #[test]
 fn claude_21331_confirmation_accepts_exactly_one_footer() {
     let (screen, _) = switch();
@@ -266,4 +282,5 @@ fn claude_21332_usage_accepts_a_footer_with_multiple_key_hints() {
     let panel = "Settings  Status  Config  Usage  Stats\n\nSession\nEstimated cost: $0.0040\n←/→ to switch · Esc to close";
     assert_eq!(usage(panel), Some(("Session\nEstimated cost: $0.0040".into(), false)));
     assert!(usage(&panel.replace("Esc to close", "d to day")).is_none());
+    assert_eq!(usage(&panel.replace("Esc to close", "esc to close")), Some(("Session\nEstimated cost: $0.0040".into(), false)), "Claude 2.1.352");
 }

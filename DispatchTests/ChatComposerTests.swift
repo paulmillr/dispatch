@@ -551,7 +551,6 @@ extension ChatComposerTests {
         defer { AppReplay.retire { ChatThemeStore.shared.current = previousTheme } }
         let chat = ChatCoordinator(enabled: false, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid()); session.sessionID = "composer-4a"; session.showChat = true; session.active = true
-        for index in 1...8 { session.draft = "Draft \(index)"; session.drafts.keep() }
         session.draft = "Guard on the event id:\n```ts\nconst seen = await redis.set(event.id, true);\nif (seen) return;\n```\nThen add a regression test."
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 650), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -564,7 +563,7 @@ extension ChatComposerTests {
         let snapshot = try await PresentationTestSupport.capture(window, named: "composer-4a-dark", in: "chat-validation")
         let text = try snapshot.text()
         XCTAssertFalse(text.contains("commands"), text)
-        XCTAssertTrue(text.contains("drafts"), text)
+        XCTAssertFalse(text.contains("drafts"), "The footer has no draft controls: \(text)")
         XCTAssertTrue(text.contains("Send"), text)
         for light in [true, false] {
             var theme = ChatTheme.standard

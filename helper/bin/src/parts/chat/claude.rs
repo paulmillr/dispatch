@@ -613,7 +613,8 @@ pub fn read(s: &str) -> Option<View> {
     let start = all.iter().rposition(|s| *s == PROMPTS[0])?;
     let end = all
         .iter()
-        .rposition(|s| s.contains("s to use this session only") && s.contains("Esc to cancel"))?;
+        // Claude 2.1.352 lowercases its hints ("↑/↓ to navigate · s to use this session only · enter to save · esc to cancel").
+        .rposition(|s| { let s = s.to_lowercase(); s.contains("s to use this session only") && s.contains("esc to cancel") })?;
     if end <= start
         || all[end + 1..]
             .iter()
@@ -763,8 +764,9 @@ pub fn usage(s: &str) -> Option<(String, bool)> {
         words.first() == Some(&"Settings") && ["Status", "Config", "Usage"].iter().all(|tab| words.contains(tab))
     })?;
     let footer = all.iter().rposition(|line| !line.is_empty())?;
-    let closes = |line: &str| line.starts_with("Esc to ")
-        || hints(line) && line.split('·').any(|hint| hint.trim().starts_with("Esc to "));
+    // "Esc to close", or lowercased from Claude 2.1.352 ("←/→ to switch · esc to close").
+    let esc = |hint: &str| hint.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("Esc to "));
+    let closes = |line: &str| esc(line) || hints(line) && line.split('·').any(|hint| esc(hint.trim()));
     if footer <= tabs || !closes(all[footer]) {
         return None;
     }
@@ -850,7 +852,7 @@ pub fn confirmation(s: &str) -> Option<Confirmation> {
     // Exactly two choice rows, one selected; Claude 2.1.331 adds one optional footer.
     let mut tail = all.iter().rev().filter(|s| !s.is_empty());
     let last = tail.next();
-    let last = if last.is_some_and(|s| *s == "Enter to confirm · Esc to cancel") { tail.next() } else { last };
+    let last = if last.is_some_and(|s| s.eq_ignore_ascii_case("Enter to confirm · Esc to cancel")) { tail.next() } else { last };
     let rows: Vec<_> = body
         .iter()
         .filter(|s| ["❯ ", "1. ", "2. "].iter().any(|p| s.starts_with(p)))

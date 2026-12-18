@@ -291,7 +291,7 @@ struct NewSpaceRow: View {
     }
 }
 
-/// The footer: a rule, then each machine's glyph (a remote one with its connection dot).
+/// The footer: a rule, then each machine's glyph, no connection dot (its state is in the tooltip).
 struct SidebarFooter: View {
     let hosts: [MockHost]
     var body: some View {
@@ -303,13 +303,8 @@ struct SidebarFooter: View {
                 .padding(.horizontal, glass ? 6 + 4 : 0)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: min(4, max(1, hosts.count))), spacing: 4) {
                 ForEach(hosts, id: \.self) { host in
-                    HStack(spacing: 5) {
-                        MockHostGlyph(system: host.system, size: t.hostIconSize)
-                            .foregroundStyle(host.local ? p.ink : host.foreground)
-                        if !host.local {
-                            Circle().fill(host.offline ? Chrome.muted.opacity(0.45) : host.tint!.border).frame(width: 4, height: 4)
-                        }
-                    }
+                    MockHostGlyph(system: host.system, size: t.hostIconSize)
+                        .foregroundStyle(host.local ? p.ink : host.foreground)
                     .frame(maxWidth: .infinity, minHeight: glass ? StripTab.glassTrackHeight(t) : max(t.expanded(28), t.hostIconSize + 12))
                 }
             }

@@ -175,7 +175,7 @@ final class SafetyHistory {
     }
 }
 
-private struct HistoryExport: FileDocument {
+struct HistoryExport: FileDocument {
     static let readableContentTypes = [UTType.plainText]
     let data: Data
     init(_ snapshot: SafetySnapshot) { data = snapshot.data }

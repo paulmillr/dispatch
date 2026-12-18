@@ -312,8 +312,12 @@ final class ChatSideConversationTests: RecordedCase {
         runtime.chat.sendFromComposer(session)
         try await TestSupport.eventually(timeout: .seconds(15)) { session.questions.contains { $0.questions.count == 1 } }
         let terminalQuestion = try XCTUnwrap(session.questions.first)
-        // Answered in Codex's own menu: option 2.
+        // Answered in Codex's own menu: option 2, once it is drawn (Codex 0.178 reports the question first).
         runtime.chat.chooseChat(false, session: session)
+        try await TestSupport.eventually(timeout: .seconds(15)) {
+            let screen = TerminalTestSupport.screen(terminal: terminal)
+            return screen.contains("Which approach should the fixture use?") && screen.contains("enter to submit answer")
+        }
         TerminalTestSupport.key(19, "2", terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) { session.questions.isEmpty && !session.busy }
         runtime.chat.answerQuestion(terminalQuestion, skip: false, session: session)

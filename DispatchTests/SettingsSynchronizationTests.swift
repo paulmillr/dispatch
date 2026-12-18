@@ -35,13 +35,9 @@ final class SettingsSynchronizationTests: RecordedCase {
         XCTAssertEqual(NSColor(tint.color).usingColorSpace(.sRGB), automatic)
     }
 
-    /// Settings › Theme › Appearance › Match sidebar to terminal: off by default and saved; on, the sidebar takes the
-    /// scheme's background and its divider the scheme's hairline, but only while the scheme is as dark or light as the
-    /// app (the sidebar's text keeps the app's colors).
+    /// The sidebar takes the scheme's background and its divider the scheme's hairline, always, but only while the
+    /// scheme is as dark or light as the app (the sidebar's text keeps the app's colors).
     func testSidebarFollowsTerminalOnlyWithASchemeOfTheAppsSide() throws {
-        XCTAssertFalse(try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).sidebarFollowsTerminal)
-        var preferences = Preferences(); preferences.sidebarFollowsTerminal = true
-        XCTAssertTrue(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences)).sidebarFollowsTerminal)
         let store = ChatThemeStore.shared, themes = SidebarThemeStore.shared
         let previous = (store.current, themes.current)
         defer { store.current = previous.0; themes.current = previous.1 }
@@ -50,17 +46,13 @@ final class SettingsSynchronizationTests: RecordedCase {
         scheme.terminal = Color(red: 0.18, green: 0.2, blue: 0.25); scheme.hairline = Color(red: 0.3, green: 0.32, blue: 0.37)
         scheme.isDark = true
         store.current = scheme
-        XCTAssertEqual(SidebarFill.color(preferences), scheme.terminal)
-        XCTAssertEqual(SidebarFill.divider(preferences), scheme.hairline)
+        XCTAssertEqual(SidebarFill.color, scheme.terminal)
+        XCTAssertEqual(SidebarFill.divider, scheme.hairline)
         // A light scheme under the dark app: the sidebar keeps its own fill and divider.
         scheme.isDark = false
         store.current = scheme
-        XCTAssertNil(SidebarFill.color(preferences))
-        XCTAssertEqual(SidebarFill.divider(preferences), Chrome.palette.sidebarDivider)
-        preferences.sidebarFollowsTerminal = false
-        scheme.isDark = true
-        store.current = scheme
-        XCTAssertNil(SidebarFill.color(preferences))
+        XCTAssertNil(SidebarFill.color)
+        XCTAssertEqual(SidebarFill.divider, Chrome.palette.sidebarDivider)
     }
 
     /// Settings › Theme › Appearance › Color-code remote hosts: on by default; off keeps remote chrome but draws it without hue.
@@ -453,6 +445,12 @@ final class SettingsSynchronizationTests: RecordedCase {
         let originalGlass = LiquidGlassStore.shared.enabled
         defer { LiquidGlassStore.shared.enabled = originalGlass }
         LiquidGlassStore.shared.enabled = true
+        // The sidebar matches a scheme of the app's side (`SidebarFill`); a light scheme under the dark app leaves it
+        // AppKit's glass, which this measures.
+        let originalScheme = ChatThemeStore.shared.current
+        defer { ChatThemeStore.shared.current = originalScheme }
+        var light = originalScheme; light.isDark = false
+        ChatThemeStore.shared.current = light
         let root = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
         window.contentView = root
         window.makeKeyAndOrderFront(nil)
@@ -888,6 +886,9 @@ final class SettingsSynchronizationTests: RecordedCase {
         // A tab's hover card in the strip takes the tab titles' size, as the sidebar's cards take its rows'.
         let app = try await TmuxWalkthrough(server: false, liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         app.workspace.newTab()
+        // The tab is the server's before the sizes are read: a test ending first never sends its create.
+        let added = try XCTUnwrap(app.workspace.activeTab).id
+        try await TestSupport.eventually { app.workspace.current?.tabs.count == 2 && app.runtime.views[added]?.surface != nil }
         let root = try XCTUnwrap(app.window.contentView)
         for size: CGFloat in [14, 18] {
             app.controller.settings.values.fontSize = size

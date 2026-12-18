@@ -317,7 +317,7 @@ final class ChatDiscoveryTests: RecordedCase {
         XCTAssertNil(next.submissionID); XCTAssertTrue(next.queuedMessages.isEmpty)
     }
 
-    func testVerifiedReconnectKeepsReplacementSavedDraftSelected() throws {
+    func testVerifiedReconnectKeepsTheReplacementDraft() throws {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         // The same agent process (no conversation yet), seen again through a new SSH connection.
         func remote(_ session: ChatSession) {
@@ -331,14 +331,11 @@ final class ChatDiscoveryTests: RecordedCase {
         chat.close(old.id)
         let next = chat.session(for: System.uuid()); remote(next)
         defer { AppReplay.retire { chat.close(next.id) } }
-        next.drafts.edit(text: "Replacement draft"); next.drafts.keep()
-        let selected = try XCTUnwrap(next.drafts.saved.first).id
-        next.drafts.select(selected)
+        next.drafts.edit(text: "Replacement draft")
         chat.restoreRemotePresentation(next)
         XCTAssertEqual(next.drafts.scope, scope)
-        XCTAssertEqual(next.drafts.selected, selected)
-        XCTAssertEqual(next.draft, "Replacement draft")
-        XCTAssertEqual(next.drafts.bucket.working.text, "Retained draft")
+        // One draft: the retained one, then what was typed on the replacement surface.
+        XCTAssertEqual(next.draft, "Retained draft\n\nReplacement draft")
         XCTAssertFalse(next.active)
         XCTAssertTrue(next.queuedMessages.isEmpty)
     }
@@ -420,9 +417,8 @@ final class ChatDiscoveryTests: RecordedCase {
         XCTAssertTrue(replacement === a)
         XCTAssertNotEqual(replacement.sessionID, savedID)
         XCTAssertTrue(replacement.showChat, "Replacing the agent must preserve the selected view; startup menus remain an explicit Terminal action")
-        XCTAssertTrue(replacement.draft.isEmpty, "A replacement conversation starts with its own draft")
-        XCTAssertTrue(replacement.drafts.recoverable.contains(retainedDraftScope))
-        XCTAssertEqual(replacement.drafts.repository.buckets[retainedDraftScope]?.working.text, "Draft from the retained conversation")
+        XCTAssertEqual(replacement.draft, "Draft from the retained conversation", "The draft follows the tab into the new conversation")
+        XCTAssertNil(replacement.drafts.repository.buckets[retainedDraftScope], "None is left behind")
         let beforeResume = await requests()
         workspace.newTab()
         let (_, resumed) = try await start(resume: savedID)
@@ -430,7 +426,7 @@ final class ChatDiscoveryTests: RecordedCase {
         let resumedRequests = await requests()
         XCTAssertEqual(resumedRequests, beforeResume, "Loading resumed history must not send a new model request")
         XCTAssertTrue(resumed.showChat)
-        XCTAssertEqual(resumed.draft, "Draft from the retained conversation", "Resuming the original conversation restores its draft")
+        XCTAssertTrue(resumed.draft.isEmpty, "The draft stayed with the tab it was typed in")
         XCTAssertFalse(resumed.busy, "Historical starts/completions must leave a resumed idle conversation ready")
         XCTAssertTrue(resumed.turns.flatMap(\.items).contains { $0.text == "Local fixture reply: first line\nsecond line" })
         XCTAssertTrue(b.process?.alive == true)

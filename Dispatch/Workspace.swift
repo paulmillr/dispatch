@@ -76,9 +76,23 @@ final class Workspace {
     }
 
     private func commitLayout(_ proposed: WorkspaceLayout) {
-        let next = proposed
+        var next = proposed
         guard committedLayout != next else { return }
         let previous = committedLayout
+        // The selected space went (its last tab closed): the space beside it as the sidebar lists them (by host in tree
+        // order), next or else previous, as a closed tab's neighbor; `removeSpace` alone only knows the stored order.
+        // A selection the update chose itself is kept, and so is one an update that also adds a space makes (a tmux
+        // session switch replaces its space).
+        if let gone = previous.selectedSpace, !next.spaces.contains(where: { $0.id == gone }),
+           Set(next.spaces.map(\.id)).isSubset(of: previous.spaces.map(\.id)),
+           let stored = previous.spaces.firstIndex(where: { $0.id == gone }), !next.spaces.isEmpty,
+           next.selectedSpace == next.spaces[min(stored, next.spaces.count - 1)].id {
+            let order = presentationSpaces.map(\.id), remaining = Set(next.spaces.map(\.id))
+            if let index = order.firstIndex(of: gone),
+               let pick = order[(index + 1)...].first(where: remaining.contains) ?? order[..<index].last(where: remaining.contains) {
+                next.selectedSpace = pick
+            }
+        }
         let changed = previous.spaces != next.spaces
         if changed {
             // Capture departure chrome before publishing the completed layout.

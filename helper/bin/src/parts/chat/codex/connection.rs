@@ -225,6 +225,12 @@ pub fn commands()->Vec<String>{
     ["/btw","/side","/fast","/compact","/rename","/init","/review","/stop","/copy","/model","/plan","/goal","/clear","/new","/status","/terminal","/hooks","/permissions","/resume","/exit","/quit"].into_iter().map(str::to_owned).collect()
 }
 
+/// A snapshot's item still running, so later deltas extend it: `status` "inProgress", or, for Codex 0.178's
+/// messages, which carry no `status`, a null `completedAtMs`.
+fn running(item:&Json)->bool{
+    match item.get("status").and_then(Json::text){Some(status)=>status=="inProgress",None=>matches!(item.get("completedAtMs"),Some(Json::Null))}
+}
+
 impl Connection {
     pub fn bind(binding:Binding,value:ChatValue,tape:Tape,access:Arc<RwLock<()>>,now:u64)->io::Result<Self>{
         let section=format!("chat/codex/{}",binding.chat);
@@ -755,7 +761,7 @@ impl Connection {
                         for turn in turns.into_iter().flatten() {
                             let Some(id)=turn.get("id").and_then(Json::text)else{continue};
                             let mut items=self.live.read("turn/started",&object(vec![("turn",turn.clone())]))?;
-                            for item in turn.get("items").and_then(Json::list).into_iter().flatten(){items.extend(self.live.read(if item.get("status").and_then(Json::text)==Some("inProgress"){"item/started"}else{"item/completed"},&object(vec![("turnId",text(id)),("item",item.clone())]))?);}
+                            for item in turn.get("items").and_then(Json::list).into_iter().flatten(){items.extend(self.live.read(if running(item){"item/started"}else{"item/completed"},&object(vec![("turnId",text(id)),("item",item.clone())]))?);}
                             if turn.get("status").and_then(Json::text)!=Some("inProgress"){items.extend(self.live.read("turn/completed",&object(vec![("turn",turn.clone())]))?);}
                             if !items.is_empty(){events.push(Event::Records{chat:self.binding.chat,items,historical:true,earlier:false,reset:false});}
                         }

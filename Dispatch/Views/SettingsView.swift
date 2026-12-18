@@ -538,10 +538,10 @@ struct SettingsView: View {
     @ViewBuilder private var appearanceOptions: some View {
         // A switch that can't be changed here (no Liquid Glass on this system) isn't counted.
         let fold = Fold(title: "Appearance", changed: changed {
-            [$0.terminalOpacity, $0.showHostColors, $0.sidebarFollowsTerminal, $0.textContrast, $0.sidebarStyle, $0.colorVision, $0.animations]
+            [$0.terminalOpacity, $0.showHostColors, $0.textContrast, $0.sidebarStyle, $0.colorVision, $0.animations]
                 + (LiquidGlassStore.supported ? [$0.liquidGlass] : [])
         }, isExpanded: $appearanceExpanded)
-        row("Appearance", detail: "space size, opacity, contrast, host colors, sidebar, glass and animations") { foldButton(fold, card: "Appearance") }
+        row("Appearance", detail: "space size, opacity, contrast, host colors, glass and animations") { foldButton(fold, card: "Appearance") }
             .contentShape(Rectangle()).onTapGesture { toggle(fold) }
         if appearanceExpanded {
             foldedOptions {
@@ -596,12 +596,6 @@ struct SettingsView: View {
                     settingToggle("Color-code remote hosts", isOn: $draft.showHostColors)
                         .accessibilityIdentifier("settings-host-colors")
                         .help("Tints remote tabs, borders and sidebar items in each host’s color. Off, they’re marked in gray.")
-                }
-                cardOption("Match sidebar to terminal", detail: "the sidebar takes the background of the terminal and chat beside it",
-                           detailBelow: true) {
-                    settingToggle("Match sidebar to terminal", isOn: $draft.sidebarFollowsTerminal)
-                        .accessibilityIdentifier("settings-sidebar-follows-terminal")
-                        .help("Draws the sidebar in the color scheme’s background, while the scheme is as dark or light as the app.")
                 }
                 // Only an older system, where the switch is off and disabled, says why.
                 cardOption("Liquid Glass", detail: LiquidGlassStore.supported ? nil : "requires macOS 26 or later", detailBelow: true) {
@@ -1238,56 +1232,12 @@ struct SettingsView: View {
         .help("Click, then hold the modifiers for \(title.lowercased()) and release them. ⌫ removes the shortcut; Esc cancels.")
     }
 
-    /// How SSH connections behave and each machine's choices, this Mac first, with its agent hooks; Chat mode itself
-    /// is under Features.
-    private var safetyOverview: some View {
-        DisclosureGroup("Safety overview", isExpanded: $safetyExpanded) {
-            if safetyExpanded {
-                TimelineView(.periodic(from: .now, by: 2)) { _ in
-                    let runtime = TerminalRuntime.shared
-                    let links = runtime.ssh.links.values.sorted { $0.scope.key < $1.scope.key }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Live helpers · \(links.count)").bold()
-                        ForEach(links.indices, id: \.self) { i in
-                            let link = links[i]
-                            Text("\(link.scope.destination) (\(link.scope.account)) · \(link.grant.accessSummary)")
-                        }
-                        Text("Saved logins · \(sshPermissions.entries.count)").bold()
-                        ForEach(sshPermissions.entries.values.sorted { $0.scope.key < $1.scope.key }) { entry in
-                            let status = !entry.grant.isCurrent ? "Review required" :
-                                entry.unsupported == true ? "Helper unavailable" : entry.grant.accessSummary
-                            Text("\(entry.scope.destination) (\(entry.scope.account)) · \(status)")
-                        }
-                        Text("SSH commands keep the account’s access. Disabling the helper leaves installed hooks and remote files in place.")
-                        SafetyHistoryView()
-                        Text("Background activity and storage").bold()
-                        Text("\(runtime.chat.sessions.values.filter(\.busy).count) busy chat sessions · \(workspace.spaces.count) spaces · \(workspace.hosts.records.keys.filter { $0 != .local }.count) saved hosts")
-                        Text(draft.autoReconnectSSH ? "Automatic SSH reconnect on" : "Automatic SSH reconnect off")
-                        if draft.enableHostDetection {
-                            Text(draft.autoGrantNewHosts ? "New hosts get default helper permissions automatically" : "New hosts ask before installing the helper")
-                        } else {
-                            Text("Remote helper off for new connections")
-                        }
-                        Text(runtime.chat.enabled ? "Chat integration on" : "Chat integration off")
-                        Text(draft.secureKeyboardEntry ? "Secure keyboard entry on" : "Secure keyboard entry only at detected password prompts")
-                        Text(draft.restoreTerminalOutput ? "Terminal output saved for relaunch" : "Terminal output saving off")
-                        Text("Spaces, drafts and login choices can remain on disk. Remote sessions and queued work can outlive a tab.")
-                        Text(draft.attentionTextContent ? "Notification previews on" : "Notification previews off")
-                        Text(draft.allowClipboardWrites ? "Program clipboard writes on" : "Program clipboard writes off")
-                        Text(draft.autoApproveUnsafePastes ? "Unsafe pastes approved automatically" : "Unsafe pastes ask first")
-                    }
-                    .font(.callout).frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                }
-            }
-        }.padding(10)
-    }
-
+    /// The hosts, then the Safety overview below them, folded.
     private var hostSettings: some View {
         VStack(spacing: 8) {
-            safetyOverview
             // Always asked: offline hosts' spaces and every saved choice go too.
             SSHHostsSettings(workspace: workspace, permissions: sshPermissions, resetting: resettingSSH) { confirmingSSHReset = true }
+            SafetyOverviewCard(workspace: workspace, permissions: sshPermissions, preferences: draft, isExpanded: $safetyExpanded)
         }.task { TerminalRuntime.shared.chat.loadLaunches() }
     }
 
@@ -1491,8 +1441,6 @@ struct SettingsView: View {
             Searchable(title: "Colorblind-friendly", tab: .theme, place: "Colors › Appearance", words: "color blindness vision", open: appearance),
             Searchable(title: "Improve text contrast", tab: .theme, place: "Colors › Appearance", open: appearance),
             Searchable(title: "Color-code remote hosts", tab: .theme, place: "Colors › Appearance", words: "host colors", open: appearance),
-            Searchable(title: "Match sidebar to terminal", tab: .theme, place: "Colors › Appearance", words: "sidebar background color scheme",
-                  open: appearance),
             Searchable(title: "Enable animations", tab: .theme, place: "Colors › Appearance", words: "reduce motion animation", open: appearance),
             Searchable(title: "Liquid Glass", tab: .theme, place: "Colors › Appearance", open: appearance),
             Searchable(title: "Color scheme", tab: .theme, place: "Theme", words: "theme palette surprise"),
@@ -1525,6 +1473,8 @@ struct SettingsView: View {
             Searchable(title: "This Mac", tab: .hosts, place: "Hosts", words: "agent hooks install remove codex claude pi antigravity agy gemini",
                   open: { SettingsNavigation.shared.host = SSHHostsSettings.localID }),
             Searchable(title: "SSH hosts", tab: .hosts, place: "Hosts", words: "helper choices forget remove reset"),
+            Searchable(title: "Safety overview", tab: .hosts, place: "Hosts", words: "decision history fingerprint export live helpers logins",
+                       open: { safetyExpanded = true }),
         ]
     }
 
@@ -1733,6 +1683,169 @@ struct SettingsView: View {
             workspace.defaultDirectory = draft.startingFolder
             error = store.error
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Settings › Hosts › Safety overview, a card under the hosts as theirs is drawn: its title row (what is live and
+/// recorded, in words) opens it. Then, by section, the helpers connected now and the logins with saved choices, the
+/// choices in effect, what stays on this Mac, and the decision history with its fingerprint and Export….
+struct SafetyOverviewCard: View {
+    @Environment(\.appTypography) private var typography
+    let workspace: Workspace
+    let permissions: SSHIntegrationPermissions
+    let preferences: Preferences
+    @Binding var isExpanded: Bool
+    private let history = SafetyHistory.shared
+    @State private var snapshot: SafetySnapshot?
+    @State private var failed = false
+    @State private var exporting = false
+    @State private var exportFailed = false
+
+    var body: some View {
+        let runtime = TerminalRuntime.shared
+        let links = runtime.ssh.links.values.sorted { $0.scope.key < $1.scope.key }
+        let saved = permissions.entries.values.sorted { $0.scope.key < $1.scope.key }
+        VStack(alignment: .leading, spacing: 0) {
+            Button { isExpanded.toggle() } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Safety overview").fontWeight(.semibold).foregroundStyle(SettingsControlStyle.selectedText)
+                        Text(summary(links: links.count, saved: saved.count))
+                            .font(typography, .body).foregroundStyle(incomplete ? Chrome.palette.warning : SettingsControlStyle.detail)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(AppFont.ui(size: 9, weight: .semibold))
+                        .foregroundStyle(SettingsControlStyle.detail).rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings-safety-overview")
+            if isExpanded {
+                // Live state, read again every two seconds while open.
+                TimelineView(.periodic(from: .now, by: 2)) { _ in
+                    VStack(alignment: .leading, spacing: 0) {
+                        section("Live helpers") {
+                            if links.isEmpty { empty("none connected") }
+                            ForEach(links.indices, id: \.self) { index in
+                                item("\(links[index].scope.account)@\(links[index].scope.destination)", links[index].grant.accessSummary)
+                            }
+                        }
+                        section("Saved logins") {
+                            if saved.isEmpty { empty("none") }
+                            ForEach(saved) { entry in
+                                item("\(entry.scope.account)@\(entry.scope.destination)",
+                                     !entry.grant.isCurrent ? "review required" : entry.unsupported == true ? "helper unavailable" : entry.grant.accessSummary,
+                                     warning: !entry.grant.isCurrent)
+                            }
+                            note("SSH commands keep the account’s access. Turning the helper off leaves installed hooks and remote files in place.")
+                        }
+                        section("Choices in effect") {
+                            item("Remote helper", !preferences.enableHostDetection ? "off for new connections"
+                                 : preferences.autoGrantNewHosts ? "new hosts get the defaults" : "new hosts ask first")
+                            item("Reconnect automatically", preferences.autoReconnectSSH ? "on" : "off")
+                            item("Chat", runtime.chat.enabled ? "on" : "off")
+                            item("Secure keyboard entry", preferences.secureKeyboardEntry ? "always" : "at password prompts")
+                            item("Programs can copy", preferences.allowClipboardWrites ? "on" : "off")
+                            item("Unsafe pastes", preferences.autoApproveUnsafePastes ? "approved automatically" : "ask first")
+                            item("Notification previews", preferences.attentionTextContent ? "on" : "off")
+                            item("Terminal output saved", preferences.restoreTerminalOutput ? "for the next launch" : "off")
+                        }
+                        section("On this Mac") {
+                            item("Busy chats", "\(runtime.chat.sessions.values.filter(\.busy).count)")
+                            item("Spaces", "\(workspace.spaces.count)")
+                            item("Saved hosts", "\(workspace.hosts.records.keys.filter { $0 != .local }.count)")
+                            note("Spaces, drafts and login choices can stay on disk. Remote sessions and queued work can outlive a tab.")
+                        }
+                        historySection
+                    }
+                    .padding(.bottom, 8)
+                }
+            }
+        }
+        .background(Chrome.sidebar, in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Chrome.border) }
+        .task(id: history.revision) {
+            do {
+                let read = try await history.snapshot()
+                if !Task.isCancelled { snapshot = read; failed = false }
+            } catch { snapshot = nil; failed = true }
+        }
+    }
+
+    private var incomplete: Bool { history.missed || failed }
+
+    /// The title row's line: what is live, what is saved, what is recorded.
+    private func summary(links: Int, saved: Int) -> String {
+        func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+        let recorded = incomplete ? "history incomplete" : snapshot.map { count($0.lines.count, "recorded choice") } ?? "reading history…"
+        return [count(links, "live helper"), count(saved, "saved login"), recorded].joined(separator: " · ")
+    }
+
+    private var historySection: some View {
+        section("Decision history") {
+            if incomplete {
+                Text("History incomplete: Dispatch could not read, verify or save decisions.")
+                    .font(typography, .body).foregroundStyle(Chrome.palette.warning)
+                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+            }
+            if let snapshot {
+                HStack(spacing: 12) {
+                    Text("\(snapshot.lines.count) recent choices").font(typography, .label)
+                    Text("record \(snapshot.number)").font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
+                    Spacer(minLength: 0)
+                    if snapshot.number > 0 {
+                        Button("Export…") { exporting = true }
+                            .fileExporter(isPresented: $exporting, document: HistoryExport(snapshot), contentType: .plainText,
+                                          defaultFilename: "dispatch-decisions.txt") { result in
+                                if case .failure = result { exportFailed = true } else { exportFailed = false }
+                            }
+                            .help("Save the history as text, to check later with scripts/verify-safety-history.py")
+                            .accessibilityIdentifier("settings-safety-export")
+                    }
+                }.padding(.vertical, 5)
+                if snapshot.number > 0 {
+                    Text(snapshot.head).font(typography.code(.caption)).foregroundStyle(SettingsControlStyle.detail)
+                        .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                        .help("The latest record’s fingerprint: keep it somewhere else to check later exports")
+                        .accessibilityIdentifier("settings-safety-fingerprint")
+                }
+                if exportFailed { Text("Export failed.").font(typography, .body).foregroundStyle(Chrome.palette.warning) }
+            }
+            note("Up to 1,024 choices stay on this Mac. Keep the fingerprint separately to check later exports. A choice is recorded even when its delivery fails.")
+        }
+    }
+
+    /// A section under a hairline: its caption, as the Hosts card's Other logins, then its rows.
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(Chrome.border).frame(height: 1)
+            Text(title).font(typography, .caption).fontWeight(.semibold).foregroundStyle(SettingsControlStyle.detail)
+                .padding(.top, 10).padding(.bottom, 3)
+                .padding(.horizontal, 14)
+            VStack(alignment: .leading, spacing: 0) { content() }.padding(.horizontal, 14).padding(.bottom, 6)
+        }
+    }
+
+    /// A label and its value at the trailing edge, as System Settings' info rows.
+    private func item(_ label: String, _ value: String, warning: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label).font(typography, .label).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            Text(value).font(typography, .body).foregroundStyle(warning ? Chrome.palette.warning : SettingsControlStyle.detail)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 4)
+        .textSelection(.enabled)
+    }
+
+    private func empty(_ text: String) -> some View {
+        Text(text).font(typography, .body).foregroundStyle(SettingsControlStyle.detail).padding(.vertical, 4)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
+            .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
     }
 }
 

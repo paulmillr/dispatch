@@ -720,7 +720,7 @@ The policies below are the ones a change must keep; the screens themselves are d
   agent works), Edit, Move Up and Move Down, Delete; the hold is felt, as Send's (`menuHoldHaptic`). The
   composer says Message whether a send goes out or queues (the queued bubbles say what waits), "Edit the queued
   message…" while editing one and "Steer the current turn…" when Send steers. Edit loads it into the composer (`beginQueueEdit`): the draft
-  there is set aside among the saved drafts, a bar says "Editing queued message" with Cancel, and send is ✓, which
+  there is set aside (`ChatDraftCollection.setAside`, kept on disk), a bar says "Editing queued message" with Cancel, and send is ✓, which
   saves the text in its place (`queue.update` by revision) and brings the draft back; a message that went out
   meanwhile keeps the edit as the draft, with a note. Leaving the conversation cancels the edit. An agent this phone starts (New chat, New
   tab's agents) shows a spinner on Start or New tab until its tab shows, then "Starting Claude…" in the thread until

@@ -497,7 +497,12 @@ final class CodexMainThreadTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(15)) { !session.questions.isEmpty }
         let second = try XCTUnwrap(session.questions.first)
         XCTAssertEqual(second.threadID, session.sessionID)
-        // Answer the second option in Terminal (Codex's own menu), not in Chat.
+        // Answer the second option in Terminal (Codex's own menu), not in Chat. Codex 0.178 reports the question
+        // before it draws the menu: keys before that reach the composer instead.
+        try await TestSupport.eventually(timeout: .seconds(15)) {
+            let screen = TerminalTestSupport.screen(terminal: terminal)
+            return screen.contains("Which approach should the fixture use?") && screen.contains("enter to submit answer")
+        }
         TerminalTestSupport.key(125, "\u{F701}", terminal); TerminalTestSupport.key(36, "\r", terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) { session.questions.isEmpty && !session.busy }
         runtime.chat.answerQuestion(second, skip: false, session: session)

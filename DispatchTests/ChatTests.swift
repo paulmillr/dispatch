@@ -99,7 +99,6 @@ final class ChatTests: RecordedCase {
         XCTAssertNil(session.optimisticPromptBoundary)
         XCTAssertFalse(session.optimisticPromptDelivered)
         XCTAssertEqual(session.draft, "Draft for later")
-        XCTAssertTrue(session.drafts.saved.isEmpty)
         XCTAssertTrue(session.transcriptRows.isEmpty)
     }
 
@@ -109,7 +108,6 @@ final class ChatTests: RecordedCase {
         session.optimisticPromptDelivered = true
         session.failOptimisticPrompt(restoreDraft: true)
         XCTAssertTrue(session.draft.isEmpty)
-        XCTAssertTrue(session.drafts.saved.isEmpty)
         XCTAssertEqual(session.optimisticPrompt?.text, "Accepted message", "Accepted input must stay visible until the transcript confirms it")
         let rowID = session.optimisticPrompt?.id
         let confirmed = session.reconcilePrompt(ChatItem(id: "confirmed", kind: .user, text: "Accepted message"))
@@ -390,7 +388,7 @@ final class ChatTests: RecordedCase {
         XCTAssertEqual(session.draft, "hello"); XCTAssertTrue(session.visibleTranscriptRows.isEmpty)
         session.showOptimisticPrompt("hello"); session.draft = "next draft"
         session.failOptimisticPrompt(restoreDraft: true)
-        XCTAssertEqual(session.draft, "next draft")
+        XCTAssertEqual(session.draft, "hello\n\nnext draft", "A failed message comes back ahead of newer typing")
         session.showOptimisticPrompt("/model")
         XCTAssertEqual(session.optimisticPrompt?.text, "/model", "Literal messages can contain command-looking text; the coordinator routes commands")
         session.showOptimisticPrompt("hello"); session.resetConversation()

@@ -692,11 +692,46 @@ pub fn report(command: &str, before: &str, screen: &str) -> Option<String> {
     })
 }
 
+#[derive(Clone)]
 pub struct Status {
     pub session: String,
     pub name: Option<String>,
     pub mode: Option<String>,
     pub text: String,
+}
+
+/// Codex 0.178's /status panel (">_ Session status", tabs Overview, Configuration and Session, the footer
+/// "←/→ tabs · … · esc close"): the shown tab's "Key: value" rows, or None when the panel is not up.
+pub fn panel(screen: &str) -> Option<Vec<(String, String)>> {
+    let lines: Vec<&str> = screen.split(NEWLINES).map(str::trim).collect();
+    let footer = lines.iter().rposition(|line| !line.is_empty())?;
+    if !(lines[footer].starts_with("←/→ tabs") && lines[footer].ends_with("esc close")) {
+        return None;
+    }
+    let title = lines[..footer].iter().rposition(|line| line.starts_with(">_ Session status"))?;
+    let tabs = title + 1 + lines[title + 1..footer].iter().position(|line| !line.is_empty())?;
+    if lines[tabs].split_whitespace().collect::<Vec<_>>() != ["Overview", "Configuration", "Session"] {
+        return None;
+    }
+    Some(lines[tabs + 1..footer].iter().filter_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        (!key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '.')
+            && value.starts_with(char::is_whitespace))
+            .then(|| (key.to_owned(), value.trim().to_owned()))
+    }).collect())
+}
+
+/// The panel's rows gathered over its tabs, once they hold the session and its permissions (as the inline report).
+pub fn gathered(fields: &[(String, String)]) -> Option<Status> {
+    let field = |key: &str| fields.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone());
+    let session = field("Session").filter(|id| crate::parts::chat::hooks::uuid(id))?;
+    field("Permissions")?;
+    Some(Status {
+        session,
+        name: field("Thread name"),
+        mode: field("Collaboration mode").map(|mode| mode.to_lowercase()),
+        text: fields.iter().map(|(key, value)| format!("{key}: {value}")).collect::<Vec<_>>().join("\n"),
+    })
 }
 
 pub fn status(screen: &str) -> Option<Status> {
@@ -983,6 +1018,12 @@ pub struct Reading {
     status: bool,
     editor: Option<Editor>,
     original: Option<String>,
+    /// Codex 0.178's /status panel: the rows read on its tabs so far, the screen the last tab key left, and the
+    /// status they made once complete (read after Escape closed the panel).
+    fields: Vec<(String, String)>,
+    tab: Option<String>,
+    presses: u8,
+    reported: Option<Status>,
 }
 
 impl Reading {
@@ -1011,12 +1052,19 @@ impl Reading {
             status: false,
             editor: (text == "/goal edit").then_some(Editor::Ask),
             original: None,
+            fields: Vec::new(),
+            tab: None,
+            presses: 0,
+            reported: None,
         })
     }
 
     /// Clearing has no rollout event; only the newly printed native result proves it (0.1.9
     /// helper/harnesses/codex/src/harness.rs menu()).
     pub fn clears(&self) -> bool { self.text == "/goal clear" }
+
+    /// The status Codex 0.178's panel gave before it was closed (older versions leave theirs on screen).
+    pub fn reported(&self) -> Option<&Status> { self.reported.as_ref() }
 
     /// A command that leaves the TUI in another conversation.
     pub fn replacement(&self) -> bool { matches!(self.text.as_str(), "/fork" | "/clear" | "/new") }
@@ -1115,8 +1163,30 @@ impl Reading {
                 Input::Key(Key::Enter),
             ]);
         };
-        if screen.text == *before {
+        // A closed /status panel leaves the screen as it was before the command: what it reported is the change.
+        if screen.text == *before && self.reported.is_none() {
             return Step::Wait;
+        }
+        // Codex 0.178 shows /status as a tabbed panel: read each tab (→), then close it (Escape) before the
+        // result is taken, so nothing is left open over the composer.
+        if let Some(rows) = self::panel(&screen.text) {
+            if self.reported.is_some() || self.tab.as_deref() == Some(screen.text.as_str()) {
+                return Step::Wait;
+            }
+            for (key, value) in rows {
+                if !self.fields.iter().any(|(name, _)| *name == key) { self.fields.push((key, value)); }
+            }
+            if let Some(status) = self::gathered(&self.fields) {
+                self.reported = Some(status);
+                return Step::Keys(vec![Input::Key(Key::Escape)]);
+            }
+            // Three tabs: two moves reach the last; more means the panel is not the one this reads.
+            if self.presses >= 3 {
+                return Step::Fail(failure("status", "Codex's status panel changed. Check Terminal."));
+            }
+            self.presses += 1;
+            self.tab = Some(screen.text.clone());
+            return Step::Keys(vec![Input::Key(Key::Right)]);
         }
         if (self.text.starts_with("/rename ") || self.text == "/plan") && !self.status {
             self.status = true;
@@ -1137,18 +1207,18 @@ impl Reading {
                     && if self.text == "/fork" { forked(before, &screen.text) }
                     else { screen.text.lines().rev().map(str::trim).find_map(|line| line.strip_prefix('›'))
                         .is_some_and(|text| !text.trim().starts_with('/')) }
-            } else { status(&screen.text).is_some_and(|status| status.session != binding.session) };
+            } else { self.reported.clone().or_else(|| status(&screen.text)).is_some_and(|status| status.session != binding.session) };
             confirmed.then(|| if self.text == "/fork" {
                 "Chat now follows the fork. Earlier messages stay in the original conversation.".into()
             } else { "Ready for a new message.".into() })
         } else { match self.text.as_str() {
-            "/plan" => status(&screen.text)
+            "/plan" => self.reported.clone().or_else(|| status(&screen.text))
                 .filter(|status| status.session == binding.session && status.mode.as_deref() == Some("plan"))
                 .map(|_| "Plan mode is on.".into()),
-            "/status" => status(&screen.text)
+            "/status" => self.reported.clone().or_else(|| status(&screen.text))
                 .filter(|status| binding.session.is_empty() || status.session == binding.session)
                 .map(|status| status.text),
-            text if text.starts_with("/rename ") => status(&screen.text)
+            text if text.starts_with("/rename ") => self.reported.clone().or_else(|| status(&screen.text))
                 .filter(|status| {
                     (binding.session.is_empty() || status.session == binding.session)
                         && status.name.as_deref() == text.strip_prefix("/rename ")

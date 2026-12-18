@@ -1,43 +1,43 @@
 {
   "codex": {
-    "version": "0.172.0",
+    "version": "0.178.0",
     "check": [
       "--version"
     ],
     "banner": "codex-cli {version}",
     "archives": {
       "arm64": {
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-aarch64-apple-darwin.tar.gz",
-        "sha256": "0970016d48209a09c4039139629ed79b4a31c5e3d864e792c043419d98fa6466",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-aarch64-apple-darwin.tar.gz",
+        "sha256": "a039520624ee9051173c11d88c46a3623d8820e17315176586573b2d3b651f8a",
         "binary": "bin/codex"
       }
     }
   },
   "claude": {
-    "version": "2.1.332",
+    "version": "2.1.352",
     "check": [
       "--version"
     ],
     "banner": "{version} (Claude Code)",
     "archives": {
       "arm64": {
-        "url": "https://downloads.claude.ai/claude-code-releases/2.1.332/darwin-arm64/claude",
-        "sha256": "5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f",
+        "url": "https://downloads.claude.ai/claude-code-releases/2.1.352/darwin-arm64/claude",
+        "sha256": "366bea1a9845844a54b928f99fb746a1c1924c3eaceac684b9f601e7a65d5148",
         "binary": "bin/claude",
         "format": "binary"
       }
     }
   },
   "pi": {
-    "version": "1.7.0",
+    "version": "1.10.0",
     "check": [
       "--version"
     ],
     "banner": "{version}",
     "archives": {
       "arm64": {
-        "url": "https://github.com/earendil-works/pi/releases/download/v1.7.0/pi-darwin-arm64.tar.gz",
-        "sha256": "ff95a9ae160a55bb0417b35031a86c3fa52b39216999fba540b53568f2efc6eb",
+        "url": "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-darwin-arm64.tar.gz",
+        "sha256": "f62b267c3f5a47b5cf2c560f883b599f530be1729e5a33b4df4769e9b32b1f8f",
         "binary": "pi/pi"
       }
     }
@@ -70,26 +70,26 @@
     }
   },
   "tmux": {
-    "version": "3.8",
+    "version": "3.8a",
     "check": [
       "-V"
     ],
     "banner": "tmux {version}",
     "archives": {
       "arm64": {
-        "url": "https://github.com/tmux/tmux/releases/download/3.8/tmux-3.8.tar.gz",
-        "sha256": "e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e",
-        "binary": "tmux-3.8/tmux"
+        "url": "https://github.com/tmux/tmux/releases/download/3.8a/tmux-3.8a.tar.gz",
+        "sha256": "fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9",
+        "binary": "tmux-3.8a/tmux"
       },
       "aarch64": {
-        "url": "https://github.com/tmux/tmux/releases/download/3.8/tmux-3.8.tar.gz",
-        "sha256": "e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e",
-        "binary": "tmux-3.8/tmux"
+        "url": "https://github.com/tmux/tmux/releases/download/3.8a/tmux-3.8a.tar.gz",
+        "sha256": "fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9",
+        "binary": "tmux-3.8a/tmux"
       },
       "x86_64": {
-        "url": "https://github.com/tmux/tmux/releases/download/3.8/tmux-3.8.tar.gz",
-        "sha256": "e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e",
-        "binary": "tmux-3.8/tmux"
+        "url": "https://github.com/tmux/tmux/releases/download/3.8a/tmux-3.8a.tar.gz",
+        "sha256": "fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9",
+        "binary": "tmux-3.8a/tmux"
       }
     },
     "sources": [
@@ -125,7 +125,7 @@
         ]
       },
       {
-        "directory": "tmux-3.8",
+        "directory": "tmux-3.8a",
         "commands": [
           [
             "./configure",
@@ -143,15 +143,15 @@
     ]
   },
   "agy": {
-    "version": "1.5.30",
+    "version": "1.6.0",
     "check": [
       "--version"
     ],
     "banner": "{version}",
     "archives": {
       "arm64": {
-        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/darwin-arm/cli_mac_arm64.tar.gz",
-        "sha256": "c211043dbfdc7883dd93be668cddb0677fb95ddfeaeb5a14a732016c8755bb5e",
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0-6289397793030144/darwin-arm/cli_mac_arm64.tar.gz",
+        "sha256": "5830673a80a70354ac4138610536c99994973de7a2f7545a09ad975101bdeab0",
         "binary": "agy"
       }
     },

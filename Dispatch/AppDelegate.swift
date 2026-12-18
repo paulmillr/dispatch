@@ -153,15 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         DispatchQueue.main.async { TerminalRuntime.shared.focusActive() }
     }
 
-    /// Chat's sheet when the active pane shows chat; otherwise the workspace sheet.
+    /// The keyboard sheet, the sidebar's, from any pane (Chat included: its Send and Steer are rows there).
     @objc func showKeyboardShortcuts() {
-        if let id = workspace.activeSurfaceID, let session = TerminalRuntime.shared.chat.sessions[id],
-           TerminalRuntime.shared.files.mode(for: id) == .chat, session.hasConversation {
-            windowState.shortcutsPresented = false
-            session.shortcutsPresented.toggle()
-        } else {
-            windowState.shortcutsPresented.toggle()
-        }
+        windowState.shortcutsPresented.toggle()
     }
 
     @objc func focusSpaceSearch() {

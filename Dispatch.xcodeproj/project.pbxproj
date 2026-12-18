@@ -106,7 +106,6 @@
 		1D40B13D8CA48E2C240F5C0F /* ChatTypingRevealTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4268F4D5A12175A9E43249FD /* ChatTypingRevealTests.swift */; };
 		1D41D63A9123DE790816A629 /* ThemeGeneratorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 267FFF5ABA667AAE737CF44E /* ThemeGeneratorTests.swift */; };
 		1D4748463BCEB19665922EB6 /* GitModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B33DC7F38F7EA1C62894B9B8 /* GitModels.swift */; };
-		1D9FA2A4A963A74AC4146737 /* ChatDraftControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 617E5D544F81549AF0027421 /* ChatDraftControls.swift */; };
 		1E007D4AB7A401E0B6E845F5 /* HostPlacementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6F8CEA5E517F44FE25E318F /* HostPlacementTests.swift */; };
 		1E2F0294B1C310FDA19B6073 /* SSHBootstrapScriptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A78172A2CCED802D5F195CE6 /* SSHBootstrapScriptTests.swift */; };
 		1F0AD6AAA12FC3E58035DAFB /* ChatModelPickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B88D100CC5E00556903626D0 /* ChatModelPickerTests.swift */; };
@@ -114,7 +113,6 @@
 		201E24C477D393C879EC1FBF /* HostNativeIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD80C1FA19A3E602B8A3E99C /* HostNativeIntegrationTests.swift */; };
 		20ADB345542FF4594D9DCE55 /* FilesModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99AFD70AE0FF37B73E5F6F1D /* FilesModels.swift */; };
 		21367AD9D87DE724643A7F31 /* KittyCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0093357A30F49EB1ECCE4C53 /* KittyCommand.swift */; };
-		213C861964DA24EE01268922 /* ChatComposerShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FE0EEC9EB52C118E6DAC0FE /* ChatComposerShortcuts.swift */; };
 		22567A551624639C81160B69 /* Sprite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9301318BBF6C0D413F27DB70 /* Sprite.swift */; };
 		2289A6FB3A3DCD7AD8981804 /* ChatDictationButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D6371A9FCB384A33CDAD6EE /* ChatDictationButton.swift */; };
 		22EAAA7AC3A6FF37DC8B6A00 /* TerminalChecksumTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BCEB8B3DCE0236367DFF65B /* TerminalChecksumTests.swift */; };
@@ -233,6 +231,7 @@
 		52FFA1311C7E086D84BD70D8 /* hooks-0.153.2.json in Resources */ = {isa = PBXBuildFile; fileRef = 3CF49F2D6EA3BC7E957CF0CF /* hooks-0.153.2.json */; };
 		53B887A2FAC0B4242B928A3F /* SpaceBranchName.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1642A414187A8CCEC7DF6EE /* SpaceBranchName.swift */; };
 		53B95523830EF2D94F5FD82E /* renderer.provenance.json in Resources */ = {isa = PBXBuildFile; fileRef = F27EDAA0207A4F9070BC89C7 /* renderer.provenance.json */; };
+		53E95E89954BC81C0D411F2B /* ChatComposerActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6497CB122E8E4A082F4B00 /* ChatComposerActivity.swift */; };
 		541F17000AE90BD2BADBB927 /* SSHTestCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A48CD3EA0628F056CC9F485 /* SSHTestCommand.swift */; };
 		5456E5683A2A47665D24262D /* GzipMember.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68041906CC261C3AA18D6F60 /* GzipMember.swift */; };
 		5510E7CA995286034D19017E /* ToolOrchestration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A7EA1D797F1D7152C898050 /* ToolOrchestration.swift */; };
@@ -813,7 +812,6 @@
 		0F2D0C9BD221525339FDA4B7 /* SourceCodePro-Semibold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SourceCodePro-Semibold.ttf"; sourceTree = "<group>"; };
 		0F3CE3ED21B32A33089A8160 /* Dictation */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Dictation; path = Packages/Dictation; sourceTree = SOURCE_ROOT; };
 		0F6D6847999AAA598C133CA7 /* FilesSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesSourceTests.swift; sourceTree = "<group>"; };
-		0FE0EEC9EB52C118E6DAC0FE /* ChatComposerShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatComposerShortcuts.swift; sourceTree = "<group>"; };
 		100255458A2537B736610141 /* ChatReplyControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatReplyControls.swift; sourceTree = "<group>"; };
 		10086DBC5B7D3669C8BF9171 /* SSHSubmissionIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHSubmissionIntegrationTests.swift; sourceTree = "<group>"; };
 		1064CB9DE1B10B6334A353C4 /* SyntaxHighlight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntaxHighlight.swift; sourceTree = "<group>"; };
@@ -1038,7 +1036,6 @@
 		5FCA65A469AA5B02AF4FE1A6 /* ChatEndToEndTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatEndToEndTests.swift; sourceTree = "<group>"; };
 		60065DB88D960B17177F4BB5 /* FilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesView.swift; sourceTree = "<group>"; };
 		60A1CAA077F4323405645465 /* SSHHerdrIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHHerdrIntegrationTests.swift; sourceTree = "<group>"; };
-		617E5D544F81549AF0027421 /* ChatDraftControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatDraftControls.swift; sourceTree = "<group>"; };
 		62334BC2E5E01DF5E8C365C0 /* IntelOneMono-BoldItalic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "IntelOneMono-BoldItalic.ttf"; sourceTree = "<group>"; };
 		6275209687134A58BA59BE8D /* WindowTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowTabBar.swift; sourceTree = "<group>"; };
 		62ACEA41E5A16E3A77BB1204 /* FilesHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesHeader.swift; sourceTree = "<group>"; };
@@ -1233,6 +1230,7 @@
 		AA0E024E9312EEEBE040E78B /* Hack-Italic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Hack-Italic.ttf"; sourceTree = "<group>"; };
 		AA3C5AF39374D8CE7AC20324 /* ChatQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatQueueTests.swift; sourceTree = "<group>"; };
 		AA4EEBAAD1EA5A27703F94AF /* SharedStatsVoiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStatsVoiceTests.swift; sourceTree = "<group>"; };
+		AA6497CB122E8E4A082F4B00 /* ChatComposerActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatComposerActivity.swift; sourceTree = "<group>"; };
 		AAEACA4DE52915968D98BF0F /* HostPlacement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostPlacement.swift; sourceTree = "<group>"; };
 		AB5967947BB855285109E22D /* FilesSession+List.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FilesSession+List.swift"; sourceTree = "<group>"; };
 		AB7C92188AD817F8469ED095 /* 0xProto-Italic.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "0xProto-Italic.otf"; sourceTree = "<group>"; };
@@ -1867,10 +1865,9 @@
 				A04F15BEA7D7B6D642C538A3 /* ChatCaretTextView.swift */,
 				9CD5F2433E68DCA0E5819A5C /* ChatCommandControls.swift */,
 				1BCC13D062A9BC88D8B86ECC /* ChatComposer.swift */,
+				AA6497CB122E8E4A082F4B00 /* ChatComposerActivity.swift */,
 				5E8F149D58A6D789D4283007 /* ChatComposerMotion.swift */,
-				0FE0EEC9EB52C118E6DAC0FE /* ChatComposerShortcuts.swift */,
 				7D6371A9FCB384A33CDAD6EE /* ChatDictationButton.swift */,
-				617E5D544F81549AF0027421 /* ChatDraftControls.swift */,
 				07B84B6D62AB8BF34F54F466 /* ChatEditorTextView.swift */,
 				2A96DAC4F374ED747BE094BE /* ChatFileLink.swift */,
 				9C5817428F484537E44D7238 /* ChatGoalControls.swift */,
@@ -2753,12 +2750,11 @@
 				C695254C925ABE6ECE0B1BF9 /* ChatCommandControls.swift in Sources */,
 				7B551A5D53AB0719CB5354FE /* ChatCommands.swift in Sources */,
 				725B09D60212B97F977EE909 /* ChatComposer.swift in Sources */,
+				53E95E89954BC81C0D411F2B /* ChatComposerActivity.swift in Sources */,
 				B53C9F32589B6C44923B4A46 /* ChatComposerMotion.swift in Sources */,
-				213C861964DA24EE01268922 /* ChatComposerShortcuts.swift in Sources */,
 				DED51EF72CDD91A56DF9C8DF /* ChatCoordinator+Helper.swift in Sources */,
 				9352303B4EFC895AC40BA05D /* ChatCoordinator.swift in Sources */,
 				2289A6FB3A3DCD7AD8981804 /* ChatDictationButton.swift in Sources */,
-				1D9FA2A4A963A74AC4146737 /* ChatDraftControls.swift in Sources */,
 				D387BF83299E46FCA7CD2DD1 /* ChatDrafts.swift in Sources */,
 				DCE48ADCF4829B113B2FE486 /* ChatEditorTextView.swift in Sources */,
 				D83389149E78746FE16A0345 /* ChatFileLink.swift in Sources */,
@@ -3416,8 +3412,10 @@
 		1B0A838ABAEEEAE6CEAC5167 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CLANG_ENABLE_EXPLICIT_MODULES = YES;
 				CODE_SIGN_IDENTITY = "";
 				COMBINE_HIDPI_IMAGES = YES;
+				COMPILATION_CACHE_ENABLE_CACHING = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEFINES_MODULE = YES;
 				DYLIB_COMPATIBILITY_VERSION = 1;
@@ -3430,10 +3428,15 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-emit-module-separately-wmo",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = yachts.dispatch.term;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_ENABLE_EXPLICIT_MODULES = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				VERSIONING_SYSTEM = "apple-generic";
 			};
@@ -3455,6 +3458,10 @@
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-emit-module-separately-wmo",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = yachts.dispatch.term;
 				SDKROOT = macosx;
@@ -3537,6 +3544,10 @@
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-emit-module-separately-wmo",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = yachts.dispatch.termapple;
 				SDKROOT = macosx;
@@ -3683,8 +3694,10 @@
 		A34A9C0D676DB8E273E825DD /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CLANG_ENABLE_EXPLICIT_MODULES = YES;
 				CODE_SIGN_IDENTITY = "";
 				COMBINE_HIDPI_IMAGES = YES;
+				COMPILATION_CACHE_ENABLE_CACHING = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEFINES_MODULE = YES;
 				DYLIB_COMPATIBILITY_VERSION = 1;
@@ -3697,10 +3710,15 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-emit-module-separately-wmo",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = yachts.dispatch.termapple;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_ENABLE_EXPLICIT_MODULES = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;

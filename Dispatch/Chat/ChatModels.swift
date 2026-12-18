@@ -803,8 +803,6 @@ final class ChatSession: Identifiable {
     /// when the queue already sent the next message and the agent works again (`AgentActivity`). Seeing the output
     /// (`hasNewMessages` cleared) clears it.
     var finishedUnseen: Bool = false
-    /// The composer's ⌘/ sheet; here so the Help menu can open it.
-    var shortcutsPresented: Bool = false
     /// Chat shows a transcript and composer rather than the setup placeholder.
     var hasConversation: Bool { hasOpenedChat || sessionID != nil || active || !draft.isEmpty }
     @ObservationIgnored let scrollPosition: ChatScrollPosition = ChatScrollPosition()

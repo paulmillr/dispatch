@@ -163,6 +163,9 @@ pub(crate) struct Backend {
     hooked:Vec<crate::chat::Binding>,
     catalogs:BTreeMap<(u32,Option<String>),api::ChatCatalog>,
     closing:bool,
+    /// The session the last /status reported for a chat, by its Codex 0.178 panel, which closes once read: an
+    /// unidentified Codex TUI binds from it as it did from the report older versions leave on screen.
+    reported:BTreeMap<u32,String>,
     pub(super) guards:BTreeMap<u32,Option<u64>>,
     serial: u64,
     source:u64,
@@ -205,7 +208,7 @@ impl Live {
     fn clear_goal(&mut self){self.value.goal=None;self.cleared=Some(self.goal);}
 }
 impl Backend {
-    pub(crate) fn new() -> Self { Self { queues:None,queue_failure:None,now:0,preparation:None,preparing:BTreeMap::new(),pinned:BTreeMap::new(),installs:BTreeMap::new(), live: BTreeMap::new(), listed: false, launches:BTreeMap::new(), codex: None, claude:None,agy:None,pi:None,sides:Default::default(),claude_revision:0,history:None,summaries:None,controls:BTreeMap::new(),queued:BTreeMap::new(),reads:BTreeMap::new(),hooked:Vec::new(),catalogs:BTreeMap::new(),closing:false,guards:BTreeMap::new(), serial: 0,source:0,sent:0,written:BTreeMap::new(),native:None,tape:Default::default(),policy:Default::default(),questions:BTreeMap::new(),expires:BTreeMap::new(),interactions:BTreeMap::new(),agents:BTreeMap::new(),answered:BTreeMap::new(),reductions:BTreeMap::new(),clients: BTreeMap::new(), requests: BTreeMap::new(), ending: BTreeSet::new(), claude_limits: BTreeMap::new(), storage: None, hook: None, dirty: BTreeSet::new(), stamps: 0, listing: Default::default() } }
+    pub(crate) fn new() -> Self { Self { queues:None,queue_failure:None,now:0,preparation:None,preparing:BTreeMap::new(),pinned:BTreeMap::new(),installs:BTreeMap::new(), live: BTreeMap::new(), listed: false, launches:BTreeMap::new(), codex: None, claude:None,agy:None,pi:None,sides:Default::default(),claude_revision:0,history:None,summaries:None,controls:BTreeMap::new(),queued:BTreeMap::new(),reads:BTreeMap::new(),hooked:Vec::new(),catalogs:BTreeMap::new(),closing:false,reported:BTreeMap::new(),guards:BTreeMap::new(), serial: 0,source:0,sent:0,written:BTreeMap::new(),native:None,tape:Default::default(),policy:Default::default(),questions:BTreeMap::new(),expires:BTreeMap::new(),interactions:BTreeMap::new(),agents:BTreeMap::new(),answered:BTreeMap::new(),reductions:BTreeMap::new(),clients: BTreeMap::new(), requests: BTreeMap::new(), ending: BTreeSet::new(), claude_limits: BTreeMap::new(), storage: None, hook: None, dirty: BTreeSet::new(), stamps: 0, listing: Default::default() } }
 
     pub(crate) fn enabled(&self,harness:&str)->bool {
         !matches!(self.installs.get(harness),Some(Installed::Off|Installed::Disabled))
@@ -460,7 +463,8 @@ impl Backend {
         let attachments=match command{api::command::Chat::Send(p)=>Some((p.chat,&p.text,&p.attachments)),api::command::Chat::QueueAdd(p)=>Some((p.chat,&p.text,&p.attachments)),_=>None};
         if let Some((chat,text,attachments))=attachments.filter(|(_,_,attachments)|!attachments.is_empty()) {
             let live=self.live.get(&chat).ok_or(std::io::ErrorKind::NotFound)?;
-            if matches!(command,api::command::Chat::Send(_))&&live.value.key!="codex"{return Ok(false)}
+            // A direct send's files: Codex's natively, agy's as the text fallback (`execute`'s agy Send); others refuse.
+            if matches!(command,api::command::Chat::Send(_))&&!matches!(live.value.key.as_str(),"codex"|"agy"){return Ok(false)}
             if text.chars().any(|c|c<' '&&!matches!(c,'\n'|'\t')){return Err(std::io::ErrorKind::InvalidInput.into())}
             let binding=live.binding.clone();
             let job=self.preparation.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.start(attachments.clone())?;
@@ -1061,12 +1065,18 @@ impl Backend {
                     }
             }
         }
-        for binding in self.codex.as_ref().map_or(Vec::new(),|codex|codex.unidentified()) {
+        let unidentified=self.codex.as_ref().map_or(Vec::new(),|codex|codex.unidentified());
+        // A reported session holds while its chat stays unidentified (each pass confirms it again, as the report older
+        // Codex versions leave on screen did); once identified, a later /new or /resume identifies from what shows then.
+        self.reported.retain(|chat,_|unidentified.iter().any(|binding|binding.chat==*chat));
+        for binding in unidentified {
             let allowed=!self.closing&&self.active("codex")&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"))
                 &&self.live.get(&binding.chat).is_some_and(|live|!live.retired&&live.binding==binding);
-            let selected=if allowed {self.native.as_ref().and_then(|native|screen(&native.borrow(),&binding).ok()).and_then(|screen|codex::native::menu::status(&screen.text).map(|status|status.session))}else{None};
+            if let Some(session)=self.codex.as_mut().and_then(|codex|codex.take_reported(binding.chat)){self.reported.insert(binding.chat,session);}
+            let reported=self.reported.get(&binding.chat).cloned();
+            let selected=if allowed {reported.clone().or_else(||self.native.as_ref().and_then(|native|screen(&native.borrow(),&binding).ok()).and_then(|screen|codex::native::menu::status(&screen.text).map(|status|status.session)))}else{None};
             let selected=selected.filter(|session|self.owner(&binding,None).is_ok()&&self.codex.as_ref().unwrap().verify(&binding).is_ok()
-                &&self.native.as_ref().and_then(|native|screen(&native.borrow(),&binding).ok()).is_some_and(|screen|codex::native::menu::status(&screen.text).is_some_and(|status|status.session==*session)));
+                &&(reported.as_ref()==Some(session)||self.native.as_ref().and_then(|native|screen(&native.borrow(),&binding).ok()).is_some_and(|screen|codex::native::menu::status(&screen.text).is_some_and(|status|status.session==*session))));
             if let Err(error)=self.codex.as_mut().unwrap().confirm(&binding,selected,now){self.fail(binding.chat,error.to_string());}
         }
         let valid=self.sides.parents().into_iter().filter_map(|binding|self.live.get(&binding.chat).filter(|live|
@@ -1177,7 +1187,9 @@ impl Backend {
             // A Codex menu only the terminal can drive asks for attention while it covers the composer, unless a control
             // of this chat drives the TUI (0.1.9 harness.rs screen_state: a menu a typed command opened, /resume's picker
             // too, asks). Keep its input guard separate from the authoritative RPC attention.
-            let found=if self.controls.contains_key(&chat){None}else{read.as_ref().and_then(|(_,_,surface)|*surface)};
+            // Either backend's control: a ready Codex connection runs its commands itself (Codex 0.178's /status panel).
+            let controlled=self.controls.contains_key(&chat)||self.codex.as_ref().is_some_and(|codex|codex.controlling(chat));
+            let found=if controlled{None}else{read.as_ref().and_then(|(_,_,surface)|*surface)};
             let live=self.live.get_mut(&chat).unwrap();
             if live.surface.as_deref()!=found {live.surface=found.map(str::to_owned);self.rebuild(chat);}
             if self.live[&chat].prompt!=prompt {
@@ -1777,14 +1789,16 @@ impl Backend {
                 Ok(menu)=>{
                     // 0.1.9 harness.rs menu(): the session the replacing command's /status shows is the TUI's from now.
                     if reading.replaces()&&self.live.get(&chat).is_some_and(|live|live.standalone==Ok(true)&&live.binding.process==control.binding.process)
-                        &&let Some(status)=control.screen.as_deref().and_then(codex::native::menu::status).filter(|status|Some(&status.session)!=session.as_ref()) {
+                        &&let Some(status)=reading.reported().cloned().or_else(||control.screen.as_deref().and_then(codex::native::menu::status)).filter(|status|Some(&status.session)!=session.as_ref()) {
                         let codex=self.codex.as_mut().unwrap();codex.select(&control.binding.process,Some((status.session,false)));
                         if let Ok((session,transcript))=codex.current(&control.binding) {
                             let live=&self.live[&chat];let mut value=live.value.clone();value.conversation=session.clone();
                             let binding=crate::chat::Binding{session,transcript,..live.binding.clone()};let _binding=self.bind(binding,value,self.now);
                         }
                     }
-                    if let Some(live)=self.live.get_mut(&chat){if let Some(fast)=menu.fast{live.value.fast=fast;}if reading.clears(){live.clear_goal();}if let Some(status)=control.screen.as_deref().and_then(codex::native::menu::status).filter(|status|live.binding.session.as_deref().is_none_or(|session|session==status.session)){live.value.title=status.name;live.value.mode=status.mode;}}
+                    if let Some(live)=self.live.get_mut(&chat){if let Some(fast)=menu.fast{live.value.fast=fast;}if reading.clears(){live.clear_goal();}if let Some(status)=reading.reported().cloned().or_else(||control.screen.as_deref().and_then(codex::native::menu::status)).filter(|status|live.binding.session.as_deref().is_none_or(|session|session==status.session)){live.value.title=status.name;live.value.mode=status.mode;}}
+                    if let Some(status)=reading.reported()
+                        &&self.codex.as_ref().is_some_and(|codex|codex.unidentified().iter().any(|binding|binding.chat==chat)){self.reported.insert(chat,status.session.clone());}
                     let outcome=match menu.result{Some((title,text))=>api::ChatOutcome::Result(api::ChatOutcomeResult{title,text,rejected:false}),None=>api::ChatOutcome::Sent(api::ChatSent{written:true,uncertain:false,reason:None})};let mut bytes=Vec::new();outcome.write(&mut bytes);api::Outcome::Ok(bytes)
                 },Err(outcome)=>{
                     // Typed and unconfirmed: where the TUI is now is not known.

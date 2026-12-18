@@ -244,6 +244,37 @@ Use a disposable Mac with zsh as the login shell, as for the desktop fixtures.
 python3 -B test/release.py                          # --app path/to/Dispatch.app checks an existing build
 ```
 
+### Bugs only a Release build or a real home shows
+
+XCTest, here and in the VM, runs the Debug app on a test home that macOS does not guard. Two kinds of bug pass every
+suite there:
+
+- **Release optimizer bugs.** The Swift optimizer (`-O`) can miscompile code that works in Debug (see
+  [Release optimizer](../docs/architecture.md#invariants)). Anyone building with `./build.sh --release` sees them.
+- **macOS privacy prompts.** A first read of the real `~/Desktop`, `~/Documents`, `~/Downloads` and the other places
+  `ProtectedFolders` lists, even an `O_EVTONLY` open for a watch, raises the "would like to access…" prompt. The
+  calling thread waits until someone answers it, and every new ad hoc signed build counts as a new app and asks again.
+
+To reproduce them, run the Release app on a real Mac, on its user's real home:
+
+```sh
+./build.sh --release                                    # DISPATCH_HELPER_SYMBOLS=1 keeps the helper's symbols
+open -n build/Build/Products/Release/Dispatch.app --args -localAgentsChoice no
+osascript -e 'tell application "System Events" to keystroke "3" using {control down, command down}'   # Files
+screencapture -x build/release-check.png               # look at the result
+sample "$(pgrep -f 'Release/Dispatch.app/Contents/Resources/dispatch-helper local')" 2   # where the helper is
+```
+
+- A Release app prints no `diagnostic()` lines. Reading the unified log (`/usr/bin/log stream`/`show`) needs Full Disk
+  Access for the terminal and comes back empty without it. For a temporary probe, append lines to a file in `/tmp`.
+  Take the probe out again: tests refuse direct I/O outside `System`.
+- With `DISPATCH_HELPER_SYMBOLS=1`, `sample` names the helper's functions. Rust threads parked on a channel or a lock
+  show up as `semaphore_wait_trap`, so an "idle" thread may be a blocked one.
+- A pending privacy prompt outlives the process that raised it. Don't answer it unless that's what you're testing:
+  the answer is kept for the app (`tccutil reset SystemPolicyDesktopFolder <bundle id>` clears it).
+
+Close the Release app afterwards. A helper blocked on a prompt ignores SIGTERM and needs `kill -9`.
+
 ## macOS VM orchestration
 
 On a new machine, follow [host preparation and first VM validation](../docs/vm_testing.md#prepare-a-new-host)
@@ -661,6 +692,7 @@ ledger keeps the first). A patch adding protocol fields carries its new inheriti
 | An OCR wait fails with `Fixture wait … checks=1` | One expensive check, not a stuck UI: a missed read runs a dozen Vision passes (~6 s), longer than the 5 s wait, and a capture taken right after a change can hold the previous frame. |
 | Every UI case fails with `CancellationError`, or SCK error -3811 | Another test host is running (another session's run). `pgrep -fl "xcodebuild\|Dispatch.app/Contents/MacOS/Dispatch"`, then rerun. Keep screenshots in a uniquely named folder. |
 | Focus asserts (`isKeyWindow`, full screen) time out on the host | Another app is frontmost and a background-launched test host cannot take focus. Run in the VM, or with someone at the desktop. Unattended, a loop beside the run can hand it focus: every 1.5 s find the test host by its derived-data path (`pgrep -f "<derived data>/Build/Products/Debug/Dispatch.app/Contents/MacOS/Dispatch"`, never a user's own Dispatch) and `osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is <pid>) to true'`; stop it afterwards (it steals focus). Wrap unattended host runs in `caffeinate -d -i`: a locked desktop skips walkthrough cases. |
+| A feature works in every suite but not in someone's own build | They build Release, or it touches their real home: neither runs in XCTest. Reproduce with the Release app ([Bugs only a Release build or a real home shows](#bugs-only-a-release-build-or-a-real-home-shows)). |
 | `--capture` prints "stored N new captures" but exits 1 | `build/captures` held an earlier capture, and that is what was stored. Move it away first; trust a capture only with exit 0 and the case listed as passed. |
 | Exhaustive `--capture` runs out of ptys | `sudo sysctl kern.tty.ptmx_max=999`. |
 | Codex fixtures exit at once (IsADirectoryError) | `TEST_RUNNER_DISPATCH_TEST_FIXTURES` names a ledger *file* the fixtures append to, not a folder. Leave it to `xcode.py`. |

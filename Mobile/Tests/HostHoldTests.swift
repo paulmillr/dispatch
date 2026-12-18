@@ -100,7 +100,7 @@ final class HostHoldTests: RecordedCase {
         hosts.setActive(true)
         try await TestSupport.eventually { session.link == .connected }
         XCTAssertEqual(vault.prompts, 1)
-        XCTAssertEqual(vault.protection(of: KeyStore.privateAccount(key.id)), KeyProtection.none, "moved out of Face ID")
+        XCTAssertEqual(vault.protection(of: KeyStore.privateAccount(key.id)), .biometry, "an older key keeps its Face ID")
     }
 
     /// Locked, a password still reads (after first unlock) and its host logs in; a key behind Face ID (when unlocked

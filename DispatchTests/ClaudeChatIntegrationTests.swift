@@ -259,7 +259,7 @@ final class ClaudeChatIntegrationTests: RecordedCase {
                     && session.commandResult?.text.contains(" cost: $") == true
             }
             XCTAssertTrue(session.showChat); XCTAssertNil(session.terminalAttention)
-            XCTAssertFalse(screen().contains("Esc to cancel") || screen().contains("Esc to close"), screen())
+            XCTAssertFalse(screen().lowercased().contains("esc to cancel") || screen().lowercased().contains("esc to close"), screen())
             try await TestSupport.eventually(diagnostic: screen()) { !session.busy && ClaudeModelMenu.isEmptyComposer(screen()) }
             XCTAssertEqual(userTexts(), ["new conversation", "/init"])
             // Compaction waits on the model; its command and summary are not prompts.
@@ -272,7 +272,8 @@ final class ClaudeChatIntegrationTests: RecordedCase {
             XCTAssertTrue(session.turns.flatMap(\.items).contains { $0.kind == .notice && $0.text == "Conversation compacted" })
             XCTAssertEqual(userTexts(), ["new conversation", "/init"])
             try await command("/help") { session.terminalAttention != nil }
-            XCTAssertTrue(screen().contains("Esc to "), screen())
+            // Claude 2.1.352 lowercases its key hints.
+            XCTAssertTrue(screen().lowercased().contains("esc to "), screen())
             TerminalTestSupport.key(53, "\u{1b}", terminal)
             try await TestSupport.eventually(diagnostic: screen()) { ClaudeModelMenu.isEmptyComposer(screen()) }
             runtime.chat.chooseChat(true, session: session)
