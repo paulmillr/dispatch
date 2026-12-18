@@ -1,4 +1,5 @@
 #if DEBUG && os(macOS)
+import DispatchCore
 import Darwin
 import DispatchLink
 import DispatchWire

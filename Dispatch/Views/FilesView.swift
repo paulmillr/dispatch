@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// A tab in files mode: under the strip a 34 pt header, then the files tab it shows. The

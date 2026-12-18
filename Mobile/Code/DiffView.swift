@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// M5d: a turn's changes, pushed from a Patch step in message details (M5b). Files stack as collapsible sections with

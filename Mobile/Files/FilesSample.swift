@@ -1,4 +1,5 @@
 #if DEBUG
+import DispatchCore
 import Foundation
 
 /// The Spaces sample's files (`-DispatchTabsSample`; H1, F2, I6): a fictional web app under every sample tab's folder,

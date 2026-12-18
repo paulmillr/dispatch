@@ -1,4 +1,5 @@
 #if DEBUG
+import DispatchCore
 import DispatchWire
 import Foundation
 

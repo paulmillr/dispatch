@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 
@@ -68,18 +69,7 @@ struct RetainedTabView: Codable {
 }
 
 extension TabMode: Codable {}
-extension FilesTab: Codable {
-    init(from decoder: any Decoder) throws {
-        let saved = try decoder.singleValueContainer().decode(String.self)
-        guard let tab = FilesTab(saved: saved) else {
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No files tab \(saved)"))
-        }
-        self = tab
-    }
-}
-extension FilesSort: Codable {}
 extension GitDiffMode: Codable {}
-extension GitLogScope: Codable {}
 
 extension FilesCoordinator {
     /// What tab `id` shows now, as a Restore gives it back; nil for a tab with neither files nor chat.

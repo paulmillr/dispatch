@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 struct ToolDocument: Identifiable, Hashable, Codable, Sendable {

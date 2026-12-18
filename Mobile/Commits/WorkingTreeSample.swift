@@ -1,4 +1,5 @@
 #if DEBUG
+import DispatchCore
 import Foundation
 
 /// The mockup's working tree (`mockups/Sources/Data.swift`, MockGit): `dark-mode` with eight uncommitted changes and

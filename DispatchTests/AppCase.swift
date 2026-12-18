@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import XCTest
 #if canImport(AppKit)

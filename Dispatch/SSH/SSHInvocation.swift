@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 #if canImport(AppKit)
@@ -73,7 +74,6 @@ struct SSHInvocation: Equatable, Sendable {
 }
 #endif
 
-struct SSHConnectionID: Hashable, Codable, Sendable {
-    let rawValue: UUID
-    init(_ rawValue: UUID = System.uuid()) { self.rawValue = rawValue }
+extension SSHConnectionID {
+    init() { self.init(System.uuid(for: "", #fileID, "init(_:)")) }
 }

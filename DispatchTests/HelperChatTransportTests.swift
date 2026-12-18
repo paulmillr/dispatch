@@ -1,3 +1,4 @@
+import DispatchCore
 import XCTest
 #if canImport(AppKit)
 @testable import DispatchApp

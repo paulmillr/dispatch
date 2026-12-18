@@ -1,3 +1,4 @@
+import DispatchCore
 import DispatchLink
 import Foundation
 

@@ -46,6 +46,10 @@ settingGroups:
     # Emit Term/TermApple .swiftmodule before LLVM -O codegen so downstream targets compile in parallel.
     OTHER_SWIFT_FLAGS: ["$(inherited)", "-emit-module-separately-wmo"]
 packages:
+  # Platform-neutral domain core (Packages/DispatchCore): pure Foundation + DispatchProtocol models,
+  # parsers and formatting shared by the Mac and iPhone apps, with strict Swift 6 concurrency.
+  DispatchCore:
+    path: Packages/DispatchCore
   # The protocol's Swift side (helper/protocol/swift): the generated messages and the link to the helper.
   DispatchProtocol:
     path: helper/protocol/swift

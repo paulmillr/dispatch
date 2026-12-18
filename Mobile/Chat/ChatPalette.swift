@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// Chat's colours, from the terminal's scheme as the Mac's chat takes them (`ChatTheme`): the thread on the scheme's

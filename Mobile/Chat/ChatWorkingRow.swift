@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// The thinking line (the Mac's working indicator, ported for the phone): a pulsing ◆ with an orbiting satellite and a

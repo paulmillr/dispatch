@@ -1,3 +1,4 @@
+import DispatchCore
 import enum MobileTransport.SSHTransportError
 import DispatchWire
 import Foundation

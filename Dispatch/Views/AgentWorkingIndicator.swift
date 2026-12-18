@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// A snapshot of reported activity; historical reasoning never becomes live

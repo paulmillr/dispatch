@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// One replaceable snapshot of the workspace: remote tabs with their connection

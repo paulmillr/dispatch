@@ -13,11 +13,13 @@ Each rule here guards against lost sessions, misdelivered input, or leaked data.
 | [Chat](../Dispatch/Chat/) | Agent discovery, per-surface sessions, drafts, submissions, approvals. |
 | [Views](../Dispatch/Views/) | Presentation only. Views never own shell lifetime. |
 
-The Mac and iOS apps compile common model, parsing and protocol cores from `Dispatch/`; `project-mobile.yml` (the
-iPhone and Watch apps' own Xcode project, `DispatchMobile.xcodeproj`) lists the phone's shared files explicitly.
-Native presentation, connection generations and process ownership remain with each app.
+The Mac and iOS apps share platform-neutral Foundation/protocol cores through the local `DispatchCore` Swift package
+(`Packages/DispatchCore`, strict Swift 6, zero AppKit/UIKit/SwiftUI), and compile remaining Apple-framework shared
+files from `Dispatch/` via `project-mobile.yml` (the iPhone and Watch apps' own Xcode project,
+`DispatchMobile.xcodeproj`). Native presentation, connection generations and process ownership remain with each app.
 [Shared sources](ios.md#shared-sources) describes the boundaries; portable regression cases compile in both test
-targets. Terminal rendering/configuration work shared by the native adapters lives in `TermApple`.
+targets (and `DispatchCoreTests` runs headlessly via `swift test`). Terminal rendering/configuration work shared by the
+native adapters lives in `TermApple`.
 
 ## Invariants
 

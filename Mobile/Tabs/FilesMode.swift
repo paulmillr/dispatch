@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// The Files segment's modes, the mode button's Files section (H1, H3): Files and Commits (whose first row, the

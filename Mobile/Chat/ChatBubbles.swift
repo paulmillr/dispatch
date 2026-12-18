@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// iMessage's bubble (M4a, L2a): the user on the right in pink (the app tint with dark text in dark, a deeper pink with

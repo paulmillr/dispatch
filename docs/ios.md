@@ -96,6 +96,7 @@ code.
 | `DispatchMobileUITests` | XCUITests, own scheme so unit runs never start the app. |
 | `TermMobile`, `TermAppleMobile` | `Vendor/Term` and `TermApple` for iOS, without `Launch`, `Pty`, `Frames`, `Session`, `TerminalView`. Fonts are `TermFonts`: a top-level `Resources` folder breaks an iOS bundle's signature. |
 | `MobileTransport` | Local Swift package (`Mobile/Transport`, see its README): links the app's one Rust library, the helper linked into the app with the SSH engine. |
+| `DispatchCore` | Local Swift package (`Packages/DispatchCore`) shared by the Mac and iPhone apps: pure Foundation + `DispatchProtocol` models, parsers, formatting, and theme math (strict Swift 6, zero AppKit/UIKit/SwiftUI). |
 | `Dictation` | Local Swift package (`Packages/Dictation`) shared with the Mac; its Whisper engine is `Packages/WhisperEngine`, its Parakeet engine Core ML models it downloads. |
 
 The iOS settings group sets `ARCHS = $(ARCHS_STANDARD)` (the project's native arch is the Mac's arm64e). Zstd is not
@@ -103,8 +104,11 @@ linked: `AppReplay` compiles for its types, but no journal ever starts.
 
 ### Shared sources
 
-Mac sources the phone uses stay in `Dispatch/` and are listed by path in `project-mobile.yml` ("Shared with the Mac
-app"). They change only by `#if canImport(AppKit)` guards or additive, behaviour-preserving helpers; `test/ios.py` is
+Platform-neutral Foundation and `DispatchProtocol` cores live in the local `DispatchCore` Swift package
+(`Packages/DispatchCore`, linked by both apps through `project-shared.yml` and tested headlessly via
+`swift test --package-path Packages/DispatchCore`). Remaining shared sources that depend on Apple frameworks or app
+globals stay in `Dispatch/` and are listed by path in `project-mobile.yml` ("Shared with the Mac app"). They change
+only by `#if canImport(AppKit)` guards or additive, behaviour-preserving helpers; `test/ios.py` is
 the build that catches a Mac-only type leaking in. `Mobile/Shared/System.swift` stands in for the Mac's AppKit-only
 `System` (a `SystemProvider` seam replacing it is deferred). Shared cores include:
 

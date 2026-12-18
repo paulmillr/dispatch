@@ -1,3 +1,4 @@
+import DispatchCore
 import DispatchWire
 import Foundation
 
@@ -9,20 +10,6 @@ struct GitLineCount: Hashable, Sendable {
     var read: Int
     var size: UInt64
     var modified: Date?
-}
-
-/// What git reads go through: the host's route (its git part), a file read on it for untracked files, and the host's
-/// name for the errors (nil: this Mac). The Mac's files sources and the phone's are ones.
-protocol GitSource: AnyObject, Sendable {
-    var route: UInt64? { get }
-    var hostLabel: String? { get }
-    func gitRoot(_ path: String) throws -> String
-    func read(_ path: String, offset: UInt64, length: UInt64?, revision: FileRevision?) async throws
-        -> (data: Data, revision: FileRevision)
-}
-
-extension GitSource {
-    func gitRoot(_ path: String) throws -> String { path }
 }
 
 /// The git reads behind the Changes and Commits tabs and the Files list's marks, from the source's git part: each a key

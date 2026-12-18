@@ -92,6 +92,7 @@ targets:
         DEPLOYMENT_POSTPROCESSING: "$(DISPATCH_STRIP_APP)"
         STRIP_INSTALLED_PRODUCT: "$(DISPATCH_STRIP_APP)"
     dependencies:
+      - package: DispatchCore
       - package: Dictation
       - target: SSHHelpers
       - package: DispatchProtocol

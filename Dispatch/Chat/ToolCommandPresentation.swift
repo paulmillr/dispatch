@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// Friendly labels for a small set of unambiguous commands. The original

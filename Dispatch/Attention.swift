@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 #if canImport(AppKit)
 import AppKit

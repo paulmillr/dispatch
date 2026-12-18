@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// Choice metadata only. Applying a cached choice still uses the verified live

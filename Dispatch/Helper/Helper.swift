@@ -1,24 +1,9 @@
 import Darwin
+import DispatchCore
 import DispatchLink
 import DispatchWire
 import Foundation
 import os
-
-/// A helper's refusal or failure as the app decides on it: `code` what the app acts on, `message` what it shows.
-struct HelperFailure: Codable, Error, Equatable, Sendable, LocalizedError {
-  let code: String
-  let message: String
-  var errorDescription: String? {
-    code == "uncertain" ? message + " Its outcome may be uncertain; it was not retried." : message
-  }
-
-  /// The helper's answer to a call whose result is larger than the link carries ("too_large: …"), told in the
-  /// user's words wherever it shows, instead of the link's.
-  static let tooLarge = HelperFailure(code: "too_large", message: "This is too large to show: it is more than the helper’s link carries (12 MB).")
-
-  /// `text` is the helper's too-large refusal (a result's error, or a state's error text).
-  static func isTooLarge(_ text: String) -> Bool { text.hasPrefix("too_large:") }
-}
 
 /// The app's local helper: one `dispatch-helper local` process, or on the iPhone the helper linked into the app (spec
 /// "How protocol works?": the app's whole surface is `call` and `onNotify`). The part files (Dispatch/Helper) are the only

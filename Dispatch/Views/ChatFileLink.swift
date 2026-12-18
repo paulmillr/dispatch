@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// Source citations are read inside Dispatch, never passed to an external URL handler.

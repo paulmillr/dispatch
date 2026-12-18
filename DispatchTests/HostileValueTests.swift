@@ -1,3 +1,4 @@
+import DispatchCore
 import CryptoKit
 import DispatchWire
 import XCTest

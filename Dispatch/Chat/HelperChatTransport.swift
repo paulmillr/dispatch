@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 extension HelperChat {

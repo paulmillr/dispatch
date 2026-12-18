@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// A bounded, non-overlapping lexer for display, with plain-text fallback.

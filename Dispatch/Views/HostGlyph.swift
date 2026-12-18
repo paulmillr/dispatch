@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 #if canImport(AppKit)

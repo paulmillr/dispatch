@@ -1,3 +1,4 @@
+import DispatchCore
 @preconcurrency import AVFoundation
 import Dictation
 import Foundation

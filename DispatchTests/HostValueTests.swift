@@ -1,3 +1,4 @@
+import DispatchCore
 import XCTest
 import DispatchWire
 import Term

@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// One file's unified diff as the diff view draws it (F3a, F4a): its hunks, each line with its old and new numbers,

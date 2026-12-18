@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 
@@ -11,10 +12,6 @@ enum System {
     /// The checkout's bundled fonts, which AppFont.register reads as the app reads its bundle's.
     static let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("../../../../../Dispatch/Resources/Fonts").standardizedFileURL
-}
-
-enum TerminalFontCatalog {
-    static let defaultFamily = "Source Code Pro"
 }
 
 /// Settings.swift's: the app's own text (tabs, the sidebar, Files, Git and Settings).

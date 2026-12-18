@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 struct ChatToolCard: View {

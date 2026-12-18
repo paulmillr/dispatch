@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// P2: a space's tabs, as the Mac strip shows them: named for what runs in them, the agent's mark or a terminal, what

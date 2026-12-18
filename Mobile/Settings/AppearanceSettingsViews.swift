@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// Settings › Terminal › Font (G2): the Mac's terminal fonts in the Mac's order (the default and the system's, then

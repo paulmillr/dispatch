@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 struct TerminalTab: Identifiable, Equatable, Codable {

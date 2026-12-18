@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// M5b: tapping an agent message (or its steps caption), or a message's Info (the user's too: the turn it started),

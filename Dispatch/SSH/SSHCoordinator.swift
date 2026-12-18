@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import DispatchWire
 import Observation

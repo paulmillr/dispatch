@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// The terminal's color schemes (Settings, Terminal, Color scheme): Dispatch's (the app's `ghostty` folder,

@@ -1,4 +1,5 @@
 #if canImport(AppKit)
+  import DispatchCore
   import AppKit
   import DispatchLink
   import DispatchWire

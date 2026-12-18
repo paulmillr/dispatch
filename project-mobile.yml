@@ -162,19 +162,13 @@ targets:
       - path: extras/ghostty
         type: folder
         buildPhase: resources
-      # Shared with the Mac app (docs/ios.md, Shared sources).
+      # Shared with the Mac app (docs/ios.md, Shared sources). Pure Foundation cores live in Packages/DispatchCore.
       - Dispatch/Attention.swift
-      - Dispatch/Chat/AgentModelMenu.swift
       - Dispatch/Chat/ChatAttachments.swift
       - Dispatch/Chat/ChatCommands.swift
       - Dispatch/Chat/ChatDrafts.swift
-      - Dispatch/Chat/ChatFontChoice.swift
       - Dispatch/Chat/HelperChatTransport.swift
-      - Dispatch/Chat/ChatMarkdownPolicy.swift
-      - Dispatch/Chat/ChatQuestionPolicy.swift
-      - Dispatch/Chat/ChatMarkdownBlock.swift
       - Dispatch/Chat/ChatModelChoicesCache.swift
-      - Dispatch/Chat/ChatModelLadder.swift
       - Dispatch/Chat/ChatModels.swift
       - Dispatch/Chat/ChatOperations.swift
       - Dispatch/Chat/ChatPatch.swift
@@ -186,55 +180,26 @@ targets:
       - Dispatch/Chat/ClaudeQuestions.swift
       - Dispatch/Chat/DictationModels.swift
       - Dispatch/Chat/HelperChat.swift
-      - Dispatch/Chat/SpokenMarkdown.swift
-      - Dispatch/Chat/SyntaxScanner.swift
       - Dispatch/Chat/ToolCommandPresentation.swift
-      - Dispatch/Chat/ToolCommandWords.swift
       - Dispatch/Chat/ToolDocument.swift
       - Dispatch/Chat/ToolOrchestration.swift
       - Dispatch/Chat/ToolOutput.swift
       - Dispatch/Chat/ToolPresentation.swift
       - Dispatch/Chat/ToolPresentationCache.swift
       - Dispatch/Chat/ToolReadCommand.swift
-      - Dispatch/Files/FileFormat.swift
-      - Dispatch/Files/FileMarkdownDocument.swift
-      - Dispatch/Files/FilePreviewContent.swift
       - Dispatch/Files/FilePreviewImage.swift
-      - Dispatch/Files/FilesFormatting.swift
-      - Dispatch/Files/FilesModels.swift
-      - Dispatch/Files/FilesSourceFailure.swift
-      - Dispatch/Files/GitReadCore.swift
-      - Dispatch/Files/GitChangesText.swift
-      - Dispatch/Files/GitGraph.swift
-      - Dispatch/Files/GitLog.swift
-      - Dispatch/Files/GitModels.swift
-      - Dispatch/Files/GitParsers.swift
-      - Dispatch/Files/GitSignatureExplanation.swift
-      - Dispatch/Files/TextOccurrences.swift
       - Dispatch/Helper/AppReplay.swift
-      - Dispatch/Herdr/HerdrModels.swift
       - Dispatch/Hosts/HostRegistry.swift
       - Dispatch/Hosts/TerminalHistoryStore.swift
       - Dispatch/SSH/SSHInvocation.swift
-      - Dispatch/Stats/StatisticsHistory.swift
       - Dispatch/Terminal/LineSpacing.swift
-      - Dispatch/Terminal/TerminalFontCatalog.swift
       - Dispatch/Terminal/TerminalFontScale.swift
-      - Dispatch/Terminal/TextContrast.swift
-      - Dispatch/Themes/ColorVision.swift
-      - Dispatch/Themes/SchemeAudit.swift
-      - Dispatch/Themes/SchemeGroup.swift
-      - Dispatch/Themes/TerminalTheme.swift
-      - Dispatch/Themes/ThemeColorMath.swift
       - Dispatch/Views/Chrome.swift
-      - Dispatch/Views/ComposerFences.swift
       - Dispatch/Views/HostGlyph.swift
       - Dispatch/Views/HostTint.swift
-      - Dispatch/TabNaming.swift
       # The new helper, linked into the app (helper/linked, in DispatchHelper.xcframework): its link and
       # the parts the phone uses, as on the Mac.
       - Dispatch/Files/GitQueries.swift
-      - Dispatch/Helper/SystemValue.swift
       - Dispatch/Helper/SafetyHistory.swift
       - Dispatch/Helper/Chat.swift
       - Dispatch/Helper/Files.swift
@@ -276,6 +241,7 @@ targets:
       - target: SSHHelpers
       - framework: build/mobile-ssh/DispatchHelper.xcframework
         embed: false
+      - package: DispatchCore
       - package: DispatchProtocol
         product: DispatchLink
       - package: DispatchProtocol

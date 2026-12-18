@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// Files-mode state of one terminal tab, keyed by the tab's UUID like `ChatSession`: it follows the tab

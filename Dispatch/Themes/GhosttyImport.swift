@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// Ghostty's settings as Dispatch can take them. Reads the user's config files (and the files they include) as

@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// What importing another terminal's settings would change, shown in Settings › General › Import & export before anything is applied.

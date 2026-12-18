@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// Color schemes the user adds: Ghostty theme files in `~/.config/dispatch/themes`, which Dispatch writes when a theme

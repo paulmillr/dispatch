@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// The 24 pt line under the list (`.lfoot`): how many items the shown folder holds and how many rows are selected

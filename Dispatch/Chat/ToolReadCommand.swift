@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// Recognizes literal, single-file reads for display only. Never runs a shell

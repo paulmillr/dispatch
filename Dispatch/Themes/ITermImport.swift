@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 
 /// iTerm2's profiles as Dispatch can take them, one profile at a time, from its preferences

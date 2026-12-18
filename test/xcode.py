@@ -21,10 +21,10 @@ import shards
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts'))
 import codex_fixture
-INPUTS = ("Dispatch", "DispatchTests", "helper", "Vendor", "ThirdPartyLicenses", "extras", "scripts", "test",
+INPUTS = ("Dispatch", "DispatchTests", "Packages", "helper", "Vendor", "ThirdPartyLicenses", "extras", "scripts", "test",
           "project.yml", "project-shared.yml",
           "Dispatch.xcodeproj/project.pbxproj", "Dispatch.xcodeproj/xcshareddata")
-IGNORED = {"target", "__pycache__", "LocalToolAudit", ".git", "xcuserdata", ".DS_Store"}
+IGNORED = {"target", "__pycache__", "LocalToolAudit", ".git", ".build", ".swiftpm", "xcuserdata", ".DS_Store"}
 # The tests' private root: short (macOS sun_path), and fixed, since journals record its paths.
 JOURNAL = '/tmp/dt-journal'
 # What test/vm.py copies into a guest that tests the host's build (DISPATCH_TEST_PREBUILT=1), and the manifest naming
@@ -62,10 +62,10 @@ def direct(root, pattern, folders, exempt):
 
 def machine(root):
     """Lines of app and test sources outside System that read a machine fact, as file:line."""
-    return direct(root, MACHINE, ('Dispatch', 'DispatchTests', 'Vendor/Term/Sources'), SYSTEM)
+    return direct(root, MACHINE, ('Dispatch', 'DispatchTests', 'Packages/DispatchCore/Sources', 'Vendor/Term/Sources'), SYSTEM)
 
 
-def unique_keys(root, folders=('Dispatch', 'Mobile')):
+def unique_keys(root, folders=('Dispatch', 'Mobile', 'Packages/DispatchCore/Sources')):
     """Lines of app sources that build a dictionary that traps on a repeated key, without saying why it cannot, as file:line.
     A run checks the Mac app's sources; xcode.test.py checks both apps'."""
     return [f'{path.relative_to(root)}:{number}' for folder in folders

@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// A Markdown file rendered for reading (F2; the Mac's `FileMarkdownView`): the Mac's document (`FileMarkdownDocument`:

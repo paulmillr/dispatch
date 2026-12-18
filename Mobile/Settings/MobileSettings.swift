@@ -1,3 +1,4 @@
+import DispatchCore
 import Dictation
 import Foundation
 import Observation

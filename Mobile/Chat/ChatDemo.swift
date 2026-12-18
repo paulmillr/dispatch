@@ -1,4 +1,5 @@
 #if DEBUG
+import DispatchCore
 import Dictation
 import DispatchWire
 import SwiftUI

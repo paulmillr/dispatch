@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// Display-only adaptation of agent payloads. Never executes or rewrites a tool call.

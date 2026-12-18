@@ -1,3 +1,4 @@
+import DispatchCore
 import XCTest
 import SwiftUI
 @testable import DispatchApp

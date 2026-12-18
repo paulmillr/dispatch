@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// The Commits mode's texts, apart from the views so the tests read them.

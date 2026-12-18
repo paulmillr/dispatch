@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// One line of the outline (F2a): an entry, or what stands in for a folder's entries while they load, when it is

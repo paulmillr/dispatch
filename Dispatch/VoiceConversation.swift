@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 @preconcurrency import AVFoundation
 import Dictation

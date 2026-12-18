@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// What a tab shows: its terminal, the agent's chat, or files. A presentation choice only: the shell keeps
