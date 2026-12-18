@@ -321,13 +321,13 @@ actor AppHelper {
       if AppReplay.fixture, epoch == nil, route == 0 {
         let helper = try await self.helper(recording: true)
         let owner = context.objects.epoch
-        return try await self.request(route: route, epoch: owner) {
+        return try await Self.request(on: self, route: route, epoch: owner) {
           guard try await self.helper(epoch: owner, recording: true) === helper else { throw LinkError.lost }
           return try await helper.call(command, params, route: route,
                                        numbered: AppReplay.numbered(helper, route: route, name: C.name, then: numbered), sent: sent)
         }
       }
-      return try await self.request(route: route, epoch: owner) {
+      return try await Self.request(on: self, route: route, epoch: owner) {
         let helper = try await self.helper(epoch: owner)
         return try await helper.call(command, params, route: route,
                                      numbered: AppReplay.numbered(helper, route: route, name: C.name, then: numbered), sent: sent)
@@ -359,21 +359,22 @@ actor AppHelper {
   /// their cleanup; detach still drains before relinquishing ownership.
   static func request<T>(route: UInt64, epoch: UInt64, cleanup: Bool = false, isolation: isolated (any Actor)? = #isolation,
                          _ body: () async throws -> T) async throws -> T {
-    try await shared.request(route: route, epoch: epoch, cleanup: cleanup, isolation: isolation, body)
+    try await request(on: shared, route: route, epoch: epoch, cleanup: cleanup, isolation: isolation, body)
   }
 
-  nonisolated func request<T>(route: UInt64, epoch: UInt64, cleanup: Bool = false, isolation: isolated (any Actor)? = #isolation,
-                              _ body: () async throws -> T) async throws -> T {
+  /// `request` on a given helper (an actor's nonisolated method cannot take the caller's isolation itself).
+  static func request<T>(on helper: AppHelper, route: UInt64, epoch: UInt64, cleanup: Bool = false,
+                         isolation: isolated (any Actor)? = #isolation, _ body: () async throws -> T) async throws -> T {
     #if DEBUG && os(iOS)
     // Composite operations on a scripted route use its own link, not the live helper's route ownership.
-    if context.scripted.withLock({ $0.links[route] != nil }) {
-      guard epoch == context.objects.epoch else { throw LinkError.lost }
+    if helper.context.scripted.withLock({ $0.links[route] != nil }) {
+      guard epoch == helper.context.objects.epoch else { throw LinkError.lost }
       return try await body()
     }
     #endif
-    let admitted = try await self.admit(HostKey(epoch: epoch, route: route), parent: Self.lease, cleanup: cleanup)
-    defer { self.complete(admitted) }
-    return try await Self.$lease.withValue(admitted) { try await body() }
+    let admitted = try await helper.admit(HostKey(epoch: epoch, route: route), parent: lease, cleanup: cleanup)
+    defer { helper.complete(admitted) }
+    return try await $lease.withValue(admitted) { try await body() }
   }
 
   private func admit(_ host: HostKey, parent: Lease?, cleanup: Bool) throws -> Lease {
@@ -787,7 +788,7 @@ actor AppHelper {
     context.asked.withLock { $0.append((route, asking, false)) }
     #endif
     do {
-      try await self.request(route: route, epoch: epoch, cleanup: closing != nil) {
+      try await Self.request(on: self, route: route, epoch: epoch, cleanup: closing != nil) {
         _ = try await current.helper.call(command, params, route: route,
                                         numbered: AppReplay.numbered(current.helper, route: route, name: C.name, then: numbered))
       }
