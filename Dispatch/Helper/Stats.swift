@@ -5,7 +5,7 @@ import os
 
 /// The stats part (spec "Stats"): stats.get asks a host for a send now and its faster rate; the helper pushes
 /// stats.sample, stats.processes and stats.disk (home's; none without one) independently, newest only. The app's sampling
-/// calls (HelperStatistics, RouteStatisticsProvider) take the newest push the route's helper sent (spec "Stats": stats are
+/// calls (HostSampler, RouteStatisticsProvider) take the newest push the route's helper sent (spec "Stats": stats are
 /// state the helper pushes, last one wins; a get bumps the rate and asks for a send, it has no answer of its own).
 enum Stats {
   /// What a reader waits for. A send's disk comes after its sample and processes (the part sorts them), so a new disk
@@ -227,13 +227,11 @@ final class RouteStatisticsProvider: SSHStatisticsSampling {
     storage = Stats.Reader(route: route, topic: .disk)
   }
 
-  func sample() async throws -> SSHStatisticsCounters { throw HerdrFailure("Raw counters are unavailable.") }
-
   func measuredSample() async throws -> SSHStatisticsSample? {
     let pushed = try await samples.next()
     guard let s = pushed.sample else { return nil }
     // The helper owns counter history; measured rates do not need a second App-side delta.
-    let counters = SSHStatisticsCounters(boot: "", monotonic: 0, memoryTotal: s.memoryTotal ?? s.memory?.total, memoryUsed: s.memoryUsed ?? s.memory?.used,
+    let counters = SSHStatisticsCounters(memoryTotal: s.memoryTotal ?? s.memory?.total, memoryUsed: s.memoryUsed ?? s.memory?.used,
                                          swapTotal: s.swapTotal, swapUsed: s.swapUsed, load: s.loads ?? s.load.map { [$0] }, uptime: s.uptime)
     return SSHStatisticsSample(date: System.date(), counters: counters, cpu: s.cpu, cores: s.cores, receivedPerSecond: s.received, sentPerSecond: s.sent)
   }

@@ -405,15 +405,3 @@ extension MobileChatSession {
 extension TabsFixtures {
     static func workspace(client: UInt64) -> MobileWorkspace { workspace(route: client) }
 }
-
-extension MultiplexerChoice {
-    static func available(multiplexers: [TabsMultiplexer], backends: [HelperBackend]) -> [MultiplexerChoice] {
-        let kinds = multiplexers.filter { $0.installed != false }.map {
-            Api.MuxMultiplexer(kind: ScriptedHelper.kind($0.name), version: $0.version, external: $0.external, program: $0.program)
-        }
-        let available = backends.map {
-            Api.MuxBackend(id: UInt16(clamping: $0.mux), kind: .init(rawValue: UInt16(clamping: $0.mux)), name: $0.label, default: $0.isDefault == true)
-        }
-        return self.available(.init(multiplexers: kinds, backends: available))
-    }
-}

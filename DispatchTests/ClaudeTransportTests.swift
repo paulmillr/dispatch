@@ -63,7 +63,7 @@ final class ClaudeTransportTests: RecordedCase {
         // ahead of the message, nothing is sent, and the user is told.
         try await TestSupport.eventually(timeout: .seconds(10)) {
             session.draft == "unsent native input preserve Chat draft" && session.submissionID == nil
-                && ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen) && session.submissionFailure != nil
+                && ClaudeModelMenu.composerText(terminal.agentMenuScreen) == "" && session.submissionFailure != nil
         }
         XCTAssertNil(session.terminalPromptNotice)
         XCTAssertNil(session.optimisticPrompt, "Chat must not append to existing native input")
@@ -79,7 +79,7 @@ final class ClaudeTransportTests: RecordedCase {
         XCTAssertNil(session.optimisticPrompt, "Chat must not append to existing native input")
         // The strip's Clear empties the prompt; Chat's draft is untouched.
         runtime.chat.clearTerminalPrompt(session)
-        try await TestSupport.eventually { ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen) && session.terminalPromptNotice == nil }
+        try await TestSupport.eventually { ClaudeModelMenu.composerText(terminal.agentMenuScreen) == "" && session.terminalPromptNotice == nil }
         XCTAssertEqual(session.draft, "preserve Chat draft")
         // A message long enough to wrap moves whole to the draft when Chat shows, line for line as it was typed.
         func compact(_ text: String) -> String { text.filter { !$0.isWhitespace } }
@@ -89,7 +89,7 @@ final class ClaudeTransportTests: RecordedCase {
         terminal.insertText(wrapped, replacementRange: NSRange(location: NSNotFound, length: 0))
         try await TestSupport.eventually { ClaudeModelMenu.composerText(terminal.agentMenuScreen).map(compact) == compact(wrapped) }
         runtime.chat.chooseChat(true, session: session)
-        try await TestSupport.eventually { session.draft == wrapped && ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen) }
+        try await TestSupport.eventually { session.draft == wrapped && ClaudeModelMenu.composerText(terminal.agentMenuScreen) == "" }
         XCTAssertNil(session.terminalPromptNotice)
         // Text the keys lost track of stays, and the strip says so as soon as Chat shows.
         session.draft = ""
@@ -101,7 +101,7 @@ final class ClaudeTransportTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(5)) { session.terminalPromptNotice?.contains("edited with arrows") == true }
         XCTAssertEqual(session.draft, "")
         runtime.chat.clearTerminalPrompt(session)
-        try await TestSupport.eventually { ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen) && session.terminalPromptNotice == nil }
+        try await TestSupport.eventually { ClaudeModelMenu.composerText(terminal.agentMenuScreen) == "" && session.terminalPromptNotice == nil }
         func reply(_ text: String) -> Bool {
             !session.busy && session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text.contains(text) }
         }
@@ -182,13 +182,13 @@ final class ClaudeTransportTests: RecordedCase {
             picker.selectScope(try XCTUnwrap(picker.scope.first { $0.number == 1 }))
             try await TestSupport.eventually(timeout: .seconds(15)) { session.modelPicker == nil && !session.busy }
             selectedModel = true
-            XCTAssertEqual(session.model, ClaudeModelMenu.modelID(detail: model.detail) ?? model.name)
+            XCTAssertEqual(session.model, AgentModelMenu.claudeModelID(model.detail) ?? model.name)
             XCTAssertEqual(session.effort, "low")
             let written = try? await System.read(settingsPath)
             XCTAssertEqual(written, settings)
             // Direct submission does not retry while Claude settles the confirmation.
             try await TestSupport.eventually(timeout: .seconds(15)) {
-                !session.awaitingPromptAck && runtime.chat.canPickModel(session) && ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen)
+                !session.awaitingPromptAck && runtime.chat.canPickModel(session) && ClaudeModelMenu.composerText(terminal.agentMenuScreen) == ""
             }
         }
 

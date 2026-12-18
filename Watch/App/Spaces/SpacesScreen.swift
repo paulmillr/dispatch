@@ -69,7 +69,7 @@ struct SpacesScreen: View {
                     .listRowInsets(EdgeInsets())
             }
             ForEach(content.sections) { section in
-                SpacesHostSection(section: section, notice: content.notice, now: content.now,
+                SpacesHostSection(section: section, now: content.now,
                                   connecting: content.connecting.contains(section.host.id)) {
                     Task { await model.connect(host: section.host.id) }
                 }
@@ -106,7 +106,6 @@ struct SpacesContent {
 /// connected), what blocks it, Connect while offline, then its spaces.
 struct SpacesHostSection: View {
     let section: WatchSection
-    var notice: WatchNotice?
     let now: Date
     var connecting = false
     var connect: () -> Void = {}
@@ -114,7 +113,7 @@ struct SpacesHostSection: View {
     var body: some View {
         let host = section.host
         let offline = SpacesText.offline(host)
-        let problem = SpacesText.problem(host, now: now, notice: notice)
+        let problem = SpacesText.problem(host, now: now)
         Section {
             if host.stats != nil {
                 HostStatsCard(stats: host.stats, tint: Color(watchHex: host.tint), live: !offline)

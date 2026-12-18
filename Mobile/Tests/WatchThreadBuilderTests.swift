@@ -28,8 +28,9 @@ final class WatchThreadBuilderTests: RecordedCase {
         XCTAssertEqual(page.reason, "Connection refused")
         XCTAssertEqual(page.route, .outbox)
         XCTAssertFalse(page.canStop)
-        page = WatchThreadBuilder.page(chat, row: nil, offline: WatchFailure.phoneLocked.message)
-        XCTAssertEqual(page.reason, WatchFailure.phoneLocked.message)
+        let blocked = WatchFailure.openPhone(host: "fixture").message
+        page = WatchThreadBuilder.page(chat, row: nil, offline: blocked)
+        XCTAssertEqual(page.reason, blocked)
 
         chat.update(link: .connected, route: route)
         try await TestSupport.eventually {

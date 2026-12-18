@@ -15,9 +15,9 @@ final class HostStatisticsStoreTests: RecordedCase {
         init(account: String = "alice", destination: String = "build") {
             scope = SSHIntegrationScope(executable: "/usr/bin/ssh", destination: destination, configuration: "hostname host\nuser \(account)\n")!
         }
-        func sample() async throws -> SSHStatisticsCounters {
+        func measuredSample() async throws -> SSHStatisticsSample? {
             samples += 1
-            return .init(boot: "boot", monotonic: Double(samples), memoryTotal: 100, memoryUsed: 42, uptime: 123)
+            return SSHStatisticsSample(date: System.date(), counters: .init(memoryTotal: 100, memoryUsed: 42, uptime: 123))
         }
         func disks() async throws -> [SSHStatisticsDisk] {
             [.init(paths: ["/", "/home/alice"], identity: "same-fs", total: 1000, free: 900)]
@@ -35,7 +35,6 @@ final class HostStatisticsStoreTests: RecordedCase {
         XCTAssertEqual(unknown.state, .loading)
         XCTAssertNil(unknown.memoryTotal); XCTAssertNil(unknown.uptime); XCTAssertNil(unknown.cpu)
         XCTAssertNil(unknown.receivedPerSecond); XCTAssertNil(unknown.processes); XCTAssertNil(unknown.volumes)
-        XCTAssertNil(unknown.peakCPU)
         let token = try XCTUnwrap(store.subscribe(.ssh(key)))
         defer { AppReplay.retire { store.unsubscribe(token) } }
         try await TestSupport.pause(for: .milliseconds(30))
@@ -100,27 +99,6 @@ final class HostStatisticsStoreTests: RecordedCase {
         XCTAssertEqual(value.state, .stale); XCTAssertEqual(value.memoryPercent, 42)
         XCTAssertNil(value.history.last?.memoryPercent)
         XCTAssertTrue(value.disksStale)
-    }
-
-    func testChartsBreakAtMissingSamplesAndAdvancePastDisconnectedHistory() {
-        let now = System.date()
-        var snapshot = HostStatisticsSnapshot(host: "remote", account: "alice", remote: true, state: .stale, date: now)
-        snapshot.history = [
-            .init(date: now.addingTimeInterval(-901), cpu: 99),
-            .init(date: now.addingTimeInterval(-20), cpu: 10),
-            .init(date: now.addingTimeInterval(-18)),
-            .init(date: now.addingTimeInterval(-16), cpu: 20),
-            .init(date: now.addingTimeInterval(-14), cpu: 30),
-            .init(date: now.addingTimeInterval(-2), cpu: 40),
-        ]
-        let segments = snapshot.historySegments(memory: false, at: now)
-        XCTAssertEqual(segments.map { $0.compactMap(\.cpu) }, [[10], [20, 30], [40]])
-        XCTAssertTrue(snapshot.historySegments(memory: true, at: now).isEmpty)
-        XCTAssertTrue(snapshot.historySegments(memory: false, at: now.addingTimeInterval(901)).isEmpty)
-        XCTAssertEqual(snapshot.date, now, "The last sample timestamp must not move with the chart clock")
-        XCTAssertEqual(snapshot.peakCPU, 40)
-        snapshot.history = [.init(date: now, cpu: .nan), .init(date: now, cpu: .infinity)]
-        XCTAssertNil(snapshot.peakCPU)
     }
 
     func testChartBarsStayOnAFixedGridAndHoldOnlyEmptyBars() {

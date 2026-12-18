@@ -79,59 +79,6 @@ final class SSHCoordinator {
         return StripHost(record: record, tint: tint, connecting: connecting)
     }
 
-    private struct Write<Value: Encodable>: Encodable { let path: String; let value: Value }
-    /// `recording`: what a capture journal keeps instead of `value` (secrets masked); the file gets `value`.
-    @discardableResult
-    private func publish<Value: Encodable>(_ value: Value, recording: Value? = nil, to file: URL) -> Task<Void, Never>? {
-        guard let data = try? JSONEncoder().encode(value) else { return nil }
-        let input = Write(path: file.path, value: recording ?? value)
-        do {
-            let admitted = try AppReplay.request()
-            return Task {
-                defer { AppReplay.complete(admitted) }
-                do { _ = try await AppReplay.call("host.reply", input) { try data.write(to: file, options: .atomic); return true } }
-                catch { AppReplay.fail(error) }
-            }
-        } catch { AppReplay.fail(error); return nil }
-    }
-
-    @discardableResult
-    func consent(_ request: SSHConsentRequest, reply: URL) -> Task<Void, Never>? {
-        guard !TerminalRuntime.shared.isResettingSSH else {
-            return publish(SSHConsentResponse(grant: nil), to: reply)
-        }
-        guard TerminalRuntime.shared.preferences.enableHostDetection else {
-            return publish(SSHConsentResponse(grant: .init(profile: .ordinary)), to: reply)
-        }
-        // A login here found no helper for the host's platform: plain SSH, without trying (and saying so) again. The
-        // saved choice stays; changing it in Settings › Hosts tries again.
-        if permissions.unsupported(request.scope) {
-            return publish(SSHConsentResponse(grant: .init(profile: .ordinary)), to: reply)
-        }
-        return work { [weak self] in
-            guard let self else { return }
-            let runtime = TerminalRuntime.shared
-            let window = runtime.views[request.tabID]?.window ?? runtime.workspace?.activeSurfaceID.flatMap { runtime.views[$0]?.window }
-            let permissions = permissions
-            let choosing = Task { @MainActor in
-                await permissions.choose(request.scope) { [weak self] scope in
-                    await self?.newHostSelection(scope, window: window)
-                }
-            }
-            // The login stops waiting after SSHLauncherCommand.consentTimeout and says so on its terminal; this one stops then too,
-            // so a sheet no login waits for closes instead of taking a choice that would connect nothing.
-            let deadline = Task { @MainActor in
-                do { try await Task.sleep(for: SSHLauncherCommand.consentTimeout + .seconds(1)) } catch { return }
-                choosing.cancel()
-            }
-            let grant = await choosing.value
-            deadline.cancel()
-            guard HostProcessWatcher.alive(request.origin), !Task.isCancelled else { return }
-            if grant != nil { terminalScopes[request.tabID] = request.scope.key }
-            await publish(SSHConsentResponse(grant: grant), to: reply)?.value
-        }
-    }
-
     /// Why `host` shows no stats, for its popover: what its logins allow, or that it isn't connected.
     func statisticsUnavailable(host: HostID) -> String {
         let entries = integrationEntries(for: host)
@@ -307,21 +254,6 @@ final class SSHCoordinator {
                 }
             }
         }
-        for (id, request) in requests where request.integrationScope == scope && connections[id]?.host == nil
-            && request.integrationGrant.map({ $0.reduced(to: grant) != $0 }) == true {
-            guard let state = connections[id] else { continue }
-            let launch = state.launchTask
-            launch?.cancel()
-            let previous = state.reduction
-            operations += 1
-            state.reduction = Task {
-                defer { leave() }
-                _ = try? await request.command(SSHBootstrap.publish(sessionID: request.sessionID, relativePath: nil,
-                                                                      reason: "integration permission changed"))
-                await previous?.value
-                await launch?.value
-            }
-        }
     }
 
     func start() throws {
@@ -360,104 +292,8 @@ final class SSHCoordinator {
         return space?.remote.map(helperInstalled) == true
     }
 
-    /// `prepare`: checks the opened host (its identity and account) before its workspace connects; a reconnect commits there.
-    func launch(_ request: SSHLaunchRequest, recovering: Bool = false, startShell: Bool = true,
-                prepare: (@MainActor (Api.SshHost) throws -> Void)? = nil) {
-        guard !stopping, !TerminalRuntime.shared.isResettingSSH else { return }
-        guard connections[request.connectionID] == nil else { return }
-        let state = SSHConnectionState(request: request)
-        connections[request.connectionID] = state
-        if !recovering { TerminalRuntime.shared.hosts.began(request) }
-        state.launchTask = Task { [weak self, weak state] in
-            defer {
-                if let self, let state, connections[request.connectionID] === state { state.launchTask = nil }
-            }
-            do {
-                guard let self, let state, connections[request.connectionID] === state,
-                      let scope = request.integrationScope, let requested = request.integrationGrant,
-                      let remembered = permissions.remembered(scope) else { throw HerdrFailure("SSH integration permission is missing.") }
-                let grant = requested.reduced(to: remembered)
-                // The foreground SSH command already contains its selected
-                // login profile. If consent changed during authentication, use
-                // its ordinary fallback instead of launching a differently
-                // authorized broker beside that original login command.
-                guard grant == requested, grant.isCurrent, grant.profile != .ordinary else {
-                    throw HerdrFailure("SSH integration permission changed during authentication.")
-                }
-                try await startHelper(request, state: state, grant: grant, recovering: recovering, startShell: startShell, prepare: prepare)
-            } catch {
-                state?.launchFailure = error
-                guard let self, let state, connections[request.connectionID] === state else { return }
-                if connections[request.connectionID]?.host != nil { helperDisconnected(request.connectionID) }
-                guard activeRequest(request.connectionID) != nil, !Task.isCancelled else { return }
-                TerminalRuntime.shared.hosts.failed(request.connectionID)
-                // Release a remote login waiting for bootstrap. It falls back
-                // to the requested shell/command without repeating login, saying why.
-                let reason = SSHSetupFailure.reason(error)
-                SSHSetupLog.shared.fellBack(reason)
-                if reason == SSHSetupFailure.unsupportedPlatform, let scope = request.integrationScope { permissions.markUnsupported(scope) }
-                let release = SSHBootstrap.publish(sessionID: request.sessionID, relativePath: nil, reason: reason)
-                _ = try? await request.command(release)
-            }
-        }
-    }
-
-    /// The app's own master (SSHLaunch's, a recovery's): only that one waits for the app's decisions, is exited here and
-    /// has its folder removed. A typed host's master is its `dispatch-helper ssh`'s (ssh.opened's), a host the local
-    /// helper opened has none.
-    private func own(_ request: SSHLaunchRequest) -> Bool {
-        request.master != nil && !AppHelper.routes.withLock({ $0.keys.contains(request.connectionID) }) && connections[request.connectionID]?.pid == nil
-    }
-
-    private func decision(_ request: SSHLaunchRequest, _ value: SSHResumeDecision) {
-        // A typed host (its pane's own ssh owns the connection) has no launcher waiting for it.
-        guard own(request), let master = request.master else { return }
-        let directory = URL(fileURLWithPath: master.controlPath).deletingLastPathComponent().deletingLastPathComponent()
-        let file = directory.appendingPathComponent(request.connectionID.rawValue.uuidString + ".sshresume")
-        publish(value, recording: value.recorded, to: file)
-    }
-
-    func channelClosed(_ id: SSHConnectionID, notice: SSHCloseNotice) {
-        guard let request = activeRequest(id), request.credential == notice.credential else { return }
-        // Closing the launching tab ends only its shell channel. Native herdr views still use the helper's
-        // own channel through the persistent master; its loss is reported separately when that channel ends.
-        if connections[id]?.originClosed == true, TerminalRuntime.shared.helpers[.remote(id)] != nil, consumed(id) { return }
-        work { [weak self] in
-            guard let self else { return }
-            var status = connections[id]?.normalExit
-            if status == nil, connections[id]?.intentionalDisconnect != true {
-                status = notice.remoteExitStatus
-            }
-            guard activeRequest(id)?.credential == request.credential else { return }
-            // Ordinary bootstrap fallback has OpenSSH's normal status, but no
-            // authenticated shell receipt. Only a known managed shell may wait.
-            if let status {
-                connections[id]?.normalExit = status
-                decision(request, .init(credential: notice.credential, exitStatus: status))
-                if !consumed(id) { TerminalRuntime.shared.hosts.reconnect.forget(id) }
-                closed(id, credential: notice.credential)
-            } else if notice.recoverable, connections[id]?.helperInstalled == true {
-                // 0.1.9 SSHCoordinator.swift:385-397: a managed shell's transport loss waits for recovery.
-                // The host-set helperInstalled replaces persistent helperPath (even after host goes nil):
-                // SSH and its pty belong to the helper (mosh.md:510-525).
-                if notice.recoverable { decision(request, .init(credential: notice.credential, waiting: true)) }
-                retain(id)
-                helperDisconnected(id, recoverable: true)
-                // Only a confirmed transport loss: no exit status or receipt, and not Disconnect or a replacement.
-                if connections[id]?.intentionalDisconnect != true { TerminalRuntime.shared.hosts.reconnect.lost(id) }
-                if !notice.recoverable {
-                    decision(request, .init(credential: notice.credential, exitStatus: notice.status))
-                    connections[id]?.originClosed = true
-                }
-            } else {
-                decision(request, .init(credential: notice.credential, exitStatus: notice.status))
-                closed(id, credential: notice.credential)
-            }
-        }
-    }
-
     private func retain(_ id: SSHConnectionID, surfaces requestedSurfaces: Set<UUID>? = nil) {
-        guard connections[id]?.normalExit == nil || consumed(id), let request = activeRequest(id), let scope = request.integrationScope,
+        guard let request = activeRequest(id), let scope = request.integrationScope,
               let workspace = TerminalRuntime.shared.workspace else { return }
         TerminalRuntime.shared.hosts.synchronize()
         let previous = TerminalRuntime.shared.hosts.reconnect.recipes[id]
@@ -474,8 +310,8 @@ final class SSHCoordinator {
             surfaces: surfaces, backends: previous?.backends ?? []))
     }
 
-    func closed(_ id: SSHConnectionID, credential: String) {
-        guard let request = activeRequest(id), request.credential == credential else { return }
+    func closed(_ id: SSHConnectionID) {
+        guard let request = activeRequest(id) else { return }
         connections[id]?.originClosed = true
         (TerminalRuntime.shared.helpers[.remote(id)] ?? connections[id]?.workspace)?.unobserve(request.tabID)
         TerminalRuntime.shared.hosts.exited(request)
@@ -499,7 +335,6 @@ final class SSHCoordinator {
         TerminalRuntime.shared.hosts.reconnect.forget(id)
         if hostTints[request.tabID]?.connection == id { hostTints[request.tabID] = nil }
         state.retireOrigin()
-        let owned = own(request)
         helperDisconnected(id)
         let pending = state.cleanupTask
         state.cleanupTask = Task { [weak self, state] in
@@ -512,74 +347,7 @@ final class SSHCoordinator {
                 do { try await AppHelper.shared.close(retained); state.retained = nil }
                 catch { state.cleanupFailure = error; AppReplay.fail(error) }
             }
-            // A typed host's master is its pane's ssh's: helperDisconnected closed its route (ssh.close), which ends it.
-            guard owned else { return }
-            await request.finish()
         }
-    }
-    /// The local helper opens the host (ssh.open): it installs and starts the host's helper over this master and gives
-    /// its route, identity and account.
-    private func startHelper(_ request: SSHLaunchRequest, state: SSHConnectionState, grant: SSHIntegrationGrant,
-                              recovering: Bool, startShell: Bool, prepare: (@MainActor (Api.SshHost) throws -> Void)?) async throws {
-        let master = try request.master.get()
-        var params = master.helper
-        params.client = request.connectionID.rawValue.uuidString
-        let opened = try await AppHelper.shared.open(params)
-        // The login waits for its bootstrap; the host's helper runs beside it now (no login wrapper), so it goes on plain.
-        if startShell {
-            let release = SSHBootstrap.publish(sessionID: request.sessionID, relativePath: nil, reason: "the helper runs beside this shell")
-            _ = try? await request.command(release)
-        }
-        let close = {
-            await Task {
-                do { try await AppHelper.shared.close(opened) }
-                catch { AppReplay.fail(error) }
-            }.value
-        }
-        guard !Task.isCancelled, connections[request.connectionID] === state,
-              request.integrationScope.flatMap(permissions.remembered).map({ grant.reduced(to: $0) == grant }) == true,
-              let identity = opened.host?.identity, let account = opened.host?.account else {
-            await close()
-            throw SSHSetupFailure.fallback(opened.host?.identity == nil ? opened.reason : nil)
-        }
-        let greeting = SSHGreeting(version: 4, host: identity.host, boot: identity.boot, uid: account.uid, home: account.home,
-                                   capabilities: [], hostname: identity.hostname, os: identity.os,
-                                   distribution: identity.distribution, osName: identity.osName, profile: grant.profile)
-        do {
-            try greeting.validate()
-            if let host = opened.host { try prepare?(host) }
-        } catch {
-            await close()
-            throw error
-        }
-        let runtime = TerminalRuntime.shared
-        let restored: SSHReconnectController.Recipe?
-        do { restored = try runtime.hosts.reconnect.recipes.values.first { $0.restored && $0.origin == request.tabID }.map { try adopt($0, request: request, greeting: greeting) } }
-        catch { await close(); throw error }
-        // The host's workspace, chat, files and stats call its route.
-        AppHelper.routes.withLock { $0[request.connectionID] = opened.route }
-        state.host = opened
-        state.authorized = grant
-        state.granted = grant
-        state.greeting = greeting
-        if let scope = request.integrationScope, grant.selectedFeatures.contains(.statistics) {
-            _ = SSHStatisticsStore.shared.register(RouteStatisticsProvider(id: request.connectionID, scope: scope, greeting: greeting, route: opened.route),
-                                                   grant: grant, hostID: .authenticated(greeting.host, uid: greeting.uid))
-        }
-        TerminalRuntime.shared.connect(request.connectionID, tab: request.tabID,
-                                       granted: Set(grant.selectedFeatures.map(\.rawValue)), host: .authenticated(greeting.host, uid: greeting.uid),
-                                       previous: state.workspace ?? restored.flatMap { runtime.helpers[.remote($0.connection)] },
-                                       retained: restored?.backends ?? [])
-        state.workspace = nil
-        if !recovering { TerminalRuntime.shared.hosts.authenticated(request, greeting: greeting) }
-        hostTints[request.tabID] = (request.connectionID, HostTint(hostID: greeting.hostID))
-        Task { [weak self] in
-            for await _ in opened.ended {}
-            guard let self, !stopping, connections[request.connectionID]?.host?.route == opened.route else { return }
-            helperDisconnected(request.connectionID)
-        }
-        // A grant with hooks installs the agents' integrations on the host (0.1.9 SSHCoordinator.startHelper).
-        if grant.selectedFeatures.contains(.hooks) { runtime.chat.installHelperIntegrations(on: request.connectionID) }
     }
 
     /// A login that recovers `recipe` (in its origin tab: restore's authentication shell, a restored tab's shell started
@@ -674,10 +442,10 @@ final class SSHCoordinator {
                 ?? owns(previous.process)
             guard attached else { return false }
             // A pane naming no login (an offline one is not listed) ends it only when its process did.
-            guard let current else { return !HostProcessWatcher.alive(source.owner) }
+            guard let current else { return !source.owner.alive }
             return current.route != nil || current.destination != previous.destination || !owns(current.process)
         }) else { return }
-        closed(id, credential: state.request.credential)
+        closed(id)
     }
 
     /// Typed hosts' login terminals (ssh_opened.terminal: the host pane the launcher made, told once made).
@@ -690,7 +458,6 @@ final class SSHCoordinator {
         if let (owner, notice) = host,
            let id = AppHelper.routes.withLock({ $0.first { $0.value == route }?.key }),
            let state = connections[id], state.host?.epoch == owner.epoch, state.host?.route == owner.route {
-            state.pid = UInt64(notice.pid)
             if let shell = notice.shell { state.shell = shell }
         }
         if let notice = host?.1, let terminal = notice.terminal { logins[route] = (epoch, UInt64(terminal)); self.login(route, transport: notice.transport) }
@@ -753,15 +520,12 @@ final class SSHCoordinator {
             // consent scope names the executable too but no options (its fingerprint covers them), and the helper checks
             // the command against that scope before it runs (permission/ssh.rs).
             let executable = login.executable
-            var request = SSHLaunchRequest(tabID: tab, token: "", connectionID: id, credential: "",
-                                           // Its master: the pane's `dispatch-helper ssh`'s, reachable here only for a pane of this Mac.
-                                           master: notice.master.map { SSHMaster(executable: executable, controlPath: $0, destination: destination) },
+            let request = SSHLaunchRequest(tabID: tab, connectionID: id,
                                            shell: SSHShell(destination: destination, options: login.options, executable: executable,
-                                                           directory: origin?.directory))
-            request.integrationScope = scope
-            request.origin = origin
+                                                           directory: origin?.directory),
+                                           integrationScope: scope, origin: origin, controlPath: notice.master)
             // A restored recipe's origin tab runs its shell again under a new generation (resumeRestoredShells), so it is
-            // found by its origin, as startHelper finds it; a live one by the generation the tab still shows.
+            // found by its origin; a live one by the generation the tab still shows.
             let pending = runtime.hosts.reconnect.recipes.values.first { $0.restored && $0.origin == tab }
                 ?? runtime.workspace?.hosts.terminals[tab].flatMap { context in
                 runtime.hosts.reconnect.recipes[SSHConnectionID(context.generation)]
@@ -781,7 +545,7 @@ final class SSHCoordinator {
             let recovered = pending.flatMap { try? adopt($0, request: request, greeting: greeting) }
             let state = SSHConnectionState(request: request, source: request.origin.map { (epoch, link, terminal, $0) })
             state.authorized = grant
-            (state.host, state.granted, state.greeting, state.pid, state.shell) = (opened, grant, greeting, UInt64(notice.pid), notice.shell)
+            (state.host, state.granted, state.greeting, state.shell) = (opened, grant, greeting, notice.shell)
             connections[id] = state
             AppHelper.routes.withLock { $0[id] = route }
             // As startHelper: a grant with statistics samples the host over its route (helperDisconnected removes it).
@@ -819,14 +583,13 @@ final class SSHCoordinator {
         guard !helper.observes(state.request.tabID) else { return }
         let host = state.host
         let origin = state.request.origin
-        let credential = state.request.credential
         helper.observe(login.terminal, tab: state.request.tabID) { [weak self, weak state, weak helper] in
             guard let self, let state, let helper, self.connections[id] === state,
                   state.host?.epoch == host?.epoch, state.host?.route == host?.route, host?.epoch == AppHelper.objects.epoch,
                   state.request.origin == origin, self.logins[route]?.terminal == login.terminal,
                   self.logins[route]?.epoch == login.epoch,
                   TerminalRuntime.shared.helpers[.remote(id)] === helper else { return }
-            self.closed(id, credential: credential)
+            self.closed(id)
         }
         // Its chat is that pane's on the host (helper(for:)).
         TerminalRuntime.shared.chat.helperChanged(state.request.tabID)
@@ -897,8 +660,7 @@ final class SSHCoordinator {
 
     func closeTab(_ tab: UUID) {
         for request in Array(requests.values) where request.tabID == tab && connections[request.connectionID]?.originClosed != true {
-            decision(request, .init(credential: request.credential, exitStatus: 130))
-            closed(request.connectionID, credential: request.credential)
+            closed(request.connectionID)
         }
         for id in Array(connections.keys) where connections[id]?.originClosed == true && !consumed(id) {
             diagnostic("SSH consumers released: connection=\(id), terminal=\(tab)")
@@ -997,8 +759,7 @@ final class SSHCoordinator {
               let scope = previous.request.integrationScope, let grant = permissions.remembered(scope),
               grant == previous.granted, let greeted = previous.greeting else { return nil }
         let id = SSHConnectionID()
-        var request = SSHLaunchRequest(tabID: tab, token: "", connectionID: id, credential: "", master: nil, shell: previous.request.shell)
-        request.integrationScope = scope
+        let request = SSHLaunchRequest(tabID: tab, connectionID: id, shell: previous.request.shell, integrationScope: scope)
         let state = SSHConnectionState(request: request)
         connections[id] = state
         runtime.hosts.began(request)
@@ -1113,9 +874,7 @@ final class SSHCoordinator {
         do {
             try Task.checkCancellation()
             guard retained() else { throw CancellationError() }
-            var request = SSHLaunchRequest(tabID: System.uuid(), token: "", connectionID: id, credential: "",
-                                           master: nil, shell: shell)
-            request.integrationScope = saved.scope
+            let request = SSHLaunchRequest(tabID: System.uuid(), connectionID: id, shell: shell, integrationScope: saved.scope)
             let recipe = SSHReconnectController.Recipe(connection: saved.connection, host: saved.host, shell: shell, scope: saved.scope,
                 accountUID: saved.accountUID, boot: saved.boot, origin: request.tabID,
                 surfaces: previous?.surfaces ?? Set(entries.flatMap(\.presentation).flatMap { $0.tabs.flatMap(\.surfaceIDs) }), restored: true, backends: entries)
@@ -1226,7 +985,7 @@ final class SSHCoordinator {
         var alive: Bool?
         let launched = { () -> Bool in
             if let alive { return alive }
-            let value = self.connections[recipe.connection]?.originClosed != true && HostProcessWatcher.alive(recipe.launcher)
+            let value = self.connections[recipe.connection]?.originClosed != true && (recipe.launcher?.alive ?? false)
             alive = value
             return value
         }
@@ -1265,7 +1024,7 @@ final class SSHCoordinator {
         guard runtime.preferences.enableHostDetection else { throw Self.helperOff }
         // A retained workspace can be rebound on the existing authenticated route
         // after an explicit restoration within its original grant.
-        if let old, !own(old), !recipe.restored, let state = connections[recipe.connection], let host = state.host {
+        if let old, !recipe.restored, let state = connections[recipe.connection], let host = state.host {
             await state.reduction?.value
             try Task.checkCancellation()
             guard connections[recipe.connection] === state, state.host?.route == host.route else { throw CancellationError() }
@@ -1309,7 +1068,7 @@ final class SSHCoordinator {
             helperDisconnected(recipe.connection, recoverable: true)
         }
         // The helper owns the original broker and authenticates its replacement in a real Native pane.
-        replacement: if launched(), let old, !own(old), !recipe.restored, let pane = runtime.views[recipe.origin]?.surface {
+        replacement: if launched(), old != nil, !recipe.restored, let pane = runtime.views[recipe.origin]?.surface {
             guard let state = connections[recipe.connection], let cleanup = state.cleanupTask,
                   let launcher = recipe.launcher, state.request.origin == launcher,
                   let source = state.source, source.owner == launcher, source.route == 0,
@@ -1448,138 +1207,7 @@ final class SSHCoordinator {
             finish(recipe.connection)
             return
         }
-        let controller = runtime.hosts.reconnect
-        controller.step(recipe.host, "checking the SSH configuration")
-        let (configuration, scope) = try await Self.verifyReconnect(recipe.shell, scope: recipe.scope, automatic: automatic)
-        let window = recipe.surfaces.compactMap { runtime.views[$0]?.window }.first
-            ?? runtime.workspace?.activeSurfaceID.flatMap { runtime.views[$0]?.window }
-            ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain && $0.sheetParent == nil }
-        let grant = automatic ? permissions.remembered(scope)
-            : await permissions.choose(scope, present: { [weak self] in await self?.newHostSelection($0, window: window) })
-        guard let grant, grant.profile != .ordinary else { throw CancellationError() }
-        try Task.checkCancellation()
-        // The helper can fail while the old master is still alive. Retire only
-        // this recipe's private master so its launcher can consume the resume.
-        if let old {
-            connections[recipe.connection]?.intentionalDisconnect = true
-            await old.master?.exit().value
-        }
-        try Task.checkCancellation()
-        let id = SSHConnectionID(try AppReplay.identity(kind: "ssh.connection", value: UUID()))
-        let folder = runtime.herdrLaunch.directory.appendingPathComponent("s-" + id.rawValue.uuidString.prefix(12))
-        _ = try await AppReplay.call("ssh.folder", folder.path) {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            return true
-        }
-        // Channels over the new master send the session environment the login's terminal had (the launcher resumes there).
-        let master = SSHMaster(executable: recipe.shell.executable, controlPath: folder.appendingPathComponent("master").path,
-                               destination: recipe.shell.destination, environment: old?.master?.environment)
-        var committed = false
-        var replacement: SSHConnectionState?
-        defer {
-            if !committed {
-                if let replacement {
-                    if connections[id] === replacement { finish(id) }
-                } else {
-                    // Authentication failed before an owner could be installed.
-                    operations += 1
-                    Task {
-                        defer { leave() }
-                        await master.exit().value
-                        try? FileManager.default.removeItem(at: folder)
-                    }
-                }
-            }
-        }
-        controller.step(recipe.host, (automatic ? "logging in with keys: ssh " : "logging in: ssh ") + recipe.shell.destination)
-        if automatic { try await SSHReconnectLogin.authenticateSilently(shell: recipe.shell, master: master, configuration: configuration) }
-        else { try await SSHReconnectLogin.authenticate(shell: recipe.shell, master: master, host: recipe.host, configuration: configuration) }
-        try Task.checkCancellation()
-        controller.step(recipe.host, "logged in; starting the Dispatch helper")
-        let request = SSHLaunchRequest(tabID: recipe.origin, token: old?.token ?? "", connectionID: id, credential: System.uuid().uuidString,
-            master: master, shell: recipe.shell, integrationScope: scope, integrationGrant: grant, origin: recipe.launcher)
-        launch(request, recovering: true) { [self] host in
-            try Task.checkCancellation()
-            guard let identity = host.identity, let account = host.account,
-                  recipe.isLogin(machine: identity.host, uid: account.uid),
-                  !recipe.surfaces.isDisjoint(with: runtime.workspace?.allSurfaceIDs ?? []),
-                  runtime.hosts.reconnect.contains(recipe.connection.rawValue) else {
-                throw HerdrFailure("The authenticated host changed or the retained tabs were closed.")
-            }
-            guard recipe.sameBoot(identity.boot) else { throw Self.restarted }
-            guard activeRequest(recipe.connection) != nil, permissions.remembered(scope) == grant else { throw CancellationError() }
-            guard let old, HostProcessWatcher.alive(recipe.launcher) else { throw HerdrFailure("The original SSH launcher closed during authentication.") }
-            connections[id]?.workspace = connections[recipe.connection]?.workspace
-            runtime.hosts.recovered(from: recipe.connection.rawValue, request: request)
-            runtime.hosts.reconnect.retain(.init(connection: id, host: recipe.host, shell: recipe.shell, scope: scope,
-                accountUID: account.uid, boot: identity.boot, origin: recipe.origin, launcher: recipe.launcher, surfaces: recipe.surfaces))
-            runtime.hosts.reconnect.shellStarting(id, replacing: recipe.connection)
-            decision(old, .init(credential: old.credential, launch: request))
-            // The launcher owns this generation even if its new shell fails to start.
-            finish(recipe.connection)
-            committed = true
-        }
-        replacement = connections[id]
-        do {
-            await connections[id]?.launchTask?.value
-            if let error = connections[id]?.launchFailure { throw error }
-            try Task.checkCancellation()
-            guard committed, let state = connections[id], state.granted == grant,
-                  state.host != nil, let greeting = state.greeting,
-                  recipe.isLogin(machine: greeting.host, uid: greeting.uid),
-                  permissions.remembered(scope) == grant else {
-                throw SSHRecoveryIncomplete("The replacement SSH shell did not start. Retry to reconnect.")
-            }
-            guard recipe.sameBoot(greeting.boot) else { throw Self.restarted }
-            // Authentication does not make retained renderers writable: their original
-            // spaces must be published and rebound by the replacement helper first.
-            if !spaces.isEmpty { runtime.hosts.reconnect.step(recipe.host, "restoring spaces") }
-            try await rebound(spaces, on: id, host: recipe.host)
-            diagnostic("SSH reconnect ready: connection=\(id), restored=\(spaces)")
-            runtime.hosts.reconnect.forget(id)
-        } catch {
-            if committed {
-                disconnect(generations: [id.rawValue])
-                let failure = HerdrFailure("The replacement SSH shell did not start. " + error.localizedDescription)
-                runtime.hosts.reconnect.shellFailed(id, error: failure)
-            }
-            // The login worked; a slow link that did not finish a later step in time is tried again (`SSHReconnectController`).
-            if automatic, SSHAutomaticFailure.transient(error) { throw SSHAutomaticFailure.interrupted(error.localizedDescription) }
-            throw error
-        }
-    }
-
-    /// The configuration check a reconnect makes before anything logs in: the connection's `ssh -G` must still be the
-    /// approved one (`scope`), and the reconnect's own login (`-f -N`,
-    /// as `SSHReconnectLogin` runs it: `automatic`, silently) must resolve to that same connection (`SSHResolvedConnection`):
-    /// `Match sessiontype none` or a Match on the command can send a master without a session elsewhere. Neither connects.
-    /// Returns the configuration (it decides the master's keepalive) and its scope.
-    nonisolated static func verifyReconnect(_ shell: SSHShell, scope expected: SSHIntegrationScope?, automatic: Bool) async throws
-        -> (configuration: String, scope: SSHIntegrationScope) {
-        let invocation = SSHInvocation(options: shell.options, destination: shell.destination, command: nil, forcedTTY: false)
-        let directory = await shell.workingDirectory
-        let configuration = await Task.detached {
-            SSHLauncherCommand.resolvedConfiguration(invocation, executable: shell.executable, directory: directory)
-        }.value
-        guard let configuration, let scope = SSHIntegrationScope(executable: shell.executable, destination: shell.destination, configuration: configuration), scope == expected else {
-            throw HerdrFailure("The SSH account or configuration changed. Open a new connection for the changed identity.")
-        }
-        // The control path takes no part in resolving (it is no Match criterion); the real one is not made yet.
-        let probe = SSHMaster(executable: shell.executable, controlPath: "none", destination: shell.destination)
-        let login = automatic ? SSHReconnectLogin.silentArguments(shell: shell, master: probe, configuration: configuration)
-            : SSHReconnectLogin.interactiveArguments(shell: shell, master: probe, configuration: configuration)
-        let actual = await Task.detached {
-            SSHLauncherCommand.resolvedConfiguration(arguments: ["-G", "-o", "ClearAllForwardings=no"] + login,
-                                                     executable: shell.executable, directory: directory)
-        }.value
-        guard let actual else { throw HerdrFailure("The SSH configuration could not be read for the reconnect. Open a new connection.") }
-        let differences = SSHResolvedConnection.differences(approved: configuration, actual: actual,
-            ignoring: automatic ? SSHResolvedConnection.silentReconnect : SSHResolvedConnection.reconnect)
-        guard differences.isEmpty else {
-            let reason = SSHResolvedConnection.reason(differences)
-            throw HerdrFailure("Dispatch cannot reconnect this connection: " + reason + ". Open a new connection.")
-        }
-        return (configuration, scope)
+        throw HerdrFailure("The original connection is no longer available.")
     }
 
     /// Until `spaces` are published and rebound on connection `id`'s helper (019's latency-scaled bound), or why not.
@@ -1622,56 +1250,20 @@ final class SSHCoordinator {
             connections[id]?.launchTask?.cancel()
             retain(id)
             helperDisconnected(id, recoverable: true)
-            // A typed host's route closed in helperDisconnected, which ends its master (finish).
-            if let request = activeRequest(id), own(request) {
-                let pending = connections[id]?.cleanupTask
-                connections[id]?.cleanupTask = Task {
-                    await pending?.value
-                    await request.master?.exit().value
-                }
-            }
         }
     }
     @discardableResult
-    func reset(pending: [SSHLaunchRequest] = []) -> Task<Void, Never> {
-        // Release launchers waiting for recovery back to their local shell.
-        for request in requests.values {
-            decision(request, .init(credential: request.credential, exitStatus: 130))
-        }
-        // A ready mailbox request can race with reset before bootstrap owns it.
-        // The connecting announcement carries the same private path/credential.
-        let unowned = pending.filter { connections[$0.connectionID] == nil }
-        for request in unowned { decision(request, .init(credential: request.credential, exitStatus: 130)) }
+    func reset() -> Task<Void, Never> {
         let cleanup = stop()
         scopeHosts.removeAll(); terminalScopes.removeAll()
         permissions.resetAll()
-        operations += 1
-        let pending = Task {
-            defer { leave() }
-            for request in unowned {
-                await request.finish()
-            }
-        }
-        return Task {
-            await pending.value
-            await cleanup.value
-        }
+        return cleanup
     }
 
-    func resetHost(_ host: HostID, generations: Set<UUID>, surfaces: Set<UUID>, pending: [SSHLaunchRequest]) {
+    func resetHost(_ host: HostID, generations: Set<UUID>, surfaces: Set<UUID>) {
         let entries = integrationEntries(for: host)
-        let unowned = pending.filter { connections[$0.connectionID] == nil }
         for id in Array(requests.keys) where generations.contains(id.rawValue) {
-            if let request = activeRequest(id) { decision(request, .init(credential: request.credential, exitStatus: 130)) }
             finish(id)
-        }
-        for request in unowned {
-            decision(request, .init(credential: request.credential, exitStatus: 130))
-            operations += 1
-            Task {
-                defer { leave() }
-                await request.finish()
-            }
         }
         for entry in entries { permissions.reset(entry.scope) }
         scopeHosts[host] = nil

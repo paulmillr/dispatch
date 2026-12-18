@@ -206,33 +206,23 @@ final class TerminalPresenceTests: RecordedCase {
         presence.start()
         XCTAssertEqual(feed.record.attachments.first?.columns, 60)
         XCTAssertEqual(feed.record.attachments.first?.rows, 20)
-        try await TestSupport.eventually { !feed.record.screens.isEmpty }
-        let screen = try XCTUnwrap(feed.record.screens.last)
-        XCTAssertTrue(screen.text.hasPrefix("$ claude\n> try \"fix the tests\""), screen.text)
-        XCTAssertEqual(screen.row, 1)
-        XCTAssertEqual(screen.column, 2)
-        XCTAssertTrue(screen.faintTail, "The suggestion after the cursor is faint")
+        try await TestSupport.eventually { self.screen(presence).hasPrefix("$ claude\n> try \"fix the tests\"") }
         presence.stop()
         XCTAssertEqual(feed.record.detaches, 1)
     }
 
-    /// Many small outputs (tmux sends one per `%output` line) become few parse batches and few publications;
-    /// every byte arrives and the last screen is published.
+    /// Many small outputs become few parse batches; every byte arrives and the last screen is drawn.
     func testSmallOutputsAreCoalescedAndPublicationsThrottled() async throws {
         let line = "0123456789abcdefghijklmnopqr\n"  // 29 bytes, the spike's average tmux frame
         let count = 20_000
         let output = Data(String(repeating: line, count: count).utf8) + Data("\u{1B}[H\u{1B}[2Jdone".utf8)
         let feed = ScriptedTerminalFeed(output: output, options: .init(chunk: 29))
         let presence = TerminalPresence(feed: feed, grid: (columns: 40, rows: 10), configuration: TerminalConfiguration())
-        let started = ContinuousClock.now
         presence.start()
         try await TestSupport.eventually(timeout: .seconds(30)) { presence.session.frameStats().bytesFed == output.count }
-        let elapsed = ContinuousClock.now - started
         let stats = presence.session.frameStats()
         XCTAssertLessThan(stats.batches, count, "Coalesced: \(stats.batches) batches for \(count) events (the ratio depends on timing)")
-        try await TestSupport.eventually { feed.record.screens.last?.text == "done" }
-        let allowed = Int(elapsed / TerminalPresence.publishInterval) + 3
-        XCTAssertLessThanOrEqual(feed.record.screens.count, allowed)
+        try await TestSupport.eventually { self.screen(presence) == "done" }
         presence.stop()
     }
 
@@ -285,38 +275,6 @@ final class TerminalPresenceTests: RecordedCase {
         XCTAssertEqual(UIPasteboard.general.string, "kept")
         XCTAssertEqual(presence.configuration.config().clipboardWrite.rawValue, "deny")
         presence.stop()
-    }
-
-    func testScrollbackFollowsTheBackendKind() {
-        XCTAssertEqual(TerminalScrollback(multiplexer: "tmux"), .client)
-        XCTAssertEqual(TerminalScrollback(multiplexer: "herdr"), .server)
-        XCTAssertEqual(TerminalScrollback(multiplexer: "native"), .unknown)
-        XCTAssertEqual(TerminalScrollback(multiplexer: nil), .unknown)
-        var tmux = TerminalScrollModel(scrollback: .client)
-        XCTAssertEqual(tmux.route(5, local: .init(above: 2, below: 0)), .init(local: 5), "tmux: never the server")
-        var herdr = TerminalScrollModel(scrollback: .server)
-        XCTAssertEqual(herdr.server, .available)
-        XCTAssertEqual(herdr.route(5, local: .init(above: 0, below: 0)), .init(server: 5))
-        herdr.reattached()
-        XCTAssertEqual(herdr.serverOffset, 0)
-        XCTAssertEqual(herdr.server, .available, "Who owns history survives a reattach")
-    }
-
-    /// Chat opens a presence knowing only its node; the Terminal segment's open names the backend, so a tmux terminal
-    /// scrolls its own history from the first line instead of sending every step of the first swipe to the server.
-    func testAPresenceMadeWithoutItsBackendLearnsItFromTheSegment() {
-        let presences = TerminalPresences()
-        let key = TerminalPresences.Key(host: UUID(), node: "app:%5")
-        let presence = presences.open(key, feed: ScriptedTerminalFeed(output: Data()))
-        XCTAssertEqual(presence.scroll.server, .unknown)
-        XCTAssertTrue(presences.open(key, feed: ScriptedTerminalFeed(output: Data()), scrollback: .client) === presence)
-        XCTAssertEqual(presence.scrollback, .client)
-        XCTAssertEqual(presence.scroll.route(5, local: .init(above: 2, below: 0, programTakesWheel: true)), .init(local: 5))
-        var answered = TerminalScrollModel()
-        _ = answered.answered(.server, for: .init(server: 1))
-        answered.learn(.client)
-        XCTAssertEqual(answered.server, .available, "What the server answered stays")
-        presences.close(key)
     }
 
     /// A long tmux history is replayed as one output larger than the old 8 MiB inbox: the attachment survives it.
@@ -432,7 +390,6 @@ final class TerminalPresenceTests: RecordedCase {
         func send(_ input: Data) {}
         func resize(_ size: TerminalFeedSize) {}
         func scroll(_ request: TerminalScrollRequest) async -> TerminalScrollResult { .failed }
-        func publish(_ screen: TerminalScreen) {}
     }
 
 }
@@ -485,7 +442,6 @@ extension TerminalPresenceTests {
         let presences = TerminalPresences()
         let key = TerminalPresences.Key(host: record.id, node: "shell:\(System.uuid().uuidString)")
         let presence = presences.open(key, feed: MobilePaneFeed(route: opener.route, terminal: UInt64(pane), clipboardWrite: true))
-        XCTAssertEqual(presence.scrollback, .server, "the helper keeps the shell's history")
         XCTAssertTrue(calls().isEmpty, "nothing opened before anyone uses it")
         presences.retain(key)
         try await TestSupport.eventually { presence.attached }

@@ -164,10 +164,10 @@ extension ChatCoordinator {
             // conversation (reopened as its binding changed: its transcript appeared) is not loading: what the reopen
             // reads merges by record, and blocking it meanwhile blocked the picker and the composer after a turn.
             session.loadingHistory = page.history_pending && conversation != nil && (shown != conversation || session.turns.isEmpty)
-            session.transcriptAvailable = !page.history_pending && page.history_error == nil
+            session.transcriptAvailable = !page.history_pending
             session.helperEarlier = page.earlier
             session.hasEarlier = page.earlier != nil
-            session.status = page.history_error?.localizedDescription ?? page.state_error?.localizedDescription
+            session.status = page.state_error?.localizedDescription
             if let error = page.state_error, error.code == "setup" {
                 session.active = false
                 var status = error.localizedDescription
@@ -252,7 +252,6 @@ extension ChatCoordinator {
             if session.starting { session.starting = false }
             if session.nativeActivity != state.activity { session.nativeActivity = state.activity }
             if !state.busy, state.dialog == nil, session.retiredInteraction { session.retiredInteraction = false }
-            if session.activityCheck != nil { session.activityCheck = nil }
             if let model = state.model {
                 session.applyConfiguration(model: model, effort: state.effort)
             }

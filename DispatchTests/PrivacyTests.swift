@@ -60,23 +60,6 @@ import XCTest
         XCTAssertFalse(SecureKeyboardEntry.engaged, "The prompt's terminal lost the keyboard")
     }
 
-    /// A password prompt is what `getpass` leaves on the tty: lines collected, nothing echoed. A raw TUI is not one.
-    func testPasswordInputIsCanonicalModeWithoutEcho() throws {
-        var (master, slave) = (Int32(-1), Int32(-1))
-        XCTAssertEqual(openpty(&master, &slave, nil, nil, nil), 0)
-        defer { close(master); close(slave) }
-        var modes = termios()
-        XCTAssertEqual(tcgetattr(slave, &modes), 0)
-        XCTAssertFalse(Pty.passwordInput(master), "A new tty echoes")
-        modes.c_lflag &= ~tcflag_t(ECHO)
-        XCTAssertEqual(tcsetattr(slave, TCSANOW, &modes), 0)
-        XCTAssertTrue(Pty.passwordInput(master))
-        modes.c_lflag &= ~tcflag_t(ICANON)
-        XCTAssertEqual(tcsetattr(slave, TCSANOW, &modes), 0)
-        XCTAssertFalse(Pty.passwordInput(master), "Raw mode: a full-screen program")
-        XCTAssertFalse(Pty.passwordInput(-1))
-    }
-
     /// With previews hidden, a banner says only that an agent needs you: neither the pane, its folder nor the reply.
     func testHiddenNotificationPreviewsShowOnlyAPlaceholder() {
         let category = AttentionCoordinator.category

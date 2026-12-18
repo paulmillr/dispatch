@@ -176,7 +176,6 @@ final class FilesModeTests: RecordedCase {
         files.switchMode(id, to: .terminal)
         XCTAssertEqual(decision, .terminal, "Chat's requests give way to the terminal, as chat → terminal does")
         XCTAssertNil(session.submissionFailure)
-        XCTAssertNil(session.nativePrompt)
 
         chat.receiveHelper(.state(state()), session: session)
         XCTAssertEqual(files.mode(for: id), .terminal, "The agent's next state must not reopen chat over the terminal")

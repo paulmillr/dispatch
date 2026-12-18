@@ -88,8 +88,6 @@ struct SpaceHoverDetails: Equatable {
             return session.agentTitle + " · Integration unavailable"
         } else if let session = sessions.first(where: { $0.terminalAttention != nil }) {
             return session.agentTitle + " · Needs attention"
-        } else if let session = sessions.first(where: { $0.activityCheck != nil }) {
-            return session.agentTitle + " · Checking activity"
         } else if let program, program.state != .working { return program.summary }
         else if let session = sessions.first(where: \.busy) {
             return session.agentTitle + " · " + (session.nativeActivity ?? "Working")

@@ -316,7 +316,4 @@ final class MobilePaneFeed: TerminalFeed, Sendable {
                 column: UInt16(clamping: column), row: UInt16(clamping: row), x: Int32(clamping: x), y: Int32(clamping: y)), key: object)
         }
     }
-
-    // to delete: terminals.publish. The helper already has the parsed screen used for chat verification.
-    func publish(_ screen: TerminalScreen) {}
 }

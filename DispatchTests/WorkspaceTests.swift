@@ -24,9 +24,7 @@ final class WorkspaceTests: RecordedCase {
         defer { AppReplay.retire { hosts.stop(); runtime.workspace = previous } }
         workspace.newLocalSpace()
         let typed = try XCTUnwrap(workspace.activeTab?.id)
-        let request = SSHLaunchRequest(tabID: typed, token: "test", connectionID: SSHConnectionID(), credential: "test",
-            master: SSHMaster(executable: "/usr/bin/ssh", controlPath: "/tmp/unused", destination: "fixture"),
-            shell: SSHShell(destination: "fixture"))
+        let request = SSHLaunchRequest(tabID: typed, connectionID: SSHConnectionID(), shell: SSHShell(destination: "fixture"))
         hosts.began(request)
         let greeting = SSHGreeting(version: 1, host: "fixture", boot: "test", uid: 501,
                                    home: "/home/user.guest", capabilities: [])
@@ -55,9 +53,7 @@ final class WorkspaceTests: RecordedCase {
         let typed = try XCTUnwrap(workspace.activeTab?.id)
         workspace.updateTab(typed, directory: "/tmp/project")
         XCTAssertEqual(workspace.current?.name, "project")
-        hosts.began(SSHLaunchRequest(tabID: typed, token: "test", connectionID: SSHConnectionID(), credential: "test",
-            master: SSHMaster(executable: "/usr/bin/ssh", controlPath: "/tmp/unused", destination: "fixture"),
-            shell: SSHShell(destination: "fixture")))
+        hosts.began(SSHLaunchRequest(tabID: typed, connectionID: SSHConnectionID(), shell: SSHShell(destination: "fixture")))
         XCTAssertEqual(workspace.current?.name, "project")
         workspace.updateTab(typed, directory: "/srv/remote")
         XCTAssertEqual(workspace.current?.name, "remote")

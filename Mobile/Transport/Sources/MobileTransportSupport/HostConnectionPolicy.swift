@@ -1,9 +1,7 @@
 import Foundation
+import MobileTransport
 
-/// The reconnect policy's verdicts on the engine's errors, as upstream 0.1.10 has them
-/// (Sources/MobileTransport/HostConnection.swift:239). Our reconnect loop is the app's (Integration/HostConnection.swift,
-/// over the helper's ssh.open, whose refusals the helper decides: helper/ssh transport.rs `login`); this one says which
-/// engine errors are final, what the package's tests check the engine against.
+/// The reconnect policy's verdicts on the engine's errors, used by the transport test suite.
 public enum HostConnectionPolicy: Sendable {
   /// SSH refusals and bootstrap failures need the user; everything else (network) is retried.
   public static func refused(_ error: any Error) -> Bool {

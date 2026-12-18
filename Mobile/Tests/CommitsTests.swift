@@ -489,22 +489,10 @@ extension CommitsTests {
 }
 
 extension CommitsTests {
-    func testTheLogArgumentsAreTheMacs() {
-        let page = GitCommands.log(scope: .branch, match: .message("router"), skip: 200, count: 200, tip: "abc1234")
-        XCTAssertEqual(page, ["log", "-n", "200", "--skip=200", GitCommands.format, "--date=unix",
-                              "--grep=router", "--regexp-ignore-case", "--fixed-strings", "abc1234"])
-        XCTAssertEqual(GitCommands.raw(page), ["log", "-n", "200", "--skip=200", "--pretty=raw",
-                                               "--grep=router", "--regexp-ignore-case", "--fixed-strings", "abc1234"])
-        XCTAssertEqual(GitCommands.log(scope: .all, match: .author("Sam"), skip: 0, count: 5, tip: "abc1234"),
-                       ["log", "-n", "5", "--skip=0", GitCommands.format, "--date=unix", "--all",
-                        "--author=Sam", "--regexp-ignore-case", "--fixed-strings"], "every ref, from no tip")
-        XCTAssertEqual(GitCommands.fileDiff("c81a2f4", mergeParent: nil, paths: GitCommands.paths("a[1].ts", old: nil)).diff,
-                       ["show", "--format=", "-U3", "c81a2f4", "--", ":(literal)a[1].ts"])
-        XCTAssertEqual(GitCommands.fileDiff("9b7ac11", mergeParent: "41f0d9a", paths: ["a.ts"]).stat,
-                       ["diff", "--stat", "41f0d9a", "9b7ac11", "--", "a.ts"])
-        XCTAssertNil(GitCommands.checked("--all"), "only a hash reaches git where a commit is asked")
-        XCTAssertNil(GitCommands.checked("HEAD~1"))
-        XCTAssertEqual(GitCommands.checked("c81a2f4"), "c81a2f4")
+    func testTheLogArgumentsAreTheMacs() throws {
+        XCTAssertThrowsError(try GitQueries.checked("--all"), "only a hash reaches git where a commit is asked")
+        XCTAssertThrowsError(try GitQueries.checked("HEAD~1"))
+        XCTAssertEqual(try GitQueries.checked("c81a2f4"), "c81a2f4")
     }
 }
 

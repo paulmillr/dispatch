@@ -1,14 +1,7 @@
 import Foundation
+import MobileTransport
 
-/// A remote command on its own session channel. The engine hands over one end of a socketpair: stdin
-/// is written to it, stdout read from it, and the engine pumps both with backpressure (it reads the
-/// socket only as fast as the SSH window allows, and the channel only as fast as the socket drains).
-/// Iterate the exec for output (each `next()` is one read: a slow reader stops the remote writer),
-/// `write` stdin, `finishInput` for EOF, then `exitStatus()`. Or take the descriptor itself
-/// (`takeFileDescriptor`) and hand it to `HelperConnection`. The exec starts once its request is sent, before the
-/// server's reply, so what is written at once leaves with it where the channel's window allows (not with OpenSSH,
-/// which grants the window once the command started); a refused request ends the exec instead (`exitStatus()`
-/// throws `commandFailed(status: -1, …)`, the socket reads end of file).
+/// A remote command on its own session channel.
 public final class SSHExec: AsyncSequence, Sendable {
   public enum Output: Sendable, Equatable {
     case stdout(Data)
@@ -41,8 +34,7 @@ public final class SSHExec: AsyncSequence, Sendable {
     descriptor.finishWriting()
   }
 
-  /// The exit status once the command ended (a signal reports 128). Throws `commandFailed(status: -1, …)` when the
-  /// server refused the exec request, `channelClosed` when the channel or connection ended without a status.
+  /// The exit status once the command ended (a signal reports 128).
   public func exitStatus() async throws -> Int32 {
     try await state.exitStatus(refusal: true)
   }
@@ -61,9 +53,7 @@ public final class SSHExec: AsyncSequence, Sendable {
     descriptor.close()
   }
 
-  /// Hands the socket over (for `HelperConnection(read:write:)`): this exec no longer reads or closes it. Nothing
-  /// iterates it any more, so stderr is no longer queued for iteration; `stderr` keeps its first 64 KiB. nil once
-  /// closed, and while a read or write is in flight (take it before using the exec).
+  /// Hands the socket over: this exec no longer reads or closes it.
   public func takeFileDescriptor() -> Int32? {
     let fd = descriptor.take()
     if fd != nil { state.stopQueueing() }
@@ -75,7 +65,6 @@ public final class SSHExec: AsyncSequence, Sendable {
     public mutating func next() async throws -> Output? {
       if let chunk = exec.state.nextStderr() { return .stderr(chunk) }
       if let data = try await exec.state.output(exec.descriptor) { return .stdout(data) }
-      // stdout ended and the channel too: every stderr chunk arrived before the exit callback.
       return exec.state.nextStderr().map(Output.stderr)
     }
   }
@@ -85,14 +74,10 @@ public final class SSHExec: AsyncSequence, Sendable {
 
 /// An exec's or a shell's channel events from the engine, kept for the exec, its iterator and `exitStatus()`.
 final class ExecState: EngineChannelEvents, @unchecked Sendable {
-  /// The caller's end of the socketpair, or why the channel did not open.
   let started = Once<Result<Int32, SSHTransportError>>()
-  /// How the channel ended.
   let ended = Once<EngineExit>()
   private let lock = NSLock()
   private var pendingStderr: [Data] = []
-  /// Off once the descriptor is handed over: a channel that lives as long as the connection (the helper's) would
-  /// otherwise keep every byte the host writes to stderr.
   private var queueing = true
   private var allStderr = Data()
   private var stdoutEnded = false
@@ -121,8 +106,6 @@ final class ExecState: EngineChannelEvents, @unchecked Sendable {
 
   func exited(_ exit: EngineExit) { ended.set(exit) }
 
-  /// The next chunk `descriptor` reads (the iterators' `next()`); nil once it read end of file, or was closed or handed
-  /// over, and the channel ended.
   func output(_ descriptor: Descriptor) async throws -> Data? {
     if !lock.withLock({ stdoutEnded }), let data = try await descriptor.read() {
       if !data.isEmpty { return data }
@@ -132,8 +115,6 @@ final class ExecState: EngineChannelEvents, @unchecked Sendable {
     return nil
   }
 
-  /// How the channel ended as `exitStatus()` reports it: the status (its bit pattern), 128 for a signal; else
-  /// `channelClosed`, or for a refusal `commandFailed(status: -1, <message>)` when `refusal` (an exec's).
   func exitStatus(refusal: Bool) async throws -> Int32 {
     switch await ended.value {
     case .status(let status): return Int32(bitPattern: status)
@@ -144,26 +125,18 @@ final class ExecState: EngineChannelEvents, @unchecked Sendable {
   }
 }
 
-/// The socket end Swift owns until it is closed or handed over. Every operation holds the number open while it runs:
-/// `close()` shuts the socket down at once (a blocked read or write returns) but frees the number only when the last
-/// operation in flight finished. Otherwise a read or write queued on `Blocking` could run after the close, on a
-/// number the system has given to the next socket opened (a new shell, another host's channel), and steal its bytes
-/// or write keystrokes into it.
+/// The socket end Swift owns until it is closed or handed over.
 final class Descriptor: @unchecked Sendable {
   private let lock = NSLock()
-  /// nil once closed or handed over: no operation starts after that.
   private var value: Int32?
   private var users = 0
-  /// Closed, but still in use: the last operation closes it.
   private var closing: Int32?
 
   init(_ fd: Int32) { value = fd }
-  /// No operation is in flight here: each one retains the descriptor until it finished.
   deinit { if let fd = value ?? closing { Darwin.close(fd) } }
 
   var fd: Int32? { lock.withLock { value } }
 
-  /// Hands the number over; nil (and nothing changes) when it is closed or an operation is in flight.
   func take() -> Int32? {
     lock.withLock {
       guard users == 0 else { return nil }
@@ -172,8 +145,6 @@ final class Descriptor: @unchecked Sendable {
     }
   }
 
-  /// Shuts the socket down (a read or write blocked on another thread returns) and closes the number once no
-  /// operation uses it. Both happen under the lock, so neither can touch a number that was already reused.
   func close() {
     lock.withLock {
       guard let fd = value else { return }
@@ -183,7 +154,6 @@ final class Descriptor: @unchecked Sendable {
     }
   }
 
-  /// Runs `body` with the number, which stays open until `body` returns; nil when closed or handed over.
   @discardableResult
   func using<T>(_ body: (Int32) throws -> T) rethrows -> T? {
     guard let fd = acquire() else { return nil }
@@ -209,13 +179,10 @@ final class Descriptor: @unchecked Sendable {
     }
   }
 
-  /// Sends EOF (`shutdown(SHUT_WR)`).
   func finishWriting() {
     using { _ = shutdown($0, SHUT_WR) }
   }
 
-  /// Writes all of `data`; suspends while the socket (and so the SSH window) is full. Throws `channelClosed` once the
-  /// descriptor is closed or handed over, or when the socket is shut down.
   func write(_ data: Data) async throws {
     guard let fd = acquire() else { throw SSHTransportError.channelClosed }
     try await Blocking.run { [self] in
@@ -234,12 +201,10 @@ final class Descriptor: @unchecked Sendable {
     }
   }
 
-  /// One read of up to 256 KiB: empty at end of file (or on an error), nil once the descriptor is closed or handed over.
   func read() async throws -> Data? {
     guard let fd = acquire() else { return nil }
     return try await Blocking.run { [self] () -> Data in
       defer { release() }
-      // A copy of what was read: a slice of the buffer would keep all 256 KiB alive for every chunk the caller holds.
       return withUnsafeTemporaryAllocation(byteCount: 256 * 1024, alignment: 1) { bytes in
         var count: Int
         repeat { count = Darwin.read(fd, bytes.baseAddress, bytes.count) } while count < 0 && errno == EINTR

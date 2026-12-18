@@ -443,22 +443,9 @@
       // A retained tab may still show the same number. Prefer the renderer attached on this route.
       if let tab = assigned[terminal], let pane = TerminalRuntime.shared.views[tab]?.surface as? PaneBackend,
         pane.route == route, pane.pane.map(UInt64.init) == terminal, pane.state != nil,
-        let owner = Self.receiver(of: terminal, attached: assigned, connected: [tab], shown: shown,
-          showing: { id in tabs.first { $0.id == id }?.terminal }) { return owner }
+        tabs.first(where: { $0.id == tab })?.terminal == terminal { return tab }
       return shown ?? preparingCloses[terminal]?.tabs.first { $0.terminal == terminal }?.id
         ?? assigned[terminal] ?? carriers.values.first { $0.key.pane == terminal }?.value.id
-    }
-
-    /// The tab whose renderer receives `terminal`'s output: the one that attached it here (it had
-    /// that terminal's snapshot) while it still shows it, else the first tab showing it. A retained
-    /// tab can keep a terminal id an earlier helper process gave another pane: as the first tab
-    /// with that id it would get this pane's output on a renderer that never had its snapshot.
-    static func receiver(
-      of terminal: UInt64, attached: [UInt64: UUID], connected: Set<UUID>, shown: UUID?,
-      showing: (UUID) -> UInt64?
-    ) -> UUID? {
-      if let tab = attached[terminal], connected.contains(tab), showing(tab) == terminal { return tab }
-      return shown
     }
 
     func terminal(of tab: UUID) -> UInt64? {

@@ -27,8 +27,6 @@ struct ChatAttachment: Codable, Equatable, Hashable, Identifiable, Sendable {
     static let limit = 8 << 20
     /// Attachments one message may carry (the helper's `chat.send` limit).
     static let maximumCount = 10
-    /// The hello feature that offers `attachments.put`/`attachments.read` and `attachments` on `chat.send`/`queue.add`.
-    static let feature = "chat.attachments"
 
     /// `attachments` keep their thumbnails from `earlier` (the same message as the app sent it), matched by path, else
     /// by position among the earlier ones of the same kind not matched yet (a transcript names images without the

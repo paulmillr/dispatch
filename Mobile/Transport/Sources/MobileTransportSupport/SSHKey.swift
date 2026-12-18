@@ -1,9 +1,9 @@
 import CryptoKit
 import Foundation
+import MobileTransport
+import SSHEngine
 
-/// A user key ready to sign. Imported OpenSSH files are parsed and held by the engine (the private
-/// material never comes back to Swift); CryptoKit keys, Secure Enclave keys included, sign in Swift
-/// when the engine asks, and only their public half crosses the FFI.
+/// A user key ready to sign.
 public struct SSHKey: Sendable {
   public enum Kind: String, Sendable, Hashable {
     case ed25519 = "ssh-ed25519"
@@ -19,12 +19,8 @@ public struct SSHKey: Sendable {
   public typealias Signer = @Sendable (Data) async throws -> Data
 
   public let kind: Kind
-  /// The OpenSSH public key line (`type base64`, then the file's comment for an imported file that has one), what goes
-  /// into `authorized_keys`.
   public let publicKey: String
-  /// `SHA256:` fingerprint, as `ssh-keygen -lf` prints it (M8a's key list).
   public let fingerprint: String
-  /// Backed by the Secure Enclave (signing needs the device; the key cannot be exported).
   public let hardwareBacked: Bool
 
   enum Backing: Sendable {
@@ -33,15 +29,10 @@ public struct SSHKey: Sendable {
   }
   let backing: Backing
 
-  /// An OpenSSH private key file (ED25519, ECDSA P-256/384/521, RSA), plain or passphrase-encrypted, or
-  /// a PEM/PKCS#8 file. Parsed and decrypted by the engine `SSHTransportEngine.preferred` names, whose connections
-  /// alone can log in with it.
   public static func openSSH(_ file: Data, passphrase: String? = nil) throws -> SSHKey {
     try openSSH(file, bytes: passphrase?.utf8)
   }
 
-  /// The same with the passphrase as bytes (from the Keychain, never a `String`). The caller owns `file` and
-  /// `passphrase` and wipes them.
   public static func openSSH(_ file: Data, passphrase: Data?) throws -> SSHKey {
     try openSSH(file, bytes: passphrase)
   }
@@ -56,7 +47,7 @@ public struct SSHKey: Sendable {
   }
 
   private static func parse(_ file: Data, _ passphrase: UnsafePointer<CChar>?) throws -> SSHKey {
-    let key = try SSHTransportEngine.preferred.backend.parseKey(file, passphrase: passphrase)
+    let key = try SwiftEngine(connector: SSHClient.connector()).parseKey(file, passphrase: passphrase)
     let algorithm = key.algorithm
     guard let kind = Kind(rawValue: algorithm) else { throw SSHTransportError.unsupportedAuthentication(algorithm) }
     return SSHKey(kind: kind, publicKey: key.publicKey, fingerprint: key.fingerprint, hardwareBacked: false,
@@ -86,7 +77,7 @@ public struct SSHKey: Sendable {
   }
   #endif
 
-  /// Any other external signer (a Keychain-held key): its SSH public key blob and a raw signer.
+  /// Any other external signer: its SSH public key blob and a raw signer.
   public init(kind: Kind, publicKeyBlob blob: Data, hardwareBacked: Bool, sign: @escaping Signer) {
     self.init(kind: kind, publicKey: kind.rawValue + " " + blob.base64EncodedString(),
               fingerprint: SSHFingerprint.sha256(blob: blob), hardwareBacked: hardwareBacked,
@@ -113,5 +104,14 @@ public struct SSHKey: Sendable {
 enum SSHFingerprint {
   static func sha256(blob: Data) -> String {
     "SHA256:" + Data(SHA256.hash(data: blob)).base64EncodedString().replacingOccurrences(of: "=", with: "")
+  }
+}
+
+extension Data {
+  /// SSH wire string: u32 length then bytes.
+  mutating func appendSSHString(_ bytes: Data) {
+    var length = UInt32(bytes.count).bigEndian
+    Swift.withUnsafeBytes(of: &length) { append(contentsOf: $0) }
+    append(bytes)
   }
 }

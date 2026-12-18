@@ -19,7 +19,6 @@ final class TerminalRuntime {
     lazy var files: FilesCoordinator = FilesCoordinator { [weak self] in self?.chat }
     /// What programs in each terminal report about themselves (OSC 7501).
     let programs: ProgramStatusStore = ProgramStatusStore()
-    let herdrLaunch: HerdrLaunch = HerdrLaunch()
     let ssh: SSHCoordinator = SSHCoordinator()
     lazy var hosts: HostCoordinator = HostCoordinator(runtime: self)
     var preferences: Preferences = Preferences()
@@ -147,11 +146,9 @@ final class TerminalRuntime {
         chat.start()
         installFileTransfers()
         let resources = System.resources
-        herdrLaunch.renew()
         do {
             try ssh.start()
             setenv("GHOSTTY_RESOURCES_DIR", resources.appendingPathComponent("ghostty").path, 1)
-            herdrLaunch.sshAskpass = { [weak self] request in self?.hosts.reconnect.ask(request) }
         } catch { self.error = error.localizedDescription; return }
         do {
             let text = try makeConfig(preferences), dark = isDark(preferences)
@@ -160,7 +157,6 @@ final class TerminalRuntime {
             self.config = config
             ChatThemeStore.shared.current = ChatTheme(config: config, preferences: preferences)
             helpers[.local] = HelperWorkspace(workspace: workspace)
-            hosts.start()
             started = true
         } catch { self.error = error.localizedDescription }
     }
@@ -278,11 +274,7 @@ final class TerminalRuntime {
     /// Every tab is a helper pane drawn by its view (pty.*); its owning helper starts it.
     func view(for tab: TerminalTab) -> TerminalView {
         if let view = views[tab.id] { return view }
-        // Kitty file/shared-memory media may read this Mac only for output produced on it: not a remote
-        // helper's space, not a space whose host is elsewhere, not an SSH tab.
-        let space = workspace?.spaces.first { $0.tabs.contains { $0.id == tab.id } }
-        let local = tab.machine == .local && space?.remote == nil && (space?.hostID ?? .local) == .local
-        let view = TerminalView(id: tab.id, directory: tab.directory, machine: tab.machine, allowHostMedia: local)
+        let view = TerminalView(id: tab.id, directory: tab.directory, machine: tab.machine)
         views[tab.id] = view
         if let helper = workspace?.helper(containing: tab.id) {
             helper.prepare(tab)
@@ -376,7 +368,7 @@ final class TerminalRuntime {
         for id in ids {
             // Kept for Restore of a detached tab, which comes back with the same id (`FilesCoordinator.restoreViews`).
             files.retainView(id)
-            ssh.closeTab(id); hosts.close(id); herdrLaunch.close(id); chat.close(id); files.forget(id); programs.close(id); views.removeValue(forKey: id)?.destroy()
+            ssh.closeTab(id); hosts.close(id); chat.close(id); files.forget(id); programs.close(id); views.removeValue(forKey: id)?.destroy()
         }
         prune()
     }
@@ -402,7 +394,6 @@ final class TerminalRuntime {
                   space.remote == nil, let helper = workspace?.helper(space), let terminal = tab.terminal else { return nil }
             return helper.close(terminal, policy: .terminate)
         }
-        let pending = hosts.pendingLaunches
         hosts.disconnectOrdinarySSH()
         hosts.stop()
         workspace?.updateLayout { next in
@@ -412,17 +403,14 @@ final class TerminalRuntime {
         }
         close(tabs.flatMap { [$0.id] + $0.surfaceIDs })
         close(Array(remote.subtracting(workspace?.allSurfaceIDs ?? [])))
-        let cleanup = ssh.reset(pending: pending)
+        let cleanup = ssh.reset()
         SSHStatisticsStore.shared.reset()
         HostBackendCache.shared.resetRemote()
         workspace?.hosts.reset()
         await cleanup.value
         for terminal in terminals { await terminal.value }
-        await hosts.resetDiscoveryCache()
         if engine != nil {
-            herdrLaunch.renew()
             try ssh.start()
-            hosts.start()
             if workspace?.spaces.isEmpty == true { workspace?.newSpace(on: .local, backend: .native) }
         }
     }
@@ -449,7 +437,6 @@ final class TerminalRuntime {
     }
 
     func setActive(_ active: Bool) {
-        engine?.setActive(active)
         for view in views.values { view.updateFocus() }
     }
 
@@ -475,11 +462,10 @@ final class TerminalRuntime {
             close(Array(views.keys))
             engine = nil
             config = nil
-            let launcherCleanup = herdrLaunch.stop(after: cleanup)
             let operations = chat.operations
             // In order; `stopping` names the part still running (the quit deadline reports it).
             let parts: [(String, () async -> Void)] = [
-                ("SSH masters and launchers", { await cleanup.value; await launcherCleanup.value }),
+                ("SSH connections", { await cleanup.value }),
                 ("chat operations", { await operations.wait() }),
                 ("chat integrations", { await self.chat.integrationChanges?.value }),
                 ("terminal operations", { for task in workspaceStops { await task.value } }),

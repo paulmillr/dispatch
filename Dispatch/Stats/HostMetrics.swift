@@ -1,5 +1,4 @@
 import AppKit
-import Darwin
 import Observation
 
 struct HostProcess: Identifiable, Codable, Sendable {
@@ -33,13 +32,7 @@ struct HostSample: Codable, Sendable {
     var receivedPerSecond: Double = 0
     var sentPerSecond: Double = 0
     var uptime: Double = 0
-    var diskUsed: UInt64 { diskTotal - min(diskFree, diskTotal) }
     var memoryPercent: Double { memoryTotal > 0 ? Double(memoryUsed) / Double(memoryTotal) * 100 : 0 }
-    var diskPercent: Double { diskTotal > 0 ? Double(diskUsed) / Double(diskTotal) * 100 : 0 }
-    var topCPU: [HostProcess] { Array(processes.filter { $0.cpu != nil }.sorted { ($0.cpu ?? 0) > ($1.cpu ?? 0) }.prefix(5)) }
-    var topMemory: [HostProcess] { Array(processes.sorted { $0.memory > $1.memory }.prefix(5)) }
-    static func bytes(_ bytes: UInt64) -> String { String(format: "%.1f GiB", Double(bytes) / 1_073_741_824) }
-    var uptimeText: String { "up \(Int(uptime) / 86400)d \(Int(uptime) / 3600 % 24)h" }
 }
 
 /// Whether the user can see Dispatch: it is the active app and one of its windows is on screen, not wholly covered.
@@ -75,7 +68,7 @@ struct HostSampler: Sendable {
     private let reader = Stats.Reader()
 
     mutating func sample(includeStorage: Bool = true, includeProcesses: Bool = true) async throws -> HostSample {
-        var value = try await HelperStatistics.sample(reader: reader, includeStorage: includeStorage, includeProcesses: includeProcesses)
+        var value = Stats.host(try await reader.next(), storage: includeStorage, processes: includeProcesses)
         if !sampled {
             value.cpuAvailable = false; value.networkAvailable = false
             sampled = true
@@ -271,6 +264,6 @@ private actor HostSamplingWorker {
 private actor HostDiskSamplingWorker {
     private let reader = Stats.Reader()
     func sample() async throws -> HostSample {
-        try await HelperStatistics.storage(reader: reader)
+        Stats.host(try await reader.next(), storage: true, processes: false)
     }
 }

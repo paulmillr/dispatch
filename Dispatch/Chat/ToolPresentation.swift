@@ -127,7 +127,7 @@ struct ToolPresentation: Sendable {
         output = result.text
         outputBlocks = result.blocks; outputFailed = result.failed
         exitCode = result.code ?? item.exitCode
-        completed = !result.running && (item.completed || exitCode != nil || (item.processID == nil && !item.output.isEmpty))
+        completed = !result.running && (item.completed || exitCode != nil || !item.output.isEmpty)
         confirmedResult = completed && !result.failed && exitCode == 0
             ? commandPresentation?.confirmedTestResult(output) : nil
         if let questionRows {

@@ -144,21 +144,6 @@ final class GitReadCoreTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(GitContent.isBinary(data))
     }
 
-    func testStatusCountsKeepAreasAndOnlyEnrichListedPaths() {
-        let changes = [GitChange(path: "same", kind: .modified, area: .staged),
-                       GitChange(path: "same", kind: .modified, area: .unstaged),
-                       GitChange(path: "new", kind: .untracked, area: .untracked),
-                       GitChange(path: "binary", kind: .untracked, area: .untracked)]
-        let folded = GitStatusEnrichment.counts(changes, unstaged: GitParsers.numstat("3\t2\tsame\0"),
-                                               staged: GitParsers.numstat("1\t0\tsame\0" + "9\t9\tstale\0")) { path in
-            path == "new" ? .init(lines: 4, binary: false, size: 20) : .init(lines: nil, binary: true, size: 100)
-        }
-        XCTAssertEqual(folded.map(\.path), changes.map(\.path))
-        XCTAssertEqual(folded.map(\.additions), [1, 3, 4, nil])
-        XCTAssertEqual(folded.map(\.deletions), [0, 2, 0, nil])
-        XCTAssertEqual(folded.last?.newSize, 100)
-    }
-
     func testWorkingTreeSourceExcludesStagedFilesChangedAgainAndDeletions() {
         let staged = GitChange(path: "same", kind: .modified, area: .staged)
         let unstaged = GitChange(path: "same", kind: .modified, area: .unstaged)

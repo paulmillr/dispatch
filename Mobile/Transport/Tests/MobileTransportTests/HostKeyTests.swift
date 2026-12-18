@@ -2,6 +2,7 @@
 // The loopback sshd fixture spawns processes: macOS only (SimulatorTests covers the iPhone build).
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 
 /// Requirement 1: host key verification through a delegate (trust on first use; a mismatch rejects).

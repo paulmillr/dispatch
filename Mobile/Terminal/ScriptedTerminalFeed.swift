@@ -22,7 +22,7 @@ final class ScriptedTerminalFeed: TerminalFeed {
         /// reads a key's encoding off the screen (`-DispatchTerminalEcho keys`).
         var echoKeys = false
         var prompt = "\u{1B}[32m~/src/app\u{1B}[0m \u{1B}[38;2;111;111;120m$\u{1B}[0m "
-        var scroll = TerminalScrollResult.appOwned
+        var scroll = TerminalScrollResult.server
         var history: UInt64 = 0
         /// Output paced at this many bytes a second (nil: as fast as the host takes it).
         var rate: Int?
@@ -35,7 +35,6 @@ final class ScriptedTerminalFeed: TerminalFeed {
         var input: [Data] = []
         var resizes: [TerminalFeedSize] = []
         var scrolls: [TerminalScrollRequest] = []
-        var screens: [TerminalScreen] = []
         var sent: Data { input.reduce(Data(), +) }
     }
 
@@ -137,13 +136,6 @@ final class ScriptedTerminalFeed: TerminalFeed {
             guard state.events != nil else { return }
             state.record.resizes.append(size)
             state.viewport = UInt32(clamping: size.rows)
-        }
-    }
-
-    func publish(_ screen: TerminalScreen) {
-        state.withLock { state in
-            guard state.events != nil else { return }
-            state.record.screens.append(screen)
         }
     }
 

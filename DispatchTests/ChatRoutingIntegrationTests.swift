@@ -69,7 +69,7 @@ final class ChatRoutingIntegrationTests: RecordedCase {
         XCTAssertNotNil(first.surface)
         XCTAssertTrue(secondProcess.alive && b.active, "The other terminal's agent is unaffected")
     }
-    private func process(_ view: TerminalView) -> CodexProcess? {
+    private func process(_ view: TerminalView) -> AgentProcess? {
         CodexTestSupport.process(view)
     }
     private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {

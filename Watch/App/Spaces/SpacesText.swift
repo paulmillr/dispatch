@@ -39,16 +39,14 @@ enum SpacesText {
     }
 
     /// What a host says in place of (or above) its spaces, most pressing first: the phone's screen is needed
-    /// (`WatchModel.blockedMessage`), then its problem while not connected, with when the phone last reached it. Under
-    /// the "Unlock your iPhone" notice, a host blocked only by the lock says nothing more (every host would repeat it).
+    /// (`WatchModel.blockedMessage`), then its problem while not connected, with when the phone last reached it.
     /// Not connected and not connecting: the card dims to its last numbers and Connect shows.
     static func offline(_ host: WatchHost) -> Bool { host.state == .offline || host.state == .unknown }
 
-    static func problem(_ host: WatchHost, now: Date, notice: WatchNotice? = nil) -> (symbol: String, text: String, detail: String?)? {
-        if notice == .phoneLocked, host.blocked == .phoneLocked { return nil }
+    static func problem(_ host: WatchHost, now: Date) -> (symbol: String, text: String, detail: String?)? {
         let last = host.state == .connected ? nil : host.lastConnected.map { "Last connected \(WatchTime.ago($0, now: now))" }
         if let blocked = WatchModel.blockedMessage(host) {
-            return (host.blocked == .phoneLocked ? "lock.fill" : "iphone", blocked, last)
+            return ("iphone", blocked, last)
         }
         guard host.state != .connected, let problem = host.problem, !problem.isEmpty else { return nil }
         return ("exclamationmark.triangle.fill", problem, last)

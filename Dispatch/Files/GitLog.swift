@@ -19,90 +19,6 @@ struct GitLogPage: Hashable, Sendable {
     var exhausted: Bool
 }
 
-/// The argument lists of the log's commands, as the helper's `files.git` allows them.
-enum GitCommands {
-    /// The log record: hash, parents, author, email, author date (unix), decorations, subject, body, then NUL
-    /// (`GitParsers.record`).
-    static let format = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x00"
-    /// `%(*objectname)` is the commit an annotated tag peels to (empty for every other ref), which is what the log lists.
-    static let refsFormat = "--format=%(refname)%09%(objectname)%09%(HEAD)%09%(*objectname)"
-    /// Every branch, remote branch and tag (`GitParsers.refs`).
-    static let refs = ["for-each-ref", refsFormat, "refs/heads", "refs/remotes", "refs/tags"]
-    /// HEAD's commit; git fails it before the first commit.
-    static let head = ["rev-parse", "--verify", "HEAD"]
-
-    /// A page of the log, newest first: this branch (from `tip`, a hash the caller checked, else HEAD) or every ref,
-    /// optionally only the commits whose message or author holds `match` (literally, ignoring case). `tagged`: only
-    /// the commits a tag names, decorated with their tags alone; git adds an undecorated root commit, which
-    /// `GitLogPages` leaves out.
-    static func log(scope: GitLogScope, match: GitLogMatch, skip: Int, count: Int, tip: String?,
-                    tagged: Bool = false) -> [String] {
-        var args = ["log", "-n", String(count), "--skip=\(skip)", format, "--date=unix"]
-        if scope == .all { args.append("--all") }
-        if tagged { args += ["--simplify-by-decoration", "--decorate-refs=refs/tags"] }
-        switch match {
-        case .everything: break
-        case .message(let text): args += ["--grep=\(text)", "--regexp-ignore-case", "--fixed-strings"]
-        case .author(let text): args += ["--author=\(text)", "--regexp-ignore-case", "--fixed-strings"]
-        }
-        if scope == .branch, let tip { args.append(tip) }
-        return args
-    }
-
-    /// The commit's record and its files: their counts (`--numstat`) or their letters (`--name-status`), which git
-    /// prints one at a time (`GitParsers.commitDetail`, `commitNameStatus`).
-    static func show(_ hash: String, numstat: Bool) -> [String] {
-        ["show", numstat ? "--numstat" : "--name-status", "-z", format, hash]
-    }
-
-    /// A merge's letters against its first parent, which is what its counts describe.
-    static func mergeLetters(parent: String, hash: String) -> [String] {
-        ["diff", "--name-status", "-z", parent, hash]
-    }
-
-    /// One file's diff in a commit and the stat that sizes a binary's sides: `show` for a commit with one parent, a
-    /// merge's against its first parent (`mergeParent`), as its counts are.
-    static func fileDiff(_ hash: String, mergeParent: String?, paths: [String]) -> (diff: [String], stat: [String]) {
-        if let parent = mergeParent {
-            return (["diff", "-U3", parent, hash, "--"] + paths, ["diff", "--stat", parent, hash, "--"] + paths)
-        }
-        return (["show", "--format=", "-U3", hash, "--"] + paths, ["show", "--stat", "--format=", hash, "--"] + paths)
-    }
-
-    /// The file's diff with more context than a file of `limit` bytes has lines: one hunk holding the whole file as the
-    /// commit left it (`GitParsers.newSide`).
-    static func fileSource(_ hash: String, mergeParent: String?, paths: [String], limit: UInt64) -> [String] {
-        let whole = "-U\(limit)"
-        if let parent = mergeParent { return ["diff", whole, parent, hash, "--"] + paths }
-        return ["show", "--format=", whole, hash, "--"] + paths
-    }
-
-    /// The commit's signature checked with the user's own keys (`GitParsers.signatureCheck`).
-    static func verify(_ hash: String) -> [String] { ["verify-commit", "--raw", hash] }
-
-    /// Paths after `--`. One holding pathspec magic (`*`, `?`, `[`, a leading `:`) is passed literally, or git would
-    /// match it as a pattern.
-    static func paths(_ path: String, old: String?) -> [String] {
-        (old.map { [literal($0)] } ?? []) + [literal(path)]
-    }
-
-    static func literal(_ path: String) -> String {
-        path.contains(where: { "*?[\\".contains($0) }) || path.hasPrefix(":") ? ":(literal)" + path : path
-    }
-
-    /// A hash as git prints one (4 to 64 hex digits), nil for anything else (an option, a range), so nothing but a
-    /// commit name reaches git where a commit is asked for.
-    static func checked(_ hash: String) -> String? {
-        (4...64).contains(hash.utf8.count) && GitParsers.isHex(hash) ? hash : nil
-    }
-
-    /// The same range as `log` in the raw format, whose headers name a signature (without checking it), the author
-    /// date's offset and the committer (`GitParsers.rawHeaders`).
-    static func raw(_ log: [String]) -> [String] {
-        log.map { $0 == format ? "--pretty=raw" : $0 }.filter { $0 != "--date=unix" }
-    }
-}
-
 /// The log as the Commits tab loads it, page by page: one query, or a filter's two (message and author) merged by
 /// hash, newest first.
 struct GitLogPages: Hashable, Sendable {
@@ -121,7 +37,7 @@ struct GitLogPages: Hashable, Sendable {
     /// commit or checkout between two pages cannot shift the second; nil follows HEAD (nothing committed yet). The
     /// refs check notices the move and starts the pages over.
     var tip: String?
-    /// Only the commits a tag names (`GitCommands.log`): a page keeps those its tags decorate.
+    /// Only the commits a tag names: a page keeps those its tags decorate.
     var tagged: Bool
     var queries: [Query]
 

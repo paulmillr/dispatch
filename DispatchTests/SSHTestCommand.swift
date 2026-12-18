@@ -120,10 +120,20 @@ final class SSHTestDaemon {
     }
 }
 
-/// A test's `ssh -O` on a launch's master, as upstream's tests spell it (`launch.master.executable`, a non-optional master
-/// there): ours is optional (a UDP login has none), so these throw where there is none (SSHMaster? `get`); the cases that
-/// drive one run with DISPATCH_TRANSPORT=ssh (test/suites.json transports).
-extension Optional where Wrapped == SSHMaster {
-    var executable: String { get throws { try get().executable } }
-    func controlArguments(_ operation: String) throws -> [String] { try get().controlArguments(operation) }
+/// Test-only helper for `ssh -O` checks and exits against a helper-owned OpenSSH control socket (`SSHLaunchRequest.controlPath`).
+struct SSHControlMaster {
+    let executable: String
+    let controlPath: String
+    let destination: String
+
+    func controlArguments(_ operation: String) -> [String] {
+        ["-F", "/dev/null", "-S", controlPath, "-o", "ProxyCommand=/usr/bin/false",
+         "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-O", operation, "--", destination]
+    }
+}
+
+extension SSHLaunchRequest {
+    var controlMaster: SSHControlMaster? {
+        controlPath.map { SSHControlMaster(executable: shell.executable, controlPath: $0, destination: shell.destination) }
+    }
 }

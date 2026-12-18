@@ -52,15 +52,8 @@ struct GitQueries: Sendable {
         }
     }
 
-    /// The log record: hash, parents, author, email, author date (unix), decorations, subject, body, then NUL
-    /// (`GitParsers.record`).
-    static let format = GitCommands.format
-    /// `%(*objectname)` is the commit an annotated tag peels to (empty for every other ref), which is what the log lists.
-    static let refsFormat = GitCommands.refsFormat
     /// What an untracked file is read up to for its diff.
     static let readBound: UInt64 = 2 << 20
-    /// How many folders above a symlinked one are asked which repository holds them (`repository(of:)`).
-    static let linkDepth = 16
 
     // MARK: Repository
 
@@ -78,37 +71,12 @@ struct GitQueries: Sendable {
         return String(decoding: top, as: UTF8.self)
     }
 
-    /// `top` as `folder` might name it: itself when `folder` is inside it, else the first ancestor of `folder` with the
-    /// same last component (the symlinked spelling of the same folder, if git agrees: `shownCandidates`, `isRoot`);
-    /// nil when no name matches (a link with a name of its own).
-    static func shownRoot(_ top: String, for folder: String) -> String? {
-        if FilesPath.path(folder, isInside: top) { return top }
-        return shownCandidates(top, for: folder).first
-    }
-
-    /// The ancestors of `folder` (itself first, then up) with `top`'s last component: the spellings of `top` through
-    /// links that `folder` could be using. A name proves nothing (an unrelated folder of the same name, a folder of the
-    /// repository named like it), so each is asked of git before it is taken (`isRoot`).
-    static func shownCandidates(_ top: String, for folder: String) -> [String] {
-        let name = (top as NSString).lastPathComponent
-        var result: [String] = []
-        var candidate = folder
-        while candidate.count > 1 {
-            if (candidate as NSString).lastPathComponent == name { result.append(candidate) }
-            candidate = (candidate as NSString).deletingLastPathComponent
-        }
-        return result
-    }
-
     // MARK: Changes
 
     func status() async throws(GitError) -> GitPorcelain {
         guard case .status(let status)? = try await read(.status) else { throw GitError.failed("git gave no status") }
         return GitLink.status(status)
     }
-
-    /// Per-file counts: the work tree against the index, or (`cached`) the index against HEAD.
-    func numstat(cached: Bool) async throws(GitError) -> [GitNumstat] { [] }
 
     /// The change's diff. A staged or unstaged one is git's (`diff [--cached] -U3 -- path`, both paths for a rename so
     /// git pairs them); an untracked file has nothing to diff against, so its text is read and shown as additions.
@@ -146,9 +114,9 @@ struct GitQueries: Sendable {
     /// a binary or for a file longer than that.
     func untrackedLines(_ path: String, limit: UInt64) async throws(GitError) -> GitLineCount {
         let (data, revision) = try await read(path, length: limit)
-        var count = GitLineCount(lines: nil, binary: Self.isBinary(data), read: data.count, size: revision.size,
+        var count = GitLineCount(lines: nil, binary: GitContent.isBinary(data), read: data.count, size: revision.size,
                                  modified: revision.modified)
-        if !count.binary, UInt64(data.count) >= revision.size { count.lines = Self.lineCount(data) }
+        if !count.binary, UInt64(data.count) >= revision.size { count.lines = GitContent.lineCount(data) }
         return count
     }
 
@@ -253,20 +221,12 @@ struct GitQueries: Sendable {
 
     // MARK: Helpers
 
-    /// Paths after `--`. One holding pathspec magic (`*`, `?`, `[`, a leading `:`) is passed literally, or git would
-    /// match it as a pattern.
-    static func paths(_ path: String, old: String?) -> [String] { GitCommands.paths(path, old: old) }
-
-    static func literal(_ path: String) -> String { GitCommands.literal(path) }
-
     /// A hash from git's own output, refused before it reaches git if it is anything else (an option, a range).
     static func checked(_ hash: String) throws(GitError) -> String {
-        guard let hash = GitCommands.checked(hash) else { throw GitError.failed("\(hash) is not a commit hash") }
+        let hex = hash.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x41...0x46).contains($0) || (0x61...0x66).contains($0) }
+        guard (4...64).contains(hash.utf8.count), hex else { throw GitError.failed("\(hash) is not a commit hash") }
         return hash
     }
-
-    static func isBinary(_ data: Data) -> Bool { GitContent.isBinary(data) }
-    static func lineCount(_ data: Data) -> Int { GitContent.lineCount(data) }
 
 }
 

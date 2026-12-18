@@ -16,8 +16,6 @@ final class TerminalView: NSView {
     /// A helper-owned standalone terminal; the view borrows its PTY and never launches or kills its process.
     let target: (pane: UInt16, epoch: UInt64)?
     let machine: TerminalMachine
-    /// Whether terminal output may name files or shared memory on this Mac.
-    let allowHostMedia: Bool
     var onProcessExit: (() -> Void)?
     var foregroundPIDOverride: UInt64? {
         guard launchCommand == nil, TerminalRuntime.shared.workspace?.helper(containing: id) != nil else { return nil }
@@ -44,9 +42,7 @@ final class TerminalView: NSView {
     /// `surface` shows restored output with no process yet: a restored SSH tab before it reconnects.
     private var previewing = false
     private var destroyed = false
-    var herdrScrollAccumulator = HerdrScrollAccumulator()
     let scrollbar = TerminalScrollbar()
-    var history: TerminalHistory?
     private var tracking: NSTrackingArea?
     private var rendererView: NSView?
     /// The pointer over the terminal (`setPointer`): the I-beam, a link's pointing hand, or a program's choice.
@@ -140,14 +136,13 @@ final class TerminalView: NSView {
         }
     }
 
-    init(id: UUID, directory: String, launchCommand: String? = nil, machine: TerminalMachine = .local, presentation: Presentation = .workspace, allowHostMedia: Bool? = nil, target: (pane: UInt16, epoch: UInt64)? = nil) {
+    init(id: UUID, directory: String, launchCommand: String? = nil, machine: TerminalMachine = .local, presentation: Presentation = .workspace, target: (pane: UInt16, epoch: UInt64)? = nil) {
         self.presentation = presentation
         self.target = target
         self.id = id
         self.directory = directory
         self.launchCommand = launchCommand
         self.machine = machine
-        self.allowHostMedia = allowHostMedia ?? (machine == .local)
         super.init(frame: .zero)
         wantsLayer = true
         // The renderer makes its target a layer-hosting view. Keep native controls
@@ -223,8 +218,8 @@ final class TerminalView: NSView {
             // the text stays saved, for the next quit, until its process starts.
             guard surface == nil, let text = TerminalRuntime.shared.restoredHistory[id] else { return }
             renderer.frame = bounds
-            surface = engine.preview(view: self, renderer: renderer, scale: window.backingScaleFactor,
-                                     allowHostMedia: allowHostMedia, history: TerminalHistoryStore.replay(text))
+            surface = engine.preview(renderer: renderer, scale: window.backingScaleFactor,
+                                     history: TerminalHistoryStore.replay(text))
             previewing = surface != nil
             updateVisibility()
             updateGeometry()
@@ -263,7 +258,6 @@ final class TerminalView: NSView {
     func destroy() {
         destroyed = true
         SecureKeyboardEntry.blur(self)
-        history?.setActive(false)
         surface?.close()
         surface = nil
         rendererView?.removeFromSuperview(); rendererView = nil
@@ -310,7 +304,6 @@ final class TerminalView: NSView {
 
     private func updateVisibility() {
         let shown = onScreen
-        history?.setActive(shown)
         guard let surface else { return }
         // Chat keeps the view mounted. Pause rendering while hidden, but leave
         // terminal IO running so the same session is current when revealed. A view out of its window is a tab or
@@ -396,13 +389,12 @@ final class TerminalView: NSView {
     }
 
     func updateScrollback(_ state: TerminalScrollState) {
-        guard !destroyed, history == nil else { return }
+        guard !destroyed else { return }
         scrollbar.update(state)
     }
 
     private func scrollToRow(_ row: UInt64) {
         guard !destroyed else { return }
-        if let history { history.scroll(to: row); return }
         performBindingAction("scroll_to_row:\(row)")
     }
 

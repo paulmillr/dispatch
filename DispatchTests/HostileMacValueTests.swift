@@ -50,16 +50,16 @@ final class HostileMacValueTests: RecordedCase {
             return pushed
         } feed: { pushed in
             let sample = Stats.host(pushed, storage: true, processes: true)
-            _ = (sample.memoryPercent, sample.diskPercent, sample.diskUsed, sample.topCPU, sample.topMemory)
+            _ = sample.memoryPercent
             var snapshot = HostStatisticsSnapshot(host: "fixture", account: nil, remote: true, state: .ready, date: System.date())
             snapshot.cpu = pushed.sample?.cpu; snapshot.cores = pushed.sample?.cores; snapshot.load = pushed.sample?.loads
             snapshot.memoryUsed = pushed.sample?.memoryUsed; snapshot.memoryTotal = pushed.sample?.memoryTotal
             snapshot.uptime = pushed.sample?.uptime; snapshot.receivedPerSecond = pushed.sample?.received
             snapshot.volumes = sample.volumes; snapshot.processes = sample.processes
             snapshot.history = (pushed.sample?.cores ?? []).map { .init(date: System.date(), cpu: $0, memoryPercent: $0) }
-            _ = (snapshot.peakCPU, snapshot.diskUsed, snapshot.memoryPercent, snapshot.diskPercent, snapshot.topCPU, snapshot.topMemory,
-                 snapshot.uptimeText, snapshot.statusText, HostStatisticsSnapshot.gib(snapshot.memoryUsed), HostStatisticsSnapshot.rate(snapshot.receivedPerSecond))
-            _ = snapshot.historySegments(memory: true, at: System.date())
+            _ = (snapshot.diskUsed, snapshot.memoryPercent, snapshot.diskPercent, snapshot.topCPU, snapshot.topMemory,
+                 snapshot.statusText, HostStatisticsSnapshot.gib(snapshot.memoryUsed))
+            _ = snapshot.historyBars(memory: true, at: System.date())
         }
     }
 }

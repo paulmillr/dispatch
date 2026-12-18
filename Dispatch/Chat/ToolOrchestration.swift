@@ -209,13 +209,9 @@ extension ToolOrchestration {
             var matched: Set<Int> = []
             let executions = requests.enumerated().map { ordinal, request -> Int? in
                 let envelope = outputs.flatMap { ordinal < $0.count ? ToolPresentation.json($0[ordinal]) as? [String: Any] : nil }
-                let processID = envelope?["session_id"].map(TranscriptParser.printable)
-                // Long-running commands can finish after later wrappers. Their
-                // returned process handle gives an exact link to that event.
-                let limit = processID == nil ? end : items.count
-                let match = ((index + 1)..<limit).first {
+                guard envelope?["session_id"] == nil else { return nil }
+                let match = ((index + 1)..<end).first {
                     !consumed.contains($0) && !matched.contains($0) && matches(request, items[$0])
-                        && (processID == nil || items[$0].processID == processID)
                 }
                 if let match { matched.insert(match) }
                 return match
@@ -226,17 +222,6 @@ extension ToolOrchestration {
             guard outputs != nil || executions.allSatisfy({ $0 != nil }) else { result.append(wrapper); continue }
             for (ordinal, request) in requests.enumerated() {
                 let match = executions[ordinal]
-                if request.title == "write_stdin", let input = ToolPresentation.json(request.text) as? [String: Any],
-                   (input["chars"] as? String ?? "").isEmpty,
-                   let processID = input["session_id"].map(TranscriptParser.printable),
-                   let outputs, ordinal < outputs.count,
-                   let envelope = ToolPresentation.json(outputs[ordinal]) as? [String: Any], envelope["output"] is String,
-                   envelope["session_id"] != nil || envelope["exit_code"] is Int,
-                   items.contains(where: { $0.processID == processID && $0.completed && (envelope["exit_code"] as? Int ?? $0.exitCode) == $0.exitCode }) {
-                    // Empty polling only repeats chunks of the command's final
-                    // aggregated output. The original polling records remain.
-                    continue
-                }
                 var item: ChatItem
                 if let match {
                     item = items[match]; consumed.insert(match)

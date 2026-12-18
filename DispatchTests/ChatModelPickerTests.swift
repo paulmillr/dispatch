@@ -33,97 +33,11 @@ final class ChatModelPickerTests: RecordedCase {
         }
     }
 
-    func testClaudeMenuDetailsNameModelsAndEffortsSortStrongestFirst() {
+    func testClaudeMenuDetailsNameModels() {
         for (detail, expected) in [("Opus 5.5 · Best for everyday, complex tasks", "claude-opus-5-5"),
                                    ("Fable 5.1 · Most capable", "claude-fable-5-1"), ("Sonnet 5 · Efficient", "claude-sonnet-5"),
                                    ("Haiku 4.5", "claude-haiku-4-5"), ("Description", nil), ("", nil)] as [(String, String?)] {
-            XCTAssertEqual(ClaudeModelMenu.modelID(detail: detail), expected, detail)
-        }
-        XCTAssertEqual(ClaudeModelMenu.sortedEfforts(["xhigh", "max", "ultracode", "low", "future", "medium", "high"]),
-                       ["ultracode", "max", "xhigh", "high", "medium", "low", "future"])
-    }
-
-    func testLiveMenuParsingAndMalformedScreens() throws {
-        let screen = """
-        Select Model and Effort
-        Access legacy models by running codex -m <model_name>
-        › 1. gpt-6-astra (default)  A capable model
-          2. gpt-5.6-sol (current)  A fast model
-        Press enter to confirm or esc to go back
-        """
-        let menu = try XCTUnwrap(AgentModelMenu(screen))
-        // Codex 0.157.0: tui/src/chatwidget/snapshots/{custom_model_display_name_all_models,
-        // custom_model_display_name_reasoning,model_advanced_reasoning_selection_popup}.snap
-        // (each filename has the codex_tui__chatwidget__tests__ prefix).
-        for footer in ["enter select · esc back", "enter default · s session · esc back", "enter apply · s session · esc back"] {
-            XCTAssertEqual(AgentModelMenu(screen.replacingOccurrences(of: "Press enter to confirm or esc to go back", with: footer)), menu)
-        }
-        XCTAssertEqual(menu.kind, .models)
-        XCTAssertEqual(menu.selected, "gpt-6-astra")
-        XCTAssertEqual(menu.choices.map(\.name), ["gpt-6-astra", "gpt-5.6-sol"])
-        XCTAssertTrue(menu.choices[0].isDefault)
-        XCTAssertTrue(menu.choices[1].current)
-        XCTAssertEqual(menu.choices[1].detail, "A fast model")
-        XCTAssertNil(AgentModelMenu(screen.replacingOccurrences(of: "›", with: " ")))
-        XCTAssertNil(AgentModelMenu(screen.replacingOccurrences(of: "esc to go back", with: "")))
-        XCTAssertNil(AgentModelMenu(screen.replacingOccurrences(of: "gpt-5.6-sol", with: "gpt-6-astra")))
-        XCTAssertNil(AgentModelMenu(String(repeating: "x", count: 65_537) + screen))
-        let effort = try XCTUnwrap(AgentModelMenu("""
-        Select Reasoning Level for gpt-5.6-sol
-          1. Low (default)  Fast responses
-        › 2. Extra high (current)  More reasoning
-          3. More reasoning…  Max and Ultra consume usage limits faster
-        Press enter to confirm or esc to go back
-        """))
-        XCTAssertEqual(effort.kind, .effort("gpt-5.6-sol"))
-        XCTAssertEqual(effort.choices.map(\.effort), ["low", "xhigh", nil])
-    }
-
-    func testCatalogStopsWhenWrapProvesEveryNumberedModelIsKnown() async throws {
-        for width in [2, 7] {
-            for current in [0, 3, 5] {
-                var selected = current, keys: [AgentMenuKey?] = []
-                let picker = ChatModelPicker(model: "model-\(current)", effort: nil, column: .model, screen: {
-                    let start = min(selected, 7 - width)
-                    let rows = (start..<(start + width)).map { index in
-                        "\(selected == index ? "›" : " ") \(index + 1). model-\(index)\(current == index ? " (current)" : "")  Description \(index)"
-                    }
-                    return (["Select Model and Effort"] + rows + ["Press enter to confirm or esc to go back"]).joined(separator: "\n")
-                }, send: { key in
-                    keys.append(key)
-                    if key == .down { selected = (selected + 1) % 7 }
-                    else { XCTAssertNil(key) }
-                }, confirmed: { _, _ in XCTFail("Reading choices must not apply a model") }, finished: { _ in })
-                picker.start()
-                try await TestSupport.eventually { !picker.loading }
-                XCTAssertNil(picker.error)
-                XCTAssertEqual(picker.models, (0..<7).map {
-                    AgentModelMenu.Choice(number: $0 + 1, name: "model-\($0)", detail: "Description \($0)",
-                                         current: $0 == current, isDefault: false)
-                })
-                let moves = max(7 - current, 7 - width)
-                XCTAssertEqual(keys, [nil] + Array(repeating: .down, count: moves))
-                XCTAssertEqual(picker.highlightedModel, "model-\(current)")
-                picker.abandon()
-            }
-        }
-    }
-
-    func testCancellationDoesNotReplayOpeningCommandOrConfirm() async throws {
-        for agent in ["codex", "claude"] {
-            var commands: [AgentMenuKey?] = [], finished = 0, confirmations = 0
-            let picker = ChatModelPicker(agentID: agent, model: "unknown", effort: nil, column: .model, screen: { "ordinary prompt" },
-                send: { commands.append($0) }, confirmed: { _, _ in confirmations += 1 }, finished: { terminal in
-                    XCTAssertTrue(terminal, "Interrupted menu input must remain visible in Terminal")
-                    finished += 1
-                })
-            picker.start()
-            try await TestSupport.eventually { commands.count == 1 }
-            picker.close(); picker.close()
-            try await TestSupport.eventually { finished == 1 }
-            XCTAssertEqual(commands.count, 1)
-            XCTAssertNil(commands[0])
-            XCTAssertEqual(confirmations, 0)
+            XCTAssertEqual(AgentModelMenu.claudeModelID(detail), expected, detail)
         }
     }
 
@@ -140,109 +54,16 @@ final class ChatModelPickerTests: RecordedCase {
         let blocked: [(ChatSession) -> Void] = [
             { $0.active = false }, { $0.busy = true },
             { $0.discoveryBlocked = true }, { $0.loadingHistory = true },
-            { $0.activityCheck = System.uuid() }, { $0.submissionID = System.uuid() }
+            { $0.submissionID = System.uuid() }
         ]
         for block in blocked {
             session.active = true; session.busy = false; session.version = "0.153.4"
             session.discoveryBlocked = false; session.loadingHistory = false
-            session.activityCheck = nil; session.submissionID = nil
+            session.submissionID = nil
             block(session)
             XCTAssertFalse(coordinator.canPickModel(session))
             coordinator.openModelPicker(session, column: .model)
             XCTAssertNil(session.modelPicker)
-        }
-    }
-
-    func testUnverifiedAgentFailurePreservesSelectionAndDoesNotRetry() async throws {
-        var calls = 0, confirmations = 0
-        let picker = ChatModelPicker(model: "old", effort: "high", column: .effort, screen: { "" },
-            send: { _ in calls += 1; throw HerdrFailure("Agent identity changed") },
-            confirmed: { _, _ in confirmations += 1 }, finished: { _ in })
-        picker.start()
-        try await TestSupport.eventually { !picker.loading }
-        XCTAssertEqual(calls, 1); XCTAssertEqual(confirmations, 0)
-        XCTAssertEqual(picker.selectedModel, "old")
-        XCTAssertEqual(picker.error, "Agent identity changed")
-        picker.close()
-    }
-
-    func testQuickModelsRemainAvailableAfterBrowsingFullList() async throws {
-        var page = "", row = 0, openings = 0, selections = 0
-        func screen() -> String {
-            let choices = page == "Select Model" ? ["codex-auto-fast", "All models"] : ["gpt-6-astra", "gpt-5.6-sol"]
-            guard page.hasPrefix("Select Model") else { return page }
-            return page + "\n" + choices.enumerated().map { index, name in
-                "\(index == row ? "›" : " ") \(index + 1). \(name)  Agent description"
-            }.joined(separator: "\n") + "\nPress enter to confirm or esc to go back"
-        }
-        let picker = ChatModelPicker(model: "unlisted", effort: nil, column: .model, screen: screen, send: { key in
-            switch key {
-            case .end, .clearLine, .interrupt, .left, .right, .thisSession: XCTFail("Unexpected key from the Codex model picker")
-            case nil: openings += 1; page = "Select Model"; row = 0
-            case .down, .up: row = 1 - row
-            case .escape: page = ""
-            case .enter:
-                if page == "Select Model", row == 1 { page = "Select Model and Effort"; row = 0 }
-                else { selections += 1; page = "• Model changed to codex-auto-fast low" }
-            }
-        }, confirmed: { model, effort in
-            XCTAssertEqual(model, "codex-auto-fast"); XCTAssertEqual(effort, "low")
-        }, finished: { XCTAssertFalse($0) })
-        picker.start()
-        try await TestSupport.eventually { !picker.loading }
-        XCTAssertNil(picker.error)
-        XCTAssertEqual(picker.models.map(\.name), ["codex-auto-fast", "gpt-6-astra", "gpt-5.6-sol"])
-        XCTAssertEqual(selections, 0)
-        picker.selectModel("codex-auto-fast")
-        try await TestSupport.eventually { !picker.loading }
-        XCTAssertNil(picker.error)
-        XCTAssertFalse(picker.presented)
-        XCTAssertEqual(openings, 2); XCTAssertEqual(selections, 1)
-    }
-
-    func testEffortsAreReadOnlyWhenRequested() async throws {
-        // Claude 2.1.285's effort ring wraps; a clamped ring needs both directions.
-        for (agent, wraps) in [("codex", false), ("claude", false), ("claude", true)] {
-            var page = "", level = 1, keys: [AgentMenuKey?] = []
-            let levels = ["Low", "High"]
-            func screen() -> String {
-                guard !page.isEmpty else { return "" }
-                if agent == "claude" {
-                    return "Select model\n❯ 1. Custom ✔  Description\n● \(levels[level]) effort ←/→ to adjust\nEnter to set as default · s to use this session only · Esc to cancel"
-                }
-                return page == "model"
-                    ? "Select Model and Effort\n› 1. Custom (current)  Description\nPress enter to confirm or esc to go back"
-                    : "Select Reasoning Level for Custom\n  1. Low  Fast\n› 2. High (current)  Thorough\nPress enter to confirm or esc to go back"
-            }
-            let picker = ChatModelPicker(agentID: agent, model: "Custom", effort: "high", column: .model, screen: screen,
-                send: { key in
-                    keys.append(key)
-                    switch key {
-                    case nil: page = "model"
-                    case .left: level = wraps ? (level + levels.count - 1) % levels.count : max(0, level - 1)
-                    case .right: level = wraps ? (level + 1) % levels.count : min(levels.count - 1, level + 1)
-                    case .enter: XCTAssertEqual(agent, "codex"); XCTAssertEqual(page, "model"); page = "effort"
-                    case .escape: page = ""
-                    default: XCTFail("Unexpected navigation for a single-model catalog")
-                    }
-                }, confirmed: { _, _ in XCTFail("Reading choices must not apply them") }, finished: { _ in })
-            picker.start()
-            try await TestSupport.eventually { !picker.loading }
-            XCTAssertNil(picker.error)
-            XCTAssertEqual(keys.map { $0?.rawValue }, [nil])
-            XCTAssertEqual(picker.models.map(\.name), ["Custom"])
-            XCTAssertEqual(picker.efforts, [])
-            picker.showColumn(.effort)
-            try await TestSupport.eventually(timeout: .seconds(6)) { !picker.loading }
-            XCTAssertNil(picker.error)
-            // Claude lists stronger efforts first; Codex keeps its menu order.
-            XCTAssertEqual(picker.efforts.map(\.effort), agent == "claude" ? ["high", "low"] : ["low", "high"])
-            XCTAssertEqual(picker.efforts.filter(\.current).map(\.effort), ["high"])
-            XCTAssertEqual(level, 1)
-            // One lap of a wrapping ring already visited every level.
-            if wraps { XCTAssertEqual(keys.map { $0?.rawValue }, [nil, AgentMenuKey.left.rawValue, AgentMenuKey.left.rawValue]) }
-            picker.close()
-            try await TestSupport.eventually { page.isEmpty }
         }
     }
 
@@ -1277,7 +1098,7 @@ final class ChatModelPickerTests: RecordedCase {
                 XCTAssertEqual(cached.models.filter(\.current).map(\.name), [try model(cached, "gpt-5.6-sol")])
                 XCTAssertEqual(cached.efforts.filter(\.current).compactMap(\.effort), ["low"])
                 try await Task.sleep(for: .milliseconds(80))
-                if !runtime.helpers.values.contains(where: { $0.holding(id) }) { XCTAssertNil(AgentModelMenu(terminal.agentMenuScreen), "Browsing cached choices must leave the live terminal alone") } // A held terminal (terminals.follow) still shows the last walk.
+                if !runtime.helpers.values.contains(where: { $0.holding(id) }) { XCTAssertFalse(terminal.agentMenuScreen.contains("Select Model"), "Browsing cached choices must leave the live terminal alone") } // A held terminal (terminals.follow) still shows the last walk.
                 runtime.chat.closeModelPicker(session)
                 XCTAssertNil(session.modelPicker, "Cached dismissal is immediate")
             }
@@ -1301,7 +1122,7 @@ final class ChatModelPickerTests: RecordedCase {
             XCTAssertEqual(session.effort, "medium")
             session.draft = "model selection reaches the endpoint"; runtime.chat.sendFromComposer(session)
             try await wait {
-                !session.busy && !session.awaitingPromptAck && session.activityCheck == nil && session.submissionID == nil
+                !session.busy && !session.awaitingPromptAck && session.submissionID == nil
                     && session.draft.isEmpty && session.turns.flatMap(\.items).contains { $0.text == "Local fixture reply: model selection reaches the endpoint" }
             }
             let got4 = try await requests(fixture.state)

@@ -29,7 +29,7 @@ final class WatchProtocolTests: XCTestCase {
     func testEveryReplyKindRoundTrips() throws {
         let thread = try XCTUnwrap(WatchFixtures.threads(now: now)[WatchFixtures.question])
         let results: [WatchResult] = [
-            .snapshot(WatchFixtures.demo(now: now)), .thread(thread), .done, .failure(.phoneLocked),
+            .snapshot(WatchFixtures.demo(now: now)), .thread(thread), .done, .failure(.timedOut),
             .snapshot(WatchFixtures.mockup(now: now)), .thread(WatchFixtures.mockupThreads(now: now)[WatchFixtures.limiter]!),
             .opened(.shown), .opened(.notified), .opened(.unavailable),
             .failure(WatchFailure.openPhone(host: "pi")),

@@ -118,8 +118,8 @@ final class ChatCommandTests: RecordedCase {
         let binding = HelperChat.Binding(session: newID, transcript: nil, pid: UInt64(process.pid),
                                          start: [process.startedSeconds, process.startedMicroseconds], executable: process.executable)
         let page = HelperChat.History(terminal: 0, binding: binding, session: newID, key: "codex", label: "Codex", commands: [],
-                                      native_queue: false, state: nil, state_error: nil, records: [], earlier: nil, history_error: nil,
-                                      history_pending: false, capabilities: [])
+                                      native_queue: false, state: nil, state_error: nil, records: [], earlier: nil,
+                                      history_pending: false)
         coordinator.receiveHelper(.history(page), session: session)
         XCTAssertEqual(session.sessionID, newID); XCTAssertEqual(session.process, process)
         XCTAssertEqual(session.draft, "next draft"); XCTAssertTrue(session.showChat)
@@ -152,11 +152,11 @@ final class ChatCommandTests: RecordedCase {
             let page = try await helper.page(earlier: nil)
             coordinator.receiveHelper(.records(page.records), session: session)
             if index == 2 {
-                XCTAssertTrue(session.busy)
+                XCTAssertNil(session.turns.last?.ended)
                 XCTAssertEqual(session.activeTurnID, "review")
             }
         }
-        XCTAssertFalse(session.busy)
+        XCTAssertNotNil(session.turns.last?.ended)
         XCTAssertEqual(session.turns.map(\.id), ["review"])
     }
 
@@ -212,7 +212,7 @@ extension ChatModelPickerTests {
         func command(_ text: String) async throws {
             phase = text
             try await wait {
-                session.activityCheck == nil && !session.loadingHistory && session.submissionID == nil
+                !session.loadingHistory && session.submissionID == nil
                     && (!session.busy || ChatCommand(text)?.allowsBusy == true)
                     && !session.nativeInputInFlight && idle
             }
@@ -306,7 +306,7 @@ extension ChatModelPickerTests {
         try await wait {
             session.command == nil && idle && session.submissionID == nil
                 && session.modelPicker == nil && session.active && !session.inputBlocked && !session.loadingHistory
-                && session.activityCheck == nil && !session.nativeInputInFlight && !session.approvals.contains(where: \.pending)
+                && !session.nativeInputInFlight && !session.approvals.contains(where: \.pending)
                 && PresentationTestSupport.views(of: ChatComposer.ComposerTextView.self, in: content)
                     .contains { $0.string == session.draft }
         }

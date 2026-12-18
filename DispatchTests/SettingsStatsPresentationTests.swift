@@ -453,8 +453,8 @@ final class SettingsStatsPresentationTests: RecordedCase {
                 await withCheckedContinuation { finish = $0 }
                 if pingFails { throw HerdrFailure("Latency timeout") }
             }
-            func sample() async throws -> SSHStatisticsCounters {
-                .init(boot: "boot", monotonic: 1, memoryTotal: 8_589_934_592, memoryUsed: 4_294_967_296, load: [1.25])
+            func measuredSample() async throws -> SSHStatisticsSample? {
+                SSHStatisticsSample(date: System.date(), counters: .init(memoryTotal: 8_589_934_592, memoryUsed: 4_294_967_296, load: [1.25]))
             }
             func disks() async throws -> [SSHStatisticsDisk] { [] }
         }
@@ -525,10 +525,10 @@ final class SettingsStatsPresentationTests: RecordedCase {
             init(_ account: String) {
                 scope = SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "orion", configuration: "hostname orion\nuser \(account)\n")!
             }
-            func sample() async throws -> SSHStatisticsCounters {
+            func measuredSample() async throws -> SSHStatisticsSample? {
                 samples += 1
-                return .init(boot: "boot", monotonic: Double(samples), memoryTotal: 8 * 1_073_741_824,
-                             memoryUsed: 4 * 1_073_741_824, swapUsed: 0, load: [1.25, 1, 1], uptime: 345)
+                return SSHStatisticsSample(date: System.date(), counters: .init(memoryTotal: 8 * 1_073_741_824,
+                                           memoryUsed: 4 * 1_073_741_824, swapUsed: 0, load: [1.25, 1, 1], uptime: 345))
             }
             func disks() async throws -> [SSHStatisticsDisk] {
                 [.init(paths: ["/", "/home/bob"], identity: "disk", total: 100 * 1_073_741_824, free: 80 * 1_073_741_824)]
@@ -1096,9 +1096,8 @@ extension SettingsStatsPresentationTests {
         let host = System.uuid().uuidString
         let uid: UInt32 = 1000
         let supportsStatistics = true
-        func sample() async throws -> SSHStatisticsCounters {
-            .init(boot: "boot", monotonic: ProcessInfo.processInfo.systemUptime,
-                  memoryTotal: 8_589_934_592, memoryUsed: 4_294_967_296, load: [0.5, 0.5, 0.5])
+        func measuredSample() async throws -> SSHStatisticsSample? {
+            SSHStatisticsSample(date: System.date(), counters: .init(memoryTotal: 8_589_934_592, memoryUsed: 4_294_967_296, load: [0.5, 0.5, 0.5]))
         }
         func disks() async throws -> [SSHStatisticsDisk] { [] }
     }
@@ -1267,8 +1266,8 @@ private struct GlyphPopoverFixture: View {
     let supportsLatency = true
     var pings = 0
     func ping() async throws { pings += 1 }
-    func sample() async throws -> SSHStatisticsCounters {
-        .init(boot: "boot", monotonic: 1, memoryTotal: 8_589_934_592, memoryUsed: 4_294_967_296, load: [1.25])
+    func measuredSample() async throws -> SSHStatisticsSample? {
+        SSHStatisticsSample(date: System.date(), counters: .init(memoryTotal: 8_589_934_592, memoryUsed: 4_294_967_296, load: [1.25]))
     }
     func disks() async throws -> [SSHStatisticsDisk] { [] }
 }

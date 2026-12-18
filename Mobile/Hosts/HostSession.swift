@@ -582,7 +582,6 @@ extension HostSession {
     var multiplexerLine: String? {
         guard machine != nil, !plainSSH else { return nil }
         guard let active = activeMultiplexer else { return "none" }
-        let versions = HelperLink.versions(multiplexers.compactMap { HelperLink.row($0) })
-        return [active.name, versions[active.name]].compactMap { $0 }.joined(separator: " ")
+        return [active.name, active.version].compactMap { $0 }.joined(separator: " ")
     }
 }

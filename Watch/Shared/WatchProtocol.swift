@@ -279,9 +279,6 @@ struct WatchFailure: Error, Codable, Equatable, Sendable {
         case unreachable
         /// Watch side: no reply in time (`WatchLimits.replyTimeout`).
         case timedOut
-        /// Reserved: phone builds before passwords read after first unlock (docs/security.md) answered it while locked;
-        /// current ones never do (a Face ID key host answers `openPhone`).
-        case phoneLocked
         /// The host needs something only the phone's screen can do: Face ID for its key, a host key to trust, a changed
         /// host key, a keyboard-interactive login (`WatchHostBlock`).
         case openPhone
@@ -314,7 +311,6 @@ struct WatchFailure: Error, Codable, Equatable, Sendable {
 
     static let unreachable = WatchFailure(.unreachable, "Your iPhone isn't reachable. Bring it closer or turn on Bluetooth.")
     static let timedOut = WatchFailure(.timedOut, "Your iPhone didn't answer in time.")
-    static let phoneLocked = WatchFailure(.phoneLocked, "Unlock your iPhone: Dispatch can't reach your hosts while it's locked.")
     static let unsupported = WatchFailure(.unsupported, "Update Dispatch on your iPhone and Apple Watch.")
     static let invalid = WatchFailure(.invalid, "Your iPhone sent something this watch app can't read.")
 

@@ -47,15 +47,11 @@ final class HostPlacementTests: RecordedCase {
         workspace.newLocalSpace()
         let terminal = try XCTUnwrap(workspace.activeTab).id
         func request() -> SSHLaunchRequest {
-            SSHLaunchRequest(tabID: terminal, token: "test", connectionID: SSHConnectionID(), credential: "test",
-                master: SSHMaster(executable: "/usr/bin/ssh", controlPath: "/tmp/unused", destination: "fixture"),
-                shell: SSHShell(destination: "fixture"))
+            SSHLaunchRequest(tabID: terminal, connectionID: SSHConnectionID(), shell: SSHShell(destination: "fixture"))
         }
         let greeting = SSHGreeting(version: 1, host: "fixture", boot: "test", uid: 501, home: "/tmp",
                                    capabilities: [], os: "Darwin")
         let fast = request()
-        coordinator.connecting(fast)
-        XCTAssertTrue(workspace.hostMoveMotion.connecting.contains(terminal))
         coordinator.began(fast)
         XCTAssertTrue(workspace.hostMoveMotion.connecting.contains(terminal))
         XCTAssertEqual(coordinator.machine(for: terminal), .ssh(fast.shell), "Routing must not wait for presentation")
@@ -64,8 +60,6 @@ final class HostPlacementTests: RecordedCase {
         XCTAssertEqual(workspace.current?.hostID, .local)
         coordinator.authenticated(fast, greeting: greeting)
         XCTAssertFalse(workspace.hostMoveMotion.connecting.contains(terminal))
-        coordinator.connecting(fast)
-        XCTAssertFalse(workspace.hostMoveMotion.connecting.contains(terminal), "Late progress cannot restart an authenticated connection")
         XCTAssertEqual(workspace.current?.hostID, .authenticated("fixture", uid: 501))
         XCTAssertEqual(workspace.hosts.record(.authenticated("fixture", uid: 501)).system?.os, "Darwin")
         try await Task.sleep(for: .milliseconds(120))

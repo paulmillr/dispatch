@@ -708,9 +708,6 @@ final class ScriptedFilesSource: FilesSource, @unchecked Sendable {
         try await base.openUnpack(transfer: transfer, target: target, policy: policy, names: names,
                                   parent: parent, replacements: replacements)
     }
-    func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput {
-        try await base.git(path, args: args, limit: limit)
-    }
     func writeUnpack(transfer: String, data: Data) async throws -> UInt64 {
         try await base.writeUnpack(transfer: transfer, data: data)
     }

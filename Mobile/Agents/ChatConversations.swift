@@ -92,16 +92,6 @@ extension ChatConversationSource {
 }
 
 extension ChatConversationSummary {
-    /// The preview, its record and the activity time from records in transcript order.
-    mutating func apply(_ records: [HelperChat.Record]) {
-        if let last = records.last(where: { $0.kind == "assistant" && !$0.text.isEmpty }) {
-            preview = Self.preview(last.text)
-        }
-        let turns = records.compactMap(\.turn)
-        if let turn = turns.last { finished = records.contains { $0.kind == "turn_ended" && $0.turn == turn } }
-        if let time = records.compactMap(\.time_ms).max() { lastActivity = ChatConversations.date(milliseconds: Int64(clamping: time)) }
-    }
-
     /// One line of what the agent said: its Markdown read as text (`ChatMarkdownBlock.plainText`), whitespace collapsed.
     static func preview(_ text: String) -> String {
         // A row shows two lines: the message's head is enough to read, and parsing a long report whole cost every row.

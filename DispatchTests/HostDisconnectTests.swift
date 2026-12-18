@@ -483,7 +483,7 @@ final class HostDisconnectTests: RecordedCase {
         // The login's ssh is gone: the app's own master (its control socket), or for a login typed in the pane (no app
         // master: the helper's `dispatch-helper ssh` holds it) the pane's SSH as the helper tells it (mux_pane.ssh).
         func control(_ session: SSHCoordinator.Link) async -> Bool {
-            if let master = session.launch.master { return await System.exists(URL(fileURLWithPath: master.controlPath)) }
+            if let path = session.launch.controlPath { return await System.exists(URL(fileURLWithPath: path)) }
             return app.held(session)
         }
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: sessions.map { session in

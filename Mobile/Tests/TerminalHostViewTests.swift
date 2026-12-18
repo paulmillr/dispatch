@@ -22,14 +22,12 @@ final class TerminalHostViewTests: RecordedCase {
     private var controllers: [TerminalController] = []
 
     /// The feed's terminal in a host view, in a window, attached.
-    private func host(_ feed: ScriptedTerminalFeed, size: CGSize = CGSize(width: 402, height: 600),
-                      scrollback: TerminalScrollback = .unknown) async throws -> TerminalHostView {
-        try await makeController(feed, size: size, scrollback: scrollback).hostView
+    private func host(_ feed: ScriptedTerminalFeed, size: CGSize = CGSize(width: 402, height: 600)) async throws -> TerminalHostView {
+        try await makeController(feed, size: size).hostView
     }
 
-    private func makeController(_ feed: ScriptedTerminalFeed, size: CGSize = CGSize(width: 402, height: 600),
-                            scrollback: TerminalScrollback = .unknown) async throws -> TerminalController {
-        let controller = TerminalController(feed: feed, scrollback: scrollback, configuration: TerminalConfiguration())
+    private func makeController(_ feed: ScriptedTerminalFeed, size: CGSize = CGSize(width: 402, height: 600)) async throws -> TerminalController {
+        let controller = TerminalController(feed: feed, configuration: TerminalConfiguration())
         // The full capsule on any simulator (an iPad's forwards the Mac's keyboard, which would collapse it).
         controller.hardwareKeyboard = HardwareKeyboard(attached: false)
         controllers.append(controller)
@@ -285,57 +283,18 @@ final class TerminalHostViewTests: RecordedCase {
         XCTAssertTrue(input.isEmpty, "Selecting sends nothing to the program")
     }
 
-    /// Scrolling up uses the local scrollback to its top, then asks the server; tmux answers app-owned, after
-    /// which the step stays local. Scrolling down returns to the live screen.
-    func testFingerScrollingUsesLocalScrollbackThenTheServer() async throws {
-        let lines = (1...200).map { "line \($0)" }.joined(separator: "\r\n")
-        let feed = ScriptedTerminalFeed(output: Data(lines.utf8), options: .init(scroll: .appOwned))
-        let view = try await host(feed)
-        XCTAssertEqual(view.scroll.server, .unknown, "No backend kind given: learned from the first answer")
-        try await TestSupport.eventually { view.visibleText().contains("line 200") }
-        let session = view.session
-        let line = view.cellSize.height
-        let above = session.locked { session.surface.touchHistoryAbove }
-        XCTAssertGreaterThan(above, 100)
-        view.scrollBy(points: line * 10 + 1, at: .zero)
-        XCTAssertEqual(session.locked { session.surface.touchHistoryAbove }, above - 10)
-        XCTAssertTrue(feed.record.scrolls.isEmpty)
-        view.scrollBy(points: line * Double(above), at: .zero)
-        XCTAssertEqual(session.locked { session.surface.touchHistoryAbove }, 0)
-        try await TestSupport.eventually { feed.record.scrolls.count == 1 }
-        XCTAssertEqual(feed.record.scrolls[0].lines, 10, "Only the lines past the local top go to the server")
-        try await TestSupport.eventually { view.scroll.server == .appOwned }
-        view.scrollBy(points: line * 5, at: .zero)
-        XCTAssertEqual(feed.record.scrolls.count, 1, "App-owned: the server is not asked again")
-        view.scrollBy(points: -line * Double(above + 50), at: .zero)
-        XCTAssertEqual(session.locked { session.surface.touchHistoryBelow }, 0)
-        XCTAssertTrue(view.visibleText().contains("line 200"))
-    }
-
-    /// herdr keeps history on the server: with no local scrollback every step goes there, and back down returns it.
+    /// Scrolling sends steps to the helper's history, and scrolling back down returns to the live screen.
     func testServerHistoryScrollsAndReturns() async throws {
         let feed = ScriptedTerminalFeed(output: Data("$ ".utf8), options: .init(scroll: .server, history: 500))
         let view = try await host(feed)
         let line = view.cellSize.height
         view.scrollBy(points: line * 12, at: CGPoint(x: 30, y: 40))
-        try await TestSupport.eventually { view.scroll.serverOffset == 12 && view.scroll.server == .available }
+        try await TestSupport.eventually { view.scroll.serverOffset == 12 }
         XCTAssertEqual(feed.record.scrolls.first?.lines, 12)
         XCTAssertEqual(feed.record.scrolls.first?.row, view.cell(at: CGPoint(x: 30, y: 40)).y)
         view.scrollBy(points: -line * 20, at: .zero)
-        try await TestSupport.eventually { feed.record.scrolls.count == 2 }
-        XCTAssertEqual(feed.record.scrolls[1].lines, -12, "Down returns the server to its live screen, no further")
-    }
-
-    /// tmux: the backend kind says the history is the client's, so the server is never asked, even past the top.
-    func testTmuxScrollbackStaysLocal() async throws {
-        let lines = (1...100).map { "line \($0)" }.joined(separator: "\r\n")
-        let feed = ScriptedTerminalFeed(output: Data(lines.utf8), options: .init(scroll: .server, history: 50))
-        let view = try await host(feed, scrollback: TerminalScrollback(multiplexer: "tmux"))
-        try await TestSupport.eventually { view.visibleText().contains("line 100") }
-        view.scrollBy(points: view.cellSize.height * 500, at: .zero)
-        XCTAssertEqual(view.session.locked { view.session.surface.touchHistoryAbove }, 0)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertTrue(feed.record.scrolls.isEmpty)
+        try await TestSupport.eventually { feed.record.scrolls.count == 2 && view.scroll.serverOffset == 0 }
+        XCTAssertEqual(feed.record.scrolls[1].lines, -20)
     }
 
     /// A new attachment (a reconnect) clears what the previous one showed before its own output repaints.

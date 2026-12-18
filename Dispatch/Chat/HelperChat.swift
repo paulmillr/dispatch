@@ -16,9 +16,6 @@ final class HelperChat {
     case skip
   }
 
-  /// A result with nothing in it.
-  struct Empty: Codable, Equatable, Sendable {}
-
   /// The agent session a terminal runs: its session, transcript and process (pid, start [seconds, microseconds],
   /// executable).
   struct Binding: Codable, Equatable, Sendable {
@@ -259,9 +256,7 @@ final class HelperChat {
     let state_error: HelperFailure?
     let records: [Record]
     let earlier: String?
-    let history_error: HelperFailure?
     let history_pending: Bool
-    let capabilities: [String]
   }
 
   struct State: Sendable {

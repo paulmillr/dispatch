@@ -20,8 +20,12 @@ final class SSHConfigurationIntegrationTests: RecordedCase {
               ControlPersist yes
 
             """)
-        let master = SSHMaster(executable: "/usr/bin/ssh", controlPath: socket, destination: "dispatch-test-persistent")
-        defer { await AppReplay.retire { await master.exit().value } }
+        defer {
+            await AppReplay.retire {
+                _ = try? await SSHCommand.run(executable: "/usr/bin/ssh",
+                    arguments: ["-F", "/dev/null", "-S", socket, "-O", "exit", "--", "dispatch-test-persistent"], timeout: 3)
+            }
+        }
         let opened = try await SSHCommand.run(executable: "/usr/bin/ssh", arguments: ["-MNf"] + arguments, timeout: 5)
         XCTAssertEqual(opened.status, 0)
         let connection = try await SSHCommand.run(executable: "/usr/bin/ssh",
@@ -265,11 +269,6 @@ final class SSHConfigurationIntegrationTests: RecordedCase {
         try await connected(app, source: clone)
         let cloned = try XCTUnwrap(app.runtime.ssh.links.values.first { $0.launch.tabID == clone })
         XCTAssertEqual(cloned.launch.shell.directory, first.launch.shell.directory)
-
-        let master = SSHMaster(executable: first.launch.shell.executable, controlPath: server.root.appendingPathComponent("silent").path,
-                               destination: first.launch.shell.destination)
-        try await SSHReconnectLogin.authenticateSilently(shell: first.launch.shell, master: master)
-        await master.exit().value
     }
 
     /// A configuration for `name` on `server` in its root, with `before` ahead of the host's block (a Match there wins:

@@ -62,7 +62,7 @@ final class HerdrChatIntegrationTests: RecordedCase {
             // new location. Match the composer's readiness before direct input.
             try await TestSupport.eventually(timeout: .seconds(15)) {
                 session.active && !session.inputBlocked && !session.loadingHistory
-                    && session.activityCheck == nil && !session.busy && session.submissionID == nil
+                    && !session.busy && session.submissionID == nil
             }
             session.draft = prompt; runtime.chat.submit(session)
             if repeatedSubmit { runtime.chat.submit(session) }
@@ -126,7 +126,7 @@ final class HerdrChatIntegrationTests: RecordedCase {
         runtime.chat.chooseChat(true, session: c)
         try await reply(c, "split terminal only")
         try await TestSupport.eventually {
-            !c.busy && !c.awaitingPromptAck && !c.loadingHistory && c.activityCheck == nil && c.submissionID == nil
+            !c.busy && !c.awaitingPromptAck && !c.loadingHistory && c.submissionID == nil
         }
         c.draft = "sending while editing"; runtime.chat.submit(c)
         c.draft = "next draft while send is pending"

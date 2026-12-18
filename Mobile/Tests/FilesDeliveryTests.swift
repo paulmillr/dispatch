@@ -50,10 +50,6 @@ final class FilesDeliveryTests: RecordedCase {
             if let after = shortAfter[path], count > after, !window.isEmpty { window = window.dropLast() }
             return (window, current)
         }
-
-        func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput {
-            GitOutput(status: 128, output: "", truncated: false)
-        }
     }
 
     /// Real reads with faults at the consumer boundary: truncate only this read's leased cache copy, or rewrite the
@@ -369,7 +365,6 @@ final class FilesDeliveryTests: RecordedCase {
             func read(_ path: String, offset: UInt64, length: UInt64?, revision: FileRevision?) async throws -> (data: Data, revision: FileRevision) {
                 throw FilesSourceError(HelperFailure(code: "invalid_request", message: "invalid input parameter"), path: path, host: "mba2")
             }
-            func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput { GitOutput(status: 0, output: "", truncated: false) }
         }
         let socket = Socket()
         let refused = FilePreview(path: "/w/s.sock", host: "mba2") { socket }

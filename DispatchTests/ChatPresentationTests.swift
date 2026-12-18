@@ -859,7 +859,7 @@ final class ChatPresentationTests: RecordedCase {
         try await PresentationTestSupport.dismissGoalControls(activeControls)
         XCTAssertTrue(session.busy)
 
-        session.command = ChatCommandRequest(.goal("pause"))
+        session.command = ChatCommandRequest(text: "/goal pause")
         try await Task.sleep(for: .milliseconds(100))
         text = try await PresentationTestSupport.capture(window, named: "goal-pausing", in: "chat-validation").text()
         XCTAssertTrue(text.lowercased().contains("pausing"), text)

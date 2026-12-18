@@ -11,9 +11,8 @@ final class SSHConnectionState {
     var id: SSHConnectionID { request.connectionID }
     /// The host the local helper opened (ssh.open: its route).
     var host: AppHelper.Host? { didSet { if host != nil { helperInstalled = true } } }
-    /// A host typed in a pane: its `dispatch-helper ssh` process there (ssh.opened's pid).
+    /// A host typed in a pane: its retained route after detach.
     var retained: AppHelper.Host?
-    var pid: UInt64?
     /// The remote login child, as the owning helper reports it.
     var shell: Api.SshProcess?
     /// Stays set after the helper disconnects: the shell it authorized keeps running.
@@ -31,7 +30,6 @@ final class SSHConnectionState {
     var cleanupFailure: Error?
     var originClosed = false
     var intentionalDisconnect = false
-    var normalExit: Int32?
     private(set) var isFinishing = false
 
     init(request: SSHLaunchRequest, source: (epoch: UInt64, route: UInt64, pane: UInt64, owner: AgentProcess)? = nil) { self.request = request; self.source = source }
@@ -45,7 +43,7 @@ final class SSHConnectionState {
     }
 
     func retireOrigin() {
-        normalExit = nil; intentionalDisconnect = false
+        intentionalDisconnect = false
         originClosed = false
         launchTask?.cancel(); launchTask = nil
         reduction?.cancel(); reduction = nil

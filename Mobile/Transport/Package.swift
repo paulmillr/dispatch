@@ -32,12 +32,13 @@ let package = Package(
             swiftSettings: strict + (linked ? [.define("DISPATCH_LINKED_HELPER")] : [])),
     // The Swift SSH client engine (Sources/SSHEngine/README.md): Apple's frameworks only, no package dependency.
     .target(name: "SSHEngine", exclude: ["README.md"], swiftSettings: strict),
-    // MobileTransport too: the parity tests drive the engine through its public API against the scripted server.
+    // Test-only high-level wrappers (SSHConnection, SSHExec, SSHShell, SSHKey) kept out of the shipping iOS product.
+    .target(name: "MobileTransportSupport", dependencies: ["MobileTransport", "SSHEngine"], swiftSettings: strict),
+    // MobileTransportSupport too: the parity tests drive the engine through its high-level wrappers against the scripted server.
     // Primitives/Vectors: third-party test vectors, copied unchanged (its README gives their origins and licences).
-    .testTarget(name: "SSHEngineTests", dependencies: ["SSHEngine", "MobileTransport"],
+    .testTarget(name: "SSHEngineTests", dependencies: ["SSHEngine", "MobileTransport", "MobileTransportSupport"],
                 resources: [.copy("Primitives/Vectors")], swiftSettings: strict),
-    // HelperArchiveTests is the app's (DispatchMobileTests), not this package's.
-    .testTarget(name: "MobileTransportTests", dependencies: ["MobileTransport"], exclude: ["HelperArchiveTests.swift"],
+    .testTarget(name: "MobileTransportTests", dependencies: ["MobileTransport", "MobileTransportSupport"],
                 swiftSettings: strict),
   ]
 )

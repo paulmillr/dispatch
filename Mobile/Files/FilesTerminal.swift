@@ -16,7 +16,7 @@ extension TerminalPresences {
     func current(_ key: Key, pane: MobilePane, session: HostSession, route: UInt64) -> TerminalPresence {
         let size = session.topology?.panes[pane.id]
         return open(key, feed: MobilePaneFeed(route: route, terminal: pane.id), terminal: pane.id, route: route,
-                    scrollback: .server, grid: size.map { (Int($0.cols), Int($0.rows)) })
+                    grid: size.map { (Int($0.cols), Int($0.rows)) })
     }
 }
 

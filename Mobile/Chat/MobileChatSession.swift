@@ -159,7 +159,6 @@ final class MobileChatSession: Identifiable {
     var canLoadEarlier: Bool { earlier != nil && phase == .verified && seed == nil }
     private(set) var loadingEarlier = false
     private(set) var earlierError: String?
-    private(set) var historyError: String?
 
     // The agent's reported state (chat.state).
     private(set) var busy = false
@@ -798,7 +797,6 @@ final class MobileChatSession: Identifiable {
         let wasVerified = phase == .verified
         phase = .verified
         launching = nil
-        historyError = history.history_error?.localizedDescription
         if let error = history.state_error, error.code == "setup" {
             phase = .paused(error.localizedDescription)
         }
@@ -809,13 +807,10 @@ final class MobileChatSession: Identifiable {
         } else if let seeded = seed {
             // The same conversation: the kept rows meet the helper's newest page. A page that shares an item with them
             // continues them (rows that match keep their ids, so nothing moves; the earlier pages the user read stay);
-            // a page that shares nothing may lie after a gap, and replaces them. A page the helper could not read
-            // (`history_error`, no records) leaves them, with no cursor to page from.
+            // a page that shares nothing may lie after a gap, and replaces them.
             seed = nil
             loadingHistory = false
-            if history.history_error != nil, history.records.isEmpty {
-                earlier = nil
-            } else if latest.overlaps(history.records) {
+            if latest.overlaps(history.records) {
                 latest.apply(history.records, historical: true, prepare: reconcile)
                 // The kept cursor is spent (this read began a new one); what reached the start still does.
                 earlier = seeded.reachedStart ? nil : history.earlier

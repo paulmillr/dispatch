@@ -68,8 +68,11 @@ struct MobileHostSessionDriver: HostSessionDriver {
 
     /// Upstream's follower policy: the host's named multiplexer, then running Herdr or tmux, then the only
     /// choice available. This picks a name; lookup and opening are the typed helper's work.
-    static func choose(rows: [TabsMultiplexer], backends: [HelperBackend], override: String?, herdrRunning: Bool) -> TabsMultiplexer? {
-        let ranked = MultiplexerChoice.ranked(rows).filter { row in backends.contains { $0.mux == row.mux } }
+    static func choose(_ value: Api.MuxBackends, override: String?, herdrRunning: Bool) -> Api.MuxMultiplexer? {
+        let installed = value.multiplexers.filter { kind in
+            kind.external && (kind.program != nil || kind.version != nil || value.backends.contains { $0.kind == kind.kind })
+        }
+        let ranked = MultiplexerChoice.ranked(installed)
         let name = override ?? (herdrRunning ? "herdr" : "tmux")
         return ranked.first { $0.name == name } ?? ranked.first
     }
@@ -356,6 +359,3 @@ final class ReadyGate: Sendable {
         }
     }
 }
-
-// The value policy uses the upstream name; the driver itself speaks the typed helper protocol.
-typealias SSHHostSessionDriver = MobileHostSessionDriver

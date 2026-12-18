@@ -216,59 +216,6 @@ enum System {
         AppReplay.made(kind: "process." + name, input: input, body)
     }
 
-    /// Pty.journal: what the process prints, what is typed and its end (upstream System.pty, without its renderer child:
-    /// this app has none). Recording, the process runs and its ticket gets its output and exit; replaying, none runs and
-    /// the ticket's recorded rows feed the pty's handlers.
-    static func pty(_ launch: Launch) throws -> Pty.Journal? {
-        // The command identifies the process (the environment carries this run's paths).
-        let input = [launch.directory ?? ""] + launch.argv
-        guard let ticket = try AppReplay.open(kind: "pty", input: AppReplay.value(input)) else { return nil }
-        final class Terminal: @unchecked Sendable {
-            var closed = false
-            var read: Pty.Read = { _ in }, exit: Pty.Exit = { _ in }
-        }
-        let terminal = Terminal(), lock = NSLock()
-        let output = DispatchQueue(label: "yachts.dispatch.system.pty")
-        func record(_ body: () throws -> Void) { do { try body() } catch { AppReplay.fail(error) } }
-        return Pty.Journal(replaying: ticket.replaying, observe: { read, exit in
-            (terminal.read, terminal.exit) = (read, exit)
-            guard ticket.replaying else {
-                return ({ bytes in record { try ticket.emit(kind: "output", value: AppReplay.value(Data(buffer: bytes))) }; terminal.read(bytes) },
-                        { status in record { try ticket.emit(kind: "exit", value: AppReplay.value(status)) }; terminal.exit(status) })
-            }
-            record {
-                ticket.through(output)
-                try ticket.listen({ event in
-                    switch event.kind {
-                    case "in.output": output.async { AppReplay.bytes(event.value).withUnsafeBytes { terminal.read($0.bindMemory(to: UInt8.self)) } }
-                    case "in.exit":
-                        // Empty: the app hung up first, so the process ended without its exit reaching the app.
-                        guard let status = try? AppReplay.decode(Int32.self, event.value) else { return }
-                        output.async { DispatchQueue.main.async { MainActor.assumeIsolated { terminal.exit(status) } } }
-                    default: AppReplay.fail(HelperFailure(code: "replay", message: "Unexpected pty journal event: " + event.kind))
-                    }
-                }, failed: { _ in })
-            }
-            return ({ _ in }, { _ in })
-        }, write: { bytes, accepted in
-            record { try ticket.action(kind: "input", value: AppReplay.value(Data(bytes))) }
-            // A full pty refuses a write (its child stopped reading): the refusal is the OS's answer, read where the write
-            // cannot wait (a writer loops on it), so a value of the write's, not a row arriving after it.
-            return ticket.unseen ? accepted : process("pty.accepted", ticket.id) { accepted }
-        },
-        // Its window is the app's own (nothing here waits for a size: no renderer child draws for it).
-        resize: { _ in },
-        hangup: {
-            guard lock.withLock({ () -> Bool in defer { terminal.closed = true }; return !terminal.closed }) else { return }
-            record { try ticket.action(kind: "hangup") }
-            // The exit after a hangup never reaches the app: the lifetime ends here.
-            if !ticket.replaying { record { try ticket.emit(kind: "exit") } }
-        },
-        // A process that never started (unseen) has what the OS reports live: nothing.
-        process: { live in ticket.unseen ? live : process("pty.process", ticket.id) { live } },
-        foreground: { live in ticket.unseen ? live : process("pty.foreground", ticket.id) { live } })
-    }
-
     /// A file another process writes (a fixture's state).
     static func read(_ url: URL) async throws -> Data { try await observe("file", url.path) { try Data(contentsOf: url) } }
 

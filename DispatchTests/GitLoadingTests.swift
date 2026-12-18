@@ -49,7 +49,7 @@ final class GitLoadingTests: RecordedCase {
     private let api = "/Users/ivan/src/api"
     private static let hash = "c28855c0a1b2c3d4e5f60718293a4b5c6d7e8f90"
     private static let parent = "4b1d2a0f9e8d7c6b5a4938271605f4e3d2c1b0a9"
-    private static let format = GitQueries.format
+    private static let format = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x00"
 
     /// The F3a working tree: CHANGELOG.md staged, billing.ts and db.ts changed, tests/ new, node_modules/ ignored.
     private static let porcelain = [
@@ -82,7 +82,7 @@ final class GitLoadingTests: RecordedCase {
     /// The stat the helper reads beside a file's diff (helper/plugins/git `runs`: a commit's file, a working diff).
     private static func stat(_ path: String) -> String { " \(path) | 1 +\n 1 file changed, 1 insertion(+)\n" }
 
-    private static let refs = "for-each-ref \(GitQueries.refsFormat) refs/heads refs/remotes refs/tags"
+    private static let refs = "for-each-ref --format=%(refname)%09%(objectname)%09%(HEAD)%09%(*objectname) refs/heads refs/remotes refs/tags"
     private static let status = "status --porcelain=v2 --branch -z --ignored --untracked-files=normal"
 
     private static func diff(_ path: String) -> String {

@@ -3,6 +3,7 @@
 import CryptoKit
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 
 /// Requirement 3 (throughput) and 8 (latency, idle memory) against the loopback sshd. Numbers are

@@ -1,4 +1,5 @@
 import AppKit
+import DispatchWire
 import SwiftUI
 import XCTest
 @testable import DispatchApp
@@ -9,15 +10,14 @@ final class AttentionTests: RecordedCase {
         let runtime = TerminalRuntime.shared
         let preferences = runtime.preferences
         runtime.preferences.enableHostDetection = false
-        let reply = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { AppReplay.retire { runtime.preferences = preferences; try? FileManager.default.removeItem(at: reply) } }
+        defer { AppReplay.retire { runtime.preferences = preferences } }
         let scope = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "attention-test", configuration: "hostname attention-test\nuser test\n"))
         let coordinator = SSHCoordinator()
         let saved = coordinator.permissions.remembered(scope)
-        let request = SSHConsentRequest(id: System.uuid(), tabID: System.uuid(), token: "test", scope: scope, origin: try XCTUnwrap(AgentProcess.capture(System.pid)))
-        await coordinator.consent(request, reply: reply)?.value
-        let response = try JSONDecoder().decode(SSHConsentResponse.self, from: await System.read(reply))
-        XCTAssertEqual(response.grant?.profile, .ordinary)
+        let ask = Api.PermissionRequest(scope: .init(executable: scope.executable, destination: scope.destination,
+                                                     account: scope.account, configurationFingerprint: scope.configurationFingerprint))
+        let decision = await coordinator.consent(ask)
+        XCTAssertEqual(decision.capabilities, [])
         XCTAssertEqual(coordinator.permissions.remembered(scope), saved)
     }
 
@@ -25,19 +25,18 @@ final class AttentionTests: RecordedCase {
         let runtime = TerminalRuntime.shared
         let preferences = runtime.preferences
         runtime.preferences.newHostPolicy = .full
-        let reply = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { AppReplay.retire { runtime.preferences = preferences; try? FileManager.default.removeItem(at: reply) } }
+        defer { AppReplay.retire { runtime.preferences = preferences } }
         let scope = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "full-\(System.uuid().uuidString)",
                                                      configuration: "hostname full-policy\nuser test\n"))
         let coordinator = SSHCoordinator()
         defer { AppReplay.retire { coordinator.permissions.reset(scope) } }
         coordinator.presentIntegrationConsent = { _, _ in XCTFail("Full features must not show the sheet"); return nil }
-        let request = SSHConsentRequest(id: System.uuid(), tabID: System.uuid(), token: "test", scope: scope, origin: try XCTUnwrap(AgentProcess.capture(System.pid)))
-        await coordinator.consent(request, reply: reply)?.value
-        try await TestSupport.eventually { (try? await System.read(reply)) != nil }
-        let response = try JSONDecoder().decode(SSHConsentResponse.self, from: await System.read(reply))
-        XCTAssertEqual(response.grant?.selectedFeatures, SSHIntegrationDraft.defaultFeatures)
-        XCTAssertEqual(coordinator.permissions.remembered(scope), response.grant)
+        let ask = Api.PermissionRequest(scope: .init(executable: scope.executable, destination: scope.destination,
+                                                     account: scope.account, configurationFingerprint: scope.configurationFingerprint))
+        let decision = await coordinator.consent(ask)
+        let expected = SSHCoordinator.fullFeatures.grant
+        XCTAssertEqual(decision.capabilities, expected.capabilities.sorted())
+        XCTAssertEqual(coordinator.permissions.remembered(scope), expected)
         XCTAssertEqual(coordinator.permissions.agentHooks(scope), [.codex: true, .claude: true, .pi: true, .agy: true])
     }
 
@@ -178,9 +177,6 @@ final class AttentionTests: RecordedCase {
         session.loadingHistory = true
         XCTAssertTrue(attention.transitions(attention.entries).isEmpty)
         session.loadingHistory = false
-        session.activityCheck = System.uuid()
-        XCTAssertTrue(attention.transitions(attention.entries).isEmpty)
-        session.activityCheck = nil
         session.awaitingPromptAck = true
         XCTAssertTrue(attention.transitions(attention.entries).isEmpty)
         session.awaitingPromptAck = false

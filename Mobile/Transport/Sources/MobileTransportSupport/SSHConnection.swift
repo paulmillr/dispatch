@@ -1,8 +1,8 @@
 import Foundation
+import MobileTransport
+import SSHEngine
 
-/// One authenticated SSH connection to a host, on the engine `SSHTransportEngine.preferred` named when it started.
-/// Channels are opened on it; closing it closes them all. A dropped connection (network loss, keepalive timeout, remote
-/// disconnect) is not revived: `closed()` returns and `HostConnection` makes a new one.
+/// One authenticated SSH connection to a host on the Swift SSH engine, for transport and parity tests.
 public final class SSHConnection: Sendable {
   public struct Timings: Sendable {
     /// TCP, version exchange and key exchange, without the time the host key decision took.
@@ -20,15 +20,12 @@ public final class SSHConnection: Sendable {
   let session: any EngineSession
   let link: SessionLink
 
-  /// Connects, verifies the host key through `trust`, and authenticates with `credentials` in order
-  /// (each one the server still allows). Keepalives detect a dead connection after
-  /// `keepalive * (keepaliveMax + 1)` of silence.
   public static func connect(
     to endpoint: SSHEndpoint, credentials: [SSHCredential], trust: any HostKeyTrust,
     timeout: Duration = .seconds(15), keepalive: Duration = .seconds(15), keepaliveMax: Int = 3,
     authenticating: (@Sendable () async -> Void)? = nil
   ) async throws -> SSHConnection {
-    let engine = SSHTransportEngine.preferred.backend
+    let engine = SwiftEngine(connector: SSHClient.connector())
     let clock = ContinuousClock()
     let start = clock.now
     let link = SessionLink(host: endpoint.host, port: endpoint.port, trust: trust, trusted: authenticating)
@@ -36,8 +33,6 @@ public final class SSHConnection: Sendable {
     let options = EngineConnectOptions(
       host: endpoint.host, port: endpoint.port, timeout: timeout, keepalive: keepalive, keepaliveMax: keepaliveMax)
     engine.connect(options, events: link) { completion.set($0) }
-    // Cancelling the connect withdraws the questions it asks (host key, login prompts, signatures): their tasks are
-    // not children of this one, so without this a sheet would outlive the connection that asked.
     let session: any EngineSession
     do {
       session = try await withTaskCancellationHandler { try await completion.value.get() } onCancel: { link.withdraw() }
@@ -143,8 +138,6 @@ public final class SSHConnection: Sendable {
     throw SSHTransportError.authenticationFailed(methods: (remaining ?? []).names)
   }
 
-  /// One login. The questions it asks (signatures, prompts) go to the app on tasks `link` withdraws when the connect is
-  /// cancelled; each answers the engine exactly once.
   private static func attempt(_ credential: SSHCredential, session: any EngineSession, link: SessionLink, user: String) async throws -> EngineAuthOutcome {
     let completion = Once<Result<EngineAuthOutcome, SSHTransportError>>()
     let done: @Sendable (Result<EngineAuthOutcome, SSHTransportError>) -> Void = { completion.set($0) }
@@ -193,7 +186,6 @@ final class SessionLink: EngineSessionEvents, @unchecked Sendable {
   private var decided: (HostKeyInfo, HostKeyDecision)?
   private var decisionTime: Duration = .zero
   private let end = Once<SSHTransportError>()
-  /// The open questions to the app (host key, login prompts, signatures), and whether the connect was cancelled.
   private var questions: [UUID: Task<Void, Never>] = [:]
   private var withdrawn = false
 
@@ -212,7 +204,6 @@ final class SessionLink: EngineSessionEvents, @unchecked Sendable {
     let info = HostKeyInfo(host: host, port: port, algorithm: key.algorithm, fingerprint: key.fingerprint, openSSH: key.openSSH)
     let trust = trust, trusted = trusted
     ask {
-      // Asked after the connect was cancelled: the app is not asked (no sheet for a connection nobody wants).
       guard !Task.isCancelled else { return answer(false) }
       let start = ContinuousClock.now
       let decision = await trust.evaluate(info)
@@ -220,17 +211,14 @@ final class SessionLink: EngineSessionEvents, @unchecked Sendable {
         self.decided = (info, decision)
         self.decisionTime = ContinuousClock.now - start
       }
-      // A connect cancelled while the question was open goes no further, whatever the answer.
       let trusting = decision == .trust && !Task.isCancelled
       if trusting { await trusted?() }
       answer(trusting)
     }
   }
 
-  /// Runs a question to the app on its own task, which `withdraw` cancels (the answer still goes to the engine).
   func ask(_ body: @escaping @Sendable () async -> Void) {
     let id = UUID()
-    // Started under the lock, so its end (which takes the lock) comes after it was kept.
     lock.withLock {
       let task = Task {
         await body()
@@ -240,8 +228,6 @@ final class SessionLink: EngineSessionEvents, @unchecked Sendable {
     }
   }
 
-  /// The connect was cancelled: open questions are cancelled (a sheet waiting for the user goes away and answers no),
-  /// and later ones start cancelled.
   func withdraw() {
     let open = lock.withLock { () -> [Task<Void, Never>] in
       withdrawn = true
@@ -251,7 +237,6 @@ final class SessionLink: EngineSessionEvents, @unchecked Sendable {
     open.forEach { $0.cancel() }
   }
 
-  /// A refused host key explains a failed connect better than the engine's error does.
   func explain(_ error: any Error) -> any Error {
     if case SSHTransportError.connectFailed(let failure, _, _) = error {
       return SSHTransportError.connectFailed(failure, host: host, port: port)
@@ -264,7 +249,6 @@ final class SessionLink: EngineSessionEvents, @unchecked Sendable {
     }
   }
 
-  /// The first reason stands.
   func disconnected(_ reason: SSHTransportError) { end.set(reason) }
 
   func closed() async { _ = await end.value }

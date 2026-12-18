@@ -195,11 +195,8 @@ final class SSHSpaceTests: RecordedCase {
             let command: String
             if tmux {
                 // This externally created /bin/sh pane predates Dispatch's
-                // shell integration. Inherit the gateway's normal capability;
-                // progress must still be attributed to the actual pane PTY.
-                let environment = app.runtime.herdrLaunch.environment(for: try XCTUnwrap(app.origin).id)
-                command = (["env"] + environment.map { $0.key + "=" + $0.value }
-                    + [System.executable.path, "--ssh-launch"] + arguments)
+                // shell integration; invoke `--ssh-launch` explicitly.
+                command = ([System.executable.path, "--ssh-launch"] + arguments)
                     .map(HerdrLaunch.quote).joined(separator: " ")
             } else { command = "ssh " + arguments.map(HerdrLaunch.quote).joined(separator: " ") }
             TerminalTestSupport.send(command + "; printf 'SSH_SPINNER_%s\\n' FINISHED", to: terminal)

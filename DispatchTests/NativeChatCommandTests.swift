@@ -177,7 +177,7 @@ final class NativeChatCommandTests: RecordedCase {
             TerminalTestSupport.send(CodexTestSupport.command(state: fixture.state, binary: fixture.binary)
                 + "; printf 'DISPATCH_EXIT_READY_%s\\n' \(trial)", to: terminal)
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: terminal.agentMenuScreen) {
-                session.active && session.remoteAgent != nil && !session.loadingHistory && session.activityCheck == nil
+                session.active && session.remoteAgent != nil && !session.loadingHistory
                     && terminal.agentMenuScreen.contains("dispatch-fixture default")
             }
             runtime.chat.chooseChat(true, session: session)
@@ -240,7 +240,7 @@ final class NativeChatCommandTests: RecordedCase {
         let session = runtime.chat.session(for: id)
         TerminalTestSupport.send(CodexTestSupport.command(state: fixture.state, binary: fixture.binary), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) {
-            session.active && !session.loadingHistory && session.activityCheck == nil
+            session.active && !session.loadingHistory
                 && terminal.agentMenuScreen.contains("dispatch-fixture default")
         }
         runtime.chat.chooseChat(true, session: session)

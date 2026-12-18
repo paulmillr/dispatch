@@ -275,8 +275,9 @@ final class SSHClaudeIntegrationTests: RecordedCase {
         let process = try XCTUnwrap(session.remoteAgent).pid
         // Drop the connection as a network loss would; the tmux server and Claude keep running.
         let connection = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == origin })
-        let closed = try await SSHCommand.run(executable: connection.launch.master.executable,
-                                              arguments: connection.launch.master.controlArguments("exit"))
+        let master = try XCTUnwrap(connection.launch.controlMaster)
+        let closed = try await SSHCommand.run(executable: master.executable,
+                                              arguments: master.controlArguments("exit"))
         XCTAssertEqual(closed.status, 0)
         try await TestSupport.eventually(timeout: .seconds(20)) { runtime.hosts.reconnect.state(for: id) != nil && !session.active }
         let host = try XCTUnwrap(app.workspace.hosts.terminals[id]).host
@@ -376,7 +377,7 @@ final class SSHClaudeIntegrationTests: RecordedCase {
         TerminalTestSupport.key(53, "\u{1b}", view)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic:
             "Escape after \(backend) reconnect: active=\(restored.active) blocked=\(restored.discoveryBlocked) busy=\(restored.busy) parked=\(view.inputParked) presented=\(view.isPresented) currentView=\(runtime.views[restored.id] === view) responder=\(app.window.firstResponder === view) status=\(restored.status ?? "none")\n\(view.agentMenuScreen)") {
-            !restored.busy && ClaudeModelMenu.isEmptyComposer(view.agentMenuScreen) &&
+            !restored.busy && ClaudeModelMenu.composerText(view.agentMenuScreen) == "" &&
                 restored.turns.last?.items.contains { $0.kind == .tool && $0.completed && $0.exitCode == 1 } == true
         }
         // Native Escape interrupts the turn without another model request;
@@ -395,7 +396,7 @@ final class SSHClaudeIntegrationTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(20)) {
             let got15 = await System.exists(marker)
             return !restored.busy && !restored.awaitingPromptAck && restored.submissionID == nil &&
-                ClaudeModelMenu.isEmptyComposer(view.agentMenuScreen) && got15
+                ClaudeModelMenu.composerText(view.agentMenuScreen) == "" && got15
         }
         let got16 = try await System.read(marker)
         XCTAssertEqual(try String(decoding: got16, as: UTF8.self), "approved")
@@ -431,9 +432,9 @@ final class SSHClaudeIntegrationTests: RecordedCase {
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
         func waitForInputReady() async throws {
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic:
-                "Claude \(backend) input: active=\(session.active) blocked=\(session.inputBlocked) busy=\(session.busy) activityCheck=\(session.activityCheck != nil) ack=\(session.awaitingPromptAck) status=\(session.status ?? "none")") {
+                "Claude \(backend) input: active=\(session.active) blocked=\(session.inputBlocked) busy=\(session.busy) ack=\(session.awaitingPromptAck) status=\(session.status ?? "none")") {
                 session.modelPicker == nil && !session.awaitingPromptAck && runtime.chat.canPickModel(session)
-                    && ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen)
+                    && ClaudeModelMenu.composerText(terminal.agentMenuScreen) == ""
             }
         }
         defer { print("SSH Claude \(backend): \(session.status ?? "none") / \(session.submissionFailure ?? "none") active=\(session.active) blocked=\(session.discoveryBlocked) busy=\(session.busy) ack=\(session.awaitingPromptAck) draft=\(session.draft)\n\(terminal.agentMenuScreen)") }
@@ -507,7 +508,7 @@ final class SSHClaudeIntegrationTests: RecordedCase {
             if pickerStates.insert(state).inserted { print("Claude SSH \(backend) model confirmation: " + state) }
             return session.modelPicker == nil && !session.busy
         }
-        guard session.model == ClaudeModelMenu.modelID(detail: model.detail) ?? model.name, session.effort == "low" else {
+        guard session.model == AgentModelMenu.claudeModelID(model.detail) ?? model.name, session.effort == "low" else {
             XCTFail("Claude closed the picker without confirming \(model.name)/low: \(pickerStates.sorted().joined(separator: "; "))\n" + terminal.agentMenuScreen)
             throw CancellationError()
         }

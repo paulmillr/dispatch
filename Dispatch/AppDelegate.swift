@@ -37,7 +37,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Nothing is saved on the way out, so nothing comes back.
     var resetOnQuit = false
     let hostSessionStore: HostSessionStore?
-    private var closingNativeTabs: Set<UUID> = []
     private var savedHostSession = false
 
     private func saveHostSession() {

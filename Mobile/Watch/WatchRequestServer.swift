@@ -279,8 +279,7 @@ final class WatchRequestServer {
         // The snapshot builder decides what blocks a host (Face ID, trust, a changed key, a login): one rule for both.
         switch snapshot().hosts.first(where: { $0.id == host.id.uuidString })?.blocked {
         case .faceID, .trustHostKey, .hostKeyChanged, .login: return .openPhone(host: host.host.name)
-        // Reserved: the builder no longer marks a host blocked by the lock, so `WatchFailure.phoneLocked` is never sent.
-        case .phoneLocked, .unknown, nil: break
+        case .unknown, nil: break
         }
         if case .failed(let reason) = host.link { return WatchFailure(.hostOffline, reason) }
         return WatchFailure(.hostOffline, host.problem ?? "\(host.host.name) isn't connected.")

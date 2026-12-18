@@ -144,7 +144,7 @@ final class SSHChatIntegrationTests: RecordedCase {
         let identity = try XCTUnwrap(session.remoteAgent), helper = try XCTUnwrap(session.helper)
         // The agent is bound by the SSH host's helper, not this Mac's.
         XCTAssertEqual(helper.endpoint, .remote(identity.connection))
-        try await TestSupport.eventually { !session.busy && !session.loadingHistory && session.activityCheck == nil }
+        try await TestSupport.eventually { !session.busy && !session.loadingHistory }
         if asynchronous {
             for skip in [false, true] {
                 session.draft = "DISPATCH_ASYNC_QUESTION " + (skip ? "ongoing" : "main")
@@ -217,9 +217,9 @@ final class SSHChatIntegrationTests: RecordedCase {
         session.draft = second
         func submissionState() -> String {
             "active=\(session.active) busy=\(session.busy) submit=\(session.submissionID != nil) ack=\(session.awaitingPromptAck) " +
-            "loading=\(session.loadingHistory) activity=\(session.activityCheck != nil) blocked=\(session.discoveryBlocked) " +
-            "native=\(session.nativeInputInFlight)/\(session.nativePrompt != nil) picker=\(session.modelPicker != nil) " +
-            "command=\(session.command != nil)/\(session.commandEditor != nil) starting=\(session.starting) answer=\(session.waitingForAnswer) " +
+            "loading=\(session.loadingHistory) blocked=\(session.discoveryBlocked) " +
+            "native=\(session.nativeInputInFlight) picker=\(session.modelPicker != nil) " +
+            "command=\(session.command != nil) starting=\(session.starting) answer=\(session.waitingForAnswer) " +
             "attention=\(session.terminalAttention ?? "nil") side=\(session.sideConversation != nil) approvals=\(session.approvals.filter(\.pending).count) " +
             "draft=\(session.draft.debugDescription) status=\(session.status ?? "nil")"
         }

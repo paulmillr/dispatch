@@ -96,7 +96,6 @@ final class TerminalHostView: UIView {
         layer.addSublayer(session.layer)
         updateBackground()
         presence.onViewEvent = { [weak self] event in self?.handle(event) }
-        presence.relayout = { [weak self] in self?.setNeedsLayout() }
         // A colour scheme from Settings: the background around the grid and the handles follow at once.
         presence.restyled = { [weak self] in
             self?.updateBackground()
@@ -171,20 +170,9 @@ final class TerminalHostView: UIView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let grid = presence.shownGrid {
-            // The server's grid (another client holds the tmux window at its size): drawn at the same font size from
-            // the top left, clipped or with room to spare, while the view's own grid is still asked for.
-            let pixels = session.pixels(columns: grid.columns, rows: grid.rows)
-            session.layer.frame = CGRect(x: 0, y: 0, width: Double(pixels.width) / session.scale,
-                                         height: Double(pixels.height) / session.scale)
-            CATransaction.commit()
-            session.setGrid(columns: grid.columns, rows: grid.rows, drawn: true)
-            presence.offer(session.fitting(width: bounds.width, height: bounds.height))
-        } else {
-            session.layer.frame = bounds
-            CATransaction.commit()
-            session.setSize(width: bounds.width, height: bounds.height)
-        }
+        session.layer.frame = bounds
+        CATransaction.commit()
+        session.setSize(width: bounds.width, height: bounds.height)
         updateSelectionHandles()
         if let sized = onSized {
             onSized = nil

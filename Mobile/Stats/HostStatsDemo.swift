@@ -56,27 +56,6 @@ enum HostStatsDemo {
         }
     }
 
-    /// `stats.sample`, `stats.processes` and `stats.disks` of a demo host, as the helper encodes them.
-    static func answer(_ method: String, host: String, home: String) -> Any? {
-        let machine = machine(host)
-        switch method {
-        case "stats.sample":
-            return ["boot": "demo", "cpu_present": true, "cpu": machine.cpu, "cores": [Double](), "load": [machine.load, machine.load * 0.9, machine.load * 0.8],
-                    "memory": [UInt64(machine.memoryTotal * gib), UInt64(machine.memoryUsed * gib)], "swap": NSNull(),
-                    "received_per_second": NSNull(), "sent_per_second": NSNull(), "uptime": 86_400.0 * 3] as [String: Any]
-        case "stats.processes":
-            let rows: [[String: Any]] = machine.processes.enumerated().map { index, row in
-                ["pid": UInt32(400 + index), "start": NSNull(), "name": row.0, "cpu": row.1, "rss": UInt64(row.2 * gib)]
-            }
-            return [rows, false] as [Any]
-        case "stats.disks":
-            return [["identity": UInt64(1), "paths": [home], "total": UInt64(machine.diskTotal * gib),
-                     "available": UInt64(machine.diskFree * gib)] as [String: Any]]
-        default:
-            return nil
-        }
-    }
-
     /// The 15 minutes before `now`, one sample every 15 s (the mockups' `MockStats`): a sleep gap a quarter of the way
     /// in, a burst two thirds in, ending at the host's CPU.
     @MainActor static func seed(_ stats: HostStatistics, host: String, home: String, now: Date = Date()) {

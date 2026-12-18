@@ -133,20 +133,6 @@ final class HostRegistry {
         return .disconnected
     }
 
-    /// Connection-only flags (TTY, forwarding, ControlPath, remote command)
-    /// change when opening another tab. Group by the resolved route/account,
-    /// while the permission store continues to fingerprint the complete config.
-    nonisolated static func loginScope(executable: String, destination: String, configuration: String) -> SSHIntegrationScope? {
-        let keys: Set<String> = ["hostname", "user", "port", "proxyjump", "proxycommand", "hostkeyalias"]
-        let lines = configuration.split(separator: "\n").filter {
-            $0.split(maxSplits: 1, whereSeparator: \.isWhitespace).first.map { keys.contains($0.lowercased()) } == true
-        }
-        guard ["hostname", "user", "port"].allSatisfy({ key in
-            lines.contains { $0.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == key }
-        }) else { return nil }
-        return SSHIntegrationScope(executable: executable, destination: destination, configuration: lines.joined(separator: "\n"))
-    }
-
     func begin(_ terminal: UUID, generation: UUID, destination: String, seed: HostID? = nil,
                state: HostConnectionState = .connecting, scope: SSHIntegrationScope? = nil) {
         let live = Set(terminals.values.map(\.generation))

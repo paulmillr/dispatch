@@ -133,7 +133,7 @@ final class ChatHistoryTests: RecordedCase {
             binding: .init(session: sessionID, transcript: nil, pid: nil, start: nil, executable: nil),
             session: sessionID, key: "codex", label: "Codex", commands: [], native_queue: false,
             state: state(true), state_error: nil, records: [record("turn_started", "start"), record("user", "prompt", text: "Hi")],
-            earlier: nil, history_error: nil, history_pending: false, capabilities: [])), session: session)
+            earlier: nil, history_pending: false)), session: session)
         let running = AgentWorkingState(session), appeared = Date()
         XCTAssertTrue(running.visible)
         XCTAssertEqual(AgentWorkingAnimation.timeText(running, now: appeared.addingTimeInterval(7), appeared: appeared), "7s")
@@ -189,8 +189,8 @@ final class ChatHistoryTests: RecordedCase {
         chat.receiveHelper(.history(.init(terminal: 0,
             binding: .init(session: sessionID, transcript: nil, pid: nil, start: nil, executable: nil),
             session: sessionID, key: "fixture", label: "Fixture", commands: [], native_queue: false,
-            state: state(true), state_error: nil, records: [], earlier: nil, history_error: nil,
-            history_pending: false, capabilities: [])), session: session)
+            state: state(true), state_error: nil, records: [], earlier: nil,
+            history_pending: false)), session: session)
         XCTAssertNil(session.status)
         XCTAssertTrue(session.busy)
         chat.receiveHelper(.records([record("turn_ended", "new-end")]), session: session)
@@ -198,7 +198,6 @@ final class ChatHistoryTests: RecordedCase {
         // Replayed records from the retained cursor cannot restart the completed turn.
         chat.receiveHelper(.records([record("turn_started", "start")]), session: session)
         XCTAssertFalse(session.busy)
-        XCTAssertNil(session.activityCheck)
         XCTAssertEqual(session.turns.map(\.id), rows)
     }
 
@@ -210,8 +209,8 @@ final class ChatHistoryTests: RecordedCase {
                 chat.receiveHelper(.history(.init(terminal: 0,
                     binding: .init(session: identity, transcript: nil, pid: nil, start: nil, executable: nil),
                     session: identity, key: "codex", label: "Codex", commands: [], native_queue: false,
-                    state: state(false), state_error: nil, records: [], earlier: nil, history_error: nil,
-                    history_pending: pending, capabilities: [])), session: session)
+                    state: state(false), state_error: nil, records: [], earlier: nil,
+                    history_pending: pending)), session: session)
                 XCTAssertEqual([session.loadingHistory, chat.inputReady(session)],
                     [pending && !identity.isEmpty, !pending || identity.isEmpty])
             }
@@ -227,8 +226,8 @@ final class ChatHistoryTests: RecordedCase {
             chat.receiveHelper(.history(.init(terminal: 0,
                 binding: .init(session: identity, transcript: nil, pid: nil, start: nil, executable: nil),
                 session: identity, key: "codex", label: "Codex", commands: [], native_queue: false,
-                state: state(false), state_error: nil, records: [], earlier: nil, history_error: nil,
-                history_pending: true, capabilities: [])), session: session)
+                state: state(false), state_error: nil, records: [], earlier: nil,
+                history_pending: true)), session: session)
             XCTAssertEqual([session.loadingHistory, chat.inputReady(session)], [loading, !loading], identity)
         }
     }
@@ -242,8 +241,8 @@ final class ChatHistoryTests: RecordedCase {
             chat.receiveHelper(.history(.init(terminal: 0,
                 binding: .init(session: conversation, transcript: nil, pid: nil, start: nil, executable: nil),
                 session: conversation, key: key, label: label, commands: [], native_queue: false,
-                state: state(false, model: model), state_error: nil, records: [], earlier: nil, history_error: nil,
-                history_pending: false, capabilities: [])), session: session)
+                state: state(false, model: model), state_error: nil, records: [], earlier: nil,
+                history_pending: false)), session: session)
         }
         // A freshly launched agent reports no model before its first reply.
         bind("claude", "Claude Code", "")

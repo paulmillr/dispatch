@@ -617,8 +617,8 @@ final class ChatLink {
                               pending: Bool) -> HelperChat.History {
     .init(terminal: UInt64(pane ?? 0), binding: binding(value), session: value.conversation ?? "", key: value.key,
           label: value.harness, commands: value.commands, native_queue: value.key == "codex", state: value.setup == nil ? state(value) : nil,
-          state_error: value.setup.map { HelperFailure(code: "setup", message: $0) }, records: records, earlier: earlier, history_error: nil,
-          history_pending: pending, capabilities: [])
+          state_error: value.setup.map { HelperFailure(code: "setup", message: $0) }, records: records, earlier: earlier,
+          history_pending: pending)
   }
 
   #if DEBUG

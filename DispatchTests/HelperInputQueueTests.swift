@@ -1,7 +1,7 @@
 import XCTest
 @testable import DispatchApp
 
-/// The per-tab input queue and scroll joining of `HelperWorkspace`, without a helper: a fake wire records what goes
+/// The per-tab ordered queue of `PaneBackend`, without a helper: a fake wire records what goes
 /// out and answers when the test says so.
 @MainActor
 final class HelperInputQueueTests: XCTestCase {
@@ -13,11 +13,8 @@ final class HelperInputQueueTests: XCTestCase {
     var sent: [String] = []
     private var replies: [AsyncStream<Void>.Continuation] = []
 
-    func send(_ item: Queue.Item) async -> Queue.Reply? {
-      switch item {
-      case .input(let bytes): sent.append(String(decoding: bytes, as: UTF8.self))
-      case .keys(let bytes, let binding): sent.append(binding + ":" + String(decoding: bytes, as: UTF8.self))
-      }
+    func send(_ item: String) async -> Queue.Reply? {
+      sent.append(item)
       let (answered, answer) = AsyncStream<Void>.makeStream()
       replies.append(answer)
       return { for await _ in answered {} }
@@ -40,11 +37,9 @@ final class HelperInputQueueTests: XCTestCase {
     func release() { open.finish() }
   }
 
-  private func queue(_ wire: Wire, _ gate: Gate? = nil, budget: Int = Queue.budget, depth: Int = Queue.depth) -> Queue {
-    Queue(budget: budget, depth: depth, gate: { await gate?.pass() ?? true }, send: { await wire.send($0) })
+  private func queue(_ wire: Wire, _ gate: Gate? = nil) -> Queue {
+    Queue(gate: { await gate?.pass() ?? true }, idle: {}, ordered: { await wire.send($0) })
   }
-
-  private func input(_ text: String) -> Queue.Item { .input(Data(text.utf8)) }
 
   /// Lets the queue's tasks run, for checks that something did not happen.
   private func settle() async {
@@ -54,21 +49,21 @@ final class HelperInputQueueTests: XCTestCase {
   /// Cancel drops what has not gone out; input after it goes out again.
   func testCancelDropsQueuedInput() async throws {
     let wire = Wire(), gate = Gate(), queue = queue(wire, gate)
-    queue.append(input("dropped"))
+    queue.append(ordered: "dropped")
     await settle()
     queue.cancel()
     gate.release()
-    queue.append(input("sent"))
+    queue.append(ordered: "sent")
     try await TestSupport.eventually { wire.sent == ["sent"] }
   }
 
   /// A tab attached again sends its new input after what its earlier attachment already took on.
   func testFollowingQueueGoesAfterTheEarlierAttachment() async throws {
     let wire = Wire(), gate = Gate(), earlier = queue(wire, gate), later = queue(wire)
-    earlier.append(input("first"))
+    earlier.append(ordered: "first")
     await settle()
     later.follow(earlier)
-    later.append(input("second"))
+    later.append(ordered: "second")
     await settle()
     XCTAssertEqual(wire.sent, [])
     gate.release()
@@ -80,12 +75,12 @@ final class HelperInputQueueTests: XCTestCase {
     let wire = Wire(), gate = Gate(), queue = queue(wire, gate)
     gate.bound = false
     gate.release()
-    queue.append(input("lost"))
+    queue.append(ordered: "lost")
     try await TestSupport.eventually { queue.queued == 0 }
     await settle()
     XCTAssertEqual(wire.sent, [])
     gate.bound = true
-    queue.append(input("kept"))
+    queue.append(ordered: "kept")
     try await TestSupport.eventually { wire.sent == ["kept"] }
   }
 }

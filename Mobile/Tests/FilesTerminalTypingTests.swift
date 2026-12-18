@@ -27,7 +27,7 @@ final class FilesTerminalTypingTests: RecordedCase {
             self.presences = presences
             self.key = key
             presence = presences.open(key, feed: terminal.feed, terminal: terminal.feed.terminal,
-                                      route: terminal.feed.route, scrollback: .client)
+                                      route: terminal.feed.route)
         }
 
         /// Only the actual child writes these modes. A unique screen marker proves this output reached the helper,

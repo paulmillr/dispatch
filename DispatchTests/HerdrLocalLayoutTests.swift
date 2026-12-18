@@ -5,15 +5,6 @@ import XCTest
 
 @MainActor
 final class HerdrLocalLayoutTests: RecordedCase {
-    func testPreciseWheelDeltasAccumulateAndReverseWithoutLeakingIntoKeys() {
-        var scroll = HerdrScrollAccumulator()
-        for _ in 0..<3 { XCTAssertEqual(scroll.consume(delta: 4, precise: true, lineHeight: 16), 0) }
-        XCTAssertEqual(scroll.consume(delta: 4, precise: true, lineHeight: 16), 1)
-        XCTAssertEqual(scroll.consume(delta: -32, precise: true, lineHeight: 16), -2)
-        XCTAssertEqual(scroll.consume(delta: 1, precise: false, lineHeight: 16), 3)
-        XCTAssertEqual(scroll.consume(delta: .nan, precise: true, lineHeight: 16), 0)
-    }
-
     func testSavedLayoutsUseServerIDsAndPruneClosedTabs() async throws {
         // A multiplexer session's windows as the helper projects them: window ids follow the server's ids,
         // so a refresh with the same windows keeps the client layout and closed windows leave it.

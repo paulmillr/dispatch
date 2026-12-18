@@ -6,7 +6,6 @@ import XCTest
 /// become, against the in-memory host's scripted git.
 final class GitQueriesTests: RecordedCase {
     private let api = "/Users/ivan/src/api"
-    private typealias Recorded = GitParsersTests.Recorded
 
     private func ok(_ output: String, truncated: Bool = false) -> GitOutput { GitOutput(status: 0, output: output, truncated: truncated) }
 
@@ -50,13 +49,6 @@ final class GitQueriesTests: RecordedCase {
         } catch {
             XCTAssertEqual(error, .failed("fatal: detected dubious ownership in repository at '/srv/shared'"), "git's own words")
         }
-    }
-
-    func testShownRootFollowsTheFoldersSpelling() {
-        XCTAssertEqual(GitQueries.shownRoot("/Users/ivan/src/api", for: "/Users/ivan/src/api/src/lib"), "/Users/ivan/src/api")
-        XCTAssertEqual(GitQueries.shownRoot("/private/var/folders/t/repo", for: "/var/folders/t/repo/a"), "/var/folders/t/repo")
-        XCTAssertNil(GitQueries.shownRoot("/Volumes/data/api", for: "/Users/ivan/work"),
-                     "No ancestor with the repository's name: git is asked about the parents (repository(of:))")
     }
 
     /// The helper's refusals as the git tabs word them: unsupported or not granted is unavailable.
@@ -127,27 +119,16 @@ final class GitQueriesTests: RecordedCase {
         }
         XCTAssertEqual(source.calls.count, reads)
         XCTAssertEqual(source.gitCalls, [])
-        XCTAssertEqual(GitQueries.lineCount(Data("a\nb\n".utf8)), 2)
-        XCTAssertEqual(GitQueries.lineCount(Data()), 0)
+        XCTAssertEqual(GitContent.lineCount(Data("a\nb\n".utf8)), 2)
+        XCTAssertEqual(GitContent.lineCount(Data()), 0)
     }
 
     /// The page queries a run made, apart from the raw query each page reads beside it (the signatures), which must
     /// mirror its page: the same range in the raw format.
 
-    /// Only tagged commits: git simplifies the log to what tags decorate (decorated with tags alone), and the pages
-    /// leave out the undecorated root git adds, paging on until they hold what was wanted.
+    /// Only tagged commits: the pages leave out the undecorated root git adds, paging on until they hold what was wanted.
     func testTaggedPagesKeepOnlyTheCommitsTagsName() async throws {
         let tip = "8c55745e219a449f587bbd4ad476d0f376670a0d"
-        XCTAssertEqual(GitCommands.log(scope: .branch, match: .everything, skip: 0, count: 2, tip: tip, tagged: true),
-                       ["log", "-n", "2", "--skip=0", GitCommands.format, "--date=unix",
-                        "--simplify-by-decoration", "--decorate-refs=refs/tags", tip])
-        XCTAssertEqual(GitCommands.log(scope: .all, match: .author("ivan"), skip: 0, count: 2, tip: nil, tagged: true),
-                       ["log", "-n", "2", "--skip=0", GitCommands.format, "--date=unix", "--all",
-                        "--simplify-by-decoration", "--decorate-refs=refs/tags",
-                        "--author=ivan", "--regexp-ignore-case", "--fixed-strings"])
-        XCTAssertFalse(GitCommands.log(scope: .all, match: .everything, skip: 0, count: 2, tip: nil)
-            .contains("--simplify-by-decoration"))
-
         func commit(_ hash: String, _ at: Int, tag: String?) -> GitCommit {
             GitCommit(hash: String(repeating: hash, count: 40), parents: [], subject: hash, body: "", author: "Ivan",
                       email: "ivan@example.com", date: Date(timeIntervalSince1970: TimeInterval(at)),
@@ -187,7 +168,14 @@ final class GitQueriesTests: RecordedCase {
     /// Pages are asked until enough commits came or a page came back short; a page the bound cut is followed by the
     /// rest (the git part pages HEAD's history: GitLink.log).
     func testFillLoadsPagesUntilWantedOrShort() async throws {
-        let commits = GitParsers.log(Recorded.log)
+        let commits = [
+            GitCommit(hash: "8c55745e219a449f587bbd4ad476d0f376670a0d", parents: ["7b984b71ab4bcb7cb46ccfa9ffde329d32f8d0b8"],
+                      subject: "Keep the retry queue bounded", body: "", author: "Ivan", email: "ivan@example.com",
+                      date: Date(timeIntervalSince1970: 1_760_003_600), refs: []),
+            GitCommit(hash: "7b984b71ab4bcb7cb46ccfa9ffde329d32f8d0b8", parents: [],
+                      subject: "Initial billing route", body: "", author: "Ivan", email: "ivan@example.com",
+                      date: Date(timeIntervalSince1970: 1_760_000_000), refs: []),
+        ]
         var asked: [[Int]] = []
         var pages = GitLogPages(scope: .branch, filter: "")
         try await pages.fill(3, page: GitLink.page) { (_, skip, count, _) throws(GitError) in
@@ -203,11 +191,12 @@ final class GitQueriesTests: RecordedCase {
     /// hold (a ref moved between them) is kept once.
     func testFillAsksAPageAtATimeFromItsTipAndKeepsEachCommitOnce() async throws {
         let tip = String(format: "%040x", 1)
-        func records(_ range: Range<Int>) -> String {
+        func records(_ range: Range<Int>) -> [GitCommit] {
             range.map { index in
-                [String(format: "%040x", index + 1), String(format: "%040x", index + 2), "Ivan", "ivan@example.com",
-                 String(1_760_000_000 - index), "", "Commit \(index)", ""].joined(separator: "\u{1F}") + "\0\n"
-            }.joined()
+                GitCommit(hash: String(format: "%040x", index + 1), parents: [String(format: "%040x", index + 2)],
+                          subject: "Commit \(index)", body: "", author: "Ivan", email: "ivan@example.com",
+                          date: Date(timeIntervalSince1970: TimeInterval(1_760_000_000 - index)), refs: [])
+            }
         }
         // The second page overlaps the first by ten.
         let answers = [0: records(0..<200), 200: records(190..<390), 400: records(390..<590), 600: records(590..<650)]
@@ -215,7 +204,7 @@ final class GitQueriesTests: RecordedCase {
         var pages = GitLogPages(scope: .branch, filter: "", tip: tip)
         try await pages.fill(650, page: GitLink.page) { (_, skip, count, from) throws(GitError) in
             asked.append([String(skip), String(count), from ?? ""])
-            return GitLogPage(commits: GitParsers.log(answers[skip] ?? ""), exhausted: false)
+            return GitLogPage(commits: answers[skip] ?? [], exhausted: false)
         }
         XCTAssertEqual(asked, [["0", "200", tip], ["200", "200", tip], ["400", "200", tip], ["600", "60", tip]])
         XCTAssertEqual(pages.commits.count, 650)

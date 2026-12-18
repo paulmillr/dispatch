@@ -248,7 +248,6 @@ final class PlainShellFeedTests: RecordedCase {
         try await TestSupport.eventually { state.withLock { $0?.top != nil } }
         XCTAssertTrue(feed.clipboardWrite)
         let helperLike = MobilePaneFeed(route: opener.route, terminal: UInt64(pane))
-        XCTAssertEqual(helperLike.scrollback, .unknown, "Other feeds keep asking the topology")
         XCTAssertFalse(helperLike.clipboardWrite, "Other feeds never write the pasteboard")
         await opener.close(pane)
     }

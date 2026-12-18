@@ -1,6 +1,13 @@
 import Foundation
 @testable import DispatchApp
 
+/// What a scripted `git` fixture answers: stdout (stderr when non-zero), exit status, and truncation flag.
+struct GitOutput: Hashable, Sendable {
+    var status: Int64
+    var output: String
+    var truncated: Bool
+}
+
 /// An in-memory host for files tests: a tree of folders, files and symlinks with optional latency and
 /// scripted failures, serving the same `FilesSource` calls the helper does. Pack and unpack carry a
 /// subtree as JSON inside an opaque "archive" node, so transfer tests round-trip through the real

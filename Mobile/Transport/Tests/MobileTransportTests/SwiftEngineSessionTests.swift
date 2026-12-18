@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 @testable import MobileTransport
+@testable import MobileTransportSupport
 import SSHEngine
 import XCTest
 
@@ -623,14 +624,14 @@ private final class ForeignEngineKey: EngineKey {
 }
 
 /// A host key decision given at once.
-private struct Decided: MobileTransport.HostKeyTrust {
+private struct Decided: MobileTransportSupport.HostKeyTrust {
   let decision: HostKeyDecision
   init(_ decision: HostKeyDecision) { self.decision = decision }
   func evaluate(_ key: HostKeyInfo) async -> HostKeyDecision { decision }
 }
 
 /// Asks until cancelled, then rejects.
-private final class Pending: MobileTransport.HostKeyTrust, @unchecked Sendable {
+private final class Pending: MobileTransportSupport.HostKeyTrust, @unchecked Sendable {
   let asked = Watched(false)
   func evaluate(_ key: HostKeyInfo) async -> HostKeyDecision {
     asked.change { $0 = true }

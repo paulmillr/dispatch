@@ -301,7 +301,10 @@ final class SSHIntegrationPolicyTests: RecordedCase {
                     // turns its SSHShell into a fresh native terminal command.
                     let shell = SSHShell(destination: invocation.destination, options: invocation.options)
                     invocation = try XCTUnwrap(SSHInvocation.parse(shell.arguments, isTerminal: true))
-                    let config = try XCTUnwrap(SSHLauncherCommand.resolvedConfiguration(invocation, executable: shell.executable))
+                    let resolved = try await SSHCommand.run(executable: shell.executable,
+                        arguments: ["-G", "-o", "ClearAllForwardings=no"] + invocation.options + ["--", invocation.destination])
+                    XCTAssertEqual(resolved.status, 0)
+                    let config = String(decoding: resolved.output, as: UTF8.self)
                     let cloneScope = try XCTUnwrap(SSHIntegrationScope(executable: shell.executable, destination: shell.destination, configuration: config))
                     XCTAssertEqual(cloneScope, originalScope)
                     let remembered = await store.choose(cloneScope) { _ in prompts += 1; return nil }
@@ -320,37 +323,23 @@ final class SSHIntegrationPolicyTests: RecordedCase {
         }
     }
 
-    func testConfigurationReplayDoesNotLaunchSSH() async throws {
-        let configuration = "hostname example.invalid\nuser dispatch-test\n"
-        let bytes = try await AppReplay.call("fixture.ssh.configuration", AppReplay.Nothing()) {
-            let directory = System.home.appendingPathComponent("ssh-configuration-" + System.uuid().uuidString)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let executable = directory.appendingPathComponent("ssh")
-            try Data(("#!/bin/sh\nprintf '%s\\n' 'hostname example.invalid' 'user dispatch-test'\n").utf8).write(to: executable)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-            return directory.path
-        }
-        let directory = URL(fileURLWithPath: bytes)
-        defer { AppReplay.retire { if !AppReplay.replaying { try? FileManager.default.removeItem(at: directory) } } }
-        let executable = directory.appendingPathComponent("ssh")
-        if AppReplay.replaying { XCTAssertFalse(FileManager.default.fileExists(atPath: executable.path)) }
-        let invocation = try XCTUnwrap(SSHInvocation.parse(["example.invalid"], isTerminal: true))
-        XCTAssertEqual(SSHLauncherCommand.resolvedConfiguration(invocation, executable: executable.path), configuration)
-    }
-
-    func testCloneConsentStillDistinguishesResolvedAccountRouteAndIdentity() throws {
-        func resolved(_ options: [String]) throws -> SSHIntegrationScope {
+    func testCloneConsentStillDistinguishesResolvedAccountRouteAndIdentity() async throws {
+        func resolved(_ options: [String]) async throws -> SSHIntegrationScope {
             let invocation = try XCTUnwrap(SSHInvocation.parse(
                 ["-F", "/dev/null", "-o", "ClearAllForwardings=yes"] + options + ["example.invalid"], isTerminal: true))
-            let config = try XCTUnwrap(SSHLauncherCommand.resolvedConfiguration(invocation, executable: "/usr/bin/ssh"))
+            let result = try await SSHCommand.run(executable: "/usr/bin/ssh",
+                arguments: ["-G", "-o", "ClearAllForwardings=no"] + invocation.options + ["--", invocation.destination])
+            XCTAssertEqual(result.status, 0)
+            let config = String(decoding: result.output, as: UTF8.self)
             return try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: invocation.destination, configuration: config))
         }
-        let base = try resolved(["-l", "alice"])
+        let base = try await resolved(["-l", "alice"])
         for options in [["-l", "bob"], ["-l", "alice", "-p", "2222"],
                         ["-l", "alice", "-o", "IdentityFile=/tmp/different-key"],
                         ["-l", "alice", "-o", "HostName=other.invalid"],
                         ["-l", "alice", "-o", "ProxyCommand=/usr/bin/false"]] {
-            XCTAssertNotEqual(try resolved(options), base)
+            let other = try await resolved(options)
+            XCTAssertNotEqual(other, base)
         }
     }
 

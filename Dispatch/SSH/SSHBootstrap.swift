@@ -1,33 +1,22 @@
 import Foundation
-import CryptoKit
 import os
 import Darwin
 
-/// A setup step that failed: what the app says, and the short reason the login prints as it falls back (and the
-/// setup log records). `given` is the reason a remote script gave; a failure without one (the channel dropped) may
-/// pass on another attempt.
+/// A setup step that failed: what the app says, and the short reason recorded in the setup log.
 struct SSHSetupFailure: LocalizedError, Sendable {
     /// The reason a host whose platform has no helper gives (SSHCoordinator remembers it for the login).
     static let unsupportedPlatform = "the helper runs on Linux or macOS on ARM64 or x86-64"
     let message: String
     let reason: String
-    let given: String?
-    /// Fails the same way again whatever is retried.
-    var permanent = false
-    /// The helper's exit status when it ended before it greeted (126: its folder cannot run programs, also when the
-    /// install found that out first); nil for every other failure.
-    var exitStatus: Int32?
 
-    init(_ message: String, reason: String, given: String?) {
-        self.message = message
-        self.reason = SSHBootstrapScript.printable(reason)
-        self.given = given
+    private static func printable(_ reason: String) -> String {
+        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;_/()-")
+        let kept = String(reason.filter { allowed.contains($0) }.prefix(160)).trimmingCharacters(in: .whitespaces)
+        return kept.isEmpty ? "unknown reason" : kept
     }
 
     static func permanent(_ message: String, reason: String) -> Self {
-        var failure = Self(message, reason: reason, given: reason)
-        failure.permanent = true
-        return failure
+        Self(message: message, reason: printable(reason))
     }
 
     var errorDescription: String? { message + " (" + reason + ")" }
@@ -44,120 +33,9 @@ struct SSHSetupFailure: LocalizedError, Sendable {
         }
         return reason == timedOut ? permanent("SSH integration setup timed out.", reason: timedOut) : HerdrFailure(reason)
     }
-
-    /// `root`'s folder cannot run programs (mounted noexec or blocked by policy): the helper is there and verifies,
-    /// but nothing may start it there.
-    static func cannotRun(_ root: SSHBootstrapScript.Root, runtimeDirectory: String?) -> Self {
-        exited(status: 126, stderr: "", root: root, runtimeDirectory: runtimeDirectory)
-    }
-
-    /// A helper that ended before it answered `hello`: the text the iPhone gives too (`SSHBootstrapScript.launchFailure`).
-    /// Permanent for 126 (the folder cannot run programs), 127 (it could not be started) and a setup step's own
-    /// `dispatch-setup:` reason; any other status (`connect` gave up waiting for the login's bus on a slow host) may pass
-    /// on another attempt, and keeps its text for when that fails too.
-    static func exited(status: Int32, stderr: String, root: SSHBootstrapScript.Root, runtimeDirectory: String?) -> Self {
-        var text = SSHBootstrapScript.launchFailure(status: status, stderr: stderr, root: root, runtimeDirectory: runtimeDirectory)
-        // The login prints the reason inside "(…);": no sentence's full stop there.
-        if text.hasSuffix("."), !text.hasSuffix("...") { text.removeLast() }
-        var failure: Self
-        if status == 126 || status == 127 || SSHBootstrapScript.reason(stderr) != nil {
-            failure = permanent("The SSH helper could not start.", reason: text)
-        } else {
-            failure = Self("The SSH helper could not start.", reason: text, given: nil)
-        }
-        failure.exitStatus = status
-        return failure
-    }
-
-    /// A home folder that cannot run programs, with a usable runtime folder the grant may not use: agent hooks and the
-    /// typed launch functions of the login's shell run `~/.dispatch/bin/dispatch-helper`, which cannot run there.
-    static var hooksNeedHome: Self {
-        var failure = permanent("The SSH helper could not start.", reason: hooksNeedHomeReason)
-        failure.exitStatus = 126
-        return failure
-    }
-
-    /// Why agent hooks are not installed on a host whose helper runs from the runtime folder.
-    static let hooksUnavailable =
-        "Agent hooks are unavailable on this host: they run ~/.dispatch/bin/dispatch-helper, and its home folder cannot run programs."
-
-    static let hooksNeedHomeReason =
-        "The home folder cannot run programs (noexec mount or policy), and agent hooks need it: turn hooks off for this host to use the helper"
-
-    /// The reason any error gives the login: a setup step's own, else the error's words.
-    static func reason(_ error: Error) -> String {
-        if let failure = error as? SSHSetupFailure { return failure.reason }
-        if error is CancellationError { return "setup was cancelled" }
-        return SSHBootstrapScript.printable((error as? LocalizedError)?.errorDescription ?? String(describing: error))
-    }
-
-    /// Whether one more attempt may pass: a script's transient reason, a failure that gave none, or an error from the
-    /// channel itself; never a cancellation or a permanent failure.
-    static func transient(_ error: Error) -> Bool {
-        if error is CancellationError { return false }
-        guard let failure = error as? SSHSetupFailure else { return true }
-        return !failure.permanent && SSHBootstrapScript.transient(failure.given)
-    }
 }
 
-enum SSHBootstrap {
-    /// The host path the app keeps for a helper path: absolute as it is, else under `home`.
-    static func hostPath(_ path: String, home: String) -> String {
-        path.hasPrefix("/") ? path : home + "/" + path
-    }
-
-    /// Test runs (DISPATCH_CAPTURE set for this app) trace remote helpers too: the remote login and
-    /// `connect` export DISPATCH_CAPTURE=$HOME/<captureDirectory>/<its file name> (helper-%p.rpl.zst: every remote
-    /// helper, nested ones included, writes its own file); the tests collect that directory after each case.
-    /// Set in capture runs only: replay keeps the recorded value, so the command sent is the recorded one.
-    static var capturePath: String? {
-        System.process("environment", "DISPATCH_CAPTURE") { System.environment("DISPATCH_CAPTURE") }
-    }
-
-    /// The remote folder of a capture path: a digest of its directory (a test case's staging folder), so shared hosts
-    /// keep cases apart.
-    static func captureDirectory(_ path: String) -> String {
-        let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
-        return ".cache/dispatch-capture/" + SHA256.hash(data: Data(directory.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
-    }
-    static var captureExport: String {
-        capturePath.map { path in
-            let directory = captureDirectory(path), name = URL(fileURLWithPath: path).lastPathComponent
-            return "mkdir -p \"$HOME/\(directory)\" && export DISPATCH_CAPTURE=\"$HOME/\(directory)/\(name)\"\n"
-        } ?? ""
-    }
-
-    static func validSessionID(_ id: String) -> Bool {
-        id.utf8.count == 24 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-    }
-
-    static var privateDirectoryScript: String { SSHBootstrapScript.privateDirectoryScript }
-
-    static func cachePreamble(digest: String) -> String { SSHBootstrapScript.cachePreamble(digest: digest) }
-
-    /// A helper upload fails when ssh takes none of it for this long, however long it runs (the helper's UPLOAD_STALL,
-    /// helper/bin/src/bootstrap.rs).
-    static let uploadStall: TimeInterval = 25
-
-    /// Releases the waiting login: the helper's path, or (`relativePath` nil) why the app's setup failed, which the
-    /// login shows as it falls back. A per-process pending name: a retry never trips over an earlier attempt's file.
-    static func publish(sessionID: String, relativePath: String?, reason: String? = nil) -> String {
-        precondition(validSessionID(sessionID))
-        let value = relativePath ?? "unavailable: " + SSHBootstrapScript.printable(reason ?? "setup did not finish")
-        return privateDirectoryScript + """
-
-        enter_private sessions
-        enter_private '\(sessionID)'
-        test ! -e ready && test ! -L ready || fail "session already released"
-        (set -C; printf '%s\\n' \(HerdrLaunch.quote(value)) > "ready.$$") || fail "cannot write the ready file"
-        mv -f "ready.$$" ready || fail "cannot release the session"
-        """
-    }
-}
-
-/// Bounded, cancellable auxiliary commands. Authentication remains on the
-/// original terminal; these commands always use SSHMaster's no-dial fallback,
-/// except automatic reconnect's BatchMode login (SSHReconnectLogin.authenticateSilently).
+/// Bounded, cancellable auxiliary commands.
 enum SSHCommand {
     struct Result: Codable, Sendable { let status: Int32; let output: Data; var errors: Data? = nil }
     /// Why `run` failed when it ended the command itself.
@@ -184,8 +62,7 @@ enum SSHCommand {
     }
     /// `errors` keeps the first 64 KiB of stderr. It goes to a private file, not a pipe: an `ssh -f`
     /// master the command starts can hold its stderr open long after the command returns.
-    /// `environment`: the child's whole environment (`SSHMaster.processEnvironment`), not recorded (its names are in
-    /// the arguments); nil inherits the app's.
+    /// `environment`: the child's whole environment, not recorded; nil inherits the app's.
     static func run(executable: String, arguments: [String], input: Data = Data(), timeout: TimeInterval = 15,
                     errors: Bool = false, environment: [String: String]? = nil, directory: String? = nil) async throws -> Result {
         struct Input: Codable { let executable: String; let arguments: [String]; let input: Data; var errors: Bool?; var directory: String? }
@@ -305,23 +182,17 @@ enum SSHTimeout {
     }
 }
 
-/// Why SSH integration fell back to a plain shell, and which setup steps needed a second attempt: counted for
+/// Why SSH integration fell back to a plain shell: counted for
 /// Settings › General › Experiments & troubleshooting, and written to the system log (subsystem yachts.dispatch.app, category SSHSetup).
 /// Reasons only, as the scripts and the app word them; never a host or an account.
 @MainActor @Observable final class SSHSetupLog {
     static let shared = SSHSetupLog()
     /// This run's fallbacks by reason.
     private(set) var fallbacks: [String: Int] = [:]
-    private(set) var retries = 0
     nonisolated private static let logger = Logger(subsystem: "yachts.dispatch.app", category: "SSHSetup")
 
     func fellBack(_ reason: String) {
         fallbacks[reason, default: 0] += 1
         Self.logger.error("SSH integration fell back to a plain shell: \(reason, privacy: .public)")
-    }
-
-    nonisolated static func retried(_ step: String, _ reason: String) {
-        logger.notice("SSH integration setup step \(step, privacy: .public) failed once (\(reason, privacy: .public)); trying again")
-        Task { @MainActor in shared.retries += 1 }
     }
 }

@@ -10,17 +10,8 @@ protocol TerminalEngine: AnyObject {
     func configure(_ text: String, dark: Bool) throws
     /// Every renderer follows settings changes, including helper-owned panes. The registration is weak.
     func register(_ backend: any TerminalBackend)
-    func setActive(_ active: Bool)
-    /// A terminal drawing into `renderer` for `view`; `environment`: key, value, key, value...;
-    /// `allowHostMedia`: Kitty file/shared-memory transports may access this Mac; `history`: output
-    /// shown before the process starts (a relaunched tab's saved text; engines may drop it);
-    /// `preview`: this view's terminal from `preview(...)`, which the process starts in instead.
-    /// nil: the process could not start.
-    func surface(view: TerminalView, renderer: NSView, scale: Double, command: String?, environment: [String], directory: String,
-                 allowHostMedia: Bool, history: [UInt8]?, preview: (any TerminalBackend)?) -> (any TerminalBackend)?
-    /// A terminal showing `history` with no process yet (a restored tab before it reconnects), for
-    /// `surface(..., preview:)` to start later. nil: the engine cannot show output without a process.
-    func preview(view: TerminalView, renderer: NSView, scale: Double, allowHostMedia: Bool, history: [UInt8]) -> (any TerminalBackend)?
+    /// A read-only terminal showing `history` with no process (a restored or gone tab).
+    func preview(renderer: NSView, scale: Double, history: [UInt8]) -> (any TerminalBackend)?
 }
 
 /// The terminal behind a TerminalView. TerminalView owns input, geometry and presentation; the

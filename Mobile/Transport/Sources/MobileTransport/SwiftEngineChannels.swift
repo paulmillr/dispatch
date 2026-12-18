@@ -93,7 +93,7 @@ enum SwiftEngineBridge {
 /// Before that the latest size waits (sent once open unless it is the opening size); after the end or a failed open
 /// they are dropped. The channel coalesces and skips the size in effect (`ShellChannel.resize`). Releasing this
 /// never closes the channel.
-final class SwiftEngineShellControl: EngineShell, @unchecked Sendable {
+package final class SwiftEngineShellControl: EngineShell, @unchecked Sendable {
   private enum State {
     case opening(wanted: TerminalSize?)
     case open(any ShellChannel)
@@ -106,7 +106,7 @@ final class SwiftEngineShellControl: EngineShell, @unchecked Sendable {
 
   init(opening: TerminalSize) { self.opening = opening }
 
-  func resize(columns: UInt32, rows: UInt32) {
+  package func resize(columns: UInt32, rows: UInt32) {
     let size = TerminalSize(columns: max(columns, 1), rows: max(rows, 1))
     lock.withLock {
       switch state {

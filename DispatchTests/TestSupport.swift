@@ -1,10 +1,17 @@
 import AppKit
+import CryptoKit
 import TermApple
 import XCTest
 @testable import DispatchApp
 
 @MainActor
 enum TestSupport {
+    /// The remote folder of a capture path: a digest of its directory (a test case's staging folder), so shared hosts
+    /// keep cases apart (matches the helper's remote capture directory).
+    nonisolated static func captureDirectory(_ path: String) -> String {
+        let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        return ".cache/dispatch-capture/" + SHA256.hash(data: Data(directory.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+    }
     /// Observe a fixture effect once; replay restores its result without touching the recorded path or process.
     static func fixture<Input: Encodable, Output: Codable>(_ operation: String, input: Input,
                                                           _ body: () async throws -> Output) async throws -> Output {
@@ -464,7 +471,7 @@ final class DispatchTestObserver: NSObject, XCTestObservation {
         Self.log(testCase, "end")
     }
 
-    /// The case's remote helper captures (SSHBootstrap.captureDirectory on each host it used) move to
+    /// The case's remote helper captures (TestSupport.captureDirectory on each host it used) move to
     /// <root>/<TestFile>/<test>/<host>/helper-<pid>-<start ns>.rpl.zst; per case, so remote clocks never matter.
     @MainActor private static func collectRemote(_ testCase: XCTestCase) {
         defer { SSHLinuxTestProfile.used.removeAll() }
@@ -472,7 +479,7 @@ final class DispatchTestObserver: NSObject, XCTestObservation {
         let target: URL
         do { target = try staged(testCase) } catch { XCTFail("\(error)"); return }
         // Where the case's remote helpers wrote: the folder of the case's own capture path (DISPATCH_CAPTURE during it).
-        let directory = SSHBootstrap.captureDirectory(target.appendingPathComponent("helper-%p.rpl.zst").path)
+        let directory = TestSupport.captureDirectory(target.appendingPathComponent("helper-%p.rpl.zst").path)
         let script = System.checkout.appendingPathComponent("test/capture.py").path
         var sources: [(String, URL, [String], URL?)] = SSHTestServer.captureSources
             .filter { $0.value.stopped && $0.value.target.deletingLastPathComponent().path == target.path }
@@ -554,7 +561,6 @@ final class DispatchTestObserver: NSObject, XCTestObservation {
 
     func testCaseWillStart(_ testCase: XCTestCase) {
         Self.log(testCase, "start")
-        Pty.journal = System.pty
     }
 }
 

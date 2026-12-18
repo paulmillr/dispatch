@@ -7,21 +7,6 @@ import XCTest
 
 @MainActor
 final class ChatDiscoveryTests: RecordedCase {
-    func testOpenFileReplacementCannotChangeDiscoveredMetadata() async throws {
-        let url = System.temporary.appendingPathComponent("dispatch-descriptor-" + System.uuid().uuidString + ".jsonl")
-        try Data("original".utf8).write(to: url)
-        defer { AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { AppReplay.retire { try? handle.close() } }
-        let process = try XCTUnwrap(AgentProcess.capture(System.pid))
-        let opened = try XCTUnwrap(process.openFiles?.first { System.resolve(URL(fileURLWithPath: $0.path)) == System.resolve(url) })
-        XCTAssertEqual(opened.prefix(limit: 100), Data("original".utf8))
-        try await System.write(Data("replacement".utf8), to: url)
-        XCTAssertNil(opened.prefix(limit: 100), "A pathname must still refer to the process's open inode")
-    }
-
-
-
     /// A transcript is read by its own agent's reader: a Claude transcript opens as Claude's, and the
     /// same file asked for as a Codex conversation is not taken for one.
     func testTranscriptReaderUsesAgentSpecificParser() async throws {

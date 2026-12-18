@@ -376,7 +376,7 @@ final class SSHPiIntegrationTests: RecordedCase {
         // Restored history and the bridge's idle state can arrive before Chat's
         // activity check finishes. Wait for the same gates used by submission.
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic:
-            "Pi input: active=\(session.active) busy=\(session.busy) history=\(session.loadingHistory) activity=\(session.activityCheck != nil) ack=\(session.awaitingPromptAck)") {
+            "Pi input: active=\(session.active) busy=\(session.busy) history=\(session.loadingHistory) ack=\(session.awaitingPromptAck)") {
             TerminalRuntime.shared.chat.canPickModel(session) && !session.awaitingPromptAck
                 && TerminalRuntime.shared.views[session.id] != nil
         }

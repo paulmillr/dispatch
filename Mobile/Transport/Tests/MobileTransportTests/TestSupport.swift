@@ -2,6 +2,7 @@
 // The loopback sshd fixture spawns processes: macOS only (SimulatorTests covers the iPhone build).
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 
 /// Trusts exactly the fixture's host key.
 struct FixtureTrust: HostKeyTrust {

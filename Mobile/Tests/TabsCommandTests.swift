@@ -10,16 +10,16 @@ import XCTest
 final class TabsCommandTests: RecordedCase {
 
     func testAvailableMultiplexersLeaveOutNativeAndTheUninstalled() async throws {
-        var kinds = [TabsMultiplexer(mux: 0, name: "native", external: false),
-                     TabsMultiplexer(mux: 1, name: "tmux", external: true, installed: true, version: "3.7"),
-                     TabsMultiplexer(mux: 2, name: "herdr", external: true, installed: true)]
-        let backends = [HelperBackend(mux: 0, key: "native", label: "native", isDefault: true),
-                        HelperBackend(mux: 1, key: "tmux", label: "tmux", isDefault: true),
-                        HelperBackend(mux: 2, key: "herdr", label: "herdr", isDefault: true)]
-        XCTAssertEqual(MultiplexerChoice.available(multiplexers: kinds, backends: backends).map(\.name), ["herdr", "tmux"])
-        kinds[2].installed = false
-        XCTAssertEqual(MultiplexerChoice.available(multiplexers: kinds, backends: backends).map(\.name), ["tmux"])
-        XCTAssertEqual(MultiplexerChoice.available(multiplexers: kinds, backends: Array(backends.prefix(1))), [])
+        var kinds: [Api.MuxMultiplexer] = [.init(kind: .native, external: false),
+                                           .init(kind: .tmux, version: "3.7", external: true, program: "tmux"),
+                                           .init(kind: .herdr, external: true, program: "herdr")]
+        let backends: [Api.MuxBackend] = [.init(id: 0, kind: .native, name: "native", default: true),
+                                          .init(id: 1, kind: .tmux, name: "tmux", default: true),
+                                          .init(id: 2, kind: .herdr, name: "herdr", default: true)]
+        XCTAssertEqual(MultiplexerChoice.available(.init(multiplexers: kinds, backends: backends)).map(\.name), ["herdr", "tmux"])
+        kinds.removeLast()
+        XCTAssertEqual(MultiplexerChoice.available(.init(multiplexers: kinds, backends: backends)).map(\.name), ["tmux"])
+        XCTAssertEqual(MultiplexerChoice.available(.init(multiplexers: kinds, backends: Array(backends.prefix(1)))), [])
 
         let helper = ScriptedHelper.scripted { request in
             switch request.method {

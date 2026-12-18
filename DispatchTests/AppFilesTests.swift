@@ -1,5 +1,4 @@
 import AppKit
-import TermApple
 import XCTest
 @testable import DispatchApp
 
@@ -7,72 +6,6 @@ import XCTest
 /// the hooks that Codex, Claude and Pi load) must stay away from the user's files while testing.
 @MainActor
 final class AppFilesTests: RecordedCase {
-    func testExplicitTerminalHomeOverridesRemainLiteral() throws {
-        // A user's Mac: login(1) around the shell, which resets HOME.
-        let user = Launch.Machine(name: "sam", home: "/Users/sam", shell: "/bin/zsh", quiet: false, executable: nil, host: "hostname")
-        func launch(_ overrides: [(String, String)]) throws -> Launch {
-            try Launch(command: "/bin/zsh", directory: nil, overrides: overrides, config: SwiftEngine.parse("", dark: true),
-                       environment: ["HOME": "/inherited"], machine: user, resources: nil, id: 1)
-        }
-        let base = try launch([])
-        XCTAssertFalse(base.argv.contains("/usr/bin/env"))
-        let position = try XCTUnwrap(base.argv.firstIndex(of: "/bin/bash"))
-        for home in ["", "/a home/it's literal/$value", "/unicode/λ", "/last"] {
-            let actual = try launch([("HOME", "/ignored"), ("HOME", home)])
-            var argv = base.argv, environment = base.env
-            argv.insert(contentsOf: ["/usr/bin/env", "HOME=" + home], at: position)
-            environment["HOME"] = home
-            XCTAssertEqual(actual.argv, argv)
-            XCTAssertEqual(actual.env, environment)
-            XCTAssertEqual(actual.directory, base.directory)
-        }
-        XCTAssertEqual(Array(base.argv.prefix(3)), ["/usr/bin/login", "-flp", "sam"])
-        // While testing: no login(1), which would set the account's HOME and write its login records; the same login
-        // shell keeps the environment's HOME and starts in the test home.
-        let tested = try Launch(command: "/bin/zsh", directory: nil, overrides: [], config: SwiftEngine.parse("", dark: true),
-                                environment: ["HOME": System.home.path], machine: System.machine.launch, resources: nil, id: 1)
-        XCTAssertEqual(tested.argv, ["/bin/bash", "--noprofile", "--norc", "-c", "exec -l /bin/zsh"])
-        XCTAssertEqual(tested.env["HOME"], System.home.path)
-        XCTAssertEqual(tested.directory, System.home.path)
-    }
-
-    /// Resources live under /tmp, where a TERMINFO beside them could be planted by any user: only
-    /// Ghostty's own entry looks there. Dispatch's xterm-256color uses the system database.
-    func testTerminfoBesideResourcesServesOnlyGhosttysEntry() throws {
-        func launch(_ term: String) throws -> Launch {
-            try Launch(command: "/bin/zsh", directory: nil, overrides: [], config: SwiftEngine.parse("term = " + term, dark: true),
-                       environment: ["HOME": "/inherited", "TERMINFO": "/inherited/terminfo"], machine: System.machine.launch, resources: "/tmp/dispatch-resources/ghostty", id: 1)
-        }
-        XCTAssertEqual(try launch("xterm-ghostty").env["TERMINFO"], "/tmp/dispatch-resources/terminfo")
-        let system = try launch("xterm-256color")
-        XCTAssertEqual(system.env["TERM"], "xterm-256color")
-        XCTAssertNil(system.env["TERMINFO"])
-    }
-
-    /// zsh's integration takes over ZDOTDIR; its bundled .zshenv must hand the user's startup
-    /// files back, or local terminals start with zsh's bare prompt.
-    func testBundledZshIntegrationSourcesTheUsersStartupFiles() throws {
-        let resources = System.resources.appendingPathComponent("ghostty")
-        let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        let user = directory.appendingPathComponent("zdotdir"), output = directory.appendingPathComponent("seen")
-        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
-        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
-        try "DISPATCH_ZSHRC=sourced\n".write(to: user.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
-        let launch = try Launch(command: "/bin/zsh", directory: nil, overrides: [], config: SwiftEngine.parse("", dark: true),
-                                environment: ["HOME": directory.path, "ZDOTDIR": user.path, "PATH": "/usr/bin:/bin"], machine: System.machine.launch, resources: resources.path, id: 1)
-        XCTAssertEqual(launch.env["ZDOTDIR"], resources.path + "/shell-integration/zsh")
-        let config = SwiftEngine.parse(try TerminalRuntime.shared.makeConfig(Preferences()), dark: true)
-        XCTAssertFalse(config.shellIntegration.cursor, "A shell must not override Settings' cursor at every prompt")
-        let zsh = Process()
-        zsh.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        zsh.arguments = ["-i", "-c", #"print -r -- "$DISPATCH_ZSHRC $ZDOTDIR" > "$1""#, "zsh", output.path]
-        zsh.environment = launch.env
-        zsh.standardInput = FileHandle.nullDevice
-        zsh.standardError = FileHandle.nullDevice
-        _ = try TestSupport.live(zsh)
-        XCTAssertEqual(try String(contentsOf: output, encoding: .utf8), "sourced \(user.path)\n")
-    }
-
     func testTerminalChildrenLiveInTheTestHome() async throws {
         try DesktopTestSupport.requireUnlocked()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)

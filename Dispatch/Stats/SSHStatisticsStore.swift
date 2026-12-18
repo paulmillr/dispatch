@@ -140,10 +140,8 @@ protocol SSHStatisticsSampling: AnyObject {
     /// The round trip in ms its link estimated itself (pushed, not timed here); none: time `ping`.
     var latency: Double? { get }
     func ping() async throws
-    func processes() async throws -> SSHProcessCounters
-    func sample() async throws -> SSHStatisticsCounters
     func disks() async throws -> [SSHStatisticsDisk]
-    /// Helpers that measure rates themselves (helper) return finished values; nil = raw counters.
+    /// Measured values pushed by the helper.
     func measuredSample() async throws -> SSHStatisticsSample?
     func measuredProcesses() async throws -> (processes: [HostProcess], partial: Bool)?
     /// A viewed surface keeps its helper's push rate fast until this task is cancelled.
@@ -156,7 +154,6 @@ extension SSHStatisticsSampling {
     func ping() async throws { throw HerdrFailure("SSH latency unavailable.") }
     var hostname: String? { nil }
     var supportsProcesses: Bool { false }
-    func processes() async throws -> SSHProcessCounters { throw HerdrFailure("Process statistics unavailable.") }
     func measuredSample() async throws -> SSHStatisticsSample? { nil }
     func measuredProcesses() async throws -> (processes: [HostProcess], partial: Bool)? { nil }
     func viewing() async {}
@@ -201,11 +198,9 @@ final class SSHStatisticsStore {
         @ObservationIgnored var viewingProvider: SSHConnectionID?
         @ObservationIgnored var retiredViewing: Task<Void, Never>?
         @ObservationIgnored var retiredProcesses: Task<Void, Never>?
-        @ObservationIgnored var processRates = SSHProcessRates()
         @ObservationIgnored var retiredMetrics: Task<Void, Never>?
         @ObservationIgnored var retiredDisks: Task<Void, Never>?
         @ObservationIgnored var generation = System.uuid()
-        @ObservationIgnored var rates = SSHStatisticsRates()
         @ObservationIgnored var failed: Set<SSHConnectionID> = []
         @ObservationIgnored fileprivate let historyExpiry = StatisticsHistoryExpiry()
         @ObservationIgnored private let historyRetention: TimeInterval
@@ -235,20 +230,18 @@ final class SSHStatisticsStore {
             historyExpiry.schedule(at: history.lazy.map(\.date).min()?.addingTimeInterval(historyRetention), grid: historyRetention / 240) { [weak self] in self?.trimHistory() }
         }
         func stop() {
-            stopTasks(preservingRates: false)
+            stopTasks()
             trimHistory()
         }
         func changeSamplingCadence() {
-            stopTasks(preservingRates: true)
+            stopTasks()
         }
-        private func stopTasks(preservingRates: Bool) {
+        private func stopTasks() {
             generation = System.uuid()
             metricsTask?.cancel(); retiredMetrics = metricsTask ?? retiredMetrics; metricsTask = nil
             disksTask?.cancel(); retiredDisks = disksTask ?? retiredDisks; disksTask = nil
             processesTask?.cancel(); retiredProcesses = processesTask ?? retiredProcesses; processesTask = nil
             viewingTask?.cancel(); retiredViewing = viewingTask ?? retiredViewing; viewingTask = nil; viewingProvider = nil
-            processRates.reset()
-            if !preservingRates { rates.reset() }
         }
     }
     private(set) var series: [Key: Series] = [:]
@@ -425,17 +418,15 @@ final class SSHStatisticsStore {
                 while !Task.isCancelled {
                     guard let entry, entry.generation == generation, let provider = entry.provider() else { return }
                     do {
-                        let measured = try await provider.measuredSample()
-                        let counters: SSHStatisticsCounters
-                        if let measured { counters = measured.counters } else { counters = try await provider.sample() }
+                        guard let sample = try await provider.measuredSample() else {
+                            throw HerdrFailure("Statistics unavailable.")
+                        }
                         guard !Task.isCancelled, entry.generation == generation, entry.providers[provider.id] === provider else { return }
-                        let sample = measured ?? entry.rates.sample(counters, connection: provider.id)
+                        let counters = sample.counters
                         var latest = sample
-                        // A cadence switch can query twice within one remote
-                        // counter tick. Keep the last same-boot CPU rate on
-                        // screen, but leave the raw history point missing.
-                        if latest.cpu == nil, counters.cpu != nil, let previous = entry.latest,
-                           previous.counters.boot == counters.boot {
+                        // Keep the last CPU rate visible if a sample arrives without a fresh rate,
+                        // while leaving the history point missing.
+                        if latest.cpu == nil, let previous = entry.latest {
                             latest.cpu = previous.cpu; latest.cores = previous.cores
                         }
                         entry.latest = latest
@@ -449,7 +440,6 @@ final class SSHStatisticsStore {
                         guard !Task.isCancelled, entry.generation == generation else { return }
                         entry.failed.insert(provider.id)
                         self?.updateLatency(entry)
-                        entry.rates.reset()
                         entry.state = entry.latest == nil ? .unavailable : .stale
                         entry.append(Point(date: System.date()))
                         // Only another already registered, authorized connection
@@ -471,22 +461,16 @@ final class SSHStatisticsStore {
                     guard let entry, entry.generation == generation, let provider = entry.provider() else { return }
                     if provider.supportsProcesses {
                         do {
-                            if let measured = try await provider.measuredProcesses() {
-                                guard !Task.isCancelled, entry.generation == generation, entry.providers[provider.id] === provider else { return }
-                                entry.processes = measured.processes
-                                entry.processesPartial = measured.partial
-                            } else {
-                                let counters = try await provider.processes()
-                                guard !Task.isCancelled, entry.generation == generation, entry.providers[provider.id] === provider else { return }
-                                entry.processes = try entry.processRates.sample(counters, connection: provider.id)
-                                entry.processesPartial = counters.truncated
-                            }
+                            let measured = try await provider.measuredProcesses()
+                            guard !Task.isCancelled, entry.generation == generation, entry.providers[provider.id] === provider else { return }
+                            entry.processes = measured?.processes
+                            entry.processesPartial = measured?.partial ?? false
                         } catch {
                             guard !Task.isCancelled, entry.generation == generation else { return }
-                            entry.processes = nil; entry.processesPartial = false; entry.processRates.reset()
+                            entry.processes = nil; entry.processesPartial = false
                         }
                     } else {
-                        entry.processes = nil; entry.processesPartial = false; entry.processRates.reset()
+                        entry.processes = nil; entry.processesPartial = false
                     }
                     do { try await System.sleep(every: interval, "processes") } catch { return }
                 }

@@ -141,10 +141,8 @@ final class ChatSideConversationTests: RecordedCase {
         // The main footer's label for the model (no vendor prefix), and no agent name: the main footer shows none.
         XCTAssertEqual(ChatSideSheet.readout(side), ChatModelControls.label(for: "claude-fable-5-2") + " · xhigh")
         XCTAssertEqual(ChatSideSheet.readout(side), "fable 5.2 · xhigh")
-        side.steps = 3
-        XCTAssertEqual(ChatSideSheet.readout(side), "fable 5.2 · xhigh · 3 steps")
         // A known model without a reported effort is on its default, as the main footer says.
-        side.effort = nil; side.steps = 0
+        side.effort = nil
         XCTAssertEqual(ChatSideSheet.readout(side), "fable 5.2 · default")
         let pi = ChatSideConversation(mode: .side, parentID: "parent", agentID: "pi", model: "fixture-model")
         XCTAssertEqual(ChatSideSheet.readout(pi), "fixture model")
@@ -325,17 +323,10 @@ final class ChatSideConversationTests: RecordedCase {
         passed = true
     }
 
-    func testReviewAndCoordinatorStopCloseSideOwnership() {
+    func testCoordinatorStopClosesSideOwnership() {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
         session.active = true; session.sessionID = "parent"
-        chat.apply([.init(key: "review-start", turnID: "review", date: Date(), action: .started, reviewing: true)],
-                   to: session, earlier: false, historical: false)
-        XCTAssertTrue(session.reviewing)
-        XCTAssertFalse(chat.openSideConversation(.btw, question: "question", session: session))
-        chat.apply([.init(key: "review-end", turnID: "review", date: Date(), action: .ended, reviewing: false)],
-                   to: session, earlier: false, historical: false)
-        XCTAssertFalse(session.reviewing)
         let side = ChatSideConversation(mode: .btw, parentID: "parent", agentID: "codex", model: "fixture")
         side.ready = true; session.sideConversation = side
         chat.stop()

@@ -78,9 +78,6 @@ final class WatchShellTests: XCTestCase {
         XCTAssertEqual(WatchNotice.unreachable(since: since).content(now: now),
                        WatchNoticeContent(symbol: "iphone.slash", title: "iPhone out of reach", detail: "Updated 25 min ago",
                                           short: "Updated 25 min ago"))
-        XCTAssertEqual(WatchNotice.phoneLocked.content(now: now),
-                       WatchNoticeContent(symbol: "lock.fill", title: "Unlock your iPhone",
-                                          detail: "Dispatch can't reach your hosts while it's locked."))
         XCTAssertEqual(WatchNotice.openPhone.content(now: now),
                        WatchNoticeContent(symbol: "iphone", title: "Open Dispatch on your iPhone",
                                           detail: "It can't read its trusted host keys.", short: "Open Dispatch on iPhone"))
@@ -197,7 +194,7 @@ final class WatchShellTests: XCTestCase {
     }
 
     func testNoticeBannersRender() {
-        let notices: [WatchNotice] = [.waiting, .unreachable(since: ago(60)), .phoneLocked, .openPhone, .phoneOffline, .noHosts,
+        let notices: [WatchNotice] = [.waiting, .unreachable(since: ago(60)), .openPhone, .phoneOffline, .noHosts,
                                       .stale(since: ago(3600))]
         for notice in notices {
             for compact in [false, true] {

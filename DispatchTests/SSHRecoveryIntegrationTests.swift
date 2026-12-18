@@ -145,7 +145,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         XCTAssertNil(session.sessionID)
         let got6 = await requests()
         XCTAssertTrue(got6.isEmpty, "Discovery must precede the first model request")
-        let identity = try XCTUnwrap(session.remoteAgent), process = try XCTUnwrap(CodexProcess.capture(identity.pid))
+        let identity = try XCTUnwrap(session.remoteAgent), process = try XCTUnwrap(AgentProcess.capture(identity.pid))
         runtime.chat.chooseChat(true, session: session)
         let draft = "Unsent first prompt \(System.uuid().uuidString)\nSecond line"
         session.draft = draft
@@ -181,7 +181,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
     }
 
     private func interruptMaster(_ connection: SSHCoordinator.Link) async throws {
-        let control = try XCTUnwrap(connection.launch.master, "The master-interruption simulation requires an actual OpenSSH master")
+        let control = try XCTUnwrap(connection.launch.controlMaster, "The master-interruption simulation requires an actual OpenSSH master")
         let command = "exec " + ([control.executable] + control.controlArguments("check")).map(HerdrLaunch.quote).joined(separator: " ") + " 2>&1"
         let checked = try await SSHCommand.run(executable: "/bin/sh", arguments: ["-c", command])
         let output = String(decoding: checked.output, as: UTF8.self)
@@ -255,7 +255,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
             !session.busy && session.sessionID != nil && session.turns.flatMap(\.items).contains { $0.text == "Local fixture reply: history before \(backend) interruption" }
         }
         let identity = try XCTUnwrap(session.remoteAgent), conversation = try XCTUnwrap(session.sessionID)
-        let process = try XCTUnwrap(CodexProcess.capture(identity.pid))
+        let process = try XCTUnwrap(AgentProcess.capture(identity.pid))
         XCTAssertEqual(process.executable, identity.executable, "The private SSH daemon runs in this test VM")
         // The chat of this connection generation; nothing may reach the agent through it after the loss.
         let oldHelper = try XCTUnwrap(session.helper)
@@ -366,7 +366,7 @@ enum SSHChatTestSupport {
             "pid": String(login.pid), "seconds": String(login.startedSeconds), "microseconds": String(login.startedMicroseconds), "reason": reason]) {
             let group = System.process("group", login.pid) { getpgid(login.pid) }
             guard login.alive, group > 1, AgentProcess.info(login.pid)?.uid == System.uid, login.owns(foreground: UInt64(group)),
-                  let home = login.environmentValue("HOME") else {
+                  let home = processHome(login) else {
                 throw HerdrFailure("The SSH login does not own its terminal.")
             }
             let directory = URL(fileURLWithPath: home).appendingPathComponent(".dispatch/run/\(login.pid)")
@@ -432,10 +432,40 @@ enum SSHChatTestSupport {
     }
 
     static func waitForEditor(session: ChatSession, terminal: TerminalView) async throws {
-        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "\(session.status ?? "No remote editor") active=\(session.active) agent=\(session.remoteAgent != nil) blocked=\(session.discoveryBlocked) loading=\(session.loadingHistory) activity=\(session.activityCheck != nil) busy=\(session.busy)\n\(TerminalTestSupport.viewport(terminal: terminal))") {
+        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "\(session.status ?? "No remote editor") active=\(session.active) agent=\(session.remoteAgent != nil) blocked=\(session.discoveryBlocked) loading=\(session.loadingHistory) busy=\(session.busy)\n\(TerminalTestSupport.viewport(terminal: terminal))") {
             session.active && session.remoteAgent != nil &&
                 AgentModelMenu.containsModel(TerminalTestSupport.viewport(terminal: terminal), slug: "dispatch-fixture default", name: "Dispatch fixture default") &&
-                !session.discoveryBlocked && !session.loadingHistory && session.activityCheck == nil && !session.busy
+                !session.discoveryBlocked && !session.loadingHistory && !session.busy
+        }
+    }
+
+    private nonisolated static func processHome(_ process: AgentProcess) -> String? {
+        System.process("environment", [String(process.pid), "HOME"]) { () -> String? in
+            guard process.alive else { return nil }
+            var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, process.pid]
+            var size = 262_144
+            var bytes = [UInt8](repeating: 0, count: size)
+            guard sysctl(&mib, 3, &bytes, &size, nil, 0) == 0, size > 4 else { return nil }
+            let argc = bytes.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
+            guard argc > 0, argc < 8192 else { return nil }
+            var offset = 4
+            while offset < size && bytes[offset] != 0 { offset += 1 }
+            while offset < size && bytes[offset] == 0 { offset += 1 }
+            for _ in 0..<argc {
+                while offset < size && bytes[offset] != 0 { offset += 1 }
+                offset += 1
+            }
+            let prefix = Array("HOME=".utf8)
+            while offset < size {
+                while offset < size && bytes[offset] == 0 { offset += 1 }
+                let start = offset
+                while offset < size && bytes[offset] != 0 { offset += 1 }
+                let value = bytes[start..<offset]
+                if value.starts(with: prefix), process.alive {
+                    return String(decoding: value.dropFirst(prefix.count), as: UTF8.self)
+                }
+            }
+            return nil
         }
     }
 

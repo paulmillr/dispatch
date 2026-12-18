@@ -144,10 +144,6 @@ final class ToolCommandPresentationTests: RecordedCase {
         XCTAssertNil(tool.confirmedResult)
         let legacy = "Chunk ID: abc\nWall time: 0.1 seconds\nProcess running with session ID 123\nOutput:\nBuilding…"
         XCTAssertFalse(presentation("swift build", envelope: legacy).completed)
-        var streaming = ChatItem(id: "stream", kind: .tool, text: "swift test", title: "shell", output: "Compiling…")
-        streaming.processID = "123"
-        XCTAssertEqual(ToolPresentation(streaming).displayTitle, "Running tests…")
-        XCTAssertFalse(ToolPresentation(streaming).completed)
         for chars in [nil, ""] as [String?] {
             var input: [String: Any] = ["session_id": 123]
             if let chars { input["chars"] = chars }

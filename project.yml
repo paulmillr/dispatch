@@ -154,7 +154,6 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Dispatch.app/Contents/MacOS/Dispatch"
         BUNDLE_LOADER: "$(TEST_HOST)"
         ENABLE_HARDENED_RUNTIME: NO
-        SWIFT_OBJC_BRIDGING_HEADER: DispatchTests/SharedMemory.h
 schemes:
   Dispatch:
     build:

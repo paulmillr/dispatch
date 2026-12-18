@@ -4,47 +4,15 @@ import Synchronization
 import UIKit
 @preconcurrency import Term
 
-/// Which side keeps a terminal's scrollback, from the backend kind in the topology (docs/ios.md, Helper contract):
-/// tmux replays the pane's whole history into the client on every attach, so Term's own scrollback holds it and
-/// `terminals.scroll` is never asked; herdr scrolls on the server through `terminals.scroll` and reports
-/// `terminal.scroll`. Other multiplexers are learned from the first answer (`scrollback_app_owned`).
-enum TerminalScrollback: Equatable, Sendable {
-    case client, server, unknown
-
-    /// From the multiplexer's name (`Api.MuxMultiplexer.name` of the node's backend).
-    init(multiplexer name: String?) {
-        switch name?.lowercased() {
-        case "tmux": self = .client
-        case "herdr": self = .server
-        default: self = .unknown
-        }
-    }
-}
-
-/// The screen the helper verifies chat input against (`terminals.publish`, the Mac's `publishScreen`): the active
-/// area's text, the cursor cell, and whether the text after the cursor is all faint (a shell's suggestion).
-struct TerminalScreen: Equatable, Sendable {
-    var text: String
-    var column: UInt32
-    var row: UInt32
-    var faintTail: Bool
-}
-
-/// One terminal node of a host on the phone, attached and parsed whether or not a view shows it: the Chat segment
-/// needs it too, since the helper refuses `chat.send` (`terminal_unavailable`) unless someone publishes the
-/// terminal's screen. The presence attaches its feed, parses output into its `TerminalSession` (frames only while a
-/// `TerminalHostView` shows it), answers the program through the feed, publishes the screen at most 30 times a
-/// second, and keeps the scroll model and what the header shows (title, directory, the end).
-///
-/// Output is coalesced: the feed's events only append to an inbox; a parse task feeds everything that arrived
-/// since its last turn in one batch (tmux sends one `terminal.output` per `%output` line, 29 bytes on average), up to
-/// `batchLimit` bytes so a frame never waits long for the lock. Nothing is dropped.
+/// One terminal node of a host on the phone, attached whether or not a view shows it. The presence attaches its feed,
+/// draws helper states (or parses scripted output in DEBUG/tests) into its `TerminalSession` (frames only while a
+/// `TerminalHostView` shows it), answers the program through the feed, and keeps the scroll model and what the header
+/// shows (title, directory, the end).
 @MainActor @Observable
 final class TerminalPresence {
     @ObservationIgnored let session: TerminalSession
     @ObservationIgnored private(set) var feed: any TerminalFeed
-    @ObservationIgnored var scroll: TerminalScrollModel
-    @ObservationIgnored private(set) var scrollback: TerminalScrollback
+    @ObservationIgnored var scroll = TerminalScrollModel()
     private(set) var configuration: TerminalConfiguration
     /// The window title (OSC 0/2) and working directory (OSC 7, a path) the program last set.
     private(set) var title: String?
@@ -52,20 +20,12 @@ final class TerminalPresence {
     /// The attachment ended: the process exited or the attachment failed.
     private(set) var ended: TerminalFeedEvent?
     private(set) var attached = false
-    /// The conversations sending through this terminal now (`chat.send`, a queue start, an answer: the helper verifies
-    /// them against the screen this presence publishes). Reset terminal waits for them.
+    /// The conversations sending through this terminal now (`chat.send`, a queue start, an answer). Reset terminal
+    /// waits for them.
     private(set) var chatSends: Set<AnyHashable> = []
     var chatSending: Bool { !chatSends.isEmpty }
-    /// The grid the screen is laid out at when it is not the view's: tmux keeps one size per window for every client,
-    /// so while another client (the Mac) holds the window at its size, output comes for that grid. As the Mac's
-    /// `tmuxGrid`, the view then draws it at the same font size from the top left, and keeps asking for its own.
-    private(set) var shownGrid: (columns: Int, rows: Int)?
     /// The view's own grid, the size `resize` asks for.
     @ObservationIgnored private var available: TerminalFeedSize?
-    /// The window's size on the server (the topology's `size`, tmux only).
-    @ObservationIgnored private var serverGrid: (columns: Int, rows: Int)?
-    @ObservationIgnored private var lastResize = ContinuousClock.now - .seconds(60)
-    @ObservationIgnored private var settling: Task<Void, Never>?
     /// The view's grid waiting for its run to settle (`resizeQuiet`) before the feed gets it.
     @ObservationIgnored private var resizing: Task<Void, Never>?
     /// The grid the feed last got (or attached at).
@@ -74,14 +34,10 @@ final class TerminalPresence {
     @ObservationIgnored var hidden = false
     /// Attached hidden, no size sent yet: the first view sends the one it lays out.
     @ObservationIgnored private var unsized = false
-    /// The view showing this presence lays out again (the shown grid changed).
-    @ObservationIgnored var relayout: (() -> Void)?
-    /// A server size different from the view's right after a resize is the old one: the server's comes within this.
-    nonisolated static let resizeSettle = Duration.milliseconds(1500)
     /// A run of grid changes (a live window resize, a pinch, the keyboard's frames) reaches the server once, at its
-    /// last size, when none has come for this long: each `terminals.resize` makes tmux and the program redraw, and
-    /// the redraws of sizes the view has already left arrived after it and repainted the screen at the wrong size,
-    /// several times over. The view's own grid follows every frame, as the Mac's does in a live resize.
+    /// last size, when none has come for this long: each resize makes tmux and the program redraw, and the redraws of
+    /// sizes the view has already left arrived after it and repainted the screen at the wrong size, several times over.
+    /// The view's own grid follows every frame, as the Mac's does in a live resize.
     nonisolated static let resizeQuiet = Duration.milliseconds(100)
 
     /// What the view showing this presence handles (selection, background, bell).
@@ -96,9 +52,6 @@ final class TerminalPresence {
     /// The current attachment's output; each attachment has its own, so a parse task still draining after `stop`
     /// never takes the next attachment's bytes.
     @ObservationIgnored private var inbox = TerminalInbox()
-    @ObservationIgnored private var publication = Publication()
-    /// A publication is on its way to the main queue (set by the parse task, cleared when it is scheduled).
-    @ObservationIgnored private let publishQueued = TerminalFlag()
 
     nonisolated static let batchLimit = 256 * 1024
     /// Where the consumer stops taking output until the parser drains (`inboxLimit` stays the hard bound).
@@ -106,26 +59,16 @@ final class TerminalPresence {
     /// The high water plus 8 MiB for a rendering stall; never an unbounded claim on the phone's memory. Overflow ends
     /// the attachment: dropping terminal bytes would leave its parser in a state different from the remote terminal.
     nonisolated static let inboxLimit = inboxHighWater + 8 * 1024 * 1024
-    nonisolated static let publishInterval = Duration.milliseconds(33)
-
-    private struct Publication {
-        var last: TerminalScreen?
-        var lastTime: ContinuousClock.Instant?
-        var pending: Task<Void, Never>?
-    }
 
     /// `grid`: the size to attach at until a view sizes it (the node's size in the topology keeps a shared tmux
-    /// window as it is); nil: 80 x 24. `scrollback` unknown takes the feed's own (a plain shell's is the client's),
-    /// and the feed decides whether programs may write the pasteboard (`TerminalFeed.clipboardWrite`).
-    init(feed: any TerminalFeed, scrollback: TerminalScrollback = .unknown, grid: (columns: Int, rows: Int)? = nil,
+    /// window as it is); nil: 80 x 24. The feed decides whether programs may write the pasteboard
+    /// (`TerminalFeed.clipboardWrite`).
+    init(feed: any TerminalFeed, grid: (columns: Int, rows: Int)? = nil,
          configuration: TerminalConfiguration = TerminalController.storedConfiguration(), scale: Double = 3) {
-        let scrollback = scrollback == .unknown ? feed.scrollback : scrollback
         var configuration = configuration
         configuration.clipboardWrite = feed.clipboardWrite
         self.feed = feed
-        self.scrollback = feed is MobilePaneFeed ? .server : scrollback
         self.configuration = configuration
-        scroll = TerminalScrollModel(scrollback: feed is MobilePaneFeed ? .server : scrollback)
         do { session = try TerminalSession(configuration: configuration, scale: scale) } catch {
             fatalError("The terminal needs Metal and its bundled fonts: \(error)")
         }
@@ -136,16 +79,10 @@ final class TerminalPresence {
         session.setGrid(columns: grid.columns, rows: grid.rows)
         session.output = { [weak feed] data in feed?.send(data) }
         session.onGrid = { [weak self] size in
-            // Laid out at the server's grid: the view asks for its own (`offer`), never for the grid it shows.
-            guard let self, self.attached, self.shownGrid == nil else { return }
+            guard let self, self.attached else { return }
             self.resize(size)
         }
         session.onEvent = { [weak self] event in self?.handle(event) }
-        let queued = publishQueued
-        session.onParsed = { [weak self] in
-            guard queued.withLock({ queued in defer { queued = true }; return !queued }) else { return }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.schedulePublication() } }
-        }
         // A change of system text size scales every open terminal's size by the same ratio (a pinched one too).
         textScale = TerminalAdaptation.textScale(TerminalAdaptation.category)
         textSizeObserver = NotificationCenter.default.addObserver(forName: UIContentSizeCategory.didChangeNotification, object: nil,
@@ -191,11 +128,9 @@ final class TerminalPresence {
     isolated deinit {
         if let styleObserver { NotificationCenter.default.removeObserver(styleObserver) }
         if let textSizeObserver { NotificationCenter.default.removeObserver(textSizeObserver) }
-        settling?.cancel()
         resizing?.cancel()
         consumer?.cancel()
         parser?.cancel()
-        publication.pending?.cancel()
         if attached { feed.detach() }
         session.close()
     }
@@ -213,18 +148,9 @@ final class TerminalPresence {
         resize(available ?? session.currentSize)
     }
 
-    /// The view's own grid while it shows the server's: asked for when it changes.
-    func offer(_ size: TerminalFeedSize) {
-        guard size != available else { return }
-        available = size
-        guard attached else { return }
-        request(size)
-    }
-
     /// The feed gets `size` once the run it belongs to settles (`resizeQuiet`); a run that ends where it began sends
-    /// nothing. Meanwhile the server's size counts as the old one (`evaluate`).
+    /// nothing.
     private func request(_ size: TerminalFeedSize) {
-        lastResize = .now
         resizing?.cancel()
         resizing = nil
         if size != sent {
@@ -233,42 +159,9 @@ final class TerminalPresence {
                 guard !Task.isCancelled, let self, self.attached, self.available == size else { return }
                 self.resizing = nil
                 self.sent = size
-                self.lastResize = .now
                 self.feed.resize(size)
-                self.evaluate()
             }
         }
-        evaluate()
-    }
-
-    /// The window's size on the server, from each topology (nil: unknown). Only tmux shares one size between clients.
-    func server(grid: (columns: Int, rows: Int)?) {
-        serverGrid = scrollback == .client ? grid : nil
-        evaluate()
-    }
-
-    /// The screen follows the server's grid once it has differed from the view's for longer than a resize takes, and
-    /// the view's again as soon as they agree: never a frame of a size the server is about to leave.
-    private func evaluate() {
-        settling?.cancel()
-        settling = nil
-        guard let server = serverGrid, let available, attached,
-              server.columns != available.columns || server.rows != available.rows else {
-            if shownGrid != nil { shownGrid = nil; relayout?() }
-            return
-        }
-        if let shown = shownGrid, shown == server { return }
-        let waited = ContinuousClock.now - lastResize
-        guard waited >= Self.resizeSettle else {
-            settling = Task { [weak self] in
-                try? await Task.sleep(for: Self.resizeSettle - waited)
-                guard !Task.isCancelled else { return }
-                self?.evaluate()
-            }
-            return
-        }
-        shownGrid = server
-        relayout?()
     }
 
     /// Attaches the feed at the session's grid (no-op while attached).
@@ -361,8 +254,6 @@ final class TerminalPresence {
         parser = nil
         feed.detach()
         inbox.clear()
-        publication.pending?.cancel()
-        publication = Publication()
     }
 
     /// The attachment has drawn its helper state (or parsed its complete screen), never an earlier attachment's.
@@ -373,18 +264,16 @@ final class TerminalPresence {
     }
 
     /// Reset terminal (the key bar's menu): a new attachment of the same feed, whose first output repaints a terminal
-    /// fully reset (RIS) from the server's screen and history, as a reattach does. A feed that ends on detach (a plain
-    /// shell), or a presence not attached, resets the emulator alone (Ghostty's `reset`): the program's next output
-    /// draws on the fresh terminal.
-    /// A send in flight (`chatSending`) refuses it: the reattach would drop the screen publication the helper is
-    /// verifying the send against.
+    /// fully reset (RIS) from the server's screen and history, as a reattach does. A presence not attached resets the
+    /// emulator alone (Ghostty's `reset`).
+    /// A send in flight (`chatSending`) refuses it.
     func resetTerminal() {
         guard !chatSending else { return }
-        guard attached, !feed.endsOnDetach else {
+        guard attached else {
             session.fullReset()
             return
         }
-        // A reattach of the same feed: the server's history position starts over (herdr reports it again).
+        // A reattach of the same feed: the server's history position starts over.
         reattach(feed)
     }
 
@@ -403,17 +292,8 @@ final class TerminalPresence {
         (feed as? MobilePaneFeed)?.configure(session.config)
         session.output = { [weak feed] data in feed?.send(data) }
         scroll.reattached()
-        learn(feed.scrollback)
         configure(configuration)
         if wasAttached { start() }
-    }
-
-    /// The backend kind, when the presence was made without it (Chat opens presences knowing only the node): a tmux
-    /// terminal shown later in the Terminal segment scrolls its own history at once instead of asking the server first.
-    func learn(_ scrollback: TerminalScrollback) {
-        guard self.scrollback == .unknown, scrollback != .unknown else { return }
-        self.scrollback = scrollback
-        scroll.learn(scrollback)
     }
 
     /// A new configuration (font size, theme); whether programs may write the pasteboard stays the feed's.
@@ -480,33 +360,6 @@ final class TerminalPresence {
         guard UserDefaults.standard.bool(forKey: MobileSettings.programClipboardKey) else { return }
         UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
     }
-
-    /// The screen as the helper reads it (the Mac's `publishScreen`).
-    var screen: TerminalScreen {
-        session.locked {
-            let cursor = session.surface.cursorFaintTail()
-            return TerminalScreen(text: String(decoding: session.surface.readText(.active), as: UTF8.self),
-                                  column: UInt32(cursor.x), row: UInt32(cursor.y), faintTail: cursor.faint)
-        }
-    }
-
-    /// After output or input: the screen goes to the helper at most every 33 ms, the latest always last.
-    func schedulePublication() {
-        publishQueued.withLock { $0 = false }
-        guard attached, publication.pending == nil else { return }
-        let now = ContinuousClock.now
-        let wait = publication.lastTime.map { max(.zero, $0 + Self.publishInterval - now) } ?? .zero
-        publication.pending = Task { [weak self] in
-            if wait > .zero { try? await Task.sleep(for: wait) }
-            guard let self, !Task.isCancelled else { return }
-            self.publication.pending = nil
-            self.publication.lastTime = ContinuousClock.now
-            let screen = self.screen
-            guard screen != self.publication.last, self.attached else { return }
-            self.publication.last = screen
-            self.feed.publish(screen)
-        }
-    }
 }
 
 /// Output waiting for the parse task: appends from the feed's events, batches taken in order.
@@ -572,18 +425,12 @@ final class TerminalInbox: Sendable {
     }
 }
 
-/// A flag shared with the parse task.
-final class TerminalFlag: Sendable {
-    private let state = Mutex(false)
-    func withLock<T>(_ body: (inout Bool) -> T) -> T { state.withLock { body(&$0) } }
-}
-
 /// The presences of the terminals the phone shows or chats with, by host and topology key: the Terminal segment and
 /// the Chat stream share one per node, and a reconnect hands the same presence the new helper's feed.
 ///
 /// A presence is attached only while something uses it (`retain`/`release`): the Terminal segment while it is on
-/// screen, a conversation while its chat needs the screen published. When the last user lets go the attachment ends
-/// (nothing is parsed or published) but the presence keeps its last screen, so showing the terminal again draws it at
+/// screen, a conversation while its chat holds it. When the last user lets go the attachment ends
+/// but the presence keeps its last screen, so showing the terminal again draws it at
 /// once while the new attachment repaints it. A reconnect reattaches only presences in use.
 @MainActor
 final class TerminalPresences {
@@ -614,7 +461,7 @@ final class TerminalPresences {
     /// terminal or route), scrolls locally from the start (the feed's `scrollback`), and ends when its last user lets
     /// go: its detach closes the channel.
     func open(_ key: Key, feed: @autoclosure () -> any TerminalFeed, terminal: UInt64? = nil, route: UInt64? = nil,
-              scrollback: TerminalScrollback = .unknown, grid: (columns: Int, rows: Int)? = nil) -> TerminalPresence {
+              grid: (columns: Int, rows: Int)? = nil) -> TerminalPresence {
         #if DEBUG
         // A demo host's terminal (DemoHelper) plays its fixture; its feed is never replaced.
         if let route, AppHelper.demoRoutes.contains(route), let terminal {
@@ -622,11 +469,10 @@ final class TerminalPresences {
                 if existing.ended == nil, inUse(key) { existing.start() }
                 return existing
             }
-            if let demo = DemoHelper.feed(route: route, terminal: terminal) { return open(key, feed: demo, scrollback: scrollback, grid: grid) }
+            if let demo = DemoHelper.feed(route: route, terminal: terminal) { return open(key, feed: demo, grid: grid) }
         }
         #endif
         if let existing = presences[key] {
-            existing.learn(scrollback)
             let part = existing.feed as? MobilePaneFeed
             existing.hidden = !viewed(key)
             if terminal.map({ $0 != part?.terminal }) == true || route.map({ $0 != part?.route }) == true {
@@ -637,7 +483,7 @@ final class TerminalPresences {
             }
             return existing
         }
-        let presence = TerminalPresence(feed: feed(), scrollback: scrollback, grid: grid)
+        let presence = TerminalPresence(feed: feed(), grid: grid)
         presence.hidden = !viewed(key)
         presences[key] = presence
         if inUse(key) { presence.start() }
@@ -677,13 +523,6 @@ final class TerminalPresences {
         users[key] = nil
         viewers[key] = nil
         presences.removeValue(forKey: key)?.stop()
-    }
-
-    /// Each terminal's size on the server, from the host's tree (`TerminalPresence.server(grid:)`).
-    func serverGrids(host: UUID, topology: Mux.Tree) {
-        for node in topology.order where node.kind == .pane {
-            presences[Key(host: host, node: node.key)]?.server(grid: topology.panes[node.id].map { (Int($0.cols), Int($0.rows)) })
-        }
     }
 
     /// The host disconnected: every presence of it stops (those in use reattach after the reconnect).

@@ -296,7 +296,6 @@ final class MobileComposition {
                     // else ever closes one, and each holds an attachment, a parse task and a render thread.
                     let keeping = Set(session.topology?.order.filter { $0.kind == .pane }.map(\.key) ?? [])
                     presences.prune(host: session.id, keeping: keeping)
-                    if let topology = session.topology { presences.serverGrids(host: session.id, topology: topology) }
                 } else if session.route == nil {
                     reattached[session.id] = nil
                 }

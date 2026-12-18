@@ -2,6 +2,7 @@
 // ssh-keygen makes the key files: macOS only.
 import Foundation
 @testable import MobileTransport
+import MobileTransportSupport
 import SSHEngine
 import XCTest
 

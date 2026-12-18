@@ -60,10 +60,10 @@ final class ChatSideCustomConfigTests: RecordedCase {
         for mode in [ChatSideMode.btw, .side] {
             // Opens once the chat is idle (Chat refuses while the TUI shows a prompt or history loads).
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "blocked=\(session.inputBlocked) command=\(session.command != nil) "
-                + "submission=\(session.submissionID != nil) prompt=\(session.nativePrompt != nil) loading=\(session.loadingHistory) "
+                + "submission=\(session.submissionID != nil) loading=\(session.loadingHistory) "
                 + "native=\(session.nativeInputInFlight) approvals=\(session.approvals.count) active=\(session.active) "
-                + "session=\(session.sessionID ?? "none") helper=\(session.helper != nil) reviewing=\(session.reviewing) "
-                + "picker=\(session.modelPicker != nil) editor=\(session.commandEditor != nil) side=\(session.sideConversation != nil)\n"
+                + "session=\(session.sessionID ?? "none") helper=\(session.helper != nil) "
+                + "picker=\(session.modelPicker != nil) side=\(session.sideConversation != nil)\n"
                 + TerminalTestSupport.screen(terminal: terminal)) {
                 session.sideConversation != nil
                     || runtime.chat.openSideConversation(mode, question: "side note on the parent's provider", session: session, consumeDraft: false)

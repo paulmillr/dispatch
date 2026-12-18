@@ -1,5 +1,6 @@
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 
 func seconds(_ duration: Duration) -> Double {
   Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18

@@ -16,11 +16,13 @@ import SSHEngine
 /// once the server proved it holds the key; a keyboard-interactive round with no prompts is answered without asking;
 /// an RSA signer blob is refused without asking; a zero `keepaliveMax` is the engine's largest count (100), not
 /// "never" (`options(_:)`).
-struct SwiftEngine: EngineBackend {
+package struct SwiftEngine: EngineBackend {
   /// The driver over Network.framework (`SSHClient.connector()`), or a test's.
-  let connector: any SSHConnector
+  package let connector: any SSHConnector
 
-  func connect(
+  package init(connector: any SSHConnector) { self.connector = connector }
+
+  package func connect(
     _ options: EngineConnectOptions, events: any EngineSessionEvents,
     connected: @escaping @Sendable (Result<any EngineSession, SSHTransportError>) -> Void
   ) {
@@ -30,7 +32,7 @@ struct SwiftEngine: EngineBackend {
   /// `connect` as its task (ours, not upstream's): the linked helper's `cancel_connect` cancels it
   /// (HelperSSHEngine.swift), as the seam's facades withdraw theirs.
   @discardableResult
-  func connecting(
+  package func connecting(
     _ options: EngineConnectOptions, events: any EngineSessionEvents,
     connected: @escaping @Sendable (Result<any EngineSession, SSHTransportError>) -> Void
   ) -> Task<Void, Never> {
@@ -68,7 +70,7 @@ struct SwiftEngine: EngineBackend {
     return await SwiftEngineQuestion.ask(withdrawn: false) { answer in events.hostKey(shown, answer: answer) }
   }
 
-  func parseKey(_ file: Data, passphrase: UnsafePointer<CChar>?) throws -> any EngineKey {
+  package func parseKey(_ file: Data, passphrase: UnsafePointer<CChar>?) throws -> any EngineKey {
     // Copies the engine wipes when they go (`SecretBytes`); the caller wipes its own.
     let contents = SecretBytes(copying: file)
     let secret = passphrase.map { passphrase in
@@ -85,7 +87,7 @@ struct SwiftEngine: EngineBackend {
 
 /// A connected session. Releasing it closes the connection (the facade's session lives on in the tasks that use it,
 /// so this closes it explicitly); channels hold no reference to it.
-final class SwiftEngineSession: EngineSession, Sendable {
+package final class SwiftEngineSession: EngineSession, Sendable {
   let session: any SSHSession
   /// Tests: told whenever a channel's socket waits for its caller (to read, or to make room).
   private let parked: (@Sendable (SwiftEngineSocketWait) -> Void)?
@@ -97,23 +99,23 @@ final class SwiftEngineSession: EngineSession, Sendable {
 
   deinit { close() }
 
-  var peerAddress: String? { session.peerAddress }
+  package var peerAddress: String? { session.peerAddress }
 
   /// DISCONNECT by application; returns at once, `disconnected(.channelClosed)` follows (once only: the facade's
   /// `close` is idempotent and `ended()` decided once).
-  func close() {
+  package func close() {
     let session = session
     Task.detached { await session.close() }
   }
 
   // MARK: Logins
 
-  func authenticate(user: String, password: String, done: @escaping @Sendable (Result<EngineAuthOutcome, SSHTransportError>) -> Void) {
+  package func authenticate(user: String, password: String, done: @escaping @Sendable (Result<EngineAuthOutcome, SSHTransportError>) -> Void) {
     // The `String` cannot be wiped; this copy is, once the login no longer holds it.
     login(user, .password(SecretBytes(utf8: password)), done)
   }
 
-  func authenticate(user: String, key: any EngineKey, direct: Bool,
+  package func authenticate(user: String, key: any EngineKey, direct: Bool,
                     done: @escaping @Sendable (Result<EngineAuthOutcome, SSHTransportError>) -> Void) {
     guard let key = key as? SwiftEngineKey else {
       return done(.failure(.invalidKey("the key was parsed by another SSH engine")))
@@ -121,7 +123,7 @@ final class SwiftEngineSession: EngineSession, Sendable {
     login(user, .publicKey(key.key, direct: direct), done)
   }
 
-  func authenticateKeyboardInteractive(
+  package func authenticateKeyboardInteractive(
     user: String, prompt: @escaping @Sendable (KeyboardInteractiveChallenge, @escaping @Sendable ([String]?) -> Void) -> Void,
     done: @escaping @Sendable (Result<EngineAuthOutcome, SSHTransportError>) -> Void
   ) {
@@ -136,7 +138,7 @@ final class SwiftEngineSession: EngineSession, Sendable {
     }, done)
   }
 
-  func authenticate(user: String, signer publicKeyBlob: Data, direct: Bool,
+  package func authenticate(user: String, signer publicKeyBlob: Data, direct: Bool,
                     sign: @escaping @Sendable (Data, @escaping @Sendable (Data?) -> Void) -> Void,
                     done: @escaping @Sendable (Result<EngineAuthOutcome, SSHTransportError>) -> Void) {
     guard !publicKeyBlob.isEmpty else { return done(.failure(.protocolError("invalid arguments"))) }
@@ -183,7 +185,7 @@ final class SwiftEngineSession: EngineSession, Sendable {
 
   // MARK: Channels
 
-  func exec(_ command: String, events: any EngineChannelEvents) {
+  package func exec(_ command: String, events: any EngineChannelEvents) {
     let session = session, parked = parked
     Task.detached {
       let channel: any ExecChannel
@@ -193,7 +195,7 @@ final class SwiftEngineSession: EngineSession, Sendable {
     }
   }
 
-  func shell(term: String, columns: UInt32, rows: UInt32, events: any EngineChannelEvents) -> any EngineShell {
+  package func shell(term: String, columns: UInt32, rows: UInt32, events: any EngineChannelEvents) -> any EngineShell {
     let session = session, parked = parked
     let opening = TerminalSize(columns: max(columns, 1), rows: max(rows, 1))
     let control = SwiftEngineShellControl(opening: opening)
@@ -235,14 +237,14 @@ final class SwiftEngineSession: EngineSession, Sendable {
 }
 
 /// A key file the Swift engine parsed: its connections alone log in with it.
-final class SwiftEngineKey: EngineKey {
+package final class SwiftEngineKey: EngineKey {
   let key: FileKey
   init(_ key: FileKey) { self.key = key }
 
-  var algorithm: String { key.keyType }
+  package var algorithm: String { key.keyType }
   /// With the file's comment, as russh shows it.
-  var publicKey: String { key.authorizedKeysLine }
-  var fingerprint: String { key.fingerprint }
+  package var publicKey: String { key.authorizedKeysLine }
+  package var fingerprint: String { key.fingerprint }
 }
 
 /// A question to the app (host key, prompt, signature) answered through a callback exactly once, from any thread.

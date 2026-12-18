@@ -31,14 +31,6 @@ struct HostStatisticsSnapshot: Codable, Sendable {
     var processesPartial = false
     var history: [Point] = []
 
-    var peakCPU: Double? {
-        let now = System.date()
-        let peak = history.filter { $0.date >= now.addingTimeInterval(-Self.historyWindow) && $0.date <= now }.compactMap(\.cpu).filter { $0.isFinite && (0...100).contains($0) }.max()
-        if let peak { return peak }
-        guard let cpu, cpu.isFinite, (0...100).contains(cpu) else { return nil }
-        return cpu
-    }
-
     var diskTotal: UInt64? { volumes?.first?.total }
     var diskFree: UInt64? { volumes?.first?.free }
     var diskUsed: UInt64? {
@@ -55,10 +47,6 @@ struct HostStatisticsSnapshot: Codable, Sendable {
     }
     var topCPU: [HostProcess] { Array((processes ?? []).filter { $0.cpu?.isFinite == true }.sorted { ($0.cpu ?? 0, -$0.id) > ($1.cpu ?? 0, -$1.id) }.prefix(5)) }
     var topMemory: [HostProcess] { Array((processes ?? []).sorted { ($0.memory, -$0.id) > ($1.memory, -$1.id) }.prefix(5)) }
-    var uptimeText: String {
-        guard let uptime, uptime.isFinite, uptime >= 0, uptime < Double(Int.max) else { return "uptime unavailable" }
-        return "up \(Int(uptime) / 86400)d \(Int(uptime) / 3600 % 24)h"
-    }
     var statusText: String? {
         switch state {
         case .loading: "Loading stats…"
@@ -66,22 +54,6 @@ struct HostStatisticsSnapshot: Codable, Sendable {
         case .stale: "Disconnected or paused · last sample \(date.formatted(date: .omitted, time: .standard))"
         case .unavailable: "Stats unavailable"
         }
-    }
-    /// Use wall time only for the chart's visible window. The counter sampler
-    /// uses remote monotonic time, independently of this presentation clock.
-    func historySegments(memory: Bool, at now: Date) -> [[Point]] {
-        var result: [[Point]] = [], segment: [Point] = []
-        var previous: Date?
-        for point in history where point.date >= now.addingTimeInterval(-Self.historyWindow) && point.date <= now {
-            let value = memory ? point.memoryPercent : point.cpu
-            if value?.isFinite != true || previous.map({ point.date.timeIntervalSince($0) > 6 || point.date < $0 }) == true {
-                if !segment.isEmpty { result.append(segment); segment.removeAll(keepingCapacity: true) }
-            }
-            if value?.isFinite == true { segment.append(point) }
-            previous = point.date
-        }
-        if !segment.isEmpty { result.append(segment) }
-        return result
     }
 
     /// The chart's bars, oldest first: one per 15 s on a fixed wall-clock grid, so only the newest bar changes as
@@ -98,10 +70,6 @@ struct HostStatisticsSnapshot: Codable, Sendable {
     static func gib(_ bytes: UInt64?) -> String {
         guard let bytes else { return "—" }
         return (Double(bytes) / 1_073_741_824).formatted(.number.precision(.fractionLength(0...1)))
-    }
-    static func rate(_ value: Double?) -> String {
-        guard let value, value.isFinite, value >= 0 else { return "—" }
-        return String(format: "%.2f", value / 1_000_000)
     }
 }
 

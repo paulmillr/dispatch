@@ -22,10 +22,8 @@ struct TerminalScrollRequest: Equatable, Sendable {
 
 /// Who answered a scroll step.
 enum TerminalScrollResult: Equatable, Sendable {
-    /// The multiplexer scrolled its own history (herdr); `terminal.scroll` reports where it is.
+    /// The helper scrolled its history; state updates report where it is.
     case server
-    /// The multiplexer leaves history to the renderer (tmux, the native multiplexer): scroll locally from now on.
-    case appOwned
     /// The step was not delivered (no attachment, a transport error); nothing changed.
     case failed
 }
@@ -69,9 +67,6 @@ enum TerminalFeedEvent: Equatable, Sendable {
 /// finishes). Detaching only stops observing: the server-owned session keeps running. A later `attach` starts a new
 /// attachment whose output repaints the screen. Input, resizes and scroll steps are delivered in the order they were
 /// made, and only while attached.
-///
-/// A feed whose detach ends its program (`endsOnDetach`) cannot be attached again (`.failed`); whoever shows one keeps
-/// it attached for as long as the program should live.
 protocol TerminalFeed: AnyObject, Sendable {
     func attach(_ size: TerminalFeedSize) -> AsyncStream<TerminalFeedEvent>
     func detach()
@@ -79,21 +74,12 @@ protocol TerminalFeed: AnyObject, Sendable {
     func send(_ input: Data)
     func resize(_ size: TerminalFeedSize)
     func scroll(_ request: TerminalScrollRequest) async -> TerminalScrollResult
-    /// The screen the helper verifies chat input against (`terminals.publish`); only the latest matters.
-    func publish(_ screen: TerminalScreen)
 
-    /// Which side keeps the history, when the feed knows it regardless of the multiplexer (`.unknown`: ask the
-    /// topology, or learn it from the first scroll answer).
-    var scrollback: TerminalScrollback { get }
     /// Whether the emulator may write the phone's pasteboard for the program (OSC 52, kitty clipboard): only a feed
     /// whose programs the user started directly (a plain shell). Reading the pasteboard is never allowed.
     var clipboardWrite: Bool { get }
-    /// Detaching ends the program (a plain shell): nothing reattaches to repaint its screen.
-    var endsOnDetach: Bool { get }
 }
 
 extension TerminalFeed {
-    var scrollback: TerminalScrollback { .unknown }
     var clipboardWrite: Bool { false }
-    var endsOnDetach: Bool { false }
 }

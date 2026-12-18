@@ -76,7 +76,7 @@ targets:
     platform: iOS
     sources:
       - path: Vendor/Term/Sources/TermApple
-        excludes: [Resources, Launch.swift, Pty.swift, Frames.swift, Session.swift, TerminalView.swift]
+        excludes: [Resources, Launch.swift, Frames.swift, Session.swift]
     dependencies:
       - target: TermMobile
     settings:

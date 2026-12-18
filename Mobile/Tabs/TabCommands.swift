@@ -19,8 +19,8 @@ struct MultiplexerChoice: Equatable, Sendable {
     /// The text the helper gives (and the Mac's Chat shows) when a tmux server cannot report bracketed-paste state.
     static let tmuxWarning = "This tmux server cannot report bracketed-paste state. Use the terminal to send input."
 
-    static func ranked(_ multiplexers: [TabsMultiplexer]) -> [TabsMultiplexer] {
-        multiplexers.filter { $0.external && $0.installed != false }.sorted { rank($0.name) < rank($1.name) }
+    static func ranked(_ multiplexers: [Api.MuxMultiplexer]) -> [Api.MuxMultiplexer] {
+        multiplexers.filter { $0.external && $0.kind.name != nil }.sorted { rank($0.name) < rank($1.name) }
     }
 
     static func choose(_ value: Api.MuxBackends, override: String? = nil) -> MultiplexerChoice? {

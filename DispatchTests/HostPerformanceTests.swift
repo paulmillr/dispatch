@@ -86,12 +86,4 @@ final class HostPerformanceTests: RecordedCase {
         }
         print("HOST PROFILE sidebar 250 spaces / six order changes:", rendering.duration(to: .now))
     }
-
-    func testBackgroundWatcherBatchCost() async {
-        let watcher = HostProcessWatcher()
-        let targets = (0..<16).map { _ in HostProcessTarget(terminal: System.uuid(), source: .terminal(UInt64(System.process("pgrp", "self") { getpgrp() }))) }
-        let start = ContinuousClock.now
-        for _ in 0..<100 { _ = await watcher.probe(targets) }
-        print("HOST PROFILE 100 batches of 16 foreground groups:", start.duration(to: .now))
-    }
 }

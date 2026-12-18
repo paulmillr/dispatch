@@ -1,5 +1,6 @@
 import Foundation
 @testable import MobileTransport
+import MobileTransportSupport
 import SSHEngine
 import XCTest
 
@@ -167,18 +168,9 @@ final class SwiftEngineErrorTests: XCTestCase {
 
     """.utf8)
 
-  /// The `.swift` engine is the adapter over the driver, for connections and key files alike, and the default. A key
-  /// file only it reads parses there (and not on russh, in a `DISPATCH_RUSSH` build), and a connect to a closed
-  /// loopback port fails as the seam says, from its own socket.
+  /// The Swift engine runs connections and key files alike: a key file only it reads parses there, and a connect to a
+  /// closed loopback port fails as the seam says, from its own socket.
   func testTheSwiftEngineRunsConnectionsAndKeyFiles() async throws {
-    XCTAssertTrue(SSHTransportEngine.swift.backend is SwiftEngine)
-    XCTAssertEqual(SSHTransportEngine.standard, .swift)
-    XCTAssertEqual(SSHTransportEngine.preferred, SSHTransportEngine.environmentChoice ?? .swift, "the Swift engine unless chosen")
-    let previous = SSHTransportEngine.preferred
-    defer { SSHTransportEngine.preferred = previous }
-    XCTAssertEqual(SSHTransportEngine.allCases, [.swift], "russh is built in only with DISPATCH_RUSSH=1")
-    XCTAssertNil(SSHTransportEngine(rawValue: "russh"))
-    SSHTransportEngine.preferred = .swift
     XCTAssertEqual(try SSHKey.openSSH(Self.pkcs8ECDSA).publicKey,
                    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHdqZFBQ2HO/kCKXPktiRZGNwvaK6G/IhfYhsxEy4MsezpatxGfqvYT7xwzIhuRdX35UnMu83zIWQr7Pc8U7CLw=")
     XCTAssertThrowsError(try SSHKey.openSSH(Data("not a key".utf8))) {

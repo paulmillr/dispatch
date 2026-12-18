@@ -51,7 +51,7 @@ enum CodexTestSupport {
         return String(decoding: exit.output, as: UTF8.self)
     }
 
-    static func process(_ terminal: TerminalView) -> CodexProcess? {
+    static func process(_ terminal: TerminalView) -> AgentProcess? {
         guard terminal.surface != nil, terminal.foregroundPID > 1 else { return nil }
         let matches = AgentProcess.members(of: pid_t(terminal.foregroundPID)).filter(interactive)
         return matches.count == 1 ? matches[0] : nil

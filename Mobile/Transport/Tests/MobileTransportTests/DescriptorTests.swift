@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 @testable import MobileTransport
+@testable import MobileTransportSupport
 import XCTest
 
 /// The socket end exec and shell channels own: closing it never frees a number an operation still uses.

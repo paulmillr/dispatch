@@ -40,28 +40,6 @@ final class HostSessionStoreTests: RecordedCase {
         XCTAssertEqual(workspace.spaces.map(\.hostID), [.local, other])
     }
 
-    func testResetReleasesConnectingLauncherBeforeHelperOwnership() async throws {
-        let runtime = TerminalRuntime.shared, previous = runtime.workspace
-        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        let control = root.appendingPathComponent("control")
-        try FileManager.default.createDirectory(at: control, withIntermediateDirectories: true)
-        let workspace = Workspace(); runtime.workspace = workspace; workspace.newLocalSpace()
-        defer { AppReplay.retire { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
-        let request = SSHLaunchRequest(tabID: try XCTUnwrap(workspace.activeSurfaceID), token: "fixture", connectionID: .init(System.uuid()),
-            credential: "reset-credential", master: .init(executable: "/usr/bin/true", controlPath: control.appendingPathComponent("master").path,
-                destination: "fixture"), shell: .init(destination: "fixture"))
-        runtime.hosts.connecting(request)
-        XCTAssertTrue(runtime.ssh.links.isEmpty)
-        XCTAssertTrue(runtime.hasActiveSSHConnections, "Connecting SSH needs confirmation even before a host row is visible")
-        try await runtime.resetSSHState()
-        let reply = root.appendingPathComponent(request.connectionID.rawValue.uuidString + ".sshresume")
-        let decision = try JSONDecoder().decode(SSHResumeDecision.self, from: await System.read(reply))
-        XCTAssertEqual(decision.credential, request.credential)
-        XCTAssertEqual(decision.exitStatus, 130)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: control.path))
-        XCTAssertFalse(runtime.hasActiveSSHConnections)
-    }
-
     func testResetClearsOfflineHostsAndSavedSessionWhileKeepingLocalStateAndPreferences() async throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)

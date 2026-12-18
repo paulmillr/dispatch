@@ -6,44 +6,11 @@ import XCTest
 
 @MainActor
 final class SSHConnectionStateTests: RecordedCase {
-    func testRecoveryEndsWhenItsTerminalClosesBeforeTheAppReplies() async throws {
-        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
-        for parked in [false, true] {
-            var master: Int32 = -1, slave: Int32 = -1
-            XCTAssertEqual(openpty(&master, &slave, nil, nil, nil), 0)
-            guard master >= 0, slave >= 0 else { return }
-            defer { Darwin.close(slave) }
-            Darwin.close(master)
-            let id = SSHConnectionID(), credential = System.uuid().uuidString
-            let reply = root.appendingPathComponent(id.rawValue.uuidString + ".sshresume")
-            if parked {
-                try JSONEncoder().encode(SSHResumeDecision(credential: credential, waiting: true)).write(to: reply, options: .atomic)
-            }
-            let finished = expectation(description: "Closed terminal ends recovery")
-            let input = slave
-            let task = Task.detached {
-                let status = SSHLauncherCommand.awaitRecovery(directory: root.path, id: id, credential: credential,
-                    status: 255, recoverable: true, exitedNormally: true, input: input)
-                finished.fulfill()
-                return status
-            }
-            await fulfillment(of: [finished], timeout: 2)
-            // Release a broken waiter too, so a failed regression cannot leak a worker.
-            try JSONEncoder().encode(SSHResumeDecision(credential: credential, exitStatus: 130)).write(to: reply, options: .atomic)
-            let status = await task.value
-            XCTAssertEqual(status, 255)
-        }
-    }
-
     func testRetirementCancelsOnlyItsOwnWorkAndKeepsCleanupAwaitable() async throws {
         let origin = System.uuid()
         func owner() -> SSHConnectionState {
             let id = SSHConnectionID()
-            return SSHConnectionState(request: .init(tabID: origin, token: "fixture", connectionID: id,
-                credential: System.uuid().uuidString,
-                master: .init(executable: "/usr/bin/ssh", controlPath: "/unused/" + id.rawValue.uuidString, destination: "fixture"),
+            return SSHConnectionState(request: .init(tabID: origin, connectionID: id,
                 shell: .init(destination: "fixture")))
         }
         let retired = owner(), replacement = owner()
@@ -141,7 +108,7 @@ final class SSHConnectionLifetimeTests: RecordedCase {
         XCTAssertEqual(app.runtime.link(of: nativeID)?.launch.connectionID, connection.launch.connectionID)
         XCTAssertNotNil(app.runtime.ssh.links[connection.launch.connectionID])
         let got2: Bool
-        if let master = connection.launch.master { got2 = await System.exists(URL(fileURLWithPath: master.controlPath)) }
+        if let path = connection.launch.controlPath { got2 = await System.exists(URL(fileURLWithPath: path)) }
         else { got2 = (try? await AppHelper.call(Api.Commands.SshHost.self, Api.SshHostParams(), route: connection.control.route, epoch: connection.control.epoch)) != nil }
         XCTAssertTrue(got2)
         XCTAssertEqual(app.workspace.current?.remote, endpoint)
@@ -172,14 +139,8 @@ final class SSHConnectionLifetimeTests: RecordedCase {
         let remaining = try await JSONDecoder().decode(Snapshot.self, from: HerdrSocket(path: socket).request("session.snapshot"))
         XCTAssertFalse(remaining.snapshot.workspaces.isEmpty, "Detach must not close the remote workspace")
         if let reused, let tmuxID {
-            // Late notices from the retired generation and an old credential
-            // cannot close the new login that reuses this terminal UUID.
-            app.runtime.ssh.closed(connection.launch.connectionID, credential: connection.launch.credential)
-            app.runtime.ssh.channelClosed(connection.launch.connectionID,
-                notice: .init(credential: connection.launch.credential, status: 17, recoverable: false, transportExitedNormally: true))
-            app.runtime.ssh.closed(reused.launch.connectionID, credential: connection.launch.credential)
-            app.runtime.ssh.channelClosed(reused.launch.connectionID,
-                notice: .init(credential: connection.launch.credential, status: 17, recoverable: false, transportExitedNormally: true))
+            // Late notices from the retired generation cannot close the new login that reuses this terminal UUID.
+            app.runtime.ssh.closed(connection.launch.connectionID)
             XCTAssertEqual(app.workspace.current?.shows("tmux"), true)
             XCTAssertEqual(app.runtime.link(of: tmuxID)?.launch.connectionID, reused.launch.connectionID,
                            "Releasing the old herdr master must not disconnect the new tmux gateway")
@@ -208,7 +169,7 @@ final class SSHConnectionLifetimeTests: RecordedCase {
     /// Released: the link gone, and its ssh: the app's own master (its control socket and that socket's folder), or for a
     /// login typed in the pane (no app master) the pane's SSH as the helper reports it.
     private func assertReleased(_ connection: SSHCoordinator.Link, app: TmuxWalkthrough) async throws {
-        let path = connection.launch.master?.controlPath
+        let path = connection.launch.controlPath
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "link=\(app.runtime.ssh.links[connection.launch.connectionID] != nil)") {
             guard app.runtime.ssh.links[connection.launch.connectionID] == nil else { return false }
             guard let path else { return !app.held(connection) }

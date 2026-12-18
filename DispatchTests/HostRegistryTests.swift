@@ -378,14 +378,11 @@ final class HostRegistryTests: RecordedCase {
 
     func testSameLoginSharesPresentationWithoutSharingAuthenticationOrGeneration() throws {
         let hosts = HostRegistry(defaults: nil)
-        let scope = try XCTUnwrap(HostRegistry.loginScope(executable: "/usr/bin/ssh", destination: "alice@build",
-            configuration: "hostname build\nuser alice\nport 22\nrequesttty auto\nclearallforwardings no\n"))
-        let clone = try XCTUnwrap(HostRegistry.loginScope(executable: "/usr/bin/ssh", destination: "alice@build",
-            configuration: "hostname build\nuser alice\nport 22\nrequesttty force\nclearallforwardings yes\ncontrolpath /tmp/unique\n"))
-        XCTAssertEqual(scope, clone)
+        let scope = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "alice@build",
+            configuration: "hostname build\nuser alice\nport 22\n"))
         let first = System.uuid(), second = System.uuid(), a = System.uuid(), b = System.uuid()
         hosts.begin(first, generation: a, destination: scope.destination, state: .unverified, scope: scope)
-        hosts.begin(second, generation: b, destination: scope.destination, state: .unverified, scope: clone)
+        hosts.begin(second, generation: b, destination: scope.destination, state: .unverified, scope: scope)
         XCTAssertEqual(hosts.terminals[first]?.host, hosts.terminals[second]?.host)
         XCTAssertNotEqual(hosts.terminals[first]?.generation, hosts.terminals[second]?.generation)
         hosts.update(first, generation: a, destination: scope.destination, greeting: greeting("one"), state: .connected)
@@ -403,15 +400,14 @@ final class HostRegistryTests: RecordedCase {
 
     func testLoginGroupingSeparatesRoutesAccountsAndExecutables() throws {
         let configuration = "hostname build\nuser alice\nport 22\nproxyjump none\n"
-        let base = try XCTUnwrap(HostRegistry.loginScope(executable: "/usr/bin/ssh", destination: "build", configuration: configuration))
+        let base = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "build", configuration: configuration))
         for changed in [configuration.replacingOccurrences(of: "alice", with: "bob"),
                         configuration.replacingOccurrences(of: "22", with: "2222"),
                         configuration.replacingOccurrences(of: "none", with: "bastion"),
                         configuration.replacingOccurrences(of: "hostname build", with: "hostname other")] {
-            XCTAssertNotEqual(base, HostRegistry.loginScope(executable: "/usr/bin/ssh", destination: "build", configuration: changed))
+            XCTAssertNotEqual(base, SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "build", configuration: changed))
         }
-        XCTAssertNotEqual(base, HostRegistry.loginScope(executable: "/opt/bin/ssh", destination: "build", configuration: configuration))
-        XCTAssertNil(HostRegistry.loginScope(executable: "/usr/bin/ssh", destination: "build", configuration: "user alice\n"))
+        XCTAssertNotEqual(base, SSHIntegrationScope(executable: "/opt/bin/ssh", destination: "build", configuration: configuration))
         let hosts = HostRegistry(defaults: nil), first = System.uuid()
         hosts.begin(first, generation: System.uuid(), destination: "build", scope: base)
         let original = hosts.terminals[first]?.host

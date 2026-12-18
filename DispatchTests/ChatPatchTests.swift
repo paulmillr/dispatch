@@ -82,22 +82,7 @@ final class ChatPatchTests: RecordedCase {
         XCTAssertFalse(ChatPatch.duplicates(wrapper: split, patch: patch), "a literal holding a raw CR LF is no patch literal")
     }
 
-    func testDelayedExecutionsUseProcessIdentityAndReplaceEmptyPolling() async throws {
-        let source = #"text(await tools.exec_command({cmd:"build"}));"#
-        let first = ChatItem(id: "first", kind: .tool, text: source, title: "exec", output: #"{"session_id":42,"output":"starting"}"#, completed: true)
-        let second = ChatItem(id: "second", kind: .tool, text: source, title: "exec", output: #"{"session_id":43,"output":"starting"}"#, completed: true)
-        let poll = ChatItem(id: "poll", kind: .tool, text: #"text(await tools.write_stdin({session_id:42,chars:""}));"#, title: "exec", output: #"{"exit_code":0,"output":"finished"}"#, completed: true)
-        let firstResult = ChatItem(id: "first-result", kind: .tool, text: "build", title: "Shell", output: "starting\nfinished", completed: true, exitCode: 0, processID: "42")
-        let secondResult = ChatItem(id: "second-result", kind: .tool, text: "build", title: "Shell", output: "second build", completed: true, exitCode: 0, processID: "43")
-        let before = ToolOrchestration.coalesced([first, second, secondResult, poll], turnID: "turn")
-        let after = ToolOrchestration.coalesced([first, second, secondResult, poll, firstResult], turnID: "turn")
-        XCTAssertEqual(after.map(\.id), [firstResult.id, secondResult.id])
-        XCTAssertEqual(after[0].rowID, before[0].rowID)
-        XCTAssertEqual(after[0].output, "starting\nfinished")
-        var interaction = poll; interaction.text = #"text(await tools.write_stdin({session_id:42,chars:"yes\n"}));"#
-        XCTAssertEqual(ToolOrchestration.coalesced([first, interaction, firstResult], turnID: "turn").count, 2)
-        var failedPoll = poll; failedPoll.output = #"{"output":"No such session","exit_code":1}"#
-        XCTAssertEqual(ToolOrchestration.coalesced([first, failedPoll, firstResult], turnID: "turn").count, 2)
+    func testExecutionsInDifferentDirectoriesDoNotCoalesce() {
         let differentDirectory = ChatItem(id: "directory", kind: .tool, text: #"text(await tools.exec_command({cmd:"pwd",workdir:"/tmp/a"}));"#, title: "exec")
         let elsewhere = ChatItem(id: "elsewhere", kind: .tool, text: #"{"command":["/bin/zsh","-lc","pwd"],"cwd":"/tmp/b"}"#, title: "Shell", completed: true)
         XCTAssertEqual(ToolOrchestration.coalesced([differentDirectory, elsewhere], turnID: "turn").count, 2)
@@ -276,15 +261,11 @@ final class ChatPatchTests: RecordedCase {
         XCTAssertEqual(patches(restored).first?.documents.first?.diff, patches(sessions[0]).first?.documents.first?.diff)
         try await System.write(Data(), to: state.appendingPathComponent("stop"))
     }
-    func testAddedDeletedAndInterruptedPatches() throws {
+    func testAddedAndDeletedPatches() throws {
         let add = try XCTUnwrap(ChatPatch.item(id: "a", changes: [["path": "a.swift", "kind": ["type": "add"], "diff": "one\ntwo\n"]], state: .generating))
         let delete = try XCTUnwrap(ChatPatch.item(id: "d", changes: ["d.swift": ["type": "delete", "content": "old\n"]], state: .completed))
         XCTAssertEqual(ToolPresentation(add).additions, 2)
         XCTAssertEqual(ToolPresentation(delete).deletions, 1)
-        let session = ChatSession(id: System.uuid()); session.insert(add, turnID: "turn")
-        session.finishPatches(in: "turn")
-        XCTAssertEqual(session.turns[0].items[0].patch?.state, .interrupted)
-        XCTAssertTrue(session.turns[0].items[0].completed)
     }
     func testPatchOnlyWrappersFoldIntoMatchingExecutionRows() async throws {
         let input = "*** Begin Patch\n*** Update File: /tmp/file.swift\n@@\n-old\n+new\n*** End Patch"

@@ -93,7 +93,7 @@ final class SSHTestServer {
                                                    attributes: [.posixPermissions: 0o700])
             if let pattern {
                 // The fixture owns an empty source too when bootstrap fails before a helper can record.
-                try FileManager.default.createDirectory(at: home.appendingPathComponent(SSHBootstrap.captureDirectory(pattern)),
+                try FileManager.default.createDirectory(at: home.appendingPathComponent(TestSupport.captureDirectory(pattern)),
                                                        withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             }
             // These are the real session's startup files, before its prompt/title reach a terminal capture.
@@ -154,7 +154,7 @@ final class SSHTestServer {
         let root = created.root
         if let pattern {
             Self.captureSources[root] = (
-                root.appendingPathComponent("home").appendingPathComponent(SSHBootstrap.captureDirectory(pattern)),
+                root.appendingPathComponent("home").appendingPathComponent(TestSupport.captureDirectory(pattern)),
                 URL(fileURLWithPath: pattern).deletingLastPathComponent().appendingPathComponent("127.0.0.1"), false)
         }
         Self.permissionsByRoot[root.path] = []

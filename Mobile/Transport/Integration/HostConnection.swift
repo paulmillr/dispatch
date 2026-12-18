@@ -39,11 +39,9 @@ enum HostConnectionPhase: Sendable {
 actor HostConnection<Session: ConnectionSession> {
     typealias Establish = @Sendable (_ phase: @escaping @Sendable (HostConnectionPhase) async -> Void) async throws -> Session
 
-    var state: HostLink { HostLink(transportState) }
-
-    private var transportState: MobileTransport.HostConnectionState = .disconnected {
+    private(set) var state: HostLink = .disconnected {
         didSet {
-            guard transportState != oldValue else { return }
+            guard state != oldValue else { return }
             for continuation in observers.values { continuation.yield(state) }
         }
     }
@@ -119,7 +117,7 @@ actor HostConnection<Session: ConnectionSession> {
         task = nil
         let session = self.session
         self.session = nil
-        transportState = .disconnected
+        state = .disconnected
         let closing = Task {
             await session?.close()
             await running?.value
@@ -136,9 +134,9 @@ actor HostConnection<Session: ConnectionSession> {
             guard self.generation == generation, !Task.isCancelled else { return }
             if let since {
                 attempt += 1
-                transportState = .reconnecting(attempt: attempt, since: since, reason: reason)
+                state = .reconnecting(attempt: attempt, since: since, reason: reason)
             } else {
-                transportState = .connecting
+                state = .connecting
             }
             let reconnecting = since != nil
             do {
@@ -150,7 +148,7 @@ actor HostConnection<Session: ConnectionSession> {
                     return
                 }
                 self.session = session
-                transportState = .connected
+                state = .connected
                 failures = 0
                 attempt = 0
                 await session.closed()
@@ -165,16 +163,16 @@ actor HostConnection<Session: ConnectionSession> {
                 reason = session.lossReason ?? "The connection was lost."
                 // Ended for good: it stays failed, saying why, until the user connects again.
                 if session.lossRefused {
-                    transportState = .failed(reason: reason ?? "The connection was lost.")
+                    state = .failed(reason ?? "The connection was lost.")
                     self.generation = nil
                     return
                 }
-                transportState = .reconnecting(attempt: 0, since: now, reason: reason)
+                state = .reconnecting(attempt: 0, since: now, reason: reason)
                 if recent { await pause(backoff()) } else { failures = 0; await pause(.seconds(1)) }
             } catch {
                 guard self.generation == generation, !Task.isCancelled else { return }
                 if refused(error) {
-                    transportState = .failed(reason: HostConnectionPolicy.describe(error))
+                    state = .failed(HostConnectionPolicy.describe(error))
                     self.generation = nil
                     return
                 }
@@ -184,11 +182,11 @@ actor HostConnection<Session: ConnectionSession> {
                 let failure = HostConnectionPolicy.describe(error)
                 reason = failure
                 if clock.now.timeIntervalSince(down) >= giveUpAfter {
-                    transportState = .failed(reason: HostConnectionPolicy.gaveUp(after: giveUpAfter, failure))
+                    state = .failed(HostConnectionPolicy.gaveUp(after: giveUpAfter, failure))
                     self.generation = nil
                     return
                 }
-                transportState = .reconnecting(attempt: attempt, since: down, reason: reason)
+                state = .reconnecting(attempt: attempt, since: down, reason: reason)
                 await pause(backoff())
             }
         }
@@ -197,8 +195,8 @@ actor HostConnection<Session: ConnectionSession> {
     private func report(_ phase: HostConnectionPhase, reconnecting: Bool, generation: UUID) {
         guard !reconnecting, self.generation == generation else { return }
         switch phase {
-        case .authenticating: transportState = .authenticating
-        case .bootstrapping: transportState = .bootstrapping
+        case .authenticating: state = .authenticating
+        case .bootstrapping: state = .bootstrapping
         }
     }
 
@@ -232,17 +230,28 @@ actor HostConnection<Session: ConnectionSession> {
 }
 
 enum HostConnectionPolicy: Sendable {
-    /// What only the user can fix (no retry): the app's own refusals (a key no longer on the phone) and what the helper's
-    /// ssh.open says is refused (credentials, an untrusted host key, a bad key, a question declined). Everything else (the
-    /// network, a lost connection) is retried.
+    /// What only the user can fix (no retry): the app's own refusals (a key no longer on the phone), what the helper's
+    /// ssh.open says is refused (credentials, an untrusted host key, a bad key, a question declined), and SSH refusals.
+    /// Everything else (the network, a lost connection) is retried.
     static func refused(_ error: any Error) -> Bool {
-        error is HostRefusal || (error as? HelperFailure)?.code == "refused" || MobileTransport.HostConnectionPolicy.refused(error)
+        if error is HostRefusal || (error as? HelperFailure)?.code == "refused" { return true }
+        guard let error = error as? SSHTransportError else { return false }
+        switch error {
+        case .hostKeyRejected, .hostKeyMismatch, .hostKeyChangedAtRekey, .authenticationFailed, .unsupportedAuthentication, .invalidKey,
+             .wrongPassphrase, .bootstrap, .cancelled, .incompatibleServer:
+            return true
+        case .timedOut, .channelClosed, .commandFailed, .outputLimit, .network, .connectFailed, .protocolError:
+            return false
+        }
     }
 
-    /// Why retries ended for a host still unreachable `interval` after it went (the package's words, upstream's).
+    /// Why retries ended for a host still unreachable `interval` after it went.
     static func gaveUp(after interval: TimeInterval, _ failure: String) -> String {
-        MobileTransport.HostConnectionPolicy.gaveUp(after: interval, failure)
+        let minutes = max(1, Int((interval / 60).rounded()))
+        return "Stopped reconnecting after \(minutes) minute\(minutes == 1 ? "" : "s"): \(failure)"
     }
 
-    static func describe(_ error: any Error) -> String { MobileTransport.HostConnectionPolicy.describe(error) }
+    static func describe(_ error: any Error) -> String {
+        (error as? any LocalizedError)?.errorDescription ?? (error as NSError).localizedDescription
+    }
 }

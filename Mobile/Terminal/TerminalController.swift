@@ -54,9 +54,9 @@ final class TerminalController {
     convenience init(presence: TerminalPresence) { self.init(presence: presence, owns: false) }
 
     /// Shows a feed's terminal through a presence of its own.
-    convenience init(feed: any TerminalFeed, scrollback: TerminalScrollback = .unknown,
+    convenience init(feed: any TerminalFeed,
                      configuration: TerminalConfiguration = TerminalController.storedConfiguration()) {
-        self.init(presence: TerminalPresence(feed: feed, scrollback: scrollback, configuration: configuration), owns: true)
+        self.init(presence: TerminalPresence(feed: feed, configuration: configuration), owns: true)
     }
 
     private init(presence: TerminalPresence, owns: Bool) {

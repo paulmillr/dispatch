@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 
 /// The engines' speed (the Swift engine's, and russh's in a `DISPATCH_RUSSH` build) through the public API against private loopback sshd daemons, each restricted to one cipher
@@ -22,13 +23,8 @@ final class SpeedTests: XCTestCase {
     }
   }
 
-  private var saved: SSHTransportEngine = .standard
-  override func setUp() { saved = SSHTransportEngine.preferred }
-  override func tearDown() { SSHTransportEngine.preferred = saved }
-
-  /// One configuration: an engine and what sshd allows.
+  /// One configuration: what sshd allows.
   struct Setup {
-    let engine: SSHTransportEngine
     let label: String
     let configuration: [String]
   }
@@ -36,21 +32,20 @@ final class SpeedTests: XCTestCase {
   static var throughputSetups: [Setup] {
     var setups: [Setup] = []
     for cipher in ["aes256-gcm@openssh.com", "aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"] {
-      setups.append(Setup(engine: .swift, label: cipher, configuration: ["Ciphers \(cipher)"]))
+      setups.append(Setup(label: cipher, configuration: ["Ciphers \(cipher)"]))
     }
     for mac in ["hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com", "hmac-sha2-256", "hmac-sha2-512"] {
-      setups.append(Setup(engine: .swift, label: "aes256-ctr " + mac, configuration: ["Ciphers aes256-ctr", "MACs \(mac)"]))
+      setups.append(Setup(label: "aes256-ctr " + mac, configuration: ["Ciphers aes256-ctr", "MACs \(mac)"]))
     }
-    setups.append(Setup(engine: .swift, label: "aes128-ctr hmac-sha2-256-etm@openssh.com",
+    setups.append(Setup(label: "aes128-ctr hmac-sha2-256-etm@openssh.com",
                         configuration: ["Ciphers aes128-ctr", "MACs hmac-sha2-256-etm@openssh.com"]))
-    setups.append(Setup(engine: .swift, label: "default (negotiated: see the sshd log line)", configuration: ["LogLevel DEBUG1"]))
+    setups.append(Setup(label: "default (negotiated: see the sshd log line)", configuration: ["LogLevel DEBUG1"]))
     return setups
   }
 
   func testThroughputPerCipher() async throws {
     let only = ProcessInfo.processInfo.environment["DISPATCH_SSH_SPEED_ONLY"]
     for setup in Self.throughputSetups where only.map({ setup.label.contains($0) }) ?? true {
-      SSHTransportEngine.preferred = setup.engine
       let fixture = try SSHFixture(extraConfiguration: setup.configuration.filter { !$0.hasPrefix("LogLevel") },
                                    logLevel: setup.configuration.first { $0.hasPrefix("LogLevel") }.map { String($0.dropFirst(9)) } ?? "ERROR")
       defer { fixture.stop() }
@@ -67,8 +62,8 @@ final class SpeedTests: XCTestCase {
         .map { " [negotiated \($0.1) \($0.2)]" } ?? ""
       for (direction, samples) in [("upload", uploads), ("download", downloads)] {
         let (wall, cpu) = Self.median(samples)
-        report(String(format: "throughput %@ %@ %@: %.0f MB/s (%.2f s for %d MiB), CPU %.2f s = %.0f%% of wall, median of %d%@",
-                      setup.engine.rawValue, setup.label, direction, Double(Self.transferBytes) / wall / 1e6, wall,
+        report(String(format: "throughput swift %@ %@: %.0f MB/s (%.2f s for %d MiB), CPU %.2f s = %.0f%% of wall, median of %d%@",
+                      setup.label, direction, Double(Self.transferBytes) / wall / 1e6, wall,
                       Self.transferBytes >> 20, cpu, 100 * cpu / wall, samples.count, negotiated))
       }
     }
@@ -81,38 +76,35 @@ final class SpeedTests: XCTestCase {
                 "ecdh-sha2-nistp384", "ecdh-sha2-nistp521"] {
       let fixture = try SSHFixture(extraConfiguration: ["KexAlgorithms \(kex)"])
       defer { fixture.stop() }
-      for engine in SSHTransportEngine.allCases {
-        SSHTransportEngine.preferred = engine
-        var totals: [Double] = []
-        var handshakes: [Double] = []
-        var cpu: [Double] = []
-        var failure: Error?
-        for index in 0..<(iterations + 2) {
-          let before = Self.cpuSeconds()
-          let start = ContinuousClock.now
-          do {
-            let connection = try await fixture.connect()
-            let elapsed = seconds(ContinuousClock.now - start)
-            let used = Self.cpuSeconds() - before
-            if index >= 2 {
-              totals.append(elapsed)
-              handshakes.append(seconds(connection.timings.handshake))
-              cpu.append(used)
-            }
-            await connection.close()
-          } catch {
-            failure = error
-            break
+      var totals: [Double] = []
+      var handshakes: [Double] = []
+      var cpu: [Double] = []
+      var failure: Error?
+      for index in 0..<(iterations + 2) {
+        let before = Self.cpuSeconds()
+        let start = ContinuousClock.now
+        do {
+          let connection = try await fixture.connect()
+          let elapsed = seconds(ContinuousClock.now - start)
+          let used = Self.cpuSeconds() - before
+          if index >= 2 {
+            totals.append(elapsed)
+            handshakes.append(seconds(connection.timings.handshake))
+            cpu.append(used)
           }
+          await connection.close()
+        } catch {
+          failure = error
+          break
         }
-        if let failure {
-          report("connect \(engine.rawValue) \(kex): failed: \(failure)")
-          continue
-        }
-        report(String(format: "connect %@ %@: median %.1f ms to logged in (handshake %.1f ms), min %.1f, max %.1f, CPU %.1f ms, n=%d",
-                      engine.rawValue, kex, 1000 * Self.median(totals), 1000 * Self.median(handshakes),
-                      1000 * (totals.min() ?? 0), 1000 * (totals.max() ?? 0), 1000 * Self.median(cpu), totals.count))
       }
+      if let failure {
+        report("connect swift \(kex): failed: \(failure)")
+        continue
+      }
+      report(String(format: "connect swift %@: median %.1f ms to logged in (handshake %.1f ms), min %.1f, max %.1f, CPU %.1f ms, n=%d",
+                    kex, 1000 * Self.median(totals), 1000 * Self.median(handshakes),
+                    1000 * (totals.min() ?? 0), 1000 * (totals.max() ?? 0), 1000 * Self.median(cpu), totals.count))
     }
   }
 
@@ -121,42 +113,39 @@ final class SpeedTests: XCTestCase {
     let count = Int(ProcessInfo.processInfo.environment["DISPATCH_SSH_SPEED_TRIPS"] ?? "") ?? 100_000
     let fixture = try SSHFixture()
     defer { fixture.stop() }
-    for engine in SSHTransportEngine.allCases {
-      SSHTransportEngine.preferred = engine
-      let connection = try await fixture.connect()
-      let exec = try await connection.exec("cat")
-      guard let fd = exec.takeFileDescriptor() else { return XCTFail("no descriptor") }
-      let message = [UInt8]((0..<300).map { UInt8(truncatingIfNeeded: $0 &* 7) })
-      var buffer = [UInt8](repeating: 0, count: 4096)
-      var samples: [Double] = []
-      samples.reserveCapacity(count)
-      let before = Self.cpuSeconds()
-      let switchesBefore = Self.contextSwitches()
-      let start = ContinuousClock.now
-      var ok = true
-      for _ in 0..<count where ok {
-        let one = ContinuousClock.now
-        ok = message.withUnsafeBytes { Self.writeAll(fd, $0) }
-        var received = 0
-        while ok, received < message.count {
-          let got = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
-          if got <= 0 { ok = false } else { received += got }
-        }
-        samples.append(seconds(ContinuousClock.now - one))
+    let connection = try await fixture.connect()
+    let exec = try await connection.exec("cat")
+    guard let fd = exec.takeFileDescriptor() else { return XCTFail("no descriptor") }
+    let message = [UInt8]((0..<300).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    var samples: [Double] = []
+    samples.reserveCapacity(count)
+    let before = Self.cpuSeconds()
+    let switchesBefore = Self.contextSwitches()
+    let start = ContinuousClock.now
+    var ok = true
+    for _ in 0..<count where ok {
+      let one = ContinuousClock.now
+      ok = message.withUnsafeBytes { Self.writeAll(fd, $0) }
+      var received = 0
+      while ok, received < message.count {
+        let got = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+        if got <= 0 { ok = false } else { received += got }
       }
-      let wall = seconds(ContinuousClock.now - start)
-      let cpu = Self.cpuSeconds() - before
-      let switches = Self.contextSwitches() - switchesBefore
-      shutdown(fd, SHUT_WR)
-      close(fd)
-      await connection.close()
-      XCTAssertTrue(ok, "\(engine)")
-      samples.sort()
-      report(String(format: "round trips %@: %d of 300 bytes in %.2f s, median %.0f us, p99 %.0f us, max %.1f ms, CPU %.2f s (%.1f us per trip), %.1f context switches per trip",
-                    engine.rawValue, samples.count, wall, 1e6 * samples[samples.count / 2], 1e6 * samples[samples.count * 99 / 100],
-                    1e3 * (samples.last ?? 0), cpu, 1e6 * cpu / Double(max(1, samples.count)),
-                    Double(switches) / Double(max(1, samples.count))))
+      samples.append(seconds(ContinuousClock.now - one))
     }
+    let wall = seconds(ContinuousClock.now - start)
+    let cpu = Self.cpuSeconds() - before
+    let switches = Self.contextSwitches() - switchesBefore
+    shutdown(fd, SHUT_WR)
+    close(fd)
+    await connection.close()
+    XCTAssertTrue(ok, "swift")
+    samples.sort()
+    report(String(format: "round trips swift: %d of 300 bytes in %.2f s, median %.0f us, p99 %.0f us, max %.1f ms, CPU %.2f s (%.1f us per trip), %.1f context switches per trip",
+                  samples.count, wall, 1e6 * samples[samples.count / 2], 1e6 * samples[samples.count * 99 / 100],
+                  1e3 * (samples.last ?? 0), cpu, 1e6 * cpu / Double(max(1, samples.count)),
+                  Double(switches) / Double(max(1, samples.count))))
   }
 
   // MARK: Helpers

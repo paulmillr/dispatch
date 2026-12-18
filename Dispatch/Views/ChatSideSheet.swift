@@ -140,8 +140,7 @@ struct ChatSideSheet: View {
     }
 
     static func readout(_ side: ChatSideConversation) -> String {
-        ([ChatModelControls.label(for: side.model)] + [effort(side)].compactMap { $0 }
-            + (side.steps > 0 ? ["\(side.steps) steps"] : [])).joined(separator: " · ")
+        ([ChatModelControls.label(for: side.model)] + [effort(side)].compactMap { $0 }).joined(separator: " · ")
     }
 
     private static func effort(_ side: ChatSideConversation) -> String? {

@@ -234,7 +234,7 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
             return session.approvals.first(where: \.pending).map { "waiting-" + $0.id.uuidString }
         }
         guard row.urgency == .unread, session.active, !session.busy, !session.inputBlocked,
-              !session.loadingHistory, session.activityCheck == nil,
+              !session.loadingHistory,
               !session.awaitingPromptAck, session.submissionID == nil, session.interruptionID == nil,
               let turn = session.turns.last, turn.ended != nil,
               session.activeTurnID == nil || session.activeTurnID == turn.id,

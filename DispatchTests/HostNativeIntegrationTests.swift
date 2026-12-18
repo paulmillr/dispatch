@@ -15,39 +15,14 @@ final class HostNativeIntegrationTests: RecordedCase {
             try TestSupport.start(child)
             return try XCTUnwrap(AgentProcess.capture(child.processIdentifier))
         }
-        let before = HostProcessWatcher.alive(process)
-        HostProcessWatcher.terminate(process)
+        let before = process.alive
+        if process.alive { _ = await System.signal(process.pid, SIGTERM) }
         _ = try await AppReplay.call("test.host.wait", process) {
             child.wait()
             return true
         }
-        XCTAssertEqual([before, HostProcessWatcher.alive(process)], [true, false])
+        XCTAssertEqual([before, process.alive], [true, false])
         if AppReplay.replaying { XCTAssertEqual(child.processIdentifier, 0) }
-    }
-
-    /// A probed ssh's login scope comes from its `ssh -G`. One that prints more than a pipe holds blocked until its
-    /// output was read: read only after its exit, it timed out and the login had no scope.
-    func testProbedSSHWhoseResolvedConfigurationOutgrowsThePipeHasItsLoginScope() async throws {
-        let config = System.temporary.appendingPathComponent("ssh-config-" + System.uuid().uuidString)
-        defer { AppReplay.retire { try? FileManager.default.removeItem(at: config) } }
-        // About 130 KB of `ssh -G` output, twice the largest pipe buffer. The ProxyCommand reads and never answers:
-        // ssh waits for its server without connecting anywhere, and the proxy ends with it.
-        try await System.write(Data(("Host fixture\n  HostName fixture.invalid\n  User fixture\n  Port 2200\n  ProxyCommand /usr/bin/sed d\n"
-            + (1...6000).map { "  SendEnv FIXTURE_\($0)\n" }.joined()).utf8), to: config, permissions: 0o600)
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        child.arguments = ["-F", config.path, "fixture"]
-        child.standardInput = FileHandle.nullDevice
-        child.standardOutput = FileHandle.nullDevice; child.standardError = FileHandle.nullDevice
-        defer { AppReplay.retire { if !AppReplay.replaying, child.isRunning { child.terminate(); child.wait() } } }
-        let ssh = try await AppReplay.call("test.host.spawn", AppReplay.Launch(child)) {
-            try TestSupport.start(child)
-            return try XCTUnwrap(AgentProcess.capture(child.processIdentifier))
-        }
-        let group = UInt64(max(0, System.process("group", ssh.pid) { getpgid(ssh.pid) }))
-        let observations = await HostProcessWatcher().probe([HostProcessTarget(terminal: System.uuid(), source: .terminal(group))])
-        XCTAssertEqual(observations.map(\.scope), [SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "fixture",
-            configuration: "user fixture\nhostname fixture.invalid\nport 2200\nproxycommand /usr/bin/sed d")])
     }
 
     // On the helper route a host move is the app's placement (Workspace.placeHostTerminal, run by the host
@@ -280,12 +255,9 @@ final class HostNativeIntegrationTests: RecordedCase {
         let draft = app.runtime.chat.session(for: tab.id); draft.draft = "keep my tmux draft"
         let enabled = app.runtime.chat.enabled; app.runtime.chat.setEnabled(false)
         defer { AppReplay.retire { app.runtime.chat.setEnabled(enabled) } }
-        // Deliberately inherit the gateway capability. Attribution must replace
-        // that ID with the native pane whose real shell owns the new process.
-        let environment = app.runtime.herdrLaunch.environment(for: app.origin!.id)
-        // Typed parts: Xcode 26's type checker gives up on one chain of untyped literals and closures.
-        let assignments: [String] = environment.map { "\($0.key)=\($0.value)" }
-        let arguments: [String] = ["env"] + assignments + [System.executable.path, "--ssh-launch"] + server.options + [server.destination]
+        // Invoke the `--ssh-launch` shim inside the tmux pane. Attribution must
+        // identify the native pane whose real shell owns the new process.
+        let arguments: [String] = [System.executable.path, "--ssh-launch"] + server.options + [server.destination]
         let command = arguments.map(HerdrLaunch.quote).joined(separator: " ")
         TerminalTestSupport.send(command, to: view)
         app.workspace.newLocalSpace()

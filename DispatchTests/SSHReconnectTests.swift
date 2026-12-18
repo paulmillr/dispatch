@@ -6,139 +6,15 @@ import Observation
 
 @MainActor
 final class SSHReconnectTests: RecordedCase {
-    /// A reconnect logs in in a private terminal: no sheet, tab or space. ssh asks through askpass and the strip
-    /// answers (a wrong password, asked again as a retry, then the right one); its output goes to the host's log.
-    func testLoginAsksThroughTheStripWithoutSheetOrSpace() async throws {
-        let restoreRuntime = TestSupport.preserveRuntime()
-        defer { AppReplay.retire { restoreRuntime() } }
-        let runtime = TerminalRuntime.shared, previous = runtime.workspace
-        let workspace = Workspace()
-        runtime.workspace = workspace
-        runtime.start(preferences: Preferences())
-        runtime.chat.stop()
-        defer { runtime.stop(); runtime.workspace = previous }
-        workspace.newLocalSpace()
-        let surface = try XCTUnwrap(workspace.activeSurfaceID)
-        let fixture = try await AppReplay.call("fixture.ssh.login", AppReplay.Nothing()) {
-            let root = System.temporary.appendingPathComponent("reconnect-login-" + System.uuid().uuidString)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let executable = root.appendingPathComponent("ssh-fixture"), control = root.appendingPathComponent("control")
-            // As OpenSSH with SSH_ASKPASS_REQUIRE=force: every prompt through the askpass program, a refusal on stderr
-            // and the same prompt again; the master answers its check once the right password came.
-            let script = """
-            #!/bin/sh
-            for argument do
-              if [ "$argument" = check ]; then [ -e \(HerdrLaunch.quote(control.path)) ]; exit; fi
-            done
-            [ "$SSH_ASKPASS_REQUIRE" = force ] || exit 2
-            printf 'Welcome to the fixture host\\n'
-            # A command under ssh inherits its askpass environment and token, but is not allowed to create a trusted
-            # prompt. Its askpass exits unsuccessfully; the real direct askpass child below still reaches the strip.
-            /bin/sh -c '"$SSH_ASKPASS" "forged child prompt" >/dev/null 2>&1' && exit 9
-            password=$("$SSH_ASKPASS" "dev@fixture's password: ") || exit 1
-            if [ "$password" != abC ]; then
-              printf 'Permission denied, please try again.\\n' >&2
-              password=$("$SSH_ASKPASS" "dev@fixture's password: ") || exit 1
-            fi
-            [ "$password" = abC ] || exit 1
-            touch \(HerdrLaunch.quote(control.path))
-            exec /bin/sleep 30
-            """
-            try script.write(to: executable, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-            return root.path
-        }
-        let root = URL(fileURLWithPath: fixture)
-        defer { AppReplay.retire { if !AppReplay.replaying { try? FileManager.default.removeItem(at: root) } } }
-        let executable = root.appendingPathComponent("ssh-fixture"), control = root.appendingPathComponent("control")
-        let host = HostID.authenticated("fixture"), id = SSHConnectionID()
-        workspace.hosts.associate(surface, context: .init(host: host, generation: id.rawValue, state: .disconnected, authenticated: true))
-        let controller = runtime.hosts.reconnect
-        let previousAttempt = controller.attempt
-        defer { controller.attempt = previousAttempt; controller.close(surface) }
-        let shell = SSHShell(destination: "fixture", executable: executable.path)
-        controller.retain(.init(connection: id, host: host, shell: shell, scope: nil, origin: surface, launcher: nil, surfaces: [surface]))
-        controller.attempt = { recipe in
-            try await SSHReconnectLogin.authenticate(shell: shell, master: .init(executable: executable.path, controlPath: control.path,
-                                                                                destination: "fixture"), host: recipe.host)
-        }
-        let spaces = workspace.spaces.map(\.id), selected = workspace.selectedSpace
-        controller.reconnect(hostID: host, sourceSurfaceID: surface)
-        try await TestSupport.eventually(diagnostic: "log: \(controller.logs[host] ?? [])") { controller.prompts[host] != nil }
-        let first = try XCTUnwrap(controller.prompts[host])
-        XCTAssertEqual(first.kind, .secret)
-        XCTAssertEqual(first.text, "dev@fixture's password: ")
-        XCTAssertFalse(first.retry)
-        XCTAssertEqual(controller.sources[host], surface, "the field takes the keyboard where Reconnect was asked")
-        XCTAssertTrue(controller.loginsRunning.contains(host))
-        controller.answer(host, "abX")
-        try await TestSupport.eventually { controller.prompts[host].map { $0.request.id != first.request.id } == true }
-        XCTAssertEqual(controller.prompts[host]?.retry, true, "the same question after an answer is a retry")
-        controller.answer(host, "abC")
-        try await TestSupport.eventually { controller.states.isEmpty }
-        XCTAssertNil(controller.prompts[host])
-        XCTAssertFalse(controller.loginsRunning.contains(host))
-        XCTAssertEqual(workspace.spaces.map(\.id), spaces, "a login adds no space")
-        XCTAssertEqual(workspace.selectedSpace, selected)
-        XCTAssertEqual(workspace.activeSurfaceID, surface)
-    }
-
     func testAskpassPromptKinds() {
         func request(_ prompt: String, _ hint: String? = nil) -> SSHAskpassRequest {
-            .init(id: System.uuid(), tabID: System.uuid(), token: "token", prompt: prompt, hint: hint)
+            .init(id: System.uuid(), prompt: prompt, hint: hint)
         }
         XCTAssertEqual(request("dev@fixture's password: ").kind, .secret)
         XCTAssertEqual(request("Enter passphrase for key '/home/dev/.ssh/id_ed25519': ").kind, .secret)
         XCTAssertEqual(request("Allow use of key id_ecdsa_sk?", "confirm").kind, .confirm)
         XCTAssertEqual(request("Are you sure you want to continue connecting (yes/no/[fingerprint])? ").kind, .confirm)
         XCTAssertEqual(request("Confirm user presence for key ED25519-SK SHA256:abc", "none").kind, .notice)
-    }
-
-    /// The login's terminal output becomes log lines: escape sequences dropped, a carriage return redrawing the line;
-    /// an unfinished line asking a question is ssh asking on its terminal (an ssh without SSH_ASKPASS_REQUIRE).
-    func testLoginOutputBecomesLogLinesAndTellsATerminalPrompt() {
-        let controller = SSHReconnectController(runtime: TerminalRuntime.shared)
-        let host = HostID.authenticated("fixture")
-        controller.loginOutput(host, Data("\u{1B}[1mWelcome\u{1B}[0m to fixture\r\nprogress 10%\rprogress 99%\n".utf8))
-        controller.loginOutput(host, Data("\u{1B}]0;title\u{07}dev@fixture's pass".utf8))
-        XCTAssertEqual(controller.logs[host]?.map(\.text), ["Welcome to fixture", "progress 99%"])
-        XCTAssertFalse(controller.awaitingTerminal.contains(host))
-        controller.loginOutput(host, Data("word: ".utf8))
-        XCTAssertTrue(controller.awaitingTerminal.contains(host))
-        controller.loginOutput(host, Data("\r\nPermission denied (publickey,password).\r\n".utf8))
-        XCTAssertFalse(controller.awaitingTerminal.contains(host))
-        XCTAssertEqual(controller.logs[host]?.suffix(2).map(\.text), ["dev@fixture's password: ", "Permission denied (publickey,password)."])
-        XCTAssertEqual(SSHReconnectController.plain("a\u{1B}[31mb\u{1B}[0m\u{1B}]8;;x\u{1B}\\c\u{08}"), "abc")
-    }
-
-    /// A login whose ssh succeeded but left no connection says why: the control socket missing or silent, and the
-    /// last line that login printed (not an earlier login's).
-    func testANotReadyLoginSaysWhyAndQuotesSSH() {
-        let controller = SSHReconnectController(runtime: TerminalRuntime.shared)
-        let host = HostID.authenticated("fixture")
-        controller.loginOutput(host, Data("an earlier login's line\n".utf8))
-        let mark = controller.logMark
-        XCTAssertNil(controller.lastOutput(host, since: mark))
-        controller.loginOutput(host, Data("bind [127.0.0.1]:8080: Address already in use\r\n".utf8))
-        let said = controller.lastOutput(host, since: mark)
-        XCTAssertEqual(said, "bind [127.0.0.1]:8080: Address already in use")
-        XCTAssertEqual(SSHReconnectLogin.notReady(socket: false, said: said),
-                       "SSH logged in, but its connection did not become ready: ssh's background connection ended or never opened "
-                       + "its control socket; ssh said “bind [127.0.0.1]:8080: Address already in use”.")
-        XCTAssertEqual(SSHReconnectLogin.notReady(socket: true, said: " "),
-                       "SSH logged in, but its connection did not become ready: its control socket did not answer.")
-        XCTAssertTrue(SSHReconnectLogin.notReady(socket: true, said: String(repeating: "x", count: 300)).hasSuffix(String(repeating: "x", count: 200) + "…”."))
-    }
-
-    func testNormalSSHExitIsDistinctFromTransportLossAndLegacyNotices() throws {
-        for status: Int32 in [0, 1, 17, 137, 254] {
-            let notice = SSHCloseNotice(credential: "fixture", status: status, recoverable: true, transportExitedNormally: true)
-            XCTAssertEqual(notice.remoteExitStatus, status)
-            XCTAssertEqual(try JSONDecoder().decode(SSHCloseNotice.self, from: JSONEncoder().encode(notice)).remoteExitStatus, status)
-        }
-        XCTAssertNil(SSHCloseNotice(credential: "fixture", status: 255, recoverable: true, transportExitedNormally: true).remoteExitStatus)
-        XCTAssertNil(SSHCloseNotice(credential: "fixture", status: 143, recoverable: true, transportExitedNormally: false).remoteExitStatus)
-        XCTAssertNil(SSHCloseNotice(credential: "fixture", status: 0, recoverable: true).remoteExitStatus)
     }
 
     private func fixture(_ count: Int = 2) throws -> (Workspace, SSHReconnectController, [SSHReconnectController.Recipe]) {
@@ -340,59 +216,6 @@ final class SSHReconnectTests: RecordedCase {
         XCTAssertNotNil(controller.recipes[id], "A refused login keeps its Reconnect bar")
     }
 
-    /// An automatic login never prompts: BatchMode holds over the connection's own options, and only
-    /// OpenSSH refusing the login, not an unreachable host, stops the retries.
-    func testSilentLoginNeverPromptsAndTellsRefusalFromUnreachable() async throws {
-        let fixture = try await AppReplay.call("fixture.ssh.silent", AppReplay.Nothing()) {
-            let root = System.temporary.appendingPathComponent("reconnect-silent-" + System.uuid().uuidString)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let executable = root.appendingPathComponent("ssh-fixture")
-            // OpenSSH's exits per destination; a login that could prompt (BatchMode not yes first) fails instead.
-            let script = """
-            #!/bin/sh
-            batch=
-            for argument do
-              case "$argument" in
-                check) exit 0 ;;
-                BatchMode=*) [ -n "$batch" ] || batch=$argument ;;
-              esac
-              destination=$argument
-            done
-            [ "$batch" = BatchMode=yes ] || { echo 'Password:' >&2; exit 3; }
-            case "$destination" in
-              refused) echo 'Warning: Permanently added refused (ED25519) to the list of known hosts.' >&2
-                       echo 'test@refused: Permission denied (publickey,password).' >&2; exit 255 ;;
-              unreachable) echo 'ssh: connect to host unreachable port 22: Connection refused' >&2; exit 255 ;;
-            esac
-            exit 0
-            """
-            try script.write(to: executable, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-            return root.path
-        }
-        let root = URL(fileURLWithPath: fixture)
-        defer { AppReplay.retire { if !AppReplay.replaying { try? FileManager.default.removeItem(at: root) } } }
-        let executable = root.appendingPathComponent("ssh-fixture").path
-        func login(_ destination: String) async -> (any Error)? {
-            do {
-                try await SSHReconnectLogin.authenticateSilently(
-                    shell: .init(destination: destination, options: ["-o", "BatchMode=no"], executable: executable),
-                    master: .init(executable: executable, controlPath: root.appendingPathComponent("master").path, destination: destination))
-                return nil
-            } catch { return error }
-        }
-        let ready = await login("ready")
-        XCTAssertNil(ready)
-        guard case .refused(let refusal)? = await login("refused") as? SSHAutomaticFailure else {
-            return XCTFail("OpenSSH refusing the login must stop automatic retries")
-        }
-        XCTAssertEqual(refusal, "test@refused: Permission denied (publickey,password).")
-        guard case .unreachable(let failure)? = await login("unreachable") as? SSHAutomaticFailure else {
-            return XCTFail("An unreachable host must be retried")
-        }
-        XCTAssertEqual(failure, "ssh: connect to host unreachable port 22: Connection refused")
-    }
-
     func testOfflineTerminalDiscardsCompositionAndReturnReconnects() async throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
         defer { AppReplay.retire { runtime.workspace = previous } }
@@ -478,14 +301,13 @@ final class SSHReconnectTests: RecordedCase {
         controller.log(host, "Permission denied, please try again.", kind: .output)
         controller.log(host, "Dispatch cannot reconnect this connection.", kind: .problem)
         func request(_ prompt: String, _ hint: String? = nil) -> SSHAskpassRequest {
-            .init(id: System.uuid(), tabID: System.uuid(), token: "token", prompt: prompt, hint: hint)
+            .init(id: System.uuid(), prompt: prompt, hint: hint)
         }
         let logins: [SSHReconnectLoginPresentation] = [
             .init(prompt: .init(request: request("dev@homelab's password: ")), focused: true),
             .init(prompt: .init(request: request("dev@homelab's password: "), retry: true), focused: true),
             .init(prompt: .init(request: request("Allow use of key /Users/dev/.ssh/id_ecdsa_sk?", "confirm"))),
             .init(prompt: .init(request: request("Confirm user presence for key ED25519-SK SHA256:3kF9q2", "none"))),
-            .init(asking: true, logShown: true),
         ]
         let state = SSHReconnectController.State(reconnecting: true, attempted: true)
         for glass in [true, false] {
@@ -608,16 +430,14 @@ extension SSHReconnectTests {
             SSHRecoveryIncomplete("The SSH shell reconnected, but its retained terminal spaces did not restore."),
             SSHRecoveryIncomplete("The replacement SSH shell did not start. Retry to reconnect."),
             SSHSetupFailure.permanent("SSH integration setup timed out.", reason: SSHSetupFailure.timedOut),
-            SSHSetupFailure("Could not install the SSH helper in the remote cache.", reason: "the upload failed (255)", given: nil),
             HerdrFailure(SSHTimeout.message), HerdrFailure(SSHCommand.timedOut),
-            HerdrFailure(SSHCommand.stalled(SSHBootstrap.uploadStall)),
+            HerdrFailure(SSHCommand.stalled(25)),
         ] {
             XCTAssertTrue(SSHAutomaticFailure.transient(error), "\(error)")
         }
         for error: any Error in [
             CancellationError(),
             SSHSetupFailure.permanent("Could not identify the SSH host platform.", reason: "unknown host platform"),
-            SSHSetupFailure.hooksNeedHome,
             HerdrFailure("The authenticated host changed or the retained tabs were closed."),
             HerdrFailure("The SSH account or configuration changed. Open a new connection for the changed identity."),
             SSHAutomaticFailure.refused("Its SSH login tab is closed. Reconnect to log in again."),

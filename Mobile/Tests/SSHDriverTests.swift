@@ -1,5 +1,4 @@
 import enum MobileTransport.SSHTransportError
-import enum MobileTransport.HostConnectionState
 import DispatchWire
 import Foundation
 import XCTest
@@ -7,36 +6,33 @@ import XCTest
 
 @MainActor
 final class SSHDriverTests: RecordedCase {
-    private let rows = [
-        TabsMultiplexer(mux: 0, name: "tmux", external: true, program: "tmux", installed: true, version: "3.7"),
-        TabsMultiplexer(mux: 1, name: "native", external: false),
-        TabsMultiplexer(mux: 2, name: "herdr", external: true, program: "herdr", installed: true, version: "0.9.3"),
+    private let multiplexers: [Api.MuxMultiplexer] = [
+        .init(kind: .tmux, version: "3.7", external: true, program: "tmux"),
+        .init(kind: .native, external: false),
+        .init(kind: .herdr, version: "0.9.3", external: true, program: "herdr"),
     ]
 
-    private let backends = [HelperBackend(mux: 0, key: "tmux", label: "tmux", isDefault: true),
-                            HelperBackend(mux: 1, key: "native", label: "native", isDefault: true),
-                            HelperBackend(mux: 2, key: "herdr", label: "herdr", isDefault: true)]
+    private let backends: [Api.MuxBackend] = [
+        .init(id: 0, kind: .tmux, name: "tmux", default: true),
+        .init(id: 1, kind: .native, name: "native", default: true),
+        .init(id: 2, kind: .herdr, name: "herdr", default: true),
+    ]
 
     /// Connecting never starts a server: herdr is followed while it runs (or when the host asks for it), else tmux,
     /// whose open just fails without one.
     func testTheFollowedMultiplexerNeverStartsAServer() {
-        XCTAssertEqual(SSHHostSessionDriver.choose(rows: rows, backends: backends, override: nil, herdrRunning: true)?.name, "herdr")
-        XCTAssertEqual(SSHHostSessionDriver.choose(rows: rows, backends: backends, override: nil, herdrRunning: false)?.name, "tmux")
-        XCTAssertEqual(SSHHostSessionDriver.choose(rows: rows, backends: backends, override: "tmux", herdrRunning: true)?.name, "tmux")
-        XCTAssertEqual(SSHHostSessionDriver.choose(rows: rows, backends: backends, override: "herdr", herdrRunning: false)?.name, "herdr")
-        let herdrOnly = rows.filter { $0.name != "tmux" }
-        XCTAssertEqual(SSHHostSessionDriver.choose(rows: herdrOnly, backends: backends, override: nil, herdrRunning: false)?.name, "herdr",
+        let all = Api.MuxBackends(multiplexers: multiplexers, backends: backends)
+        XCTAssertEqual(MobileHostSessionDriver.choose(all, override: nil, herdrRunning: true)?.name, "herdr")
+        XCTAssertEqual(MobileHostSessionDriver.choose(all, override: nil, herdrRunning: false)?.name, "tmux")
+        XCTAssertEqual(MobileHostSessionDriver.choose(all, override: "tmux", herdrRunning: true)?.name, "tmux")
+        XCTAssertEqual(MobileHostSessionDriver.choose(all, override: "herdr", herdrRunning: false)?.name, "herdr")
+        let herdrOnly = Api.MuxBackends(multiplexers: multiplexers.filter { $0.kind != .tmux }, backends: backends)
+        XCTAssertEqual(MobileHostSessionDriver.choose(herdrOnly, override: nil, herdrRunning: false)?.name, "herdr",
                        "the only multiplexer is named (New space starts it); the driver opens it once it runs")
-        var notInstalled = rows
-        notInstalled[0].installed = false
-        XCTAssertEqual(SSHHostSessionDriver.choose(rows: notInstalled, backends: backends, override: nil, herdrRunning: false)?.name, "herdr")
-    }
-
-    func testInstalledMultiplexersAndVersions() {
-        var rows = rows
-        rows[2].installed = false
-        XCTAssertEqual(HelperLink.installed(rows).map(\.name), ["tmux"], "native and what is not installed are left out")
-        XCTAssertEqual(HelperLink.versions(self.rows), ["tmux": "3.7", "herdr": "0.9.3"])
+        var notInstalled = multiplexers
+        notInstalled[0] = .init(kind: .tmux, external: true)
+        let withoutTmux = Api.MuxBackends(multiplexers: notInstalled, backends: backends.filter { $0.kind != .tmux })
+        XCTAssertEqual(MobileHostSessionDriver.choose(withoutTmux, override: nil, herdrRunning: false)?.name, "herdr")
     }
 
     func testADeletedKeyIsNeverUsedAgain() async throws {
@@ -521,19 +517,6 @@ extension SSHDriverTests {
         let next = try XCTUnwrap(session.route)
         try await TestSupport.eventually(diagnostic: "\(paces(next))") { paces(next).count == 1 }
         XCTAssertEqual(paces(next), [600_000], "the new helper is paced as the last one was")
-    }
-}
-
-extension SSHDriverTests {
-    func testTransportStatesMapOneToOne() {
-        let since = Date(timeIntervalSince1970: 1_800_000_000)
-        let pairs: [(MobileTransport.HostConnectionState, HostLink)] = [
-            (.disconnected, .disconnected), (.connecting, .connecting), (.authenticating, .authenticating),
-            (.bootstrapping, .bootstrapping), (.connected, .connected),
-            (.reconnecting(attempt: 2, since: since), .reconnecting(attempt: 2, since: since)),
-            (.failed(reason: "Authentication failed"), .failed("Authentication failed")),
-        ]
-        for (state, link) in pairs { XCTAssertEqual(HostLink(state), link, "\(state)") }
     }
 }
 

@@ -2,6 +2,7 @@
 // The loopback sshd fixture spawns processes: macOS only (SimulatorTests covers the iPhone build).
 import Foundation
 @testable import MobileTransport
+@testable import MobileTransportSupport
 import XCTest
 
 /// Requirement 3: exec channels with streamed stdin, stdout/stderr and exit status.

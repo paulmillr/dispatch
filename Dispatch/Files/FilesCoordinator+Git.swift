@@ -469,10 +469,7 @@ extension FilesCoordinator {
     private nonisolated static func readStatus(_ queries: GitQueries, counted: [String: Counted], sized: [String: Sized],
                                                listed: [String: Stamp]) async -> Result<StatusRead, GitError> {
         do {
-            async let porcelainRead = queries.status()
-            async let unstagedRead = queries.numstat(cached: false)
-            async let stagedRead = queries.numstat(cached: true)
-            let porcelain = try await porcelainRead, unstaged = try await unstagedRead, staged = try await stagedRead
+            let porcelain = try await queries.status()
             var next: [String: Counted] = [:]
             var budget = countBudget
             let untracked = porcelain.changes.filter { $0.area == .untracked && !$0.path.hasSuffix("/") && $0.representable }
@@ -496,8 +493,14 @@ extension FilesCoordinator {
                 next[change.path] = Counted(lines: count.lines, binary: count.binary,
                                             stamp: stamp ?? Stamp(size: count.size, modified: count.modified))
             }
-            var changes = GitStatusEnrichment.counts(porcelain.changes, unstaged: unstaged, staged: staged) { path in
-                next[path].map { .init(lines: $0.lines, binary: $0.binary, size: $0.stamp?.size) }
+            var changes = porcelain.changes.map { change -> GitChange in
+                guard change.area == .untracked, let counted = next[change.path] else { return change }
+                var change = change
+                change.additions = counted.lines
+                change.deletions = counted.lines.map { _ in 0 }
+                change.binary = counted.binary
+                if counted.binary { change.newSize = counted.stamp?.size }
+                return change
             }
             // A binary's sizes, so the list says "binary · 48 KB → 51 KB" before anything is selected. Asked again
             // after a prompt (`pass`) or, for the work tree's side, when its listing shows the file changed.

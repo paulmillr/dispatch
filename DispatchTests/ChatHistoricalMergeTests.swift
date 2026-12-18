@@ -8,9 +8,9 @@ final class ChatHistoricalMergeTests: RecordedCase {
     }
 
     private func record(_ key: String, turn: String = "turn", time: Double, offset: UInt64? = nil,
-                        action: ChatRecord.Action, reviewing: Bool? = nil) -> ChatRecord {
+                        action: ChatRecord.Action) -> ChatRecord {
         ChatRecord(key: key, turnID: turn, date: Date(timeIntervalSince1970: time), action: action,
-                   fileOffset: offset, reviewing: reviewing)
+                   fileOffset: offset)
     }
 
     private func assertSameHistory(_ actual: ChatSession, _ expected: ChatSession,
@@ -46,7 +46,6 @@ final class ChatHistoricalMergeTests: RecordedCase {
             switch next(12) {
             case 0: action = .started
             case 1: action = .ended
-            case 2: action = .compacted
             default: action = .item(item)
             }
             return record("record-\(index)", turn: "turn-\(next(5))", time: Double(next(8)),
@@ -142,7 +141,7 @@ final class ChatHistoricalMergeTests: RecordedCase {
         XCTAssertEqual(items.first { $0.id == "tool" }?.output, "done")
     }
 
-    func testInitialHistoricalBatchKeepsPromptActivityAndSettingsEventOrder() throws {
+    func testInitialHistoricalBatchKeepsPromptActivityOrder() throws {
         let coordinator = ChatCoordinator(enabled: true)
         let actual = session(), expected = session()
         for target in [actual, expected] {
@@ -150,13 +149,10 @@ final class ChatHistoricalMergeTests: RecordedCase {
             target.optimisticPrompt = ChatItem(id: "pending", kind: .user, text: "New prompt")
             target.promptBoundary = .local(Date(timeIntervalSince1970: 50))
         }
-        let settings = try XCTUnwrap(ChatAgentSettings(["model": "new-model", "effort": "high", "service_tier": "fast",
-            "collaboration_mode": ["mode": "plan"]]))
         let records: [ChatRecord] = [
-            record("old-start", turn: "old", time: 10, action: .started, reviewing: true),
+            record("old-start", turn: "old", time: 10, action: .started),
             record("old-user", turn: "old", time: 11, action: .item(ChatItem(id: "old-user", kind: .user, text: "New prompt"))),
-            record("settings", time: 49, action: .settings(settings)),
-            record("start", time: 50, action: .started, reviewing: false),
+            record("start", time: 50, action: .started),
             record("user", time: 51, action: .item(ChatItem(id: "user", kind: .user, text: "New prompt"))),
             record("end", time: 60, action: .ended),
         ]
@@ -168,33 +164,23 @@ final class ChatHistoricalMergeTests: RecordedCase {
         XCTAssertFalse(actual.busy)
         XCTAssertEqual(actual.activeTurnID, "turn")
         XCTAssertEqual(actual.turns.last?.items.first?.rowID, "pending")
-        XCTAssertEqual(actual.model, expected.model)
-        XCTAssertEqual(actual.effort, expected.effort)
-        XCTAssertEqual(actual.serviceTier, expected.serviceTier)
-        XCTAssertEqual(actual.collaborationMode, expected.collaborationMode)
-        XCTAssertEqual(actual.settingsRevision, expected.settingsRevision)
-        XCTAssertEqual(actual.reviewing, expected.reviewing)
         XCTAssertEqual(actual.revision, 0, "Historical publication should not emit per-item live updates")
     }
 
-    func testEarlierBatchDoesNotChangeLiveSettingsOrConsumeAnOptimisticPrompt() throws {
+    func testEarlierBatchDoesNotConsumeAnOptimisticPrompt() throws {
         let coordinator = ChatCoordinator(enabled: true)
         let target = session()
-        target.model = "live-model"; target.reviewing = true
+        target.model = "live-model"
         target.activeTurnID = "live"; target.busy = true; target.awaitingPromptAck = true
         target.optimisticPrompt = ChatItem(id: "pending", kind: .user, text: "Repeated prompt")
         target.promptBoundary = .firstRemoteTurn
         let records: [ChatRecord] = [
-            record("settings", time: 1, action: .configuration(model: "old-model", effort: nil), reviewing: false),
-            record("metadata", time: 1, action: .metadata("session", "version")),
             record("start", time: 2, action: .started),
             record("user", time: 3, action: .item(ChatItem(id: "old-user", kind: .user, text: "Repeated prompt"))),
             record("end", time: 4, action: .ended),
         ]
         coordinator.apply(records, to: target, earlier: true, historical: true)
         XCTAssertEqual(target.model, "live-model")
-        XCTAssertTrue(target.reviewing)
-        XCTAssertEqual(target.version, "version")
         XCTAssertEqual(target.activeTurnID, "live")
         XCTAssertTrue(target.busy)
         XCTAssertTrue(target.awaitingPromptAck)

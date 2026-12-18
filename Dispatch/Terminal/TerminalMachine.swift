@@ -16,10 +16,9 @@ enum TerminalMachine: Equatable, Codable, Sendable {
     }
 
     /// What a new terminal on this machine runs; nil = this Mac's login shell.
-    /// `askpass`: the restored tab logging in again, whose ssh asks through the reconnect strip (`SSHAskpass`).
-    func command(running remote: String? = nil, askpass: UUID? = nil) -> String? {
+    func command(running remote: String? = nil) -> String? {
         guard case .ssh(let shell) = self else { return remote }
-        return shell.command(running: remote, askpass: askpass)
+        return shell.command(running: remote)
     }
     #endif
 }
@@ -66,14 +65,11 @@ struct SSHShell: Equatable, Codable, Sendable {
 
     /// The command a terminal runs for this connection (running `remote` there instead of a shell): this login as an
     /// ordinary `ssh` typed in a terminal, which the terminal's shell runs as the helper's ssh (a host typed in a pane),
-    /// with the same options. A clone runs from the original's folder (`DISPATCH_SSH_DIRECTORY`); `askpass` names the
-    /// window whose sheet answers ssh's prompts (`DISPATCH_SSH_ASKPASS`).
-    func command(running remote: String? = nil, askpass: UUID? = nil) -> String {
+    /// with the same options. A clone runs from the original's folder (`DISPATCH_SSH_DIRECTORY`).
+    func command(running remote: String? = nil) -> String {
         let command = (["ssh"] + (arguments + (remote.map { [$0] } ?? [])).map(HerdrLaunch.quote)).joined(separator: " ")
-        let environment = (directory.map { ["DISPATCH_SSH_DIRECTORY=" + $0] } ?? [])
-            + (askpass.map { ["DISPATCH_SSH_ASKPASS=" + $0.uuidString] } ?? [])
-        guard !environment.isEmpty else { return command }
-        return (["/usr/bin/env"] + environment).map(HerdrLaunch.quote).joined(separator: " ") + " " + command
+        guard let directory else { return command }
+        return (["/usr/bin/env", "DISPATCH_SSH_DIRECTORY=" + directory]).map(HerdrLaunch.quote).joined(separator: " ") + " " + command
     }
     #endif
 

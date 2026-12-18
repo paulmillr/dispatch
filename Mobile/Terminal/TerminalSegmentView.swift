@@ -34,8 +34,8 @@ struct TerminalSegmentView: View {
     }
 
     /// A feed's terminal through a presence of its own (previews, a tab without Chat).
-    init(feed: any TerminalFeed, scrollback: TerminalScrollback = .unknown) {
-        make = { TerminalController(feed: feed, scrollback: scrollback) }
+    init(feed: any TerminalFeed) {
+        make = { TerminalController(feed: feed) }
     }
 
     init(controller: TerminalController) { make = { controller } }

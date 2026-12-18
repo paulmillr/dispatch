@@ -294,21 +294,6 @@ final class TerminalSearchTests: RecordedCase {
         XCTAssertEqual(presence.scroll.serverOffset, 0, "The history position starts over")
     }
 
-    /// Reset terminal on a plain shell: the shell is not detached (that would end it); the emulator alone is reset.
-    func testResetKeepsAPlainShellAttached() async throws {
-        let inner = try await TestSupport.fixtureTerminal(TerminalFixtures.viteTheme)
-        let controller = try await real(inner, feed: EndingFeed(inner.feed))
-        let view = controller.hostView
-        view.session.feed("\u{1B}[?1049hbroken")
-        XCTAssertTrue(view.session.isAlternate)
-        controller.perform(.resetTerminal)
-        XCTAssertFalse(view.session.isAlternate)
-        XCTAssertFalse(view.visibleText().contains("theme.ts"), "The history is erased too")
-        XCTAssertEqual(detaches(inner), 0)
-        XCTAssertEqual(attachments(inner).count, 1)
-        XCTAssertTrue(controller.presence.attached)
-    }
-
     /// The menu bar's Find commands reach the terminal's search: Find… opens it, Find Next and Find Previous step it
     /// (opening it first).
     func testFindCommandsReachTheSearch() async throws {
@@ -399,18 +384,4 @@ final class TerminalSearchTests: RecordedCase {
         for frame in 0..<125 where throttle.frame(at: ms(100 + UInt64(frame) * 8), changed: true) { refreshes += 1 }
         XCTAssertEqual(refreshes, 42)
     }
-}
-
-/// The reset rule of a feed whose detach ends its program, forwarding every event and command of the actual feed.
-private final class EndingFeed: TerminalFeed {
-    let inner: any TerminalFeed
-    init(_ inner: any TerminalFeed) { self.inner = inner }
-    var endsOnDetach: Bool { true }
-    var scrollback: TerminalScrollback { .client }
-    func attach(_ size: TerminalFeedSize) -> AsyncStream<TerminalFeedEvent> { inner.attach(size) }
-    func detach() { inner.detach() }
-    func send(_ input: Data) { inner.send(input) }
-    func resize(_ size: TerminalFeedSize) { inner.resize(size) }
-    func scroll(_ request: TerminalScrollRequest) async -> TerminalScrollResult { await inner.scroll(request) }
-    func publish(_ screen: TerminalScreen) { inner.publish(screen) }
 }

@@ -9,11 +9,6 @@ enum ChatSideMode: String {
         guard let name = parts.first, let mode = Self(rawValue: String(name.dropFirst())), name.first == "/" else { return nil }
         return (mode, parts.count > 1 ? String(parts[1]) : "")
     }
-    static let boundary = "You are in a separate side conversation. The inherited thread is reference context only. Do not continue its task or goal. Answer only new messages in this side conversation. Do not interact with the main thread or its agents."
-
-    /// Read-only forks also remove environment tools, apps, MCP servers and
-    /// delegation. A prompt alone is not a permissions boundary.
-
 }
 
 struct ChatSidePermission: Equatable {
@@ -55,7 +50,6 @@ final class ChatSideConversation: Identifiable {
     var questions: [ChatSideQuestion] = []
     var hasQuestions: Bool { !questions.isEmpty || permission != nil }
     var waitingForAnswer: Bool { questions.contains { $0.blocking && !$0.submitted } }
-    var steps = 0
     @ObservationIgnored private var task: Task<Void, Never>?
     var model: String
     /// The parent's effort when the side opened, which its fork runs on.
@@ -71,14 +65,6 @@ final class ChatSideConversation: Identifiable {
 
     func send() {
         sendHelper()
-    }
-
-    private func append(id: String, text: String, replace: Bool) {
-        guard text.utf8.count <= 1_048_576 else { failure = "Side reply exceeded the display limit."; close(); return }
-        if let index = messages.firstIndex(where: { $0.id == id }) {
-            if replace { messages[index].text = text }
-            else if messages[index].text.utf8.count + text.utf8.count <= 1_048_576 { messages[index].text += text }
-        } else { messages.append(.init(id: id, user: false, text: text)) }
     }
 
     func answerQuestion(_ question: ChatSideQuestion, skip: Bool = false) {
@@ -240,8 +226,8 @@ extension ChatCoordinator {
     @discardableResult
     func openSideConversation(_ mode: ChatSideMode, question: String, session: ChatSession, consumeDraft: Bool = true) -> Bool {
         guard enabled, sessions[session.id] === session, session.active, session.sideConversation == nil,
-              !session.inputBlocked, !session.reviewing, session.command == nil, session.submissionID == nil, session.modelPicker == nil,
-              session.nativePrompt == nil, session.commandEditor == nil, !session.nativeInputInFlight,
+              !session.inputBlocked, session.command == nil, session.submissionID == nil, session.modelPicker == nil,
+              !session.nativeInputInFlight,
               !session.loadingHistory, !session.approvals.contains(where: \.pending),
               let parent = session.sessionID, let helper = session.helper else { return false }
         // A side conversation takes text only: the draft (and its files) stay for the main conversation.

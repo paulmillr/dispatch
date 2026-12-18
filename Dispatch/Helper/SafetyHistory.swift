@@ -183,6 +183,7 @@ struct HistoryExport: FileDocument {
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
 
+#if os(iOS)
 struct SafetyHistoryView: View {
     private let history = SafetyHistory.shared
     @State private var snapshot: SafetySnapshot?
@@ -218,3 +219,4 @@ struct SafetyHistoryView: View {
         }
     }
 }
+#endif

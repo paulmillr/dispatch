@@ -39,17 +39,11 @@ enum MobileMux {
             let restart = Mutex((generation: 0, ended: false, gone: Set<UInt16>()))
             var open: AppHelper.Objects.Key?, selected: UInt16?, reported: String?, initialized = false
             for await value in catalogs {
-                let rows = value.multiplexers.filter(\.external).compactMap { kind in
-                    HelperLink.row(kind, installed: kind.program != nil || kind.version != nil
-                        || value.backends.contains { $0.kind == kind.kind })
-                }
-                let installed = MultiplexerChoice.ranked(rows).compactMap { row -> (kind: Api.MuxKind, name: String)? in
-                    guard let kind = value.multiplexers.first(where: { UInt64($0.kind.rawValue) == row.mux }) else { return nil }
-                    return (kind.kind, row.name)
-                }
-                let eligible = rows.map { HelperBackend(mux: $0.mux, key: "", label: $0.name, isDefault: nil) }
+                let installed = MultiplexerChoice.ranked(value.multiplexers.filter { kind in
+                    kind.external && (kind.program != nil || kind.version != nil || value.backends.contains { $0.kind == kind.kind })
+                })
                 let override = preference.override
-                let preferred = MobileHostSessionDriver.choose(rows: rows, backends: eligible, override: override, herdrRunning: true)
+                let preferred = MobileHostSessionDriver.choose(value, override: override, herdrRunning: true)
                 let wanted = installed.first { $0.name == override && $0.name == preferred?.name }.map { [$0] } ?? installed
                 var backend: (id: UInt16, name: String)?
                 for kind in wanted {
@@ -67,8 +61,7 @@ enum MobileMux {
                     }
                 }
                 guard !Task.isCancelled else { break }
-                let name = backend?.name ?? MobileHostSessionDriver.choose(rows: rows, backends: eligible,
-                    override: override, herdrRunning: false)?.name
+                let name = backend?.name ?? MobileHostSessionDriver.choose(value, override: override, herdrRunning: false)?.name
                 guard !initialized || backend?.id != selected || name != reported || restart.withLock({ $0.ended }) else { continue }
                 initialized = true
                 let generation = restart.withLock { state in
@@ -104,28 +97,6 @@ enum MobileMux {
             if let open { Mux.close(open, route: route) }
             group.cancelAll()
         }
-    }
-}
-
-typealias TabsMultiplexer = HelperMultiplexer
-
-/// Value-only catalog policy. Discovery and I/O still belong to the typed helper.
-enum HelperLink {
-    static func row(_ value: Api.MuxMultiplexer, installed: Bool? = nil) -> TabsMultiplexer? {
-        guard let name = value.kind.name else { return nil }
-        return TabsMultiplexer(mux: UInt64(value.kind.rawValue), name: name, external: value.external,
-                               program: value.program, installed: installed, version: value.version)
-    }
-
-    /// The multiplexers installed on the host, as the host session lists them (the helper's native one aside).
-    static func installed(_ rows: [TabsMultiplexer]) -> [HelperMultiplexer] {
-        rows.filter { $0.installed != false && $0.name != "native" }
-            .map { HelperMultiplexer(mux: $0.mux, name: $0.name, external: $0.external, program: $0.program) }
-    }
-
-    /// Versions by name ("tmux": "3.7").
-    static func versions(_ rows: [TabsMultiplexer]) -> [String: String] {
-        Dictionary(rows.compactMap { row in row.version.map { (row.name, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 }
 

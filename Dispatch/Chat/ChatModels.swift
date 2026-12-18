@@ -9,13 +9,11 @@ import OSLog
 
 enum ChatPromptBoundary: Sendable {
     case local(Date)
-    case preparingRemote
     case firstRemoteTurn
 
     func accepts(_ record: ChatRecord) -> Bool {
         switch self {
         case .local(let date): return record.date >= date
-        case .preparingRemote: return false
         case .firstRemoteTurn: return true
         }
     }
@@ -32,9 +30,6 @@ struct ChatItem: Identifiable, Equatable, Sendable {
     var completed: Bool = false { didSet { presentationID = System.uuid() } }
     var exitCode: Int? { didSet { presentationID = System.uuid() } }
     var patch: ChatPatch? { didSet { presentationID = System.uuid() } }
-    var processID: String? { didSet { presentationID = System.uuid() } }
-    var shellCommand: String? { didSet { presentationID = System.uuid() } }
-    var commandSource: String? { didSet { presentationID = System.uuid() } }
     var source: HelperChat.Record? { didSet { presentationID = System.uuid() } }
     /// The directory the agent recorded for this tool call, when its input omits one.
     var directory: String? { didSet { presentationID = System.uuid() } }
@@ -48,8 +43,8 @@ struct ChatItem: Identifiable, Equatable, Sendable {
 
     static func == (lhs: ChatItem, rhs: ChatItem) -> Bool {
         lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.text == rhs.text && lhs.title == rhs.title &&
-        lhs.output == rhs.output && lhs.completed == rhs.completed && lhs.exitCode == rhs.exitCode && lhs.patch == rhs.patch && lhs.processID == rhs.processID &&
-        lhs.shellCommand == rhs.shellCommand && lhs.commandSource == rhs.commandSource && lhs.directory == rhs.directory && lhs.hiddenPatchRequests == rhs.hiddenPatchRequests && lhs.source == rhs.source &&
+        lhs.output == rhs.output && lhs.completed == rhs.completed && lhs.exitCode == rhs.exitCode && lhs.patch == rhs.patch &&
+        lhs.directory == rhs.directory && lhs.hiddenPatchRequests == rhs.hiddenPatchRequests && lhs.source == rhs.source &&
         lhs.attachments == rhs.attachments
     }
     static func contentID(_ text: String) -> String {
@@ -104,9 +99,6 @@ struct ChatItem: Identifiable, Equatable, Sendable {
         updated.attachments = ChatAttachment.merge(updated.attachments, keeping: previous.attachments)
         updated.completed = updated.completed || previous.completed
         updated.exitCode = updated.exitCode ?? previous.exitCode
-        updated.processID = updated.processID ?? previous.processID
-        updated.shellCommand = updated.shellCommand ?? previous.shellCommand
-        updated.commandSource = updated.commandSource ?? previous.commandSource
         updated.directory = updated.directory ?? previous.directory
         if updated.patch == nil { updated.patch = previous.patch }
         // Delayed history or a repeated partial snapshot must not roll back a final patch.
@@ -123,7 +115,7 @@ struct ChatItem: Identifiable, Equatable, Sendable {
 /// Saved at quit with history on (`SavedChats`): what the item shows and merges by, not its view revision.
 extension ChatItem: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, kind, rowID, text, title, output, completed, exitCode, patch, processID, shellCommand, commandSource, source
+        case id, kind, rowID, text, title, output, completed, exitCode, patch, source
         case directory, hiddenPatchRequests, attachments
     }
 }
@@ -767,7 +759,6 @@ final class ChatSession: Identifiable {
             return fields.filter { !$0.2.isEmpty }.map { .init(id: row.id + ":" + $0.0, row: row.id, label: $0.1, text: $0.2) }
         }
     }
-    let token: String = System.uuid().uuidString
     var sessionID: String? {
         didSet { if sessionID == nil, oldValue != nil { draftCollection.beginProvisional() } }
     }
@@ -789,14 +780,11 @@ final class ChatSession: Identifiable {
     var agentTitle: String { helperTitle ?? "Agent" }
     var supportsQueue: Bool { helper != nil }
     var agentID: String = "codex"
-    /// A conversation belongs to its host: the same id on another SSH host is another conversation.
-    var ownershipKey: String? { sessionID.map { (host.map { "ssh:" + $0 + ":" } ?? "") + agentID + ":" + $0 } }
     var discoveryBlocked: Bool = false
     var loadingHistory: Bool = false
     var hasEarlier: Bool = false
     var loadingEarlier: Bool = false
     var earlierError: String?
-    var historyGeneration: UUID?
     var historyRevision: Int = 0
     var hasNewMessages: Bool = false { didSet { if !hasNewMessages, finishedUnseen { finishedUnseen = false } } }
     /// A turn ended while its output was not in sight, and nobody has looked since: the tab keeps its unread mark even
@@ -1372,9 +1360,6 @@ final class ChatSession: Identifiable {
     var nativeActivity: String?
     var submissionID: UUID?
     var interruptionID: UUID?
-    var activityCheck: UUID?
-    var activityNeedsRefresh: Bool = false
-    var activityRetryAfter: Date?
     var activeTurnID: String? { didSet { cachedVisibleRows = nil; releaseTranscript(.reading) } }
     /// An unresolved interaction from a disconnected helper cannot regain authority as a native card.
     var retiredInteraction: Bool = false
@@ -1406,12 +1391,7 @@ final class ChatSession: Identifiable {
     }
     var draftIsCommand: Bool { drafts.shape.command }
     var composerHeight: CGFloat = 28
-    var directDraftDelivery: ChatDraftDelivery?
     func clearDraft() { drafts.discard() }
-    func finishDirectDraft(success: Bool) {
-        guard let delivery = directDraftDelivery else { return }
-        drafts.finish(delivery, success: success); directDraftDelivery = nil
-    }
     var queuedMessages: [ChatQueuedMessage] = []
     /// A queue operation (add, edit, move, send) is in flight; its snapshot waits in helperQueueSnapshot.
     var queueBusy: Bool = false
@@ -1423,7 +1403,6 @@ final class ChatSession: Identifiable {
     var sendAfterUpload: UUID?
     var queueGeneration: UUID = System.uuid()
     var queueWaiting: String?
-    var queueRetryAfter: Date?
     var queuePaused: String? { queuedMessages.first?.pause?.description }
     func pauseQueued(_ id: UUID, reason: ChatQueuePause) {
         guard let index = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
@@ -1438,7 +1417,7 @@ final class ChatSession: Identifiable {
         // authenticated snapshot arrives. Unsynchronized drafts remain recoverable.
         if replacing { queuedMessages.removeAll { !$0.held } }
         queueBusy = false; queueError = nil; helperQueueSnapshot = nil
-        queueGeneration = System.uuid(); queueWaiting = nil; queueRetryAfter = nil
+        queueGeneration = System.uuid(); queueWaiting = nil
         for index in queuedMessages.indices where queuedMessages[index].pause != .uncertain {
             queuedMessages[index].pause = .destinationChanged
         }
@@ -1472,7 +1451,6 @@ final class ChatSession: Identifiable {
     var hoveredQueuedID: UUID?
     var commandSelection: Int = 0
     var sideConversation: ChatSideConversation?
-    var reviewing: Bool = false
     var matchingCommands: [String] {
         guard let prefix = drafts.shape.commandPrefix else { return [] }
         let commands = ["/terminal"] + (active ? helperCommands.filter { $0 != "/terminal" } : [])
@@ -1517,11 +1495,9 @@ final class ChatSession: Identifiable {
     var modelPicker: ChatModelPicker?
     var command: ChatCommandRequest?
     var commandResult: ChatCommandResult?
-    var commandEditor: String?
-    var commandEditorText: String = ""
     var questions: [ChatSideQuestion] = []
     var waitingForAnswer: Bool {
-        questions.contains { $0.blocking && !$0.submitted } || (questions.isEmpty && nativePrompt?.title.hasPrefix("Question ") == true)
+        questions.contains { $0.blocking && !$0.submitted }
             || approvals.contains { $0.pending && $0.questions != nil }
     }
     func clearQuestions() {
@@ -1529,15 +1505,11 @@ final class ChatSession: Identifiable {
         if !questions.isEmpty { focusRequest = System.uuid() }
         questions = []
     }
-    var nativePrompt: ChatNativePrompt?
-    @ObservationIgnored var claudePromptObservedAt: ContinuousClock.Instant?
     var nativeInputs: Set<UUID> = []
     var nativeInputInFlight: Bool { !nativeInputs.isEmpty }
     var serviceTier: String?
     var collaborationMode: String?
     var threadName: String?
-    var confirmedConversation: String?
-    var confirmedConversationInput: Date?
     var goal: ChatGoal?
     var goalUpdatedAt: Date = Date()
     var usage: ChatUsage?
@@ -1546,7 +1518,6 @@ final class ChatSession: Identifiable {
     @ObservationIgnored var modelChoices: ChatModelChoicesCache = ChatModelChoicesCache()
     /// The last rung of a model ladder this chat used: where turning its security model off returns to.
     @ObservationIgnored var lastModelRung: String?
-    @ObservationIgnored var configurationRequest: UUID?
     @ObservationIgnored private(set) var configurationRevision: UUID = System.uuid()
     var version: String?
     var expanded: Set<String> = []
@@ -1563,7 +1534,6 @@ final class ChatSession: Identifiable {
     var revision: Int = 0
     @ObservationIgnored var followRevision: Int?
     var transcriptAvailable: Bool = false
-    var stoppedTurnID: String?
     var transcriptPath: String?
     typealias ItemIdentity = ChatTranscript.ItemIdentity
     /// The transcript's ordering keys, seen records and record positions (ChatTranscript, shared with the iPhone);
@@ -1617,13 +1587,6 @@ final class ChatSession: Identifiable {
         scrollToLatestRequest = System.uuid()
     }
 
-    func finishPatches(in turnID: String) {
-        guard let turn = turns.first(where: { $0.id == turnID }) else { return }
-        for var item in turn.items where item.patch != nil && !item.completed {
-            item.patch?.state = .interrupted; item.completed = true
-            insert(item, turnID: turnID)
-        }
-    }
     /// A conversation replaced inside the same agent process (/clear, /new) keeps
     /// that process's model and effort; the agent does not report them again
     /// until its next reply. `keepingTranscript`: the same conversation under a new
@@ -1633,13 +1596,12 @@ final class ChatSession: Identifiable {
         search.close(); search.query = ""; searchMatches = []; searchIndex = ChatSearch()
         transcriptArrivals.reset(); typingReveals.reset()
         sideConversation?.close(); sideConversation = nil
-        reviewing = false
         draftCollection.persist(flush: true)
-        command?.cancel(); command = nil; commandResult = nil; commandEditor = nil
+        command = nil; commandResult = nil
         clearQuestions()
-        nativePrompt = nil; nativeInputs.removeAll(); claudePromptObservedAt = nil
+        nativeInputs.removeAll()
         terminalPromptNotice = nil
-        serviceTier = nil; collaborationMode = nil; threadName = nil; goal = nil; confirmedConversation = nil
+        serviceTier = nil; collaborationMode = nil; threadName = nil; goal = nil
         settingsRevision = 0; goalRevision = 0; usage = nil
         invalidateQueuedDestination(replacing: true)
         queuedSubmissionID = nil
@@ -1653,14 +1615,13 @@ final class ChatSession: Identifiable {
         approvals = []
         if !keepingTranscript {
             turns = []; transcriptIndex = ChatTranscript.Index(); toolLayouts.removeAll()
-            hasEarlier = false; loadingEarlier = false; earlierError = nil; historyGeneration = nil
+            hasEarlier = false; loadingEarlier = false; earlierError = nil
             hasNewMessages = false; scrollPosition.clear(); toolGroupIdentities = [:]; patchPairs = [:]; displayedTurns = [:]
         }
         transcriptPath = nil; transcriptAvailable = false; version = nil
         loadingHistory = false; promptBoundary = nil
-        busy = false; subagents = []; shells = []; nativeActivity = nil; submissionID = nil; interruptionID = nil; activityCheck = nil; activeTurnID = nil; awaitingPromptAck = false; starting = false; observedCommand = nil; stoppedTurnID = nil
-        activityNeedsRefresh = false; activityRetryAfter = nil
-        submissionFailure = nil; status = nil; title = nil; transcriptTitle = nil; configurationRequest = nil
+        busy = false; subagents = []; shells = []; nativeActivity = nil; submissionID = nil; interruptionID = nil; activeTurnID = nil; awaitingPromptAck = false; starting = false; observedCommand = nil
+        submissionFailure = nil; status = nil; title = nil; transcriptTitle = nil
         if !keepingConfiguration { reportedModel = nil; effort = nil }
         configurationRevision = System.uuid()
         terminalAttention = nil; agentAttention = nil
@@ -1678,7 +1639,6 @@ final class ChatSession: Identifiable {
 
     func applyConfiguration(model: String, effort: String?, revision: UUID? = nil) {
         guard revision == nil || revision == configurationRevision else { return }
-        configurationRequest = nil
         // Every chat.state carries these: an unchanged one writes nothing (the footer reads them).
         if reportedModel != model { reportedModel = model }
         if self.effort != effort { self.effort = effort }
@@ -1879,17 +1839,13 @@ final class ChatSession: Identifiable {
         guard let pending = optimisticPrompt else { return }
         if optimisticPromptDelivered { optimisticPromptRetained = true; return }
         if restoreDraft {
-            if directDraftDelivery != nil { finishDirectDraft(success: false) }
-            else { drafts.restore(ChatDraft(text: pending.text, multiline: pending.text.contains("\n"), attachments: pending.attachments)) }
+            drafts.restore(ChatDraft(text: pending.text, multiline: pending.text.contains("\n"), attachments: pending.attachments))
         }
         optimisticPrompt = nil
         followRevision = atBottom ? revision + 1 : nil
         revision += 1
     }
 
-    func expireApprovals() {
-        for approval in approvals where approval.decision == nil && !approval.pending { approval.resolve(.expired) }
-    }
     func relinquish() {
         // Subscription failure can precede process exit and presentation retention. Keep the
         // old request's retirement even after its card no longer reports itself as pending.
@@ -1941,8 +1897,7 @@ struct ChatUsage: Sendable, Equatable {
 
 struct ChatRecord: Sendable {
     enum Action: Sendable {
-        case item(ChatItem), started, ended, compacted, metadata(String, String), configuration(model: String, effort: String?)
-        case settings(ChatAgentSettings), goal(ChatGoal?), usage(ChatUsage), title(String)
+        case item(ChatItem), started, ended
         /// Text a native slash command printed without starting a model turn.
         case commandOutput(String)
     }
@@ -1951,7 +1906,6 @@ struct ChatRecord: Sendable {
     let date: Date
     let action: Action
     var fileOffset: UInt64? = nil
-    var reviewing: Bool? = nil
     var durableEnd: Date? = nil
 
     /// Stable, lowercase SHA-256 keys without 32 printf/NSString allocations.

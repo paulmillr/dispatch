@@ -21,9 +21,6 @@ enum WatchNotice: Equatable {
     case waiting
     /// The phone is out of reach; the lists are its last snapshot (from `since`).
     case unreachable(since: Date)
-    /// The phone is locked and says its hosts cannot log in (`WatchHostBlock.phoneLocked`): only a phone build from
-    /// before passwords read after first unlock sends that; now a locked phone alone shows nothing.
-    case phoneLocked
     /// The phone needs its screen (the trusted host keys are unreadable).
     case openPhone
     /// The phone has no network.
@@ -150,7 +147,6 @@ final class WatchModel {
     func notice(at date: Date) -> WatchNotice? {
         guard let snapshot else { return reachable ? nil : .waiting }
         if !reachable { return .unreachable(since: snapshot.generated) }
-        if snapshot.phone.locked, snapshot.hosts.contains(where: { $0.blocked == .phoneLocked }) { return .phoneLocked }
         if snapshot.phone.knownHostsUnreadable { return .openPhone }
         if snapshot.phone.offline { return .phoneOffline }
         if snapshot.hosts.isEmpty { return .noHosts }
@@ -161,7 +157,6 @@ final class WatchModel {
     /// What a host's rows say instead of acting, when only the phone can bring it back.
     static func blockedMessage(_ host: WatchHost) -> String? {
         switch host.blocked {
-        case .phoneLocked?: WatchFailure.phoneLocked.message
         case .faceID?, .trustHostKey?, .hostKeyChanged?, .login?, .unknown?: WatchFailure.openPhone(host: host.name).message
         case nil: nil
         }

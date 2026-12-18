@@ -75,8 +75,6 @@ struct MobileTranscript {
                     }
                 }
                 applied.append(.ended(record.turnID))
-            case .compacted:
-                merge(ChatItem(id: record.key, kind: .notice, text: "Conversation compacted"), from: record)
             case .item(let item):
                 // A live user record can confirm the prompt shown while it was sent (ChatCoordinator.apply).
                 let item = earlier ? item : prepare(item, record.turnID)
@@ -84,7 +82,7 @@ struct MobileTranscript {
                 applied.append(.item(item, turn: record.turnID))
             case .commandOutput(let text) where !historical && !earlier:
                 applied.append(.output(text))
-            default: break
+            case .commandOutput: break
             }
         }
         if historical { transcript.mergeHistorical(batch) }

@@ -28,7 +28,7 @@ struct AgentWorkingState: Equatable {
     /// `waiting`, likewise without the transcript.
     static func isWaiting(_ session: ChatSession) -> Bool {
         !(session.loadingHistory && !session.awaitingPromptAck) && (session.approvals.contains(where: \.pending)
-            || session.waitingForAnswer || (session.questions.isEmpty && session.nativePrompt != nil))
+            || session.waitingForAnswer)
     }
 
     /// `details: false` leaves `details` empty, for views that never show them (the composer footer).
@@ -38,8 +38,7 @@ struct AgentWorkingState: Equatable {
         loading = session.loadingHistory && !session.awaitingPromptAck
         // Background subagents keep the row while the agent itself is idle.
         visible = loading || (session.active && (session.busy || !session.subagents.isEmpty))
-        waiting = !loading && (session.approvals.contains(where: \.pending) || session.waitingForAnswer
-            || (session.questions.isEmpty && session.nativePrompt != nil))
+        waiting = !loading && (session.approvals.contains(where: \.pending) || session.waitingForAnswer)
         let turn: ChatTurn?
         if let id = session.activeTurnID { turn = session.turns.last { $0.id == id } }
         else { turn = session.turns.last }
@@ -57,7 +56,7 @@ struct AgentWorkingState: Equatable {
         if loading {
             label = "loading conversation…"; fragment = ""
         } else if waiting {
-            let question = session.waitingForAnswer || session.nativePrompt != nil || session.approvals.contains { $0.pending && $0.questions != nil }
+            let question = session.waitingForAnswer || session.approvals.contains { $0.pending && $0.questions != nil }
             label = question ? "waiting for your answer…" : "waiting for your approval…"; fragment = ""
         } else if items.last?.kind == .reasoning {
             label = "thinking"; fragment = ""

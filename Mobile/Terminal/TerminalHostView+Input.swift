@@ -33,6 +33,7 @@ extension TerminalHostView {
         var key = key
         key.mods.formUnion(pendingMods())
         if let feed = feed as? MobilePaneFeed { feed.key(key); return }
+        #if DEBUG
         if !key.mods.isEmpty, key.text.isEmpty == false, key.keycode == TerminalInputKey.unidentified, key.mods.contains(.ctrl),
            let control = Self.controlByte(key.text) {
             // A Ctrl chord on a character with no US key (the encoder needs the key): the C0 byte itself.
@@ -48,6 +49,7 @@ extension TerminalHostView {
             _ = surface.key(.release, keycode: key.keycode, mods: key.mods, consumed: consumed, composing: false, unshifted: key.unshifted, text: [])
         }
         session.pump()
+        #endif
     }
 
     /// Text typed on the software keyboard (or dictated): one key per character.
@@ -91,18 +93,21 @@ extension TerminalHostView {
         } catch { return }
     }
 
-    /// The paste to the program: a helper pane's to its helper (`pty.paste`, the same protection checked here), any
-    /// other through the surface; throws ClipboardError.unsafePaste for one not `completion.confirmed` that could run commands.
+    /// The paste to the program: a helper pane's to its helper (`pty.paste`, the same protection checked here); throws
+    /// ClipboardError.unsafePaste for one not `completion.confirmed` that could run commands.
     private func deliver(_ text: String, _ completion: ClipboardCompletion) throws {
         if let pane = feed as? MobilePaneFeed {
             guard completion.confirmed || pane.safe(text) else { throw ClipboardError.unsafePaste }
             pane.paste(text)
             return
         }
+        #if DEBUG
         try session.locked { try session.surface.completeClipboard(.paste(.standard), completion) }
         session.pump()
+        #endif
     }
 
+    #if DEBUG
     static func controlByte(_ text: String) -> UInt8? {
         guard let scalar = text.unicodeScalars.first, text.unicodeScalars.count == 1, scalar.isASCII else { return nil }
         let v = UInt8(scalar.value)
@@ -113,6 +118,7 @@ extension TerminalHostView {
         default: return nil
         }
     }
+    #endif
 
     /// The Mac's Edit menu for a terminal (`TerminalView.validateMenuItem`): Copy with a selection, Paste with text,
     /// Select All; plus Clear Screen and the font size, which a menu (⌘K, ⌘+, ⌘-, ⌘0) sends down the responder chain.
@@ -256,10 +262,9 @@ extension TerminalHostView {
         if flags.contains(.command) { mods.insert(.super) }
         let functions = [UIKeyCommand.f1, UIKeyCommand.f2, UIKeyCommand.f3, UIKeyCommand.f4, UIKeyCommand.f5, UIKeyCommand.f6,
                          UIKeyCommand.f7, UIKeyCommand.f8, UIKeyCommand.f9, UIKeyCommand.f10, UIKeyCommand.f11, UIKeyCommand.f12]
-        // PageUp and PageDown (alone or with Shift) page a multiplexer's own history, as on the Mac; the program gets the
-        // key when the server leaves the scrollback to the app. Shift pages the emulator's history (its keybinds).
+        // PageUp and PageDown (alone or with Shift) page the helper's history, as on the Mac.
         if input == UIKeyCommand.inputPageUp || input == UIKeyCommand.inputPageDown, mods.isEmpty || mods == .shift,
-           presence.scrollback == .server, let feed {
+           let feed = feed as? MobilePaneFeed {
             let rows = max(1, session.currentSize.rows)
             let request = TerminalScrollRequest(lines: (input == UIKeyCommand.inputPageUp ? 1 : -1) * rows, page: true,
                                                 modifiers: mods == .shift ? 1 : 0)

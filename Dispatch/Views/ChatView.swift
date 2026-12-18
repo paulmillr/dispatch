@@ -124,8 +124,8 @@ struct ChatView: View {
                 && (session.queuedMessages.count < 50 || session.editingQueuedID != nil)
         }
         return session.active && session.submissionID == nil && session.modelPicker == nil && session.command == nil
-            && !session.nativeInputInFlight && session.nativePrompt == nil && session.commandEditor == nil && !session.inputBlocked && !session.loadingHistory
-            && session.activityCheck == nil && (!session.busy || session.drafts.shape.commandAllowsBusy) && session.drafts.shape.hasText
+            && !session.nativeInputInFlight && !session.inputBlocked && !session.loadingHistory
+            && (!session.busy || session.drafts.shape.commandAllowsBusy) && session.drafts.shape.hasText
             && !session.drafts.shape.hasAttachments && !session.approvals.contains(where: \.pending)
     }
 
@@ -148,7 +148,7 @@ struct ChatView: View {
 
     private var inputContent: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if session.sideConversation == nil && (!session.questions.isEmpty || session.command != nil || session.commandEditor != nil || session.nativePrompt != nil || session.commandResult != nil) {
+            if session.sideConversation == nil && (!session.questions.isEmpty || session.command != nil || session.commandResult != nil) {
                 // Usually inserted with its first content (a result, a running command), which then can't make its
                 // own entrance: the controls make it.
                 ChatCommandControls(session: session, coordinator: coordinator)
@@ -546,8 +546,7 @@ struct ChatView: View {
 
     @ViewBuilder private var composerDetails: some View {
         if session.drafts.repository.error != nil || session.collaborationMode == "plan"
-            || session.serviceTier == "priority"
-            || (session.activityCheck != nil && session.status == nil) {
+            || session.serviceTier == "priority" {
             VStack(alignment: .leading, spacing: 8) {
                 if let error = session.drafts.repository.error {
                     HStack {
@@ -565,7 +564,6 @@ struct ChatView: View {
         HStack(spacing: 8) {
             if session.collaborationMode == "plan" { Text("Plan mode").foregroundStyle(theme.blue) }
             if session.serviceTier == "priority" { Text("Fast").foregroundStyle(theme.blue) }
-            if session.activityCheck != nil && session.status == nil { Text("Checking \(session.agentTitle) activity…") }
         }
     }
 

@@ -88,12 +88,8 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let pane = try XCTUnwrap(app.workspace.activeTab)
         let terminal = try XCTUnwrap(app.runtime.views[pane.id])
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
-        // The fixture server predates Dispatch; explicitly supply the gateway
-        // capability just as the native shell integration does for new servers.
-        let environment = app.runtime.herdrLaunch.environment(for: try XCTUnwrap(app.origin?.id))
-        // Typed parts: Xcode 26's type checker gives up on one chain of untyped literals and closures.
-        let assignments: [String] = environment.map { "\($0.key)=\($0.value)" }
-        let arguments: [String] = ["env"] + assignments + [System.executable.path, "--ssh-launch"] + server.options + [server.destination]
+        // The fixture server predates Dispatch; invoke the `--ssh-launch` shim explicitly.
+        let arguments: [String] = [System.executable.path, "--ssh-launch"] + server.options + [server.destination]
         let command = arguments.map(HerdrLaunch.quote).joined(separator: " ")
         TerminalTestSupport.send(command + "; printf 'LOCAL_EXIT_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
@@ -902,7 +898,8 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         TerminalTestSupport.send("printf 'HISTORY_%s\\n' BEFORE", to: view)
         try await app.wait { TerminalTestSupport.screen(terminal: view).contains("HISTORY_BEFORE") }
         // Drop one private master. The same host still has a healthy login.
-        _ = try await SSHCommand.run(executable: a.launch.master.executable, arguments: a.launch.master.controlArguments("exit"))
+        let master = try XCTUnwrap(a.launch.controlMaster)
+        _ = try await SSHCommand.run(executable: master.executable, arguments: master.controlArguments("exit"))
         try await app.wait { app.runtime.hosts.reconnect.state(for: first) != nil }
         XCTAssertNil(app.runtime.hosts.reconnect.state(for: second))
         XCTAssertNotNil(app.runtime.ssh.links[b.launch.connectionID])
@@ -1382,7 +1379,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let host = try XCTUnwrap(app.workspace.hosts.terminals[surface]).host
         try await SSHChatTestSupport.dropHelper(app.runtime.ssh, old.launch.connectionID, reason: "Broker test: helper channel closed")
         try await app.wait { app.runtime.hosts.reconnect.state(for: surface) != nil }
-        let owner = try XCTUnwrap(old.launch.master, "The broker-only failure contract requires a surviving OpenSSH master")
+        let owner = try XCTUnwrap(old.launch.controlMaster, "The broker-only failure contract requires a surviving OpenSSH master")
         let master = try await SSHCommand.run(executable: owner.executable, arguments: owner.controlArguments("check"))
         XCTAssertEqual(master.status, 0, "Only the broker has disconnected")
         app.runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: surface)

@@ -85,8 +85,7 @@ final class WatchModelTests: XCTestCase {
     }
 
     /// Passwords read after first unlock, so a locked phone still connects its password hosts: the lock alone shows no
-    /// notice, and a Face ID host still says to open the phone. Only a phone that marks hosts `phoneLocked` (a build from
-    /// before) brings "Unlock your iPhone" back (`.locked` scenario).
+    /// notice, and a Face ID host still says to open the phone.
     func testALockedPhoneAloneShowsNoNotice() throws {
         let (model, link) = makeModel(.demo)
         var demo = WatchFixtures.demo(now: now)

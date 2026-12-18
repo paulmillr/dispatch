@@ -18,12 +18,10 @@ struct ChatTranscriptView: View {
         let revision: Int
         let history: Int
         let approvals: Int
-        let generation: UUID?
     }
     private struct SearchHistory: Equatable {
         let query: String
         let conversation: String?
-        let generation: UUID?
     }
 
     var body: some View {
@@ -33,7 +31,7 @@ struct ChatTranscriptView: View {
         let searching = !query.isEmpty
         let request = SearchRequest(query: query, revision: searching ? session.revision : 0,
                                     history: searching ? session.historyRevision : 0,
-                                    approvals: searching ? session.approvals.count : 0, generation: session.historyGeneration)
+                                    approvals: searching ? session.approvals.count : 0)
         return GeometryReader { geometry in
             followingLatest(searchAndLifecycle(transcript(geometry, directory: directory), query: query,
                                                request: request))
@@ -157,7 +155,7 @@ struct ChatTranscriptView: View {
                     session.search.selected = selected.flatMap { id in matches.firstIndex { $0.id == id } }
                 } catch is CancellationError { } catch { session.search.status = error.localizedDescription }
             }
-            .task(id: SearchHistory(query: query, conversation: session.sessionID, generation: session.historyGeneration)) {
+            .task(id: SearchHistory(query: query, conversation: session.sessionID)) {
                 guard !query.isEmpty else { session.search.status = nil; return }
                 do {
                     while true {
@@ -204,9 +202,6 @@ struct ChatTranscriptView: View {
 
     private func followingLatest(_ content: some View) -> some View {
         content
-            .onChange(of: session.historyGeneration) { _, _ in
-                session.scrollPosition.beginOpeningHistoryPreload()
-            }
             .onChange(of: session.hasEarlier) { _, _ in
                 session.scrollPosition.geometryChanged()
             }

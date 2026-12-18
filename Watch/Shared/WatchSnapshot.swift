@@ -103,7 +103,7 @@ enum WatchHostState: String, WatchTolerantValue {
 }
 
 /// Why a host cannot connect without the phone's screen (docs/watch.md, Background): the watch says "Open Dispatch on
-/// your iPhone" (or "Unlock your iPhone") for it instead of retrying.
+/// your iPhone" for it instead of retrying.
 enum WatchHostBlock: String, WatchTolerantValue {
     /// Its key is behind Face ID (`KeyProtection.biometry`, a Secure Enclave key): a background connection cannot
     /// prompt (`interactionNotAllowed`).
@@ -114,9 +114,6 @@ enum WatchHostBlock: String, WatchTolerantValue {
     case hostKeyChanged
     /// It asks a keyboard-interactive question (`HostLoginPrompt`).
     case login
-    /// Reserved: phone builds before passwords read after first unlock sent it for every host while locked; current
-    /// ones never do.
-    case phoneLocked
     case unknown
 }
 

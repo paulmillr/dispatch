@@ -100,8 +100,6 @@ final class TerminalSession: @unchecked Sendable {
     private var sink: (@Sendable (Data) -> Void)?
     /// The grid changed (the feed's `resize`). Main queue.
     var onGrid: (@MainActor (TerminalFeedSize) -> Void)?
-    /// A batch of output was parsed (the parse task's thread).
-    var onParsed: (@Sendable () -> Void)?
     /// The surface's actions. Main queue.
     var onEvent: (@MainActor (Event) -> Void)? {
         get { host.onEvent }
@@ -234,7 +232,6 @@ final class TerminalSession: @unchecked Sendable {
         }
         statsLock.withLock { stats.bytesFed += data.count; stats.batches += 1 }
         if !replies.isEmpty { output?(Data(replies)) }
-        onParsed?()
         frames?.request()
         if post { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.pump(urgent: false) } } }
         yieldToDemand()
@@ -377,11 +374,9 @@ final class TerminalSession: @unchecked Sendable {
         pump()
     }
 
-    /// A grid with no view (a presence the Chat segment keeps): the size in pixels that holds it exactly. `drawn`: a
-    /// view shows it at that size (the server's grid, `TerminalPresence.shownGrid`), so the drawable follows.
-    @MainActor func setGrid(columns: Int, rows: Int, drawn: Bool = false) {
+    /// A grid with no view (a presence the Chat segment keeps): the size in pixels that holds it exactly.
+    @MainActor func setGrid(columns: Int, rows: Int) {
         let (width, height) = pixels(columns: columns, rows: rows)
-        if drawn { layer.drawableSize = CGSize(width: width, height: height) }
         locked { surface.setSize(width: width, height: height) }
         pump()
     }
@@ -394,20 +389,6 @@ final class TerminalSession: @unchecked Sendable {
             return value >= Double(RenderSize.maxPixelDimension) ? RenderSize.maxPixelDimension : Int(value)
         }
         return (dimension(columns, cell.width, padding.left, padding.right), dimension(rows, cell.height, padding.top, padding.bottom))
-    }
-
-    /// The grid a view of this size in points holds, and its cell in pixels (what `resize` asks the server for).
-    @MainActor func fitting(width: Double, height: Double) -> TerminalFeedSize {
-        let (cell, padding) = locked { (surface.size.cell, surface.size.padding) }
-        let pixel = { (points: Double) -> Int in
-            let value = (points * self.scale).rounded()
-            guard value.isFinite, value > 0 else { return 0 }
-            return value >= Double(RenderSize.maxPixelDimension) ? RenderSize.maxPixelDimension : Int(value)
-        }
-        let pixels = (pixel(width), pixel(height))
-        let columns = (pixels.0 - padding.left - padding.right) / max(1, cell.width)
-        let rows = (pixels.1 - padding.top - padding.bottom) / max(1, cell.height)
-        return TerminalFeedSize(columns: max(1, columns), rows: max(1, rows), cellWidth: cell.width, cellHeight: cell.height)
     }
 
     /// The screen's scale: fonts and padding at the new resolution.

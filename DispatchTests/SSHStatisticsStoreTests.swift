@@ -45,15 +45,20 @@ final class SSHStatisticsStoreTests: RecordedCase {
         // A call takes its time through System.sleep, as the helper round trip it stands in for is recorded: on wall time
         // the providers' calls end in another order in replay, and identical timers take their recorded wakes in recorded
         // order (one account's 20 ms metrics loop then got another's 15 s timer and never sampled again).
-        func sample() async throws -> SSHStatisticsCounters {
+        func measuredSample() async throws -> SSHStatisticsSample? {
             samples += 1; pending += 1; maximumPending = max(maximumPending, pending)
             defer { pending -= 1 }
             let fails = failing
             try await System.sleep(for: .milliseconds(5), "sample")
             if fails { throw HerdrFailure("Disconnected") }
-            if !repeatsCounters { counter += 1 }
-            return .init(boot: "boot", monotonic: Double(samples * 2),
-                         cpu: [.init(name: "cpu", busy: UInt64(counter), total: UInt64(counter * 2))])
+            let cpu: Double?
+            if repeatsCounters {
+                cpu = nil
+            } else {
+                counter += 1
+                cpu = counter > 1 ? 50 : nil
+            }
+            return SSHStatisticsSample(date: System.date(), counters: .init(), cpu: cpu)
         }
         func disks() async throws -> [SSHStatisticsDisk] {
             diskSamples += 1
@@ -301,17 +306,17 @@ extension SSHStatisticsStoreTests {
         var failing = false
         var invalid = false
         var slow = false
-        func sample() async throws -> SSHStatisticsCounters {
+        func measuredSample() async throws -> SSHStatisticsSample? {
             aggregateCalls += 1
-            return .init(boot: "boot", monotonic: Double(aggregateCalls * 2), memoryTotal: 1024, memoryUsed: 512)
+            return SSHStatisticsSample(date: System.date(), counters: .init(memoryTotal: 1024, memoryUsed: 512))
         }
         func disks() async throws -> [SSHStatisticsDisk] { [] }
-        func processes() async throws -> SSHProcessCounters {
+        func measuredProcesses() async throws -> (processes: [HostProcess], partial: Bool)? {
             processCalls += 1
             if slow { try await System.sleep(for: .milliseconds(150), "processes") }
             if failing { throw HerdrFailure("Process permission denied") }
-            return .init(boot: "boot", monotonic: Double(processCalls * 2), truncated: true,
-                         processes: [.init(pid: 7, start: "1", name: invalid ? "bad\nname" : "worker", cpuNanos: UInt64(processCalls) * 4_000_000_000, rss: 100)])
+            if invalid { throw HerdrFailure("Invalid remote process statistics.") }
+            return (processes: [.init(id: 7, name: "worker", cpu: 200, memory: 100)], partial: true)
         }
     }
     func testProcessesShareSubscriptionsFailIndependentlyRecoverAndStayStale() async throws {

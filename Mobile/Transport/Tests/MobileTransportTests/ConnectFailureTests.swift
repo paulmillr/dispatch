@@ -1,5 +1,6 @@
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 
 /// What a failed TCP connection says (a bad network, a mistyped address, SSH off): the engine's kind of failure,

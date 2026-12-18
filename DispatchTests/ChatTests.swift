@@ -66,11 +66,9 @@ final class ChatTests: RecordedCase {
         let poll = Task { @MainActor in
             await withCheckedContinuation { release = $0 }
             chat.apply([
-                ChatRecord(key: "old-configuration", turnID: "turn", date: .now,
-                           action: .configuration(model: "custom/fixture", effort: "medium")),
                 ChatRecord(key: "reply", turnID: "turn", date: .now,
                            action: .item(ChatItem(id: "reply", kind: .assistant, text: "Keep this reply")))
-            ], to: session, earlier: false, historical: false, configurationRevision: revision)
+            ], to: session, earlier: false, historical: false)
             session.applyConfiguration(model: "custom/fixture", effort: "medium", revision: revision)
         }
         try await TestSupport.eventually { release != nil }
@@ -1094,7 +1092,6 @@ final class ChatTests: RecordedCase {
         let id = System.uuid(), other = System.uuid()
         let first = coordinator.session(for: id)
         let second = coordinator.session(for: other)
-        XCTAssertNotEqual(first.token, second.token)
         first.draft = "line one\nline two"; first.expanded.insert("tool"); first.scrollAnchor = "turn"
         coordinator.chooseChat(true, session: first)
         coordinator.chooseChat(false, session: first)
@@ -1280,8 +1277,8 @@ extension ChatTests {
     nonisolated private static func history(_ conversation: String, _ records: [HelperChat.Record], earlier: String? = nil) -> HelperChat.History {
         .init(terminal: 0, binding: .init(session: conversation, transcript: nil, pid: nil, start: nil, executable: nil),
               session: conversation, key: "codex", label: "Codex", commands: [], native_queue: false,
-              state: nil, state_error: nil, records: records, earlier: earlier, history_error: nil,
-              history_pending: false, capabilities: [])
+              state: nil, state_error: nil, records: records, earlier: earlier,
+              history_pending: false)
     }
 
     func testOverlappingReplacementKeepsRowsExpansionsAndPosition() throws {
@@ -1418,7 +1415,7 @@ extension ChatTests {
         let notified = Notified()
         withObservationTracking {
             _ = (session.model, session.reportsModel, session.effort, session.queueWaiting, session.queuedMessages.count)
-            _ = (session.active, session.busy, session.starting, session.nativeActivity, session.subagents, session.activityCheck)
+            _ = (session.active, session.busy, session.starting, session.nativeActivity, session.subagents)
             _ = (session.usage, session.goal, session.goalRevision, session.title, session.threadName, session.serviceTier)
             _ = (session.collaborationMode, session.settingsRevision, session.status, session.agentAttention, session.version)
             _ = (session.showChat, session.hasNewMessages, session.retiredInteraction, session.focusRequest)

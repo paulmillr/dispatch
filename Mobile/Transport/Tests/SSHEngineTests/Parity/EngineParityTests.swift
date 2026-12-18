@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 @testable import SSHEngine
 

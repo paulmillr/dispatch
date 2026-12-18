@@ -92,7 +92,7 @@ extension MobileComposition {
     /// or shown). Returns why it did nothing (or how the send went, never retried), nil when it typed.
     func filesOpenInTerminal(_ tab: MobileTab, folder: String) -> (() async -> String?)? {
         guard FilesAsk.typable(folder, shell: tab.program), tab.atShell, let session = hosts.session(tab.ref.host), session.route != nil,
-              TerminalScrollback(multiplexer: session.following) != .server else { return nil }
+              session.following?.lowercased() != "herdr" else { return nil }
         let ref = tab.ref, navigator = navigator, tabs = tabs, hosts = hosts, presences = presences
         return {
             guard let tab = tabs.tab(ref), let pane = tab.activePane, let session = hosts.session(ref.host),

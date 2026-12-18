@@ -3,16 +3,6 @@ import Foundation
 // The git side of files mode: everything is read-only and comes from
 // bounded git commands the helper runs on the tab's host (`files.git`); the app parses the output.
 
-/// What `files.git` answers: the command's stdout (its stderr instead when it failed), its exit status, and whether
-/// the output was cut at the helper's bound.
-struct GitOutput: Hashable, Sendable {
-    var status: Int64
-    var output: String
-    var truncated: Bool
-
-    var succeeded: Bool { status == 0 }
-}
-
 /// The repository enclosing a shown folder (`git rev-parse --show-toplevel`).
 struct GitRepository: Hashable, Sendable {
     var root: String
@@ -158,13 +148,6 @@ struct GitPerson: Hashable, Sendable {
     var date: Date
     /// The UTC offset as git wrote it, "+0200".
     var zone: String
-}
-
-/// What a commit's raw headers say beyond the log record: its signature's kind, the author date's offset, the committer.
-struct GitRawHeaders: Hashable, Sendable {
-    var signature: GitSignatureKind?
-    var author: GitPerson?
-    var committer: GitPerson?
 }
 
 /// The kind of signature a commit carries (its `gpgsig` header's armor).

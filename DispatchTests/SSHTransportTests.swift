@@ -62,20 +62,6 @@ final class SSHTransportTests: RecordedCase {
         }
     }
 
-    func testMasterCommandPreservesSSHChildIdentityWithShellExitTrap() async throws {
-        let master = SSHMaster(executable: "/usr/bin/ssh", controlPath: "/tmp/unused-control", destination: "fixture")
-        let command = try XCTUnwrap(master.arguments(command: "printf '%s\\n' \"$$\"").last)
-        // A login-shell cleanup trap prevents implicit tail-command exec.
-        // The helper must still inherit sshd's original child PID, since its
-        // authentication checks require sshd to be its direct parent.
-        let script = "printf '%s\\n' \"$$\"; trap ':' EXIT; " + command
-        let result = try await SSHCommand.run(executable: "/bin/bash", arguments: ["-c", script])
-        XCTAssertEqual(result.status, 0)
-        let pids = String(decoding: result.output, as: UTF8.self).split(whereSeparator: \.isNewline)
-        XCTAssertEqual(pids.count, 2)
-        XCTAssertEqual(pids.first, pids.last)
-    }
-
     func testInvocationPreservesOptionsAndOpenSSHCommandJoining() throws {
         let parsed = try XCTUnwrap(SSHInvocation.parse(["-vv", "-p2222", "-i", "/tmp/key with spaces", "-J", "jump", "-tt", "--", "user@host", "printf", "'%s'", "hello"], isTerminal: true))
         XCTAssertEqual(parsed.options, ["-v", "-v", "-p", "2222", "-i", "/tmp/key with spaces", "-J", "jump"])
@@ -97,19 +83,6 @@ final class SSHTransportTests: RecordedCase {
                      ["-t", "-o", "SessionType=none", "host"], ["-p"], ["--"], ["-Z", "host"]] {
             XCTAssertNil(SSHInvocation.parse(args, isTerminal: true), args.description)
         }
-    }
-
-    func testResolvedConfigurationHonorsUserOverrides() async throws {
-        let parsed = try XCTUnwrap(SSHInvocation.parse(["host"], isTerminal: true))
-        let normal = "hostname host\nuser user\ncontrolmaster false\ncontrolpersist no\nremotecommand none\nrequesttty auto\n"
-        XCTAssertTrue(parsed.supports(configuration: normal))
-        XCTAssertFalse(parsed.supports(configuration: ""))
-        for extra in ["controlmaster auto", "controlpath /tmp/existing", "remotecommand tmux attach", "requesttty no", "sessiontype none", "forkafterauthentication yes"] {
-            XCTAssertFalse(parsed.supports(configuration: normal + extra + "\n"), extra)
-        }
-        let actual = try await SSHCommand.run(executable: "/usr/bin/ssh", arguments: ["-G", "-F", "/dev/null", "example.invalid"])
-        XCTAssertEqual(actual.status, 0)
-        XCTAssertTrue(parsed.supports(configuration: String(decoding: actual.output, as: UTF8.self)))
     }
 
     // The old exec-stream cases on the host's route over a real
@@ -260,41 +233,5 @@ final class SSHTransportTests: RecordedCase {
             SSHGreeting(version: valid.version, host: "fixture", boot: "boot", uid: getuid(), home: "/tmp", capabilities: ["exec", "exec"]),
         ]
         for greeting in incompatible { XCTAssertThrowsError(try greeting.validate(), "Incompatible greeting must fail") }
-    }
-}
-
-extension SSHTransportTests {
-    /// The master's keepalive comes after the connection's own options, so OpenSSH (first value wins) keeps a user's own,
-    /// and is left out when the connection's configuration sets one. `ssh -G` resolves without connecting.
-    /// Upstream's (2dc162c9 DispatchTests/SSHTransportTests.swift:601-647) less its `SSHInvocation.masterArguments` part:
-    /// the launcher's master is the helper's now (b55f0c19), tested in helper/bin/src/ssh.test.rs
-    /// (master_keepalive_follows_the_connections_own_options).
-    func testMasterKeepaliveFollowsTheConnectionsOwnOptions() async throws {
-        func resolved(_ arguments: [String]) async throws -> [String: String] {
-            let result = try await SSHCommand.run(executable: "/usr/bin/ssh", arguments: ["-G"] + arguments)
-            XCTAssertEqual(result.status, 0)
-            var fields: [String: String] = [:]
-            for line in String(decoding: result.output, as: UTF8.self).split(separator: "\n") {
-                let parts = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-                if parts.count == 2, parts[0].hasPrefix("serveralive") { fields[String(parts[0])] = String(parts[1]) }
-            }
-            return fields
-        }
-        let control = "/tmp/dispatch-keepalive-test/master"
-        let configured = String(decoding: try await SSHCommand.run(executable: "/usr/bin/ssh",
-            arguments: ["-G", "-F", "/dev/null", "-o", "ServerAliveInterval=60", "example.invalid"]).output, as: UTF8.self)
-        XCTAssertEqual(SSHKeepalive.options(configuration: configured), [])
-        // One from ssh_config (ssh -G prints it the same way): the user's file decides.
-        XCTAssertEqual(SSHKeepalive.options(configuration: "user sam\nserveraliveinterval 30\nserveralivecountmax 3\n"), [])
-        XCTAssertEqual(SSHKeepalive.options(configuration: "user sam\nserveraliveinterval 0\n").count, 4)
-
-        // The automatic reconnect's login: BatchMode first, the keepalive after the connection's options.
-        let shell = SSHShell(destination: "example.invalid", options: ["-F", "/dev/null", "-o", "ServerAliveCountMax=2"])
-        let master = SSHMaster(executable: "/usr/bin/ssh", controlPath: control, destination: "example.invalid")
-        let silent = SSHReconnectLogin.silentArguments(shell: shell, master: master, configuration: nil)
-        XCTAssertEqual(Array(silent.prefix(2)), ["-o", "BatchMode=yes"])
-        XCTAssertEqual(Array(silent.suffix(6)), ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=8", "--", "example.invalid"])
-        let login = try await resolved(silent)
-        XCTAssertEqual(login, ["serveraliveinterval": "15", "serveralivecountmax": "2"])
     }
 }
