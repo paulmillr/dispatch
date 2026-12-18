@@ -198,9 +198,11 @@ public enum ChatQueueReconciler {
         isIdle: Bool,
         helperQueueEmpty: Bool
     ) -> Bool {
-        guard isIdle, helperQueueEmpty else { return false }
-        let earlier = items.prefix(while: { $0.id != shellID })
-        return !earlier.contains(where: { $0.state == .adding || $0.state.helperID != nil })
+        // The shell item must still be there, still a shell command and still waiting (deleted, edited or paused: no).
+        guard isIdle, helperQueueEmpty,
+              let index = items.firstIndex(where: { $0.id == shellID && $0.isShell && $0.state == .waiting })
+        else { return false }
+        return !items[..<index].contains(where: { $0.state == .adding || $0.state.helperID != nil })
     }
 
     /// Adopts a newly verified agent process onto waiting items queued before binding, and pauses items typed for another process.

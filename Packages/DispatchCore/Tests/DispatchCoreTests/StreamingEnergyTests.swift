@@ -198,4 +198,18 @@ final class StreamingEnergyTests: XCTestCase {
         XCTAssertTrue(docB.truncated)
         XCTAssertEqual(docB.blocks, ChatMarkdownBlock.parse(fullRich.text))
     }
+
+    func testIncrementalMarkdownComparesTheSealedPrefixByBytesNotCanonicalEquivalence() {
+        // NFD "é" sealed (5 bytes), then NFC text (4 bytes): canonically equal, so `hasPrefix` matched and the tail was cut
+        // one byte late ("ello world").
+        let sealed = IncrementalMarkdownDocument.parse("e\u{0301}\n\nnext")
+        XCTAssertGreaterThan(sealed.sealedCount, 0)
+        for text in ["\u{00E9}\n\nhello world", "e\u{0301}\n\nhello world"] {
+            XCTAssertEqual(IncrementalMarkdownDocument.parse(text, previous: sealed).blocks,
+                           ChatMarkdownBlock.parse(TextRendering.rich(text).text), text.debugDescription)
+        }
+        let nfc = IncrementalMarkdownDocument.parse("\u{00E9}\n\nnext")
+        let nfd = "e\u{0301}\n\nhello world"
+        XCTAssertEqual(IncrementalMarkdownDocument.parse(nfd, previous: nfc).blocks, ChatMarkdownBlock.parse(TextRendering.rich(nfd).text))
+    }
 }

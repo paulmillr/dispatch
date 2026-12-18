@@ -79,7 +79,7 @@ public struct HostSessionState: Equatable, Sendable {
         refusal: String? = nil,
         at now: Date
     ) -> Bool {
-        guard !parked else { return false }
+        guard !parked, !trust.isMismatch else { return false }
         if let refusal {
             transitionLink(to: .failed(refusal), at: now)
             return false
@@ -88,6 +88,10 @@ public struct HostSessionState: Equatable, Sendable {
         self.authorizedCapabilities = authorizedCapabilities
         self.activeCapabilities = authorizedCapabilities
         if !link.isPending {
+            // A new connection replaces the one it had: no route of the old one stays on a connecting session.
+            route = nil
+            epoch = nil
+            mode = nil
             transitionLink(to: .connecting, at: now)
         }
         return true
@@ -224,9 +228,16 @@ public struct ReconnectBackoff: Equatable, Sendable {
         let clampedAttempt = max(1, min(attempt, 20))
         let multiplier = Int64(1) << (clampedAttempt - 1)
         let (sec, atto) = base.components
-        let baseNanos = sec * 1_000_000_000 + atto / 1_000_000_000
+        // Saturating: a base or cap past Int64 nanoseconds (about 292 years) is that limit, never a trap.
+        func nanos(_ seconds: Int64, _ attoseconds: Int64) -> Int64 {
+            let whole = seconds.multipliedReportingOverflow(by: 1_000_000_000)
+            if whole.overflow { return seconds < 0 ? .min : .max }
+            let sum = whole.partialValue.addingReportingOverflow(attoseconds / 1_000_000_000)
+            return sum.overflow ? (seconds < 0 ? .min : .max) : sum.partialValue
+        }
+        let baseNanos = nanos(sec, atto)
         let (capSec, capAtto) = cap.components
-        let capNanos = capSec * 1_000_000_000 + capAtto / 1_000_000_000
+        let capNanos = nanos(capSec, capAtto)
         let scaled = baseNanos.multipliedReportingOverflow(by: multiplier)
         let nanos = scaled.overflow ? capNanos : min(scaled.partialValue, capNanos)
         return .nanoseconds(max(0, nanos))

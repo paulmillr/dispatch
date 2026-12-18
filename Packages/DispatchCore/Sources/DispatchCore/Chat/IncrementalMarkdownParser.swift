@@ -44,7 +44,9 @@ public struct IncrementalMarkdownDocument: Equatable, Sendable {
            previous.sealedScalarCount < TextRendering.richScalarLimit,
            previous.sealedLineCount < TextRendering.richLineLimit,
            text.utf8.count >= previous.sealedRawPrefix.utf8.count,
-           text.hasPrefix(previous.sealedRawPrefix) {
+           // Bytes, not `hasPrefix`: canonically equivalent text (NFC against NFD) has another length, and the tail
+           // is cut at the prefix's byte count.
+           text.utf8.starts(with: previous.sealedRawPrefix.utf8) {
             let tailStart = text.utf8.index(text.utf8.startIndex, offsetBy: previous.sealedRawPrefix.utf8.count)
             let rawTail = String(text[tailStart...])
             let renderedTail = richBounded(

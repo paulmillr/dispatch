@@ -166,6 +166,9 @@ final class HostGrantLifecycleTests: XCTestCase {
         session.didDetectHostKeyMismatch(expected: "SHA256:aaa", presented: "SHA256:bbb", reason: "Host key changed", at: t2)
         XCTAssertFalse(session.canAutoReconnect)
         XCTAssertTrue(session.link.isFailed)
+        XCTAssertFalse(session.beginConnect(authorizedCapabilities: baseCaps, at: t2), "A mismatch is a hard stop until cleared")
+        XCTAssertTrue(session.trust.isMismatch)
+        XCTAssertTrue(session.link.isFailed)
         session.clearHostKeyMismatch()
         XCTAssertTrue(session.canAutoReconnect)
 
@@ -185,5 +188,21 @@ final class HostGrantLifecycleTests: XCTestCase {
         XCTAssertEqual(backoff.delay(attempt: 5), .seconds(16))
         XCTAssertEqual(backoff.delay(attempt: 6), .seconds(30))
         XCTAssertEqual(backoff.delay(attempt: 100), .seconds(30))
+    }
+
+    func testANewConnectionDropsTheRouteOfTheOneItReplaces() {
+        var session = HostSessionState()
+        let now = Date(timeIntervalSince1970: 0)
+        XCTAssertTrue(session.beginConnect(authorizedCapabilities: [], at: now))
+        session.didBecomeHelper(route: 7, epoch: 3, capabilities: [], at: now)
+        XCTAssertTrue(session.beginConnect(authorizedCapabilities: [], at: now))
+        XCTAssertNil(session.route)
+        XCTAssertNil(session.epoch)
+        XCTAssertNil(session.mode)
+    }
+
+    func testReconnectBackoffSaturatesInsteadOfTrapping() {
+        XCTAssertEqual(ReconnectBackoff(base: .seconds(Int64.max), cap: .seconds(Int64.max)).delay(attempt: 3), .nanoseconds(Int64.max))
+        XCTAssertEqual(ReconnectBackoff(base: .seconds(1), cap: .seconds(Int64.max)).delay(attempt: 2), .seconds(2))
     }
 }

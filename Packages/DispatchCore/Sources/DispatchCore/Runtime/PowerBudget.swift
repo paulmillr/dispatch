@@ -97,11 +97,6 @@ public struct PowerBudget: Equatable, Sendable {
 /// Emits the first update immediately (or any update after `interval` has elapsed), batches rapid bursts
 /// into at most one emission per `interval`, and supports immediate `flush()` on turn completion/interactions.
 public struct StreamDeltaCoalescer<Value: Sendable>: Sendable {
-    public enum Action: Equatable, Sendable where Value: Equatable {
-        case emitNow(Value)
-        case wait(Duration)
-    }
-
     private var lastEmission: ContinuousClock.Instant?
     private var pending: Value?
     private var deadline: ContinuousClock.Instant?
@@ -111,7 +106,7 @@ public struct StreamDeltaCoalescer<Value: Sendable>: Sendable {
     public var hasPending: Bool { pending != nil }
 
     /// Records a newer streaming snapshot `value` at `now` under `interval`.
-    /// Returns `.emitNow` if it can publish immediately, or `.wait(delay)` if a timer should call `tick(at:)`.
+    /// Returns `emit` when it can publish now, or `wait`: how long until a timer should call `tick(at:)`.
     public mutating func enqueue(
         _ value: Value,
         at now: ContinuousClock.Instant,

@@ -213,6 +213,10 @@ final class ChatSessionCoreTests: XCTestCase {
         ]
         XCTAssertFalse(ChatQueueReconciler.canRunShell(shell, in: mirroredItems, isIdle: true, helperQueueEmpty: true))
         XCTAssertTrue(ChatQueueReconciler.canRunShell(shell, in: [.init(id: shell, state: .waiting, isShell: true)], isIdle: true, helperQueueEmpty: true))
+        // The shell item gone, no longer a shell command, or paused: nothing runs.
+        XCTAssertFalse(ChatQueueReconciler.canRunShell(shell, in: [.init(id: a, state: .waiting, isShell: false)], isIdle: true, helperQueueEmpty: true))
+        XCTAssertFalse(ChatQueueReconciler.canRunShell(shell, in: [.init(id: shell, state: .waiting, isShell: false)], isIdle: true, helperQueueEmpty: true))
+        XCTAssertFalse(ChatQueueReconciler.canRunShell(shell, in: [.init(id: shell, state: .paused("Stopped"), isShell: true)], isIdle: true, helperQueueEmpty: true))
     }
 
     func testAdoptProcessBindsUnboundWaitingItemsAndPausesMismatchedProcess() {
