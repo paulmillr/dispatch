@@ -24,6 +24,7 @@ A case without a recording runs live. --capture records live cases into build/io
 passed cases in the device's corpus. For concurrent captures, pass a different --captures directory to each run; --replay replays only that capture's cases, --live ignores the corpus.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import hashlib
 import importlib.util
@@ -35,6 +36,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unittest
 import uuid
@@ -176,6 +178,10 @@ def main():
                              'apart')
     parser.add_argument('--captures', type=Path, default=STAGE, help='Capture staging for this device')
     parser.add_argument('--corpus', type=Path, default=CORPUS, help='Replay corpus (capture writes passed cases here)')
+    parser.add_argument('--shards', default=os.environ.get('DISPATCH_IOS_SHARDS', 'auto'),
+                        help='Number of parallel iOS simulators (auto, or 1..8; default auto on ios)')
+    parser.add_argument('--simulators', metavar='LIST',
+                        help='Comma-separated simulator names/UDIDs to use for shards instead of auto-created shard simulators')
     args = parser.parse_args()
     platform = args.platform
     TARGET, SCRIPTS, scheme, simulator_platform, variable, default, name = PLATFORMS[platform]
@@ -224,7 +230,17 @@ def main():
 
     udid, description = find_simulator(args.simulator, platform=simulator_platform)
     print(f'Simulator: {description} {udid}', flush=True)
-    log = ROOT / 'build/logs' / f'{platform}-test-{time.strftime("%Y%m%d-%H%M%S")}-{device}.log'
+    shard_count = resolve_shard_count(args.shards, platform, args, xctest, suite)
+    if shard_count > 1:
+        return run_sharded(args, platform, scheme, simulator_platform, udid, recording_name, name,
+                           selectors, allowed, cases, suite, ran, xctest, shard_count)
+    return run_single(args, platform, scheme, simulator_platform, udid, name,
+                      selectors, allowed, cases, suite, ran, xctest)
+
+
+def run_single(args, platform, scheme, simulator_platform, udid, name,
+               selectors, allowed, cases, suite, ran, xctest):
+    log = ROOT / 'build/logs' / f'{platform}-test-{time.strftime("%Y%m%d-%H%M%S")}-{args.device}.log'
     log.parent.mkdir(parents=True, exist_ok=True)
     command = xcode_command(scheme, simulator_platform, udid, args.derived_data)
     command += [f'-only-testing:{selector}' for selector in xctest]
@@ -251,17 +267,301 @@ def main():
     if args.capture and platform == 'ios' and not store(CORPUS / 'devices' / args.device):
         left.append('some passed cases were not stored in replays/ios (above)')
     text = log.read_text(errors='replace')
-    outcome = re.compile(r"Test Case '-\[" + TARGET + r"\.(\w+) (\w+)\]' (passed|failed|skipped)")
+    outcome = re.compile(r"Test Case '-\[" + TARGET + r"\.(\w+) (\w+)\]' (passed|failed|skipped)(?: \(([\d.]+) seconds\))?")
+    durations = {}
     for match in outcome.finditer(text):
-        ran[f'{TARGET}/{match[1]}/{match[2]}'] = match[3]
+        cls = match[1]
+        ran[f'{TARGET}/{cls}/{match[2]}'] = match[3]
+        if match[4] is not None:
+            durations[cls] = durations.get(cls, 0.0) + float(match[4])
+    if platform == 'ios' and durations:
+        save_ios_timings(durations)
     return finish(ran, selectors, allowed, cases, suite, status, log, text, started, name, left, xctest=True)
 
 
-def replays(args, platform):
+def discover_ios_classes(root=ROOT):
+    """Discover all DispatchMobileTests classes from project-mobile.yml sources and test/suites.json."""
+    pm = (root / 'project-mobile.yml').read_text()
+    block = re.search(r'^  DispatchMobileTests:\n(.*?)(?=^  \w+:|\Z)', pm, re.M | re.S)
+    paths = []
+    if block:
+        sources = re.search(r'^\s+sources:\n(.*?)(?=^\s+\w+:|\Z)', block.group(1), re.M | re.S)
+        if sources:
+            for line in sources.group(1).splitlines():
+                stripped = line.strip()
+                if stripped.startswith('- path:'):
+                    folder = root / stripped.split(':', 1)[1].strip()
+                    if folder.is_dir():
+                        paths.extend(sorted(folder.rglob('*.swift')))
+                elif stripped.startswith('- ') and stripped.endswith('.swift'):
+                    item = root / stripped[2:].strip()
+                    if item.is_file():
+                        paths.append(item)
+    class_re = re.compile(r'\s*(?:@\w+\s+)*(?:final\s+)?class\s+(\w+)\s*:\s*(\w+)')
+    bases = {}
+    for path in paths:
+        for cls_name, base in class_re.findall(path.read_text()):
+            bases[cls_name] = base
+    test_bases = {'XCTestCase'}
+    for _ in bases:
+        test_bases |= {cls_name for cls_name, base in bases.items() if base in test_bases}
+    classes = set()
+    counts = {}
+    for path in paths:
+        owner = None
+        for line in path.read_text().splitlines():
+            decl = (found := class_re.match(line)) and found[2] in test_bases and found
+            ext = (found := re.match(r'\s*extension\s+(\w+)\b', line)) and found[1] in test_bases and found
+            if decl or ext:
+                owner = (decl or ext)[1]
+                classes.add(owner)
+            elif owner and re.match(r'\s*(?:@\w+\s+)?func\s+(test\w+)\s*\(\s*\)', line):
+                counts[owner] = counts.get(owner, 0) + 1
+    for case in manifest():
+        parts = case.split('/')
+        if parts[0] == TARGET and len(parts) >= 2:
+            classes.add(parts[1])
+            counts.setdefault(parts[1], 1)
+    return sorted(classes), counts
+
+
+def live_fixture_classes(root=ROOT):
+    live = re.compile(r'TestSupport\.(?:world|open|shell|linked|fixture\w*|ask)\(')
+    return {cls_name for path in (root / 'Mobile/Tests').glob('*.swift') if live.search(text := path.read_text())
+            for cls_name in re.findall(r'\bclass (\w+)\s*:', text)}
+
+
+def ios_timings_path(root=ROOT):
+    return root / 'build/logs/ios-timings.json'
+
+
+def load_ios_timings(root=ROOT):
+    path = ios_timings_path(root)
+    try:
+        data = json.loads(path.read_text())
+        return {k: float(v) for k, v in data.items() if isinstance(v, (int, float))} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_ios_timings(durations, root=ROOT):
+    path = ios_timings_path(root)
+    merged = load_ios_timings(root)
+    merged.update(durations)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    try:
+        tmp.write_text(json.dumps(merged, indent=2, sort_keys=True) + '\n')
+        tmp.replace(path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+
+
+def resolve_shard_count(raw, platform, args, xctest, suite):
+    if platform != 'ios' or args.capture or args.replay:
+        return 1
+    if raw == 'auto':
+        if suite == 'explicit' and len({s.split('/')[1] for s in xctest if len(s.split('/')) >= 2}) < 4:
+            return 1
+        cpus = os.cpu_count() or 4
+        return min(4, max(1, cpus // 4))
+    try:
+        count = int(raw)
+    except ValueError:
+        raise SystemExit(f'Invalid --shards value: {raw} (use auto or 1..8)')
+    if not 1 <= count <= 8:
+        raise SystemExit(f'Invalid --shards value: {raw} (use auto or 1..8)')
+    return count
+
+
+def plan_ios_shards(class_selectors, count, timings=None, live_classes=None, primary_only=None, case_counts=None):
+    """Longest-processing-time class partition across `count` iOS simulator lanes."""
+    timings = timings or {}
+    live_classes = live_classes or set()
+    primary_only = primary_only or set()
+    case_counts = case_counts or {}
+    if count <= 1 or len(class_selectors) <= 1:
+        return [dict(class_selectors)], [sum(timings.get(c, 1.0) for c in class_selectors)]
+    count = min(count, len(class_selectors))
+    weights = {}
+    for cls, sels in class_selectors.items():
+        if cls in timings:
+            weights[cls] = max(0.1, float(timings[cls]))
+        else:
+            n = case_counts.get(cls, len(sels))
+            weights[cls] = max(12.0, 2.5 * n) if cls in live_classes else max(1.0, 0.25 * n)
+    shards = [{} for _ in range(count)]
+    loads = [0.0] * count
+    for cls in sorted(c for c in class_selectors if c in primary_only):
+        shards[0][cls] = class_selectors[cls]
+        loads[0] += weights[cls]
+    for cls in sorted((c for c in class_selectors if c not in primary_only), key=lambda c: (-weights[c], c)):
+        idx = min(range(count), key=lambda i: (loads[i], i))
+        shards[idx][cls] = class_selectors[cls]
+        loads[idx] += weights[cls]
+    # Drop empty shards if primary_only absorbed everything.
+    non_empty = [(s, l) for s, l in zip(shards, loads) if s]
+    return [s for s, _ in non_empty], [l for _, l in non_empty]
+
+
+def ensure_shard_simulators(primary_udid, base_name, count, explicit=None, run=subprocess.run):
+    """Return `count` distinct simulator UDIDs: primary_udid + reused/created shard simulators."""
+    if explicit:
+        wanted = [item.strip() for item in explicit.split(',') if item.strip()]
+        if len(wanted) < count:
+            raise SystemExit(f'--simulators gave {len(wanted)} simulator(s) for --shards {count}')
+        udids = [find_simulator(item, run=run, platform='iOS')[0] for item in wanted[:count]]
+        if len(set(udids)) != count:
+            raise SystemExit('--simulators must resolve to distinct simulator UDIDs')
+        return udids
+    listing = json.loads(run(['xcrun', 'simctl', 'list', 'devices', 'available', '--json'],
+                             capture_output=True, text=True, check=True).stdout or '{}')
+    primary_runtime, primary_type = None, None
+    by_runtime = {}
+    for runtime, devices in (listing.get('devices') or {}).items():
+        for dev in devices:
+            if not dev.get('isAvailable', True) or not dev.get('udid'):
+                continue
+            by_runtime.setdefault(runtime, []).append(dev)
+            if dev['udid'].lower() == primary_udid.lower():
+                primary_runtime = runtime
+                primary_type = dev.get('deviceTypeIdentifier')
+    if not primary_runtime or not primary_type:
+        raise SystemExit(f'Could not resolve runtime/deviceType for primary simulator {primary_udid}')
+    udids = [primary_udid]
+    existing = {dev.get('name'): dev['udid'] for dev in by_runtime.get(primary_runtime, [])
+                if dev.get('deviceTypeIdentifier') == primary_type}
+    for index in range(1, count):
+        shard_name = f'Dispatch Shard {index} ({base_name})'
+        if shard_name in existing and existing[shard_name] not in udids:
+            udids.append(existing[shard_name])
+        else:
+            created = run(['xcrun', 'simctl', 'create', shard_name, primary_type, primary_runtime],
+                          capture_output=True, text=True, check=True).stdout.strip()
+            udids.append(created)
+    return udids
+
+
+def run_sharded(args, platform, scheme, simulator_platform, primary_udid, recording_name, name,
+                selectors, allowed, cases, suite, ran, xctest, shard_count):
+    all_classes, case_counts = discover_ios_classes(ROOT)
+    if suite in ('full', 'exhaustive'):
+        class_selectors = {cls: [f'{TARGET}/{cls}'] for cls in all_classes}
+    else:
+        class_selectors = {}
+        for sel in xctest:
+            parts = sel.split('/')
+            if len(parts) == 1:
+                for cls in all_classes:
+                    class_selectors.setdefault(cls, []).append(f'{TARGET}/{cls}')
+            else:
+                class_selectors.setdefault(parts[1], []).append(sel)
+    # If replays/ios/ has recordings (not --live), keep classes with recordings on shard 0 (/tmp/dt-journal).
+    primary_only = set()
+    if not args.live and CORPUS.is_dir() and next(CORPUS.rglob('link-*-0.rpl.zst'), None):
+        tfiles = test_files()
+        for cls in class_selectors:
+            stem = tfiles.get(cls, cls)
+            if (CORPUS / stem).is_dir() and next((CORPUS / stem).rglob('link-*-0.rpl.zst'), None):
+                primary_only.add(cls)
+    live_cls = live_fixture_classes(ROOT)
+    shard_maps, loads = plan_ios_shards(class_selectors, shard_count, timings=load_ios_timings(ROOT),
+                                        live_classes=live_cls, primary_only=primary_only, case_counts=case_counts)
+    actual_shards = len(shard_maps)
+    if actual_shards <= 1:
+        return run_single(args, platform, scheme, simulator_platform, primary_udid, name,
+                          selectors, allowed, cases, suite, ran, xctest)
+    udids = ensure_shard_simulators(primary_udid, recording_name, actual_shards, explicit=args.simulators)
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    build_log = ROOT / 'build/logs' / f'{platform}-test-{stamp}-build.log'
+    build_log.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    # Build once for the whole bundle (no -only-testing on build-for-testing) so every shard shares one .xctestrun.
+    build_cmd = xcode_command(scheme, simulator_platform, primary_udid, args.derived_data)
+    built = build_xctest(build_cmd, platform, build_log)
+    if built:
+        return finish(ran, selectors, allowed, cases, suite, built, build_log,
+                      build_log.read_text(errors='replace'), started, name=name, build_failed=True)
+    products_dir = ROOT / args.derived_data / 'Build/Products'
+    plans = sorted(products_dir.glob(f'{scheme}_*.xctestrun'), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not plans:
+        raise SystemExit(f'Build produced no {scheme}_*.xctestrun in {products_dir}')
+    plan = plans[0]
+    print(f'iOS sharded run: {actual_shards} simulators, {len(class_selectors)} classes '
+          f'(planned loads: {[round(l) for l in loads]}s)', flush=True)
+    fixture_lock = ROOT / 'build/ios-fixture-start.lock'
+    fixture_lock.parent.mkdir(parents=True, exist_ok=True)
+
+    def run_lane(index, shard_udid, shard_map):
+        lane_selectors = [sel for cls in sorted(shard_map) for sel in shard_map[cls]]
+        lane_log = ROOT / 'build/logs' / f'{platform}-test-{stamp}-shard{index + 1}.log'
+        token = hashlib.sha256(f'{shard_udid}:{os.getpid()}:{index}'.encode()).hexdigest()[:12]
+        lane_journal = JOURNAL if index == 0 else Path('/tmp') / f'dt-journal-{token}'
+        shutil.rmtree(lane_journal, ignore_errors=True)
+        lane_journal.mkdir(mode=0o700)
+        (lane_journal / 'checkout').symlink_to(ROOT)
+        lane_tmp = lane_journal / 'tmp'
+        lane_tmp.mkdir(mode=0o700)
+        lane_env, lane_corpus = replays(args, platform, journal=lane_journal)
+        lane_env['TMPDIR'] = str(lane_tmp)
+        stop = None
+        lane_left = []
+        status = 1
+        try:
+            with fixture_lock.open('a') as guard:
+                fcntl.flock(guard, fcntl.LOCK_EX)
+                lane_env, stop = live_fixture(lane_selectors, lane_corpus, lane_env,
+                                              fixture_id=f'{os.getpid()}-s{index + 1}', stage=STAGE)
+            lane_cmd = ['xcodebuild', '-xctestrun', str(plan),
+                        '-destination', f'platform={simulator_platform} Simulator,id={shard_udid}',
+                        '-parallel-testing-enabled', 'NO', *XCTEST_LIMITS,
+                        *[f'-only-testing:{sel}' for sel in lane_selectors],
+                        'test-without-building']
+            with lane_log.open('w') as stream:
+                status = subprocess.run(lane_cmd, cwd=ROOT, env=lane_env,
+                                        stdout=stream, stderr=subprocess.STDOUT).returncode
+        finally:
+            if stop:
+                lane_left = stop()
+            shutil.rmtree(lane_journal, ignore_errors=True)
+        text = lane_log.read_text(errors='replace')
+        outcome = re.compile(r"Test Case '-\[" + TARGET + r"\.(\w+) (\w+)\]' (passed|failed|skipped)(?: \(([\d.]+) seconds\))?")
+        lane_ran, lane_durations = {}, {}
+        for match in outcome.finditer(text):
+            cls = match[1]
+            lane_ran[f'{TARGET}/{cls}/{match[2]}'] = match[3]
+            if match[4] is not None:
+                lane_durations[cls] = lane_durations.get(cls, 0.0) + float(match[4])
+        print(f'  [shard {index + 1}/{actual_shards}] {len(lane_ran)} cases, exit={status} ({lane_log.name})', flush=True)
+        return status, lane_ran, lane_durations, lane_left, lane_log, text
+
+    overall_status = 0
+    all_left = []
+    combined_durations = {}
+    last_log, last_text = build_log, ''
+    with ThreadPoolExecutor(max_workers=actual_shards) as pool:
+        futures = [pool.submit(run_lane, i, u, m) for i, (u, m) in enumerate(zip(udids, shard_maps))]
+        for future in futures:
+            lane_status, lane_ran, lane_durations, lane_left, lane_log, lane_text = future.result()
+            overall_status = overall_status or lane_status
+            ran.update(lane_ran)
+            for cls, sec in lane_durations.items():
+                combined_durations[cls] = combined_durations.get(cls, 0.0) + sec
+            all_left.extend(lane_left)
+            if lane_status:
+                last_log, last_text = lane_log, lane_text
+    if combined_durations:
+        save_ios_timings(combined_durations)
+    return finish(ran, selectors, allowed, cases, suite, overall_status, last_log, last_text,
+                  started, name, all_left, xctest=True)
+
+
+def replays(args, platform, *, journal=None):
     """The tests' replay settings and the corpus they replay from (None: every case live). A capture stages into
     build/ios-captures (it must be empty: move an earlier one away to keep it); a replay of it stores that capture's
     cases, failed ones too, into a scratch corpus of its own and requires every selected case to replay."""
-    linked = lambda path: str(JOURNAL / 'checkout' / path.relative_to(ROOT))
+    active_journal = journal or JOURNAL
+    linked = lambda path: str(active_journal / 'checkout' / path.relative_to(ROOT))
     # The unit tests' host app saves nothing, as the UI tests launch it: hosts an earlier live run saved on the simulator
     # would start a helper outside any case (docs/ios.md, Debug hooks).
     environment = {'DISPATCH_MOBILE_STORE': 'memory'}
@@ -271,7 +571,7 @@ def replays(args, platform):
         # belongs to that device's stable journal root; its override wins over the common corpus.
         corpus = ROOT / 'build/ios-replay' / str(uuid.uuid4())
         corpus.mkdir(parents=True)
-        for source in (CORPUS, CORPUS / 'devices' / args.device):
+        for source in (CORPUS, CORPUS / 'devices' / getattr(args, 'device', 'default')):
             if not source.exists():
                 continue
             for group in source.iterdir():
@@ -296,7 +596,7 @@ def replays(args, platform):
         store(corpus, failed=True)
         environment['DISPATCH_REPLAY_REQUIRED'] = '1'
     # The Mac runner's test root: the app's installed bundle is seen through one link in it (Mobile/Shared/System.swift).
-    environment['DISPATCH_TEST_ROOT'] = str(JOURNAL)
+    environment['DISPATCH_TEST_ROOT'] = str(active_journal)
     if corpus:
         environment['DISPATCH_REPLAYS'] = linked(corpus)
     else:
@@ -342,7 +642,7 @@ def unrecorded(selectors, corpus):
     return lack
 
 
-def live_fixture(selectors, corpus, extra, *, readback=None):
+def live_fixture(selectors, corpus, extra, *, readback=None, fixture_id=None, stage=None):
     """Cases on a real helper route (TestSupport.world, open, shell, linked, fixture…, ask) need this Mac as their
     host: when the selection (none: the whole bundle) has one and TEST_RUNNER_DISPATCH_LIVE_FIXTURE names none, start
     scripts/mobile-live-fixture.py with its serve loop and export its live.json. Returns the tests' environment and the
@@ -355,7 +655,9 @@ def live_fixture(selectors, corpus, extra, *, readback=None):
     if os.environ.get('TEST_RUNNER_DISPATCH_LIVE_FIXTURE') or not any(
             case.split('/')[0] in classes for case in unrecorded(selectors, corpus)) or 'TEST_RUNNER_DISPATCH_REPLAY_REQUIRED' in extra:
         return environment, None
-    root = f'/tmp/sim-{os.getpid()}'
+    tag = fixture_id or str(os.getpid())
+    active_stage = stage or STAGE
+    root = f'/tmp/sim-{tag}'
     script = [sys.executable, str(ROOT / 'scripts/mobile-live-fixture.py')]
     password = any(case.split('/')[0] == 'HostStatsSheetTests' or
                    case == 'WatchRequestServerTests/testALockedPhoneServesAPasswordHost' or
@@ -381,11 +683,11 @@ def live_fixture(selectors, corpus, extra, *, readback=None):
         after = state()
         # The agent's side of the run (fixture logs, requests, transcripts) outlives the root, next to the run's log.
         try:
-            shutil.copytree(root, ROOT / 'build/logs' / f'fixture-{os.getpid()}', symlinks=True, ignore=lambda folder, names: [
+            shutil.copytree(root, ROOT / 'build/logs' / f'fixture-{tag}', symlinks=True, ignore=lambda folder, names: [
                 name for name in names if not os.path.isdir(os.path.join(folder, name)) and not name.endswith(('.log', '.jsonl'))])
         except (shutil.Error, OSError) as error:
             print(f'fixture logs not all kept: {str(error)[:300]}', flush=True)
-        kept = STAGE / 'remote-helper' / f'fixture-{os.getpid()}'
+        kept = active_stage / 'remote-helper' / f'fixture-{tag}'
         stopped = subprocess.run([*script, 'stop', root, '--captures', str(kept)], cwd=ROOT, check=False)
         if stopped.returncode:
             serve.terminate()  # The root stays on export failure: its serve loop would otherwise wait forever.

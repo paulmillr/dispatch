@@ -821,9 +821,9 @@ final class SettingsStatsPresentationTests: RecordedCase {
                 snapshots.append(try await capture(window, "settings-\(tab)-scroll"))
                 text += "\n" + (try snapshots.last!.text())
             }
-            // 40a2a2d variant-aware reading (uncorrected, enlarged, tiles) for every expected label.
+            // Check the already-recognized pass-1 text across all scroll pages before triggering variant retries.
             for label in labels {
-                XCTAssertTrue(try snapshots.contains { try $0.reads([label]) }, "Missing \(label) in \(tab):\n\(text)")
+                XCTAssertTrue(text.contains(label) || (try snapshots.contains { try $0.reads([label]) }), "Missing \(label) in \(tab):\n\(text)")
             }
             if tab == "General" {
                 XCTAssertFalse(text.contains("Option as Alt"), "Keyboard behaviour lives under Keyboard")

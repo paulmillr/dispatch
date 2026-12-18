@@ -473,11 +473,15 @@ def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=No
         if not corpus(root, recording, destination, root / 'build/Build/Products/Debug/Dispatch.app/Contents/Resources/dispatch-helper'):
             status = status or 1
             runner_error = (runner_error + '; ' if runner_error else '') + 'Some passed tests were not stored in the corpus'
-    # A secondary VM shard leaves the one release launch to the primary.
+    # A secondary VM shard leaves the one release launch to the primary; a host-orchestrated VM run
+    # builds Release on the host in parallel with XCTest and runs release.py --app separately.
     if (not required and selection['suite'] in ('full', 'exhaustive') and runner_error is None
-            and os.environ.get('DISPATCH_TEST_SHARD_PRIMARY', '1') == '1'):
+            and os.environ.get('DISPATCH_TEST_SHARD_PRIMARY', '1') == '1'
+            and os.environ.get('DISPATCH_TEST_SKIP_RELEASE_LAUNCH') != '1'):
         with profile.stage('release_launch') as stage:
-            launch = subprocess.run([sys.executable, str(root / 'test/release.py')], cwd=root).returncode
+            release_app = os.environ.get('DISPATCH_TEST_RELEASE_APP')
+            command = [sys.executable, str(root / 'test/release.py')] + (['--app', release_app] if release_app else [])
+            launch = subprocess.run(command, cwd=root).returncode
             stage['exit_code'] = launch
             if launch:
                 stage['status'] = 'failed'

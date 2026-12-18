@@ -125,7 +125,8 @@ def setup(vm, image):
         print("Downloading the Xcode VM (about 69 GB on the first run)...", flush=True)
         run("tart", "clone", image, vm, env={**os.environ, "TART_NO_AUTO_PRUNE": "1"})
     if not info(vm)["Running"]:
-        run("tart", "set", vm, "--cpu", "4", "--memory", "8192",
+        vm_cpus = "6" if host_resources()[2] >= 16 else "4"
+        run("tart", "set", vm, "--cpu", vm_cpus, "--memory", "8192",
             "--display", DISPLAY, "--no-display-refit")
     start(vm)
     shell(vm, r'''
@@ -490,6 +491,46 @@ def sync_products(vm):
     return "".join(synchronize(vm, [str(ROOT / path)], GUEST + "/workspace/" + str(Path(path).parent) + "/") for path in paths)
 
 
+def host_release_build(log_path):
+    """Build the hardened Release app on the host in parallel with VM XCTest runs (DISPATCH_SETUP_OFFLINE=1)."""
+    started = time.perf_counter()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as log:
+        code = subprocess.run([str(ROOT / "build.sh"), "--release"], cwd=ROOT,
+                              env={**os.environ, "DISPATCH_SETUP_OFFLINE": "1"},
+                              stdout=log, stderr=subprocess.STDOUT).returncode
+    return code, time.perf_counter() - started
+
+
+def sync_release_app(vm):
+    """Copy the host-built Release Dispatch.app into the guest for test/release.py --app."""
+    app = ROOT / "build/Build/Products/Release/Dispatch.app"
+    if not app.is_dir():
+        raise RuntimeError("Host Release app is missing: " + str(app))
+    destination = GUEST + "/workspace/build/Build/Products/Release/"
+    guest(vm, "/bin/mkdir", "-p", destination)
+    return synchronize(vm, [str(app)], destination)
+
+
+def guest_release_launch(vm, log_path):
+    """Sync the host-built Release app into `vm` and run the hardened launch/quit smoke test (~10 s)."""
+    started = time.perf_counter()
+    sync_release_app(vm)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as log:
+        try:
+            shell(vm, r'''
+set -euo pipefail
+export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+cd /Users/admin/dispatch-tests/workspace
+exec caffeinate -di /usr/bin/python3 test/release.py --app build/Build/Products/Release/Dispatch.app
+''', stdout=log, stderr=subprocess.STDOUT)
+            code = 0
+        except subprocess.CalledProcessError as error:
+            code = error.returncode
+    return code, time.perf_counter() - started
+
+
 def prepare_test_inputs(vm, profile, needs_codex=True, prebuilt=True):
     def sync_sources():
         with profile.stage("source_sync") as stage:
@@ -555,9 +596,12 @@ def run_stamp():
 
 
 def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selection=None, host_run=None,
-               stamp=None, shard_classes=None, primary=True, host_ready=False, live=False, guest_build=False, capture=False):
+               stamp=None, shard_classes=None, primary=True, host_ready=False, live=False, guest_build=False,
+               capture=False, skip_release_launch=False):
     fast = selection is not None and selection['suite'] == 'fast'
     selected = selection['selected'] if selection else tests
+    host_release = (not guest_build and not shard_classes and not skip_release_launch
+                    and selection is not None and selection['suite'] in ('full', 'exhaustive'))
     if not fast:
         pinned_tool('codex')  # Fail before booting when ./build.sh --test hasn't prepared the pin.
     started = time.perf_counter()
@@ -620,6 +664,14 @@ def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selectio
             # A guest keeps no capture of an earlier run.
             shell(vm, 'rm -rf "$1/workspace/build/captures"', GUEST)
             arguments = [*arguments, '--capture', '--no-scrub']
+        release_build_result = {}
+        release_thread = None
+        if host_release:
+            def _build_release():
+                code, elapsed = host_release_build(output / "release-build.log")
+                release_build_result.update(code=code, seconds=elapsed)
+            release_thread = threading.Thread(target=_build_release, daemon=True)
+            release_thread.start()
         with (output / "test.log").open("wb") as log:
             log.write(version.encode())
             log.flush()
@@ -637,7 +689,8 @@ export DISPATCH_TEST_SHARD="$5"
 export DISPATCH_TEST_SHARD_PRIMARY="$6"
 export DISPATCH_TEST_PREBUILT="$7"
 export DISPATCH_TEST_SSH_PASSWORD="$8"
-shift 8
+export DISPATCH_TEST_SKIP_RELEASE_LAUNCH="$9"
+shift 9
 cd /Users/admin/dispatch-tests/workspace
 exec caffeinate -di /bin/bash test/vm-guest.sh "$@"
 ''', "1" if linux else "0", "1" if recheck else "0",
@@ -647,11 +700,33 @@ exec caffeinate -di /bin/bash test/vm-guest.sh "$@"
                           ",".join(shard_classes or []), "1" if primary else "0", "0" if guest_build else "1",
                           # The guest account's password (docs/vm_testing.md: admin), for the password login test.
                           os.environ.get("DISPATCH_VM_PASSWORD", "admin"),
+                          "1" if (skip_release_launch or host_release) else "0",
                           *arguments, stdout=log, stderr=subprocess.STDOUT)
                 result = 0
             except subprocess.CalledProcessError as error:
                 result = error.returncode
         completed = True
+        if release_thread is not None:
+            release_thread.join()
+            build_code = release_build_result.get("code", 1)
+            build_seconds = release_build_result.get("seconds", 0.0)
+            profile.data['stages'].append({
+                'name': 'host_release_build',
+                'status': 'passed' if build_code == 0 else 'failed',
+                'seconds': build_seconds,
+                'exit_code': build_code,
+            })
+            if build_code != 0:
+                print(f"Host Release build failed (exit {build_code}); log: {output / 'release-build.log'}", file=sys.stderr, flush=True)
+                result = result or build_code
+            else:
+                with profile.stage("release_launch") as stage:
+                    launch_code, _ = guest_release_launch(vm, output / "release-launch.log")
+                    stage["exit_code"] = launch_code
+                    if launch_code != 0:
+                        stage["status"] = "failed"
+                        print(f"Release launch failed (exit {launch_code}); log: {output / 'release-launch.log'}", file=sys.stderr, flush=True)
+                        result = result or launch_code
         with profile.stage("artifacts"):
             with (output / "artifacts.tar").open("wb") as stream:
                 shell(vm, r'''
@@ -980,11 +1055,40 @@ def test_sharded(vm, shard_vm, args, groups, loads):
     describe_plan(names, groups, loads, selection)
     started = time.perf_counter()
     run("/bin/bash", "scripts/setup.sh", cwd=ROOT, env={**os.environ, "DISPATCH_SETUP_OFFLINE": "1"})
-    if not getattr(args, "guest_build", False):
+    host_build_seconds = 0.0
+    guest_build = getattr(args, "guest_build", False)
+    if not guest_build:
+        build_started = time.perf_counter()
         host_build(args.recheck)
+        host_build_seconds = time.perf_counter() - build_started
     stamp = run_stamp()
+    output = ROOT / "build/vm-tests" / stamp
+    host_release = not guest_build and selection['suite'] in ('full', 'exhaustive')
     runs = [stamp + "-shard" + str(index + 1) for index in range(len(names))]
     processes = []
+    synced = set()
+    sync_lock = threading.Lock()
+    release_build_result = {}
+    release_thread = None
+
+    def maybe_start_release_build(label):
+        nonlocal release_thread
+        with sync_lock:
+            synced.add(label)
+            if not host_release or release_thread is not None or len(synced) < len(names):
+                return
+            def _build():
+                code, elapsed = host_release_build(output / "release-build.log")
+                release_build_result.update(code=code, seconds=elapsed)
+            release_thread = threading.Thread(target=_build, daemon=True)
+            release_thread.start()
+
+    def relay_output(stream, label):
+        for line in stream:
+            if line.startswith("Running tests inside "):
+                maybe_start_release_build(label)
+            print(f"[{label}] {line}", end="", flush=True)
+
     for index, (name, group, run_id) in enumerate(zip(names, groups, runs)):
         command = [sys.executable, str(Path(__file__).resolve()), "--vm", name, "test", *args.tests]
         command += ["--suite", args.suite] if args.suite else []
@@ -993,14 +1097,14 @@ def test_sharded(vm, shard_vm, args, groups, loads):
         command += ["--recheck"] if args.recheck else []
         command += ["--benchmarks"] if args.benchmarks else []
         command += ["--live"] if args.live else []
-        command += ["--capture"] if args.capture else []
-        command += ["--guest-build"] if getattr(args, "guest_build", False) else []
+        command += ["--capture"] if getattr(args, "capture", False) else []
+        command += ["--guest-build"] if guest_build else []
+        command += ["--skip-release-launch"] if host_release else []
         command += ["--shard-classes", ",".join(group), "--shard-role", "primary" if index == 0 else "secondary",
                     "--run-id", run_id, "--host-ready"]
         # Same process group: Ctrl-C reaches each runner exactly as it would unsharded.
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        relay = threading.Thread(target=lambda stream, label: [print(f"[{label}] {line}", end="", flush=True) for line in stream],
-                                 args=(process.stdout, name), daemon=True)
+        relay = threading.Thread(target=relay_output, args=(process.stdout, name), daemon=True)
         relay.start()
         processes.append((process, relay))
     codes = []
@@ -1013,8 +1117,7 @@ def test_sharded(vm, shard_vm, args, groups, loads):
             process.wait()
         print("\nInterrupted. Stop the VMs before starting another test run.", file=sys.stderr)
         return 130
-    output = ROOT / "build/vm-tests" / stamp
-    output.mkdir(parents=True)
+    output.mkdir(parents=True, exist_ok=True)
     summaries, timings, missing = [], [], []
     for run_id in runs:
         build = ROOT / "build/vm-tests" / run_id / "build"
@@ -1023,10 +1126,32 @@ def test_sharded(vm, shard_vm, args, groups, loads):
             timings.append(json.loads((build / "TestTimings.json").read_text()))
         except (OSError, ValueError):
             missing.append(run_id)
+    release_info = None
+    release_code = 0
+    if release_thread is not None:
+        release_thread.join()
+        build_code = release_build_result.get("code", 1)
+        build_seconds = release_build_result.get("seconds", 0.0)
+        release_info = {"build_exit_code": build_code, "build_seconds": build_seconds}
+        if build_code != 0:
+            print(f"Host Release build failed (exit {build_code}); log: {output / 'release-build.log'}", file=sys.stderr, flush=True)
+            release_code = build_code
+        elif not missing and not any(t.get("runner_error") for t in timings):
+            with host_lock("dispatch-vm-" + vm):
+                launch_code, launch_seconds = guest_release_launch(vm, output / "release-launch.log")
+            release_info.update(launch_exit_code=launch_code, launch_seconds=launch_seconds, vm=vm)
+            if launch_code != 0:
+                print(f"Release launch failed (exit {launch_code}); log: {output / 'release-launch.log'}", file=sys.stderr, flush=True)
+                release_code = launch_code
+            else:
+                print(f"Release launch passed in {launch_seconds:.1f}s (host build {build_seconds:.1f}s overlapped)", flush=True)
     merged = shards.merge_timings(selection, timings)
-    merged.update(wall_seconds=time.perf_counter() - started, exit_codes=codes, missing_shard_results=missing,
+    merged.update(wall_seconds=time.perf_counter() - started, host_build_seconds=host_build_seconds,
+                  exit_codes=codes, missing_shard_results=missing,
                   shards=[{"vm": name, "run": run_id, "exit_code": code, "classes": group, "planned_seconds": load}
                           for name, run_id, code, group, load in zip(names, runs, codes, groups, loads)])
+    if release_info is not None:
+        merged["release_launch"] = release_info
     (output / "TestTimings.json").write_text(json.dumps(merged, indent=2) + "\n")
     if summaries:
         summary = shards.merge_summaries(summaries)
@@ -1041,7 +1166,7 @@ def test_sharded(vm, shard_vm, args, groups, loads):
         print(f"Incomplete sharded selection: {len(merged['missing_identifiers'])} missing, "
               f"{len(merged['unexpected_identifiers'])} unexpected, "
               f"{len(merged['duplicate_identifiers'])} repeated", file=sys.stderr)
-    result = next((code for code in codes if code), 0) or (0 if merged["complete"] and not missing else 1)
+    result = next((code for code in codes if code), 0) or release_code or (0 if merged["complete"] and not missing else 1)
     print(f"Sharded run {'passed' if result == 0 else 'failed'} in {merged['wall_seconds'] / 60:.1f} min. "
           f"Merged results: {output}", flush=True)
     if summaries and summary["failedTests"]:
@@ -1080,6 +1205,7 @@ def main():
     tests.add_argument("--shard-role", choices=["primary", "secondary"], default="primary", help=argparse.SUPPRESS)
     tests.add_argument("--run-id", help=argparse.SUPPRESS)
     tests.add_argument("--host-ready", action="store_true", help=argparse.SUPPRESS)
+    tests.add_argument("--skip-release-launch", action="store_true", help=argparse.SUPPRESS)
     cloning = commands.add_parser("clone-shard", help="Clone the prepared VM as the second VM for --shards 2 (stops it briefly)")
     cloning.add_argument("--shard-vm", help="Name of the new VM (default: VM name + -2)")
     remote = commands.add_parser("linux", help="Pair an archived Linux SSH VM with the macOS test client, without downloading images")
@@ -1150,7 +1276,8 @@ def main():
                 linux(args.vm, args.server, {key: value for key, value in
                       (("agent", args.agent), ("claude", args.claude), ("codex", args.codex), ("pi", args.pi), ("supportedTmux", args.tmux)) if value})
             else:
-                shard = {"stamp": args.run_id, "host_ready": args.host_ready}
+                shard = {"stamp": args.run_id, "host_ready": args.host_ready,
+                         "skip_release_launch": args.skip_release_launch}
                 if args.shard_classes:
                     shard.update(shard_classes=args.shard_classes.split(","), primary=args.shard_role == "primary")
                 return test(args.vm, args.tests, recheck=args.recheck, benchmarks=args.benchmarks,

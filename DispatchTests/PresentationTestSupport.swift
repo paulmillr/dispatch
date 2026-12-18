@@ -8,6 +8,8 @@ import XCTest
 
 @MainActor
 enum PresentationTestSupport {
+    nonisolated static let saveOCRInputs = System.environment("DISPATCH_OCR_SAVE_INPUTS") == "1"
+
     nonisolated private static func measured<T>(_ phase: String, file: StaticString, line: UInt,
                                     _ operation: () throws -> T) rethrows -> T {
         let start = ContinuousClock.now
@@ -48,33 +50,63 @@ enum PresentationTestSupport {
             return Snapshot(bitmap: NSBitmapImageRep(cgImage: context.makeImage()!), positioned: positioned)
         }()
 
+        /// macOS 27 Vision drops small/dim text or lines in tall images without enlarging or tiling; macOS 26 reads both.
+        private static var needsMacOS27OCRWorkarounds: Bool {
+            if #available(macOS 27, *) { return true }
+            return false
+        }
+
         /// Whether OCR reads any of `candidates`. Retries without language correction (macOS 27 corrects "tmux" to
-        /// "tux" and "event.id" to "event. id"), then the same on the enlarged pixels. Retries only add ways to pass.
-        func reads(_ candidates: [String], in region: CGRect = Snapshot.whole, file: StaticString = #filePath, line: UInt = #line) throws -> Bool {
-            try [self, enlarged].contains { snapshot in
-                try [true, false].contains { corrected in
-                    try ([region] + snapshot.tiles(region)).contains { part in
-                        let text = try snapshot.text(in: part, corrected: corrected, file: file, line: line)
-                        return candidates.contains { text.contains($0) }
-                    }
+        /// "tux" and "event.id" to "event. id"), and on macOS 27+ retries on tiles and enlarged pixels.
+        func reads(_ candidates: [String], in region: CGRect = Snapshot.whole, retries: Bool = true,
+                   file: StaticString = #filePath, line: UInt = #line) throws -> Bool {
+            for corrected in [true, false] {
+                let text = try self.text(in: region, corrected: corrected, file: file, line: line)
+                if candidates.contains(where: { text.contains($0) }) { return true }
+            }
+            guard retries, Self.needsMacOS27OCRWorkarounds else { return false }
+            for part in tiles(region) {
+                for corrected in [true, false] {
+                    let text = try self.text(in: part, corrected: corrected, file: file, line: line)
+                    if candidates.contains(where: { text.contains($0) }) { return true }
                 }
             }
+            let bigger = enlarged
+            for corrected in [true, false] {
+                for part in [region] + bigger.tiles(region) {
+                    let text = try bigger.text(in: part, corrected: corrected, file: file, line: line)
+                    if candidates.contains(where: { text.contains($0) }) { return true }
+                }
+            }
+            return false
         }
 
         /// Where OCR reads `text`, by the same retries as `reads`. Vision boxes are relative to the region read;
         /// the result is normalized to the whole image (bottom-left origin) for clicking.
         func box(of text: String, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect? {
-            for snapshot in [self, enlarged] {
+            func find(in snapshot: Snapshot, part: CGRect, corrected: Bool) throws -> CGRect? {
+                for observation in try snapshot.recognizedText(in: part, corrected: corrected, file: file, line: line) {
+                    guard let candidate = observation.topCandidates(1).first,
+                          let range = candidate.string.range(of: text),
+                          let box = try? candidate.boundingBox(for: range)?.boundingBox else { continue }
+                    return CGRect(x: part.minX + box.minX * part.width, y: part.minY + box.minY * part.height,
+                                  width: box.width * part.width, height: box.height * part.height)
+                }
+                return nil
+            }
+            for corrected in [true, false] {
+                if let found = try find(in: self, part: Snapshot.whole, corrected: corrected) { return found }
+            }
+            guard Self.needsMacOS27OCRWorkarounds else { return nil }
+            for part in tiles(Snapshot.whole) {
                 for corrected in [true, false] {
-                    for part in [Snapshot.whole] + snapshot.tiles(Snapshot.whole) {
-                        for observation in try snapshot.recognizedText(in: part, corrected: corrected, file: file, line: line) {
-                            guard let candidate = observation.topCandidates(1).first,
-                                  let range = candidate.string.range(of: text),
-                                  let box = try? candidate.boundingBox(for: range)?.boundingBox else { continue }
-                            return CGRect(x: part.minX + box.minX * part.width, y: part.minY + box.minY * part.height,
-                                          width: box.width * part.width, height: box.height * part.height)
-                        }
-                    }
+                    if let found = try find(in: self, part: part, corrected: corrected) { return found }
+                }
+            }
+            let bigger = enlarged
+            for corrected in [true, false] {
+                for part in [Snapshot.whole] + bigger.tiles(Snapshot.whole) {
+                    if let found = try find(in: bigger, part: part, corrected: corrected) { return found }
                 }
             }
             return nil
@@ -103,10 +135,12 @@ enum PresentationTestSupport {
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = corrected
             request.regionOfInterest = region.intersection(Snapshot.whole)
-            // Keep the current input even if Vision never returns (one image per call site).
-            let input = "ocr-input-\(URL(fileURLWithPath: String(describing: file)).lastPathComponent)-\(line)"
-            try PresentationTestSupport.save(bitmap, named: input, in: "ui-audit", file: file, line: line)
-            print("Vision input \(input) size=\(bitmap.pixelsWide)x\(bitmap.pixelsHigh) region=\(request.regionOfInterest) corrected=\(corrected) revision=\(request.revision)")
+            // Save inputs before Vision runs only when debugging (failures and timeouts always save below).
+            if PresentationTestSupport.saveOCRInputs {
+                let input = "ocr-input-\(URL(fileURLWithPath: String(describing: file)).lastPathComponent)-\(line)"
+                try PresentationTestSupport.save(bitmap, named: input, in: "ui-audit", file: file, line: line)
+                print("Vision input \(input) size=\(bitmap.pixelsWide)x\(bitmap.pixelsHigh) region=\(request.regionOfInterest) corrected=\(corrected) revision=\(request.revision)")
+            }
             do {
                 try measured("ocr", file: file, line: line) {
                     try PresentationTestSupport.recognize(request, in: XCTUnwrap(bitmap.cgImage, file: file, line: line))

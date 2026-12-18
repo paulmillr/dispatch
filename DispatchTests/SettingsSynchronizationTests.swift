@@ -1046,7 +1046,6 @@ final class SettingsSynchronizationTests: RecordedCase {
                                 let reveal = PresentationTestSupport.views(of: FullScreenSidebarRevealView.self, in: root).first
                                 return fullScreen ? reveal?.rowHeight == height : reveal == nil
                             }
-                            try await Task.sleep(for: .milliseconds(100))
                             let split = try XCTUnwrap(PresentationTestSupport.views(of: TerminalSplitView.self, in: root).first(where: \.sidebar))
                             try await TestSupport.eventually { split.sidebarHidden == !sidebar && !split.sidebarAnimating }
                             let frame = root.convert(split.bounds, from: split)
@@ -1131,9 +1130,11 @@ final class SettingsSynchronizationTests: RecordedCase {
                                 XCTAssertEqual(leading - button.maxX, 12, accuracy: 1, "Sidebar button gap: \(context)")
                             }
                             }
-                            try PresentationTestSupport.save(snapshot.bitmap,
-                                named: "\(glass ? "glass" : "classic")-\(backend)-\(size)-\(large ? "large" : "normal")-\(fullScreen ? "fullscreen" : "windowed")-\(sidebar ? "sidebar" : "nosidebar")",
-                                in: "sidebar-header-validation")
+                            if PresentationTestSupport.saveOCRInputs {
+                                try PresentationTestSupport.save(snapshot.bitmap,
+                                    named: "\(glass ? "glass" : "classic")-\(backend)-\(size)-\(large ? "large" : "normal")-\(fullScreen ? "fullscreen" : "windowed")-\(sidebar ? "sidebar" : "nosidebar")",
+                                    in: "sidebar-header-validation")
+                            }
                         }
                     }
                 }

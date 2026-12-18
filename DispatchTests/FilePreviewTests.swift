@@ -615,11 +615,19 @@ final class FilePreviewTests: RecordedCase {
     static func png(width: Int, height: Int) throws -> Data {
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
                                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        for x in 0..<width {
-            for y in 0..<height {
-                bitmap.setColor(NSColor(srgbRed: CGFloat(x) / CGFloat(max(1, width - 1)), green: 0.4,
-                                        blue: CGFloat(y) / CGFloat(max(1, height - 1)), alpha: 1), atX: x, y: y)
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: width * 4, bitsPerPixel: 32))
+        let pixels = try XCTUnwrap(bitmap.bitmapData)
+        let maxX = max(1, width - 1), maxY = max(1, height - 1)
+        let stride = bitmap.bytesPerRow
+        for y in 0..<height {
+            let blue = UInt8((y * 255) / maxY)
+            let row = y * stride
+            for x in 0..<width {
+                let offset = row + x * 4
+                pixels[offset] = UInt8((x * 255) / maxX)
+                pixels[offset + 1] = 102
+                pixels[offset + 2] = blue
+                pixels[offset + 3] = 255
             }
         }
         return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
