@@ -80,12 +80,14 @@ final class HostStats {
     var disksStale = true
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var viewingTask: Task<Void, Never>?
+    @ObservationIgnored private var detailTask: Task<Void, Never>?
     @ObservationIgnored private var retiredViewing: Task<Void, Never>?
+    @ObservationIgnored private var retiredDetail: Task<Void, Never>?
     @ObservationIgnored private var retired: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: Set<UUID> = []
     @ObservationIgnored private var generation = System.uuid()
     @ObservationIgnored private var tracksHistoryInBackground = false
-    @ObservationIgnored private var reader = Stats.Reader()
+    @ObservationIgnored private var reader = Stats.Reader(topic: .sample)
     @ObservationIgnored private let historyExpiry = StatisticsHistoryExpiry()
     @ObservationIgnored private let historyRetention: TimeInterval
     @ObservationIgnored private let backgroundCadence: @MainActor () -> Duration
@@ -119,6 +121,7 @@ final class HostStats {
         subscriptions.remove(token)
         if subscriptions.isEmpty {
             viewingTask?.cancel(); retiredViewing = viewingTask ?? retiredViewing; viewingTask = nil
+            detailTask?.cancel(); retiredDetail = detailTask ?? retiredDetail; detailTask = nil
             disksStale = true
             if !tracksHistoryInBackground { stop() }
         }
@@ -135,10 +138,39 @@ final class HostStats {
             retiredViewing = nil
             viewingTask = Task { await previous?.value; guard !Task.isCancelled else { return }; await Stats.viewing() }
         }
+        // Hydrate cached disk/process pushes immediately on popover open and track subsequent disk/process pushes
+        // independently so a slow or hung `stats.disks` worker never stalls sample/history updates.
+        if !subscriptions.isEmpty, detailTask == nil {
+            let previous = retiredDetail, generation = generation
+            retiredDetail = nil
+            detailTask = Task { [weak self] in
+                await previous?.value
+                let details = Stats.Reader(topic: .all)
+                while !Task.isCancelled {
+                    do {
+                        let pushed = try await details.next()
+                        guard let self, !Task.isCancelled, self.generation == generation, !self.subscriptions.isEmpty else { return }
+                        var updated = self.latest
+                        if pushed.disk != nil {
+                            let sampled = Stats.host(pushed, storage: true, processes: false)
+                            updated.diskTotal = sampled.diskTotal
+                            updated.diskFree = sampled.diskFree
+                            updated.volumes = sampled.volumes
+                            self.disksStale = sampled.diskTotal == 0
+                        }
+                        if let p = pushed.processes {
+                            updated.processes = Stats.processes(p)
+                            updated.processesPartial = p.truncated
+                        }
+                        self.latest = updated
+                    } catch { return }
+                }
+            }
+        }
         guard task == nil else { return }
         let generation = generation, retired = retired
         self.retired = nil
-        let reader = resettingReader ? Stats.Reader() : self.reader
+        let reader = resettingReader ? Stats.Reader(topic: .sample) : self.reader
         self.reader = reader
         task = Task { [weak self] in
             await retired?.value
@@ -149,7 +181,14 @@ final class HostStats {
                     let viewed = !subscriptions.isEmpty
                     var value = Stats.host(pushed, storage: viewed, processes: viewed)
                     if viewed {
-                        disksStale = value.diskTotal == 0
+                        if pushed.disk != nil {
+                            disksStale = value.diskTotal == 0
+                        } else {
+                            value.diskTotal = latest.diskTotal; value.diskFree = latest.diskFree; value.volumes = latest.volumes
+                        }
+                        if pushed.processes == nil {
+                            value.processes = latest.processes; value.processesPartial = latest.processesPartial
+                        }
                     } else {
                         value.diskTotal = latest.diskTotal; value.diskFree = latest.diskFree; value.volumes = latest.volumes
                     }
@@ -180,6 +219,7 @@ final class HostStats {
         generation = System.uuid()
         task?.cancel(); retired = task ?? retired; task = nil
         viewingTask?.cancel(); retiredViewing = viewingTask ?? retiredViewing; viewingTask = nil
+        detailTask?.cancel(); retiredDetail = detailTask ?? retiredDetail; detailTask = nil
         if state == .ready { state = .stale }
         disksStale = true
         trimHistory()
@@ -188,6 +228,7 @@ final class HostStats {
         stop()
         let expiry = historyExpiry.stop()
         await retiredViewing?.value
+        await retiredDetail?.value
         for task in [retired, expiry] { await task?.value }
     }
 }

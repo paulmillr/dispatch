@@ -74,12 +74,13 @@ final class SSHLatency {
 
     func configure(provider: (any SSHStatisticsSampling)?, sleeping: Bool) {
         guard self.provider !== provider || self.sleeping != sleeping else { return }
+        let woke = self.sleeping && !sleeping, sameProvider = self.provider === provider
         self.provider = provider; self.sleeping = sleeping
         generation = System.uuid()
         let generation = generation, previous = task
         previous?.cancel()
         task = nil
-        let stream = !sleeping ? provider?.trips() : nil
+        let stream = !sleeping ? provider?.trips(replayCached: !(woke && sameProvider)) : nil
         guard let stream else {
             state = milliseconds == nil ? .unavailable : .stale
             return
@@ -91,9 +92,13 @@ final class SSHLatency {
             await previous?.value
             for await ms in stream {
                 guard !Task.isCancelled, self?.generation == generation else { return }
-                self?.milliseconds = Double(ms)
-                self?.date = System.date()
-                self?.state = .ready
+                if let ms {
+                    self?.milliseconds = Double(ms)
+                    self?.date = System.date()
+                    self?.state = .ready
+                } else {
+                    self?.state = self?.milliseconds == nil ? .unavailable : .stale
+                }
             }
             guard !Task.isCancelled, self?.generation == generation else { return }
             self?.state = self?.milliseconds == nil ? .unavailable : .stale
@@ -149,8 +154,9 @@ protocol SSHStatisticsSampling: AnyObject {
     var uid: UInt32 { get }
     var supportsStatistics: Bool { get }
     var supportsProcesses: Bool { get }
-    /// Round trips (ms) pushed by the helper as the link estimates them; nil if latency is unavailable.
-    func trips() -> AsyncStream<UInt32>?
+    /// Round trips (ms) pushed by the helper as the link estimates them (`nil` when cleared); nil if latency is unavailable.
+    func trips() -> AsyncStream<UInt32?>?
+    func trips(replayCached: Bool) -> AsyncStream<UInt32?>?
     func disks() async throws -> [SSHStatisticsDisk]
     /// Measured values pushed by the helper.
     func measuredSample() async throws -> SSHStatisticsSample?
@@ -162,7 +168,8 @@ protocol SSHStatisticsSampling: AnyObject {
 extension SSHStatisticsSampling {
     var hostname: String? { nil }
     var supportsProcesses: Bool { false }
-    func trips() -> AsyncStream<UInt32>? { nil }
+    func trips() -> AsyncStream<UInt32?>? { nil }
+    func trips(replayCached: Bool) -> AsyncStream<UInt32?>? { trips() }
     func measuredSample() async throws -> SSHStatisticsSample? { nil }
     func measuredProcesses() async throws -> (processes: [HostProcess], partial: Bool)? { nil }
     func viewing() async {}

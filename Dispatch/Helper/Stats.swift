@@ -104,19 +104,19 @@ enum Stats {
 
   /// Each route's link round trip as its helper said it last (ssh.rtt, ms), the newest only; none: no estimate yet.
   private static let rtts = OSAllocatedUnfairLock(initialState: [UInt64: UInt32]())
-  private static let watchers = OSAllocatedUnfairLock(initialState: [UInt64: [UUID: AsyncStream<UInt32>.Continuation]]())
+  private static let watchers = OSAllocatedUnfairLock(initialState: [UInt64: [UUID: AsyncStream<UInt32?>.Continuation]]())
   static func heard(_ rtt: Api.SshRtt) {
     rtts.withLock { $0[rtt.route] = rtt.rtt }
-    guard let value = rtt.rtt else { return }
-    for watcher in watchers.withLock({ Array(($0[rtt.route] ?? [:]).values) }) { watcher.yield(value) }
+    for watcher in watchers.withLock({ Array(($0[rtt.route] ?? [:]).values) }) { watcher.yield(rtt.rtt) }
   }
-  /// `route`'s round trips (ms) as its helper says them when they change: the newest so far first, then each new one.
-  static func trips(route: UInt64) -> AsyncStream<UInt32> {
+  /// `route`'s round trips (ms) as its helper says them when they change: the newest so far first (unless
+  /// `replayCached` is false, e.g. on wake), then each new one (`nil` when the helper clears its estimate).
+  static func trips(route: UInt64, replayCached: Bool = true) -> AsyncStream<UInt32?> {
     AsyncStream(bufferingPolicy: .bufferingNewest(1)) { more in
       let id = UUID()
       watchers.withLock { $0[route, default: [:]][id] = more }
       more.onTermination = { _ in watchers.withLock { $0[route]?[id] = nil } }
-      if let rtt = rtts.withLock({ $0[route] }) { more.yield(rtt) }
+      if replayCached, let rtt = rtts.withLock({ $0[route] }) { more.yield(rtt) }
     }
   }
 
@@ -155,7 +155,7 @@ enum Stats {
     }
     for reader in readers { reader.more.finish() }
     rtts.withLock { if let route { $0[route] = nil } else { $0.removeAll() } }
-    let trips = watchers.withLock { values -> [AsyncStream<UInt32>.Continuation] in
+    let trips = watchers.withLock { values -> [AsyncStream<UInt32?>.Continuation] in
       if let route { return Array((values.removeValue(forKey: route) ?? [:]).values) }
       defer { values.removeAll() }
       return values.values.flatMap { $0.values }
@@ -226,7 +226,8 @@ final class RouteStatisticsProvider: SSHStatisticsSampling {
     storage = Stats.Reader(route: route, topic: .disk)
   }
 
-  func trips() -> AsyncStream<UInt32>? { Stats.trips(route: route) }
+  func trips() -> AsyncStream<UInt32?>? { Stats.trips(route: route) }
+  func trips(replayCached: Bool) -> AsyncStream<UInt32?>? { Stats.trips(route: route, replayCached: replayCached) }
 
   func measuredSample() async throws -> SSHStatisticsSample? {
     let pushed = try await samples.next()

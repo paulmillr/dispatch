@@ -34,7 +34,7 @@ final class SSHStatisticsStoreTests: RecordedCase {
         var supportsLatency = false
         var tripSubscriptions = 0
         let activeTripSubscriptions = OSAllocatedUnfairLock(initialState: 0)
-        private var tripContinuations: [AsyncStream<UInt32>.Continuation] = []
+        private var tripContinuations: [AsyncStream<UInt32?>.Continuation] = []
         var initialTrip: UInt32?
         init(account: String = "alice") {
             scope = SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "build", configuration: "hostname host\nuser \(account)\n")!
@@ -64,7 +64,7 @@ final class SSHStatisticsStoreTests: RecordedCase {
             try await System.sleep(for: .milliseconds(150), "disks")
             return []
         }
-        func trips() -> AsyncStream<UInt32>? {
+        func trips() -> AsyncStream<UInt32?>? {
             guard supportsLatency else { return nil }
             tripSubscriptions += 1
             let active = activeTripSubscriptions
@@ -75,7 +75,7 @@ final class SSHStatisticsStoreTests: RecordedCase {
                 if let initialTrip { continuation.yield(initialTrip) }
             }
         }
-        func yieldTrip(_ ms: UInt32) {
+        func yieldTrip(_ ms: UInt32?) {
             for continuation in tripContinuations { continuation.yield(ms) }
         }
         func finishTrips() {

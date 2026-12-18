@@ -446,8 +446,8 @@ final class SettingsStatsPresentationTests: RecordedCase {
             let host = "latency-presentation"
             let uid: UInt32 = 1000
             let supportsStatistics = true
-            var continuation: AsyncStream<UInt32>.Continuation?
-            func trips() -> AsyncStream<UInt32>? {
+            var continuation: AsyncStream<UInt32?>.Continuation?
+            func trips() -> AsyncStream<UInt32?>? {
                 AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation = $0 }
             }
             func measuredSample() async throws -> SSHStatisticsSample? {
@@ -1252,7 +1252,7 @@ private struct GlyphPopoverFixture: View {
     let uid: UInt32 = 1000
     let supportsStatistics = true
     var tripSubscriptions = 0
-    func trips() -> AsyncStream<UInt32>? {
+    func trips() -> AsyncStream<UInt32?>? {
         tripSubscriptions += 1
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { $0.yield(12) }
     }

@@ -11,7 +11,7 @@ protocol TerminalEngine: AnyObject {
     /// Every renderer follows settings changes, including helper-owned panes. The registration is weak.
     func register(_ backend: any TerminalBackend)
     /// A read-only terminal showing `history` with no process (a restored or gone tab).
-    func preview(renderer: NSView, scale: Double, history: [UInt8]) -> (any TerminalBackend)?
+    func preview(view: TerminalView, renderer: NSView, scale: Double, history: [UInt8]) -> (any TerminalBackend)?
 }
 
 /// The terminal behind a TerminalView. TerminalView owns input, geometry and presentation; the

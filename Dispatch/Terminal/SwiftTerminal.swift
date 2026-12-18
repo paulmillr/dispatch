@@ -22,8 +22,8 @@ final class SwiftEngine: TerminalEngine {
 
     func register(_ backend: any TerminalBackend) { backends.add(backend) }
 
-    func preview(renderer: NSView, scale: Double, history: [UInt8]) -> (any TerminalBackend)? {
-        guard let backend = SwiftBackend(config: config, renderer: renderer, scale: scale, history: history) else { return nil }
+    func preview(view: TerminalView, renderer: NSView, scale: Double, history: [UInt8]) -> (any TerminalBackend)? {
+        guard let backend = SwiftBackend(config: config, view: view, renderer: renderer, scale: scale, history: history) else { return nil }
         register(backend)
         return backend
     }
@@ -56,6 +56,7 @@ final class SwiftEngine: TerminalEngine {
 @MainActor
 final class SwiftBackend: TerminalBackend {
     let session: Session
+    private let host: PreviewHost
     private let renderer: NSView
     /// The display the view was last on (setDisplayID).
     private var display: UInt32?
@@ -63,12 +64,15 @@ final class SwiftBackend: TerminalBackend {
     private var paceObserver: NSObjectProtocol?
 
     /// A read-only preview terminal showing `history`.
-    init?(config: Config, renderer: NSView, scale: Double, history: [UInt8]? = nil) {
+    init?(config: Config, view: TerminalView? = nil, renderer: NSView, scale: Double, history: [UInt8]? = nil) {
         guard let session = try? Session(config: config, scale: scale, machine: System.machine.launch) else { return nil }
-        (self.session, self.renderer) = (session, renderer)
+        (self.session, self.renderer, self.host) = (session, renderer, PreviewHost(view: view))
         // Layer-hosting, like Ghostty's renderer view.
         session.host(in: renderer)
         if let history { session.locked { history.withUnsafeBufferPointer { session.surface.feed($0) } } }
+        // Attach the host after replaying saved history so replayed control sequences do not trigger side effects,
+        // while interactive copy, search, scrollbar updates and link hover/open continue to work.
+        session.locked { session.surface.host = host }
         // Output alone draws at the motion policy's terminal pace; input at the display's.
         session.outputFramesPerSecond = MotionRate.terminalOutput
         paceObserver = NotificationCenter.default.addObserver(forName: MotionRate.changed, object: nil, queue: .main) { [weak self] _ in
@@ -175,4 +179,45 @@ enum TerminalLinkPolicy {
         opener.arguments = [value]
         try? opener.run()
     }
+}
+
+/// Host callbacks for read-only restored/gone preview surfaces: copy, search, scrollbar and link hover/open.
+private final class PreviewHost: SurfaceHost {
+    weak var view: TerminalView?
+
+    init(view: TerminalView?) { self.view = view }
+
+    func perform(_ action: SurfaceAction) -> Bool {
+        let text = { (bytes: [UInt8]) in String(decoding: bytes, as: UTF8.self) }
+        let event: TerminalEvent
+        switch action {
+        case .startSearch(let needle): event = .startSearch(text(needle))
+        case .endSearch: event = .endSearch
+        case .searchTotal(let n): event = .searchTotal(n)
+        case .searchSelected(let n): event = .searchSelected(n)
+        case .scrollbar(let s): event = .scrollbar(TerminalScrollState(total: UInt64(s.total), offset: UInt64(s.offset), visible: UInt64(s.len)))
+        case .mouseShape(let shape): event = .mouseShape(shape.name)
+        case .mouseOverLink(let url): event = .linkHover(url.isEmpty ? nil : text(url))
+        case .openURL(let kind, let url) where kind == .osc8:
+            let target = text(url), view = view
+            DispatchQueue.main.async { MainActor.assumeIsolated { TerminalLinkPolicy.openHyperlink(target, from: view) } }
+            return true
+        default: return false
+        }
+        view?.handle(event)
+        return true
+    }
+
+    func setClipboard(_ location: SurfaceMessage.Clipboard, _ contents: [ClipboardContent], confirm: Bool) {
+        guard !confirm, let content = contents.first(where: { $0.mime == Array("text/plain".utf8) }) else { return }
+        TerminalClipboard.write(String(decoding: content.data, as: UTF8.self))
+    }
+
+    func clipboardRequest(_ location: SurfaceMessage.Clipboard, _ request: ClipboardRequest, mimes: [[UInt8]], list: Bool) -> ClipboardReadResult {
+        .unsupported
+    }
+
+    func open(_ kind: SurfaceAction.OpenKind, _ url: [UInt8]) throws { throw CocoaError(.featureUnsupported) }
+
+    func exists(_ path: [UInt8]) -> Bool { false }
 }

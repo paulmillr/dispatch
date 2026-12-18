@@ -1,7 +1,7 @@
+import DispatchLink
 import Foundation
 import os
 #if DEBUG || DISPATCH_BENCHMARK
-import DispatchLink
 import DispatchWire
 
 /// The app's side of captures (spec "Protocol": Swift does not implement captures; its own I/O goes to the helper as

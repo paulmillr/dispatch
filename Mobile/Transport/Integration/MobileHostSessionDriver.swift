@@ -4,6 +4,7 @@ import Synchronization
 
 /// The hosts part opens the route (ssh.open over the helper's in-process ssh); the app answers what the login asks.
 struct MobileHostSessionDriver: HostSessionDriver {
+    private final class ReceivedFlag: Sendable { let value = Atomic(false) }
     var pushesChatList: Bool { true }
     var open: @Sendable (HostRecord, HostSessionContext) async throws -> AppHelper.Host = MobileHostSessionDriver.login
     /// The host's stored key material goes to the shared helper, which owns parsing, hardware access and signing.
@@ -179,10 +180,27 @@ struct MobileHostSessionDriver: HostSessionDriver {
                 case nil: break
                 }
                 // The host's latency (upstream's .latency): the round trip its helper pushes (ssh.rtt), while connected.
-                group.addTask { for await ms in Stats.trips(route: opened.route) { events.yield(.latency(.milliseconds(Int(ms)))) } }
+                group.addTask {
+                    for await ms in Stats.trips(route: opened.route) {
+                        events.yield(.latency(ms.map { .milliseconds(Int($0)) }))
+                    }
+                }
                 // The host's chat list, pushed on every change over the route's shared `.list` subscription. Apart from
-                // the group: a host whose list cannot be followed still serves.
-                let pushes = Task { await MobileParts.lists(opened.route) { events.yield(.chatList($0)) } }
+                // the group: a host whose list cannot be followed still serves, and retries with backoff while connected.
+                let pushes = Task {
+                    var backoff: Duration = .seconds(1)
+                    while !Task.isCancelled {
+                        let received = ReceivedFlag()
+                        await MobileParts.lists(opened.route) { list in
+                            received.value.store(true, ordering: .relaxed)
+                            events.yield(.chatList(list))
+                        }
+                        guard !Task.isCancelled else { break }
+                        if received.value.load(ordering: .relaxed) { backoff = .seconds(1) }
+                        do { try await Task.sleep(for: backoff) } catch { break }
+                        backoff = min(backoff * 2, .seconds(30))
+                    }
+                }
                 defer { pushes.cancel() }
                 await group.next()
                 group.cancelAll()

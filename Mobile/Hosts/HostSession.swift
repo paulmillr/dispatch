@@ -412,7 +412,7 @@ final class HostSession: Identifiable {
             following = name
         case .latency(let value):
             guard link == .connected, mode == .helper else { return }
-            updated = System.date()
+            if value != nil { updated = System.date() }
             latency = value
         case .chatList(let list):
             guard link == .connected, mode == .helper else { return }

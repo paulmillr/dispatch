@@ -218,7 +218,7 @@ final class TerminalView: NSView {
             // the text stays saved, for the next quit, until its process starts.
             guard surface == nil, let text = TerminalRuntime.shared.restoredHistory[id] else { return }
             renderer.frame = bounds
-            surface = engine.preview(renderer: renderer, scale: window.backingScaleFactor,
+            surface = engine.preview(view: self, renderer: renderer, scale: window.backingScaleFactor,
                                      history: TerminalHistoryStore.replay(text))
             previewing = surface != nil
             updateVisibility()

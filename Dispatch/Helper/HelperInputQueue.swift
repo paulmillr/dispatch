@@ -19,6 +19,8 @@ final class HelperInputQueue<Keys: Sendable>: Sendable {
     /// The worker (running or finished): a new one starts after it, so calls never overtake.
     var tail: Task<Void, Never>?
     var running = false
+    /// Calls currently inside `send(item)` before going on the wire (kept visible to `tasks`/`sending` across `cancel()`).
+    var dispatching = 0
     var generation = 0
   }
 
@@ -28,10 +30,10 @@ final class HelperInputQueue<Keys: Sendable>: Sendable {
   private let idle: @Sendable () -> Void
   private let state = OSAllocatedUnfairLock(initialState: State())
 
-  var sending: Task<Void, Never>? { state.withLock { $0.running ? $0.tail : nil } }
+  var sending: Task<Void, Never>? { state.withLock { ($0.running || $0.dispatching > 0) ? $0.tail : nil } }
   var replies: [Task<Void, Never>] { state.withLock { $0.outstanding.map(\.reply) } }
   var tasks: [Task<Void, Never>] {
-    state.withLock { ($0.running ? [$0.tail].compactMap { $0 } : []) + $0.outstanding.map(\.reply) }
+    state.withLock { (($0.running || $0.dispatching > 0) ? [$0.tail].compactMap { $0 } : []) + $0.outstanding.map(\.reply) }
   }
 
   /// Nonisolated `Sendable` queue (used by `MobilePaneFeed`): items run strictly in order without hopping to
@@ -52,17 +54,23 @@ final class HelperInputQueue<Keys: Sendable>: Sendable {
       guard let reply = await ordered(item) else { return nil }
       return { await reply() }
     }
-    self.idle = { Task { @MainActor in idle() } }
+    self.idle = {
+      if Thread.isMainThread { MainActor.assumeIsolated { idle() } }
+      else { Task { @MainActor in idle() } }
+    }
   }
 
   /// Runs `work`, suspending until it calls `out` (or returns), and returns a reply closure awaiting its completion.
+  /// Uncancellable once started so a cancelled worker still finishes putting an in-flight call or barrier on the wire
+  /// before any successor begins.
   static func untilSent(_ work: @escaping @Sendable (_ out: @escaping @Sendable () -> Void) async -> Void) async -> SendableReply {
     let (out, went) = AsyncStream<Void>.makeStream()
+    let sent = Task { for await _ in out {} }
     let reply = Task {
       defer { went.finish() }
       await work { went.finish() }
     }
-    for await _ in out {}
+    await sent.value
     return { await reply.value }
   }
 
@@ -108,7 +116,7 @@ final class HelperInputQueue<Keys: Sendable>: Sendable {
       state.tail?.cancel()
       state.running = false
       state.generation += 1
-      return state.outstanding.isEmpty
+      return state.dispatching == 0 && state.outstanding.isEmpty
     }
     if becameIdle { idle() }
   }
@@ -119,7 +127,7 @@ final class HelperInputQueue<Keys: Sendable>: Sendable {
         guard state.generation == generation else { return (false, false) }
         guard !Task.isCancelled, !state.items.isEmpty else {
           state.running = false
-          return (false, state.outstanding.isEmpty)
+          return (false, state.dispatching == 0 && state.outstanding.isEmpty)
         }
         return (true, false)
       }
@@ -128,32 +136,42 @@ final class HelperInputQueue<Keys: Sendable>: Sendable {
         return
       }
       let passed = await gate()
-      let next: (item: Keys?, becameIdle: Bool) = state.withLock { state in
-        guard state.generation == generation else { return (nil, false) }
+      let next: (item: Keys?, dropped: Bool, becameIdle: Bool) = state.withLock { state in
+        guard state.generation == generation else { return (nil, false, false) }
         guard !Task.isCancelled, !state.items.isEmpty else {
           state.running = false
-          return (nil, state.outstanding.isEmpty)
+          return (nil, false, state.dispatching == 0 && state.outstanding.isEmpty)
         }
-        return (state.items.removeFirst(), false)
+        let item = state.items.removeFirst()
+        guard passed else { return (nil, true, false) }
+        state.dispatching += 1
+        return (item, false, false)
       }
+      if next.dropped { continue }
       guard let item = next.item else {
         if next.becameIdle { idle() }
         return
       }
-      guard passed, let reply = await send(item) else { continue }
-      state.withLock { state in
+      let reply = await send(item)
+      let becameIdle = state.withLock { state -> Bool in
+        state.dispatching -= 1
+        guard let reply else {
+          return !state.running && state.dispatching == 0 && state.outstanding.isEmpty
+        }
         state.calls += 1
         let id = state.calls
         let task = Task {
           await reply()
           let becameIdle = self.state.withLock { state -> Bool in
             state.outstanding.removeAll { $0.id == id }
-            return !state.running && state.outstanding.isEmpty
+            return !state.running && state.dispatching == 0 && state.outstanding.isEmpty
           }
           if becameIdle { self.idle() }
         }
         state.outstanding.append((id, task))
+        return false
       }
+      if becameIdle { idle() }
     }
   }
 }

@@ -35,8 +35,8 @@ enum HostSessionEvent: Sendable {
     /// The multiplexer whose topology the session follows ("tmux", "herdr"): where the host's spaces are, and where
     /// New space makes one.
     case following(String?)
-    /// A `stats.ping` round trip.
-    case latency(Duration)
+    /// A `ssh.rtt` round trip (`nil` when the helper clears its estimate).
+    case latency(Duration?)
     /// The host's chat list, pushed whenever an agent on the host changes (`chat.open` of `.list`).
     case chatList(Api.ChatList)
 }
