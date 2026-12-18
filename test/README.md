@@ -33,9 +33,10 @@ The Mac and iPhone suites can run at the same time: the Mac tests run in the Tar
 tests on host simulators (from `build/ios`, sharded over up to 8 simulators). `test/all.py` runs them together, so the
 iPhone suite (and with `--with-watch`/`--with-rust` the Watch and helper suites) finishes within the Mac VM wall time:
 
-An iPhone `--capture` can run beside the Mac suite too: it stores with the Debug helper's own build
-(`build/helper-rust/variants/local-capture`), not the shared `build/helper-rust/bin`, which the Mac suite's host Release
-build replaces.
+Start the iPhone suite once the Mac full run's host Release build has finished (`build/vm-tests/<run>/release-build.log`
+ends with the app's path): that build replaces the shared `build/helper-rust/bin`, and iPhone live cases running across
+the swap failed ("The linked helper did not start"). An iPhone `--capture` stores with the Debug helper's own build
+(`build/helper-rust/variants/local-capture`), so storing is unaffected.
 
 ```sh
 python3 test/all.py --suite full --vm dispatch-tests --shard-vm dispatch-tests-2  # Mac (2 VMs) + iPhone, concurrently
