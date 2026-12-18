@@ -265,11 +265,12 @@ final class VerticalTabsTests: RecordedCase {
             window.makeKeyAndOrderFront(nil)
             defer { window.close(); window.contentView = nil }
             var banner = NSRect.zero
-            try await TestSupport.eventually(diagnostic: "no banner, vertical tabs \(vertical), split \(split)") {
+            // Clicked once its entrance has settled (the same frame twice): mid-animation, under load, the click missed it.
+            try await TestSupport.eventually(diagnostic: "no settled banner, vertical tabs \(vertical), split \(split)") {
                 window.contentView?.layoutSubtreeIfNeeded()
                 guard let frame = PresentationTestSupport.accessibilityFrames("attention-banner", in: window).first else { return false }
-                banner = frame
-                return true
+                defer { banner = frame }
+                return frame == banner && window.isKeyWindow
             }
             try PresentationTestSupport.click(window, at: NSPoint(x: banner.midX, y: banner.midY))
             try await TestSupport.eventually(diagnostic: "the banner stayed, vertical tabs \(vertical), split \(split): active \(String(describing: workspace.activeSurfaceID)), banner \(String(describing: controller.attention.banner?.id))") {
