@@ -610,7 +610,7 @@ final class ChatTests: RecordedCase {
         let session = coordinator.session(for: System.uuid())
         session.sessionID = System.uuid().uuidString
         session.discoveryBlocked = true
-        session.status = "Herdr connection closed."
+        session.status = "The connection closed."
         XCTAssertTrue(coordinator.canEnterChat(session))
         XCTAssertTrue(coordinator.chatAvailabilityHint(session).contains("sending paused"))
         session.active = true

@@ -176,7 +176,7 @@ final class SSHConsentPresentationTests: RecordedCase {
         XCTAssertFalse(none?.selectedFeatures.contains(.hooks) ?? true, "No agent means no hook permission")
         XCTAssertFalse(none?.selectedFeatures.contains(.chat) ?? true, "No agents means no Chat either")
         XCTAssertFalse(none?.capabilities.contains { $0.hasPrefix("agent.") } ?? true)
-        XCTAssertTrue(none?.selectedFeatures.isSuperset(of: [.tmux, .herdr]) == true, "tmux and herdr come with the helper")
+        XCTAssertTrue(none?.selectedFeatures.contains(.tmux) == true, "tmux comes with the helper")
         let ordinary = try await prompt { _, buttons in
             try click("Upload the Dispatch helper", buttons)
             try click("Connect", buttons)
@@ -436,27 +436,25 @@ final class SSHConsentPresentationTests: RecordedCase {
     }
 
     func testMixedConnectionsRequireEveryNativeFeatureBeforeReconnect() async throws {
-        for requirements: Set<HostIntegrationFeature> in [[.herdr], [.tmux, .herdr]] {
-            var reconnects = 0
-            // An older saved grant without the native features cannot reconnect
-            // those sessions until the helper's implied features are restored.
-            let saved = HostGrant(helperEnabled: true, features: Set(HostIntegrationFeature.allCases).subtracting([.tmux, .herdr]))
-            let result = try await prompt(current: saved,
-                reconnect: { reconnects += 1 }, reconnectRequirements: requirements,
-                activeGrants: [.init(helperEnabled: true, features: Set(HostIntegrationFeature.allCases)),
-                               .init(helperEnabled: true, features: requirements)]) { _, buttons in
-                let reconnect = try XCTUnwrap(buttons.first { $0.title == "Save & reconnect" })
-                XCTAssertFalse(reconnect.isHidden, "An upgrade needed by one connection must not be hidden by another's full grant")
-                XCTAssertFalse(reconnect.isEnabled)
-                reconnect.performClick(nil)
-                XCTAssertEqual(reconnects, 0)
-                try click("Use defaults", buttons)
-                XCTAssertTrue(reconnect.isEnabled)
-                try click("Save & reconnect", buttons)
-            }
-            XCTAssertEqual(reconnects, 1)
-            XCTAssertEqual(result?.selectedFeatures, HostIntegrationDraft.defaultFeatures)
+        var reconnects = 0
+        // An older saved grant without tmux cannot reconnect its sessions
+        // until the helper's implied feature is restored.
+        let saved = HostGrant(helperEnabled: true, features: Set(HostIntegrationFeature.allCases).subtracting([.tmux]))
+        let result = try await prompt(current: saved,
+            reconnect: { reconnects += 1 }, reconnectRequirements: [.tmux],
+            activeGrants: [.init(helperEnabled: true, features: Set(HostIntegrationFeature.allCases)),
+                           .init(helperEnabled: true, features: [.tmux])]) { _, buttons in
+            let reconnect = try XCTUnwrap(buttons.first { $0.title == "Save & reconnect" })
+            XCTAssertFalse(reconnect.isHidden, "An upgrade needed by one connection must not be hidden by another's full grant")
+            XCTAssertFalse(reconnect.isEnabled)
+            reconnect.performClick(nil)
+            XCTAssertEqual(reconnects, 0)
+            try click("Use defaults", buttons)
+            XCTAssertTrue(reconnect.isEnabled)
+            try click("Save & reconnect", buttons)
         }
+        XCTAssertEqual(reconnects, 1)
+        XCTAssertEqual(result?.selectedFeatures, HostIntegrationDraft.defaultFeatures)
     }
 
     func testReconnectRevalidatesNativeRequirementsAtActivation() async throws {

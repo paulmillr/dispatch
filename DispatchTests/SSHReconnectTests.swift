@@ -89,7 +89,7 @@ final class SSHReconnectTests: RecordedCase {
         defer { AppReplay.retire { _ = workspace.spaces } }
         defer { AppReplay.retire { controller.stop() } }
         controller.attempt = { recipe in
-            if recipe.connection == recipes[1].connection { throw HerdrFailure("Missing native session") }
+            if recipe.connection == recipes[1].connection { throw ShownFailure("Missing native session") }
         }
         controller.reconnect(hostID: recipes[0].host, sourceSurfaceID: recipes[0].origin)
         try await TestSupport.eventually { controller.states.values.allSatisfy { !$0.reconnecting } }
@@ -184,7 +184,7 @@ final class SSHReconnectTests: RecordedCase {
         let recipe = recipes[0]
         let disconnectedAt = controller.states[recipe.connection]?.disconnectedAt
         XCTAssertNotNil(disconnectedAt)
-        controller.attempt = { _ in throw HerdrFailure("Connection reset by peer") }
+        controller.attempt = { _ in throw ShownFailure("Connection reset by peer") }
         controller.reconnect(hostID: recipe.host, sourceSurfaceID: recipe.origin)
         try await TestSupport.eventually { controller.states[recipe.connection]?.error != nil }
         XCTAssertEqual(controller.states[recipe.connection]?.attempts, 1)
@@ -425,22 +425,22 @@ extension SSHReconnectTests {
         XCTAssertTrue(SSHAutomaticFailure.retries(after: SSHAutomaticFailure.interrupted("setup timed out")))
         XCTAssertFalse(SSHAutomaticFailure.retries(after: SSHAutomaticFailure.refused("Permission denied (publickey).")))
         XCTAssertFalse(SSHAutomaticFailure.retries(after: CancellationError()))
-        XCTAssertFalse(SSHAutomaticFailure.retries(after: HerdrFailure("The SSH launcher has closed.")))
+        XCTAssertFalse(SSHAutomaticFailure.retries(after: ShownFailure("The SSH launcher has closed.")))
 
         for error: any Error in [
             SSHRecoveryIncomplete("The SSH shell reconnected, but its retained terminal spaces did not restore."),
             SSHRecoveryIncomplete("The replacement SSH shell did not start. Retry to reconnect."),
             SSHSetupFailure.permanent("SSH integration setup timed out.", reason: SSHSetupFailure.timedOut),
-            HerdrFailure(SSHTimeout.message), HerdrFailure(SSHCommand.timedOut),
-            HerdrFailure(SSHCommand.stalled(25)),
+            ShownFailure(SSHTimeout.message), ShownFailure(SSHCommand.timedOut),
+            ShownFailure(SSHCommand.stalled(25)),
         ] {
             XCTAssertTrue(SSHAutomaticFailure.transient(error), "\(error)")
         }
         for error: any Error in [
             CancellationError(),
             SSHSetupFailure.permanent("Could not identify the SSH host platform.", reason: "unknown host platform"),
-            HerdrFailure("The authenticated host changed or the retained tabs were closed."),
-            HerdrFailure("The SSH account or configuration changed. Open a new connection for the changed identity."),
+            ShownFailure("The authenticated host changed or the retained tabs were closed."),
+            ShownFailure("The SSH account or configuration changed. Open a new connection for the changed identity."),
             SSHAutomaticFailure.refused("Its SSH login tab is closed. Reconnect to log in again."),
         ] {
             XCTAssertFalse(SSHAutomaticFailure.transient(error), "\(error)")

@@ -10,7 +10,7 @@ final class TabMenuUITests: XCTestCase {
 
     private func launch(_ segment: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-DispatchTabsSample", "YES", "-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", segment,
+        app.launchArguments = ["-DispatchTabsSample", "YES", "-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", segment,
                                "-appearance", "dark"]
         app.launch()
         return app

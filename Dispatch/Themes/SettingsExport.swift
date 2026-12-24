@@ -137,7 +137,7 @@ enum SettingsExport {
         "restoreTerminalOutput": "Reopen history", "enableDiagnostics": "Diagnostics",
         "liquidGlass": "Liquid Glass",
         "hostColors": "Host colors", "showHostColors": "Color-code remote hosts", "animations": "Enable animations", "textContrast": "Improve text contrast",
-        "colorVision": "Colorblind-friendly", "terminalOpacity": "Terminal opacity", "spaces": "Tmux & herdr sessions as spaces",
+        "colorVision": "Colorblind-friendly", "terminalOpacity": "Terminal opacity", "spaces": "Tmux sessions as spaces",
         "enableKittyGraphics": "Kitty graphics", "filesEnabled": "Files", "filesDragAndDrop": "Drag and drop",
         "filesPreviews": "File previews", "gitEnabled": "Git", "chatSendWhileWorking": "While the agent works",
         "chatAgentStart": "Open agents in", "chatToolSteps": "Tool steps",

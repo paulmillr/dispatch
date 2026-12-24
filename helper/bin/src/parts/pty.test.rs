@@ -938,7 +938,7 @@ fn resize_reports_the_exact_rewrapped_history() {
             expected.retain(|range| range.end > start);
             let mut view = state(&p.term, None, false);
             view.history_reflow = expected.clone();
-            assert_eq!(p.reflow.state(&p.term, None, false, None), view);
+            assert_eq!(p.reflow.state(&p.term, None, false), view);
         }
     });
 }

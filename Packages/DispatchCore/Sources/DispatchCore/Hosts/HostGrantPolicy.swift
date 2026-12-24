@@ -81,7 +81,7 @@ public struct HostIntegrationScope: Hashable, Codable, Sendable {
 /// Independently selected helper features. Single canonical capability mapping shared by Mac and iOS.
 public enum HostIntegrationFeature: String, Codable, CaseIterable, Sendable {
     /// `files` lists, reads and copies out; `filesWrite` adds writing into the account's files (copy in, drop, paste).
-    case statistics, files, filesWrite, chat, hooks, git, tmux, herdr, udp
+    case statistics, files, filesWrite, chat, hooks, git, tmux, udp
 
     public var title: String {
         switch self {
@@ -92,7 +92,6 @@ public enum HostIntegrationFeature: String, Codable, CaseIterable, Sendable {
         case .hooks: "Agent hooks"
         case .git: "Git metadata"
         case .tmux: "tmux control mode"
-        case .herdr: "herdr socket"
         case .udp: "UDP transport"
         }
     }
@@ -106,7 +105,6 @@ public enum HostIntegrationFeature: String, Codable, CaseIterable, Sendable {
         case .hooks: "attention · notifications"
         case .git: "branch · status"
         case .tmux: "sessions → tabs"
-        case .herdr: "follow sessions"
         case .udp: "opens a UDP port on the host"
         }
     }
@@ -120,7 +118,6 @@ public enum HostIntegrationFeature: String, Codable, CaseIterable, Sendable {
         case .chat: [Capability.agentInspect, Capability.agentVersion, Capability.agentSubmit, Capability.agentEvents, Capability.agentQueue, Capability.agentSide, Capability.backendRegister]
         case .hooks: [Capability.hooksConfigure, Capability.agentPi, Capability.agentPiConfigure, Capability.backendRegister]
         case .tmux: [Capability.tmuxPane, Capability.backendRegister]
-        case .herdr: [Capability.herdrStart, Capability.herdrRpc, Capability.herdrTerminal, Capability.backendRegister]
         case .udp: [Capability.udp]
         }
     }
@@ -129,6 +126,11 @@ public enum HostIntegrationFeature: String, Codable, CaseIterable, Sendable {
     public static let baseCapabilities: Set<String> = [
         Capability.hostIdentity, Capability.shellLifecycle, Capability.cancel, Capability.events, Capability.inputWindow,
     ]
+
+    /// Capabilities the protocol still names for a multiplexer Dispatch no longer supports: never granted, and dropped
+    /// from saved grants.
+    static let retiredCapabilities: Set<String> = [Capability.herdrStart, Capability.herdrRpc, Capability.herdrTerminal]
+    static let retiredFeature = "herdr"
 }
 
 /// Canonical capability grant for a remote helper session, shared across Mac and iOS.
@@ -153,7 +155,7 @@ public struct HostGrant: Codable, Equatable, Sendable {
         guard profile != .ordinary else { return [] }
         var values: Set<String> = HostIntegrationFeature.baseCapabilities.union(HostIntegrationFeature.statistics.capabilities)
         if profile == .full {
-            values = Set(Capability.all).subtracting([Capability.udp])
+            values = Set(Capability.all).subtracting(HostIntegrationFeature.retiredCapabilities).subtracting([Capability.udp])
             if !hooks {
                 let others = HostIntegrationFeature.allCases.filter { $0 != .hooks }
                     .reduce(into: Set<String>()) { $0.formUnion($1.capabilities) }
@@ -192,7 +194,6 @@ public struct HostGrant: Codable, Equatable, Sendable {
         let groups: [(String, String)] = [
             (Capability.statsSample, "Stats"),
             (Capability.tmuxPane, "tmux"),
-            (Capability.herdrRpc, "herdr"),
             (Capability.agentInspect, "Chat"),
             (Capability.hooksConfigure, "Hooks"),
             (Capability.fileRead, "File reads"),
@@ -275,14 +276,27 @@ public struct HostGrant: Codable, Equatable, Sendable {
         hooks = try values.decode(Bool.self, forKey: .hooks)
         let stored = try values.decode(Int.self, forKey: .revision)
         revision = (1...2).contains(stored) ? Self.currentRevision : stored
-        var features = try values.decodeIfPresent(Set<HostIntegrationFeature>.self, forKey: .features)
-        var capabilities = try values.decode(Set<String>.self, forKey: .capabilities)
+        // A saved grant with the retired feature is the same grant without it, so its host is not asked about again.
+        let names = try values.decodeIfPresent(Set<String>.self, forKey: .features)
+        var features = try names.map { names in
+            Set(try names.subtracting([HostIntegrationFeature.retiredFeature]).map { name in
+                guard let feature = HostIntegrationFeature(rawValue: name) else {
+                    throw DecodingError.dataCorruptedError(forKey: .features, in: values, debugDescription: "Unknown feature \(name)")
+                }
+                return feature
+            })
+        }
+        var capabilities = try values.decode(Set<String>.self, forKey: .capabilities).subtracting(HostIntegrationFeature.retiredCapabilities)
+        if names?.contains(HostIntegrationFeature.retiredFeature) == true,
+           features?.contains(where: { $0.capabilities.contains(Capability.backendRegister) }) == false {
+            capabilities.remove(Capability.backendRegister)
+        }
         // Files granted writing before copying in was its own feature: keep what the user allowed.
         if features?.contains(.files) == true, capabilities.contains(Capability.fileWrite) { features?.insert(.filesWrite) }
         // 0.1.11's grants (revision 1) had no UDP and gain none: UDP is the user's choice per host, never a default.
         if (1...2).contains(stored), var selected = features {
             // Old automatic grants were indistinguishable from manually choosing every feature.
-            if selected == Set(HostIntegrationFeature.allCases) {
+            if selected == Set(HostIntegrationFeature.allCases), names?.contains(HostIntegrationFeature.retiredFeature) == true {
                 selected.remove(.udp)
                 capabilities.remove(Capability.udp)
             }
@@ -387,7 +401,7 @@ public struct HostIntegrationDraft: Equatable, Sendable {
     /// What Stats leaves running on the host, said wherever the Mac offers it (docs/security.md, Stats recorder).
     public static let statsNote = "With Stats on, the host keeps recording its last 15 minutes of CPU, memory and disk use for up to 24 hours after you disconnect."
 
-    public static let implied: Set<HostIntegrationFeature> = [.tmux, .herdr]
+    public static let implied: Set<HostIntegrationFeature> = [.tmux]
     public private(set) var helper: Bool
     public private(set) var checked: Set<Choice>
     /// Older grants may lack implied features; keep them as saved until the
@@ -395,7 +409,7 @@ public struct HostIntegrationDraft: Equatable, Sendable {
     private var implied: Set<HostIntegrationFeature>
 
     /// What a new host's sheet starts with: everything but UDP, which the user turns on per host.
-    public static let defaultFeatures: Set<HostIntegrationFeature> = [.statistics, .files, .filesWrite, .chat, .hooks, .git, .tmux, .herdr]
+    public static let defaultFeatures: Set<HostIntegrationFeature> = [.statistics, .files, .filesWrite, .chat, .hooks, .git, .tmux]
 
     public init(current: HostGrant?, agents: [HostHookAgent: Bool]) {
         let features = current?.selectedFeatures ?? Self.defaultFeatures

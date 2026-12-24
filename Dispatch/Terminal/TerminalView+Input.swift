@@ -6,7 +6,7 @@ import Term
 extension TerminalView {
     /// Offline, or gone from its server (`TerminalTab.gone`, read-only for good).
     var inputParked: Bool {
-        inputSuspensions > 0 || TerminalRuntime.shared.hosts.reconnect.state(for: id) != nil
+        TerminalRuntime.shared.hosts.reconnect.state(for: id) != nil
             || TerminalRuntime.shared.workspace?.isGone(id) == true
     }
 
@@ -39,10 +39,8 @@ extension TerminalView {
     }
 
     override func keyDown(with event: NSEvent) {
-        // While input is suspended keys are held (sendKey), not acted on here.
-        let holding = inputSuspensions > 0
-        if !holding, surface != nil, !hasMarkedText(), TerminalRuntime.shared.workspace?.prefixKeys.handle(event, surface: id) == true { return }
-        if !holding, inputParked, event.keyCode == 36 || event.keyCode == 76,
+        if surface != nil, !hasMarkedText(), TerminalRuntime.shared.workspace?.prefixKeys.handle(event, surface: id) == true { return }
+        if inputParked, event.keyCode == 36 || event.keyCode == 76,
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
             let runtime = TerminalRuntime.shared
             if let host = runtime.workspace?.hosts.terminals[id]?.host {
@@ -230,32 +228,24 @@ extension TerminalView {
     private func sendKey(_ event: TerminalKey, text: String? = nil, to surface: any TerminalBackend) {
         var key = event
         key.text = text
-        if inputSuspensions > 0 { heldKeys.append(key); return }
-        // Typing after a hand-off, while this launcher is still the one shown, follows it to the herdr pane.
-        if let target = heldTarget { target.take([key]); return }
         guard !inputParked else { return }
-        let launchesHerdr = trackTypeahead(key)
+        trackTypeahead(key)
         _ = surface.key(key)
-        if launchesHerdr { holdForHerdrLaunch() }
     }
 
-    /// Tracks the typed line; true when Return submits one that starts herdr.
-    private func trackTypeahead(_ key: TerminalKey) -> Bool {
-        guard key.action != .release, modifierForKeyCode(UInt16(clamping: key.keycode)) == nil else { return false }
+    private func trackTypeahead(_ key: TerminalKey) {
+        guard key.action != .release, modifierForKeyCode(UInt16(clamping: key.keycode)) == nil else { return }
         let plain = key.mods.intersection([.ctrl, .alt, .super]).isEmpty
         if key.keycode == 36 || key.keycode == 76 {
-            var launches = false
             // Shift- or Option-Return breaks the line in an agent's prompt; adoption checks that it did.
             if key.mods.intersection([.ctrl, .super]).isEmpty, !key.mods.intersection([.shift, .alt]).isEmpty {
                 typeahead?.append("\n")
-                return false
+                return
             }
             if plain, !key.mods.contains(.shift), let line = typeahead, !line.isEmpty, !line.contains("\n") {
                 TerminalRuntime.shared.chat.terminalSubmitted(line, tab: id)
-                launches = Self.launchesHerdr(line)
             }
             typeahead = plain && !key.mods.contains(.shift) ? "" : nil
-            return launches
         } else if key.keycode == 51, key.mods.subtracting(.capsLock).isEmpty {
             typeahead = typeahead.map { String($0.dropLast()) }
         } else if key.composing, key.text == nil {
@@ -266,13 +256,6 @@ extension TerminalView {
         } else {
             typeahead = nil
         }
-        return false
-    }
-
-    /// Whether a submitted line's last command is herdr (`...; herdr`, `/path/herdr`).
-    static func launchesHerdr(_ line: String) -> Bool {
-        let command = line.split(whereSeparator: { ";&|".contains($0) }).last?.split(separator: " ").first
-        return command.map { $0.split(separator: "/").last == "herdr" } ?? false
     }
 
     /// Erases `count` characters before the cursor, as the user's Delete key does.
@@ -375,7 +358,7 @@ extension TerminalView {
 extension TerminalView: @preconcurrency NSTextInputClient {
     func insertText(_ string: Any, replacementRange _: NSRange) {
         let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
-        guard !inputParked || inputSuspensions > 0, !text.isEmpty else { return }
+        guard !inputParked, !text.isEmpty else { return }
         unmarkText()
         if currentKeyEvent != nil {
             keyTextAccumulator.append(text)
@@ -475,7 +458,7 @@ extension TerminalView {
     }
 
     /// ⌘K and the menus' Clear Screen: not while a full-screen program shows (the engine leaves its screen alone), nor
-    /// in a tmux or herdr tab, whose history is the server's and stays there.
+    /// in a tmux tab, whose history is the server's and stays there.
     var canClearScreen: Bool {
         guard let surface, !surface.alternateScreen else { return false }
         guard let workspace = TerminalRuntime.shared.workspace,

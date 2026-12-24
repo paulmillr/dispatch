@@ -1,21 +1,23 @@
 """Captured IO failures remain separate from the actual native byte conversation."""
 import io
-import json
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 import generate
 
-RECORDS = json.loads(Path(__file__).with_name('herdr-io-error.json').read_text())
+# As `capture inspect` prints them: a connection, a request written to it, and the read that failed.
+RECORDS = [
+    ['connect', '{unix: b"/tmp/example.sock"} -> 4'],
+    ['write', '{fd: 4, length: 14} -> b"list-sessions\\n"'],
+    ['read', '{fd: 4, length: 65536} -> {kind: "error", errno: 104, code: "ConnectionReset", message: "Connection reset by peer (os error 104)"} error=104'],
+]
 ERROR = generate.value(RECORDS[2][1], generate.IO.match(RECORDS[2][1]).end())[0]
 REQUEST = generate.literal(RECORDS[1][1], generate.IO.match(RECORDS[1][1]).end())
 
 
 class Extraction(unittest.TestCase):
-    def test_producers_preserve_the_whole_error_and_do_not_invent_reply_bytes(self):
+    def test_the_producer_preserves_the_whole_error_and_do_not_invent_reply_bytes(self):
         expected = dict(op='read', fd=4, channel='control', error=ERROR, received='', written='')
         for producer, args, expected_bytes in [
-            (generate.herdr, (), [('out', 'control', REQUEST.rstrip(b'\n'))]),
             (generate.tmux, (4,), []),
         ]:
             faults = []

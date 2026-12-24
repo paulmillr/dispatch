@@ -144,15 +144,10 @@ final class MobileCompositionTests: RecordedCase {
         let session = try XCTUnwrap(app.hosts.session(studio.id))
         XCTAssertEqual(session.following, "tmux")
         XCTAssertEqual(MobileComposition.input(session).multiplexer, "tmux")
-        var record = session.host
-        record.multiplexer = .herdr
-        app.hosts.update(record)
-        XCTAssertEqual(MobileComposition.input(app.hosts.session(studio.id)!).multiplexer, "tmux",
-                       "the followed one wins until the driver follows another")
     }
 
     /// Spaces marks where a host's spaces come from (the followed multiplexer, `TabsHost.multiplexer`), and New chat's
-    /// quick menu offers the connected hosts' multiplexers, the shown one first, as holding New space does in Spaces.
+    /// quick menu offers the connected hosts with their multiplexer, as holding New space does in Spaces.
     func testTheSpacesMarkAndNewChatsQuickMenu() async throws {
         let studio = host("studio")
         let app = composition(hosts: [studio], driver: try await TestSupport.linked(hosts: [studio]))
@@ -160,14 +155,11 @@ final class MobileCompositionTests: RecordedCase {
         try await TestSupport.eventually { session.link == .connected }
         let workspace = try XCTUnwrap(app.tabs.workspace(studio.id))
         XCTAssertEqual(workspace.host.multiplexer, "tmux")
-        let tmux = MultiplexerChoice(name: "tmux", backend: 1)
-        let herdr = MultiplexerChoice(name: "herdr", backend: 2)
-        workspace.multiplexers = [herdr, tmux]
-        workspace.choice = tmux
+        workspace.choice = MultiplexerChoice(name: "tmux", backend: 1)
         let entries = app.newChatSpaces.destinations()
-        XCTAssertEqual(entries.map(\.id), ["\(studio.id.uuidString):tmux", "\(studio.id.uuidString):herdr"])
-        XCTAssertEqual(entries.map { $0.title(host: nil) }, ["studio", "studio"])
-        XCTAssertEqual(entries.map { $0.subtitle(host: nil) }, ["tmux", "Switches studio to herdr"])
+        XCTAssertEqual(entries.map(\.id), ["\(studio.id.uuidString):tmux"])
+        XCTAssertEqual(entries.map { $0.title(host: nil) }, ["studio"])
+        XCTAssertEqual(entries.map { $0.subtitle(host: nil) }, ["tmux"])
         session.disconnect()
         XCTAssertEqual(app.newChatSpaces.destinations(), [], "nothing to make a space on offline")
         XCTAssertEqual(workspace.host.multiplexer, "tmux", "the spaces kept offline are still tmux's")

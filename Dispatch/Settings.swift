@@ -249,14 +249,14 @@ struct Preferences: Codable, Equatable {
     /// The terminal's rows and chat's lines together (Settings › General › Text).
     var lineSpacing: LineSpacing = .normal
     var scrollback: Scrollback = .automatic
-    /// Which spaces answer ⌃B prefix keys: tmux and herdr spaces their own tool's, native spaces tmux's. Native
+    /// Which spaces answer ⌃B prefix keys: tmux spaces their server's, native spaces tmux's defaults. Native
     /// spaces are left out by default because ⌃B is a shell and editor key there.
     var prefixKeys: PrefixSpaces = .multiplexers
     /// The modifiers for choosing spaces, tabs and layouts with the digit keys.
     var keyGroups: KeyGroups = KeyGroups()
     var enableDiagnostics: Bool = false
     var hideSingleSpace: Bool = true
-    /// Vertical tabs: no tab strips. The sidebar goes into the shown space and lists its tabs (a tmux or herdr space's
+    /// Vertical tabs: no tab strips. The sidebar goes into the shown space and lists its tabs (a tmux space's
     /// windows, their panes a line each), with Back to the spaces; each pane keeps a title row for its tab.
     var verticalTabs: Bool = false
     /// Per multiplexer (the helper's name): open its sessions started in terminals as spaces.
@@ -437,7 +437,8 @@ struct Preferences: Codable, Equatable {
         enableDiagnostics = try fields.decodeIfPresent(Bool.self, forKey: .enableDiagnostics) ?? false
         hideSingleSpace = try fields.decodeIfPresent(Bool.self, forKey: .hideSingleSpace) ?? hideSingleSpace
         verticalTabs = try fields.decodeIfPresent(Bool.self, forKey: .verticalTabs) ?? verticalTabs
-        spaces = try fields.decodeIfPresent([String: Bool].self, forKey: .spaces) ?? [:]
+        // Settings saved while Dispatch supported herdr can still name it.
+        spaces = (try fields.decodeIfPresent([String: Bool].self, forKey: .spaces) ?? [:]).filter { $0.key != "herdr" }
         enableKittyGraphics = try fields.decodeIfPresent(Bool.self, forKey: .enableKittyGraphics) ?? enableKittyGraphics
         startingDirectory = try fields.decodeIfPresent(String.self, forKey: .startingDirectory) ?? startingDirectory
         shell = try fields.decodeIfPresent(String.self, forKey: .shell) ?? shell

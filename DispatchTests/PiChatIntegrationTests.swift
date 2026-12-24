@@ -6,7 +6,6 @@ import XCTest
 @MainActor
 final class PiChatIntegrationTests: RecordedCase {
     func testTmuxPiChatTransport() async throws { try await transport("tmux") }
-    func testHerdrPiChatTransport() async throws { try await transport("herdr") }
 
     /// Dispatch's extension does nothing in a Pi outside the terminals Dispatch can show (none of bridge.js `terminals`
     /// set, as in another terminal app's plain shell): no session record and no socket. The same Pi in a Dispatch
@@ -43,7 +42,7 @@ final class PiChatIntegrationTests: RecordedCase {
             let terminal = try XCTUnwrap(runtime.views[id])
             runtime.chat.session(for: id).manualViewChoice = true
             TerminalTestSupport.send((prefix + ["python3", CodexTestSupport.root.appendingPathComponent("scripts/pi_fixture.py").path,
-                "--state", state.path, "--pi", pi, "--integration", "--home", home.path]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+                "--state", state.path, "--pi", pi, "--integration", "--home", home.path]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(20), diagnostic: terminal.agentMenuScreen) {
                 terminal.foregroundPID > 1 && terminal.foregroundPID <= UInt64(Int32.max)
                     && AgentProcess.capture(pid_t(terminal.foregroundPID)) != nil
@@ -51,8 +50,8 @@ final class PiChatIntegrationTests: RecordedCase {
             }
             return terminal.foregroundPID
         }
-        let names = ["DISPATCH_TMUX_CREATION", "DISPATCH_HERDR_TAB", "DISPATCH_HELPER_ENDPOINT", "DISPATCH_SSH_SESSION",
-                     "DISPATCH_RENDERER_TAB", "DISPATCH_PI_OWNED", "TMUX", "HERDR_ENV"]
+        let names = ["DISPATCH_TMUX_CREATION", "DISPATCH_HELPER_ENDPOINT", "DISPATCH_SSH_SESSION",
+                     "DISPATCH_RENDERER_TAB", "DISPATCH_PI_OWNED", "TMUX"]
         let outside = try await start(["env"] + names.flatMap { ["-u", $0] })
         app.workspace.newTab()
         let inside = try await start([])
@@ -224,7 +223,7 @@ final class PiChatIntegrationTests: RecordedCase {
                             "--state", state.path, "--pi", pi,
                             "--extension", CodexTestSupport.root.appendingPathComponent("helper/bin/src/parts/chat/pi.js").path]
                 if let resume { args += ["--session", resume] }
-                TerminalTestSupport.send(args.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+                TerminalTestSupport.send(args.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
                 try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Pi discovery: \(session.status ?? "none")\n\(terminal.agentMenuScreen)") {
                     session.active && session.agentID == "pi" && session.sessionID != nil && !session.loadingHistory && !session.busy
                 }
@@ -368,18 +367,7 @@ final class PiChatIntegrationTests: RecordedCase {
         runtime.chat = ChatCoordinator(enabled: true)
         defer { AppReplay.retire { runtime.chat = previous } }
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
-        let socket = state.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire { if backend == "herdr" { _ = try? await HerdrSocket(path: socket).request("server.stop") } } }
-        if backend == "tmux" {
-            try await app.attach(); try await app.ready()
-        } else {
-            let id = try XCTUnwrap(app.workspace.activeSurfaceID)
-            try await app.wait { runtime.views[id]?.surface != nil }
-            let terminal = try XCTUnwrap(runtime.views[id])
-            TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(state.path)
-                + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: terminal)
-            try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
-        }
+        try await app.attach(); try await app.ready()
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
@@ -387,7 +375,7 @@ final class PiChatIntegrationTests: RecordedCase {
         session.manualViewChoice = true
         TerminalTestSupport.send(["python3", CodexTestSupport.root.appendingPathComponent("scripts/pi_fixture.py").path,
             "--state", state.path, "--pi", pi, "--extension", CodexTestSupport.root.appendingPathComponent("helper/bin/src/parts/chat/pi.js").path]
-            .map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            .map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             session.active && session.agentID == "pi" && !session.loadingHistory && !session.busy && session.sessionID != nil
         }

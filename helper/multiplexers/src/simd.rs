@@ -1,4 +1,4 @@
-//! The byte-heavy steps, two ways: `plain` (the reference) and the vector path (`find`, `unescape`, `base64`), which
+//! The byte-heavy steps, two ways: `plain` (the reference) and the vector path (`find`, `unescape`), which
 //! uses SSE2 on x86_64 and NEON on aarch64 (both always present there) and is plain elsewhere. Vectors take 16 bytes
 //! at a time; what is left at the end goes the plain way. `positions` and `splitn` are built on `find`'s.
 use crate::Error;
@@ -83,46 +83,6 @@ pub fn unescape(src: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
     plain::unescape(&src[from..], out).inspect_err(|_| out.truncate(start))
 }
 
-/// Standard base64 with padding, appended to `out`. On error nothing is appended.
-pub fn base64(src: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
-    if !src.len().is_multiple_of(4) {
-        return Err(Error::Malformed);
-    }
-    let start = out.len();
-    // The last group may hold padding: it goes the plain way.
-    let blocks = src.len().saturating_sub(4) / 16;
-    out.reserve(blocks * 12 + 4);
-    let mut to = start;
-    for block in 0..blocks {
-        // SAFETY: 16 bytes are read inside `src`; 12 (plus 4 scratch) written inside the reserved room.
-        if !unsafe { vector::base64(src.as_ptr().add(block * 16), out.as_mut_ptr().add(to)) } {
-            return Err(Error::Malformed);
-        }
-        to += 12;
-    }
-    // SAFETY: every byte up to `to` was written above.
-    unsafe { out.set_len(to) };
-    plain::base64(&src[blocks * 16..], out).inspect_err(|_| out.truncate(start))
-}
-
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// Standard base64 with padding (small inputs: typed bytes).
-pub fn encode(src: &[u8], out: &mut Vec<u8>) {
-    for chunk in src.chunks(3) {
-        let value = chunk.iter().enumerate().fold(0u32, |value, (index, byte)| {
-            value | u32::from(*byte) << (16 - 8 * index)
-        });
-        for index in 0..4 {
-            out.push(if index <= chunk.len() {
-                ALPHABET[(value >> (18 - 6 * index) & 63) as usize]
-            } else {
-                b'='
-            });
-        }
-    }
-}
-
 pub mod plain {
     use crate::Error;
 
@@ -160,49 +120,6 @@ pub mod plain {
         }
         Ok(())
     }
-    /// Each byte's value in the alphabet, 255 for none.
-    const SEXTETS: [u8; 256] = {
-        let mut table = [255u8; 256];
-        let mut index = 0;
-        while index < 64 {
-            table[super::ALPHABET[index] as usize] = index as u8;
-            index += 1;
-        }
-        table
-    };
-    fn sextet(byte: u8) -> Option<u32> {
-        Some(SEXTETS[byte as usize])
-            .filter(|value| *value < 64)
-            .map(u32::from)
-    }
-    pub fn base64(src: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
-        if !src.len().is_multiple_of(4) {
-            return Err(Error::Malformed);
-        }
-        let start = out.len();
-        let groups = src.len() / 4;
-        for (index, group) in src.chunks(4).enumerate() {
-            let padding = if index + 1 == groups {
-                group.iter().rev().take_while(|b| **b == b'=').count()
-            } else {
-                0
-            };
-            let value = group[..4 - padding.min(2)]
-                .iter()
-                .enumerate()
-                .try_fold(0u32, |value, (place, byte)| {
-                    Some(value | sextet(*byte)? << (18 - 6 * place))
-                });
-            match value.filter(|_| padding <= 2) {
-                Some(value) => out.extend_from_slice(&value.to_be_bytes()[1..4 - padding]),
-                None => {
-                    out.truncate(start);
-                    return Err(Error::Malformed);
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -230,52 +147,6 @@ mod vector {
             let bytes = _mm_loadu_si128(from.cast());
             _mm_storeu_si128(to.cast(), bytes);
             _mm_movemask_epi8(_mm_cmpeq_epi8(bytes, _mm_set1_epi8(byte as i8))) as u32
-        }
-    }
-    /// 16 base64 letters (no padding) as 12 bytes, written with 4 scratch bytes after; false when one is no letter.
-    /// SAFETY: 16 bytes readable at `from`, 16 writable at `to`.
-    #[inline(always)]
-    pub unsafe fn base64(from: *const u8, to: *mut u8) -> bool {
-        unsafe {
-            let c = _mm_loadu_si128(from.cast());
-            let within = |low: u8, high: u8| {
-                _mm_and_si128(
-                    _mm_cmpgt_epi8(c, _mm_set1_epi8(low as i8 - 1)),
-                    _mm_cmplt_epi8(c, _mm_set1_epi8(high as i8 + 1)),
-                )
-            };
-            // Each class adds its offset: A-Z -65, a-z -71, 0-9 +4, '+' +19, '/' +16.
-            let classes = [
-                (within(b'A', b'Z'), -65i8),
-                (within(b'a', b'z'), -71),
-                (within(b'0', b'9'), 4),
-                (within(b'+', b'+'), 19),
-                (within(b'/', b'/'), 16),
-            ];
-            let (mut valid, mut offset) = (_mm_setzero_si128(), _mm_setzero_si128());
-            for (mask, add) in classes {
-                valid = _mm_or_si128(valid, mask);
-                offset = _mm_or_si128(offset, _mm_and_si128(mask, _mm_set1_epi8(add)));
-            }
-            if _mm_movemask_epi8(valid) != 0xffff {
-                return false;
-            }
-            // Bytes a b c d per 32-bit lane (a lowest) -> a<<18 | b<<12 | c<<6 | d.
-            let sextets = _mm_add_epi8(c, offset);
-            let even = _mm_and_si128(sextets, _mm_set1_epi16(0x00ff));
-            let pairs = _mm_or_si128(_mm_slli_epi16(even, 6), _mm_srli_epi16(sextets, 8));
-            let words = _mm_or_si128(
-                _mm_slli_epi32(_mm_and_si128(pairs, _mm_set1_epi32(0xffff)), 12),
-                _mm_srli_epi32(pairs, 16),
-            );
-            let mut lanes = [0u32; 4];
-            _mm_storeu_si128(lanes.as_mut_ptr().cast(), words);
-            for (index, lane) in lanes.iter().enumerate() {
-                to.add(index * 3)
-                    .cast::<u32>()
-                    .write_unaligned((lane << 8).swap_bytes());
-            }
-            true
         }
     }
 }
@@ -316,48 +187,6 @@ mod vector {
             mask(vceqq_u8(bytes, vdupq_n_u8(byte)))
         }
     }
-    /// 16 base64 letters (no padding) as 12 bytes, written with 4 scratch bytes after; false when one is no letter.
-    /// SAFETY: 16 bytes readable at `from`, 16 writable at `to`.
-    #[inline(always)]
-    pub unsafe fn base64(from: *const u8, to: *mut u8) -> bool {
-        unsafe {
-            let c = vld1q_u8(from);
-            let within = |low: u8, high: u8| {
-                vandq_u8(vcgeq_u8(c, vdupq_n_u8(low)), vcleq_u8(c, vdupq_n_u8(high)))
-            };
-            let classes = [
-                (within(b'A', b'Z'), 191u8),
-                (within(b'a', b'z'), 185),
-                (within(b'0', b'9'), 4),
-                (within(b'+', b'+'), 19),
-                (within(b'/', b'/'), 16),
-            ];
-            let (mut valid, mut offset) = (vdupq_n_u8(0), vdupq_n_u8(0));
-            for (lanes, add) in classes {
-                valid = vorrq_u8(valid, lanes);
-                offset = vorrq_u8(offset, vandq_u8(lanes, vdupq_n_u8(add)));
-            }
-            if vminvq_u8(valid) == 0 {
-                return false;
-            }
-            let sextets = vreinterpretq_u32_u8(vaddq_u8(c, offset));
-            let even = vandq_u32(sextets, vdupq_n_u32(0x00ff_00ff));
-            let odd = vandq_u32(vshrq_n_u32(sextets, 8), vdupq_n_u32(0x00ff_00ff));
-            let pairs = vorrq_u32(vshlq_n_u32(even, 6), odd);
-            let words = vorrq_u32(
-                vshlq_n_u32(vandq_u32(pairs, vdupq_n_u32(0xffff)), 12),
-                vshrq_n_u32(pairs, 16),
-            );
-            let mut lanes = [0u32; 4];
-            vst1q_u32(lanes.as_mut_ptr(), words);
-            for (index, lane) in lanes.iter().enumerate() {
-                to.add(index * 3)
-                    .cast::<u32>()
-                    .write_unaligned((lane << 8).swap_bytes());
-            }
-            true
-        }
-    }
 }
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -373,13 +202,6 @@ mod vector {
         let block = unsafe { core::slice::from_raw_parts(from, 16) };
         unsafe { core::ptr::copy_nonoverlapping(from, to, 16) };
         find(block, byte, byte)
-    }
-    pub unsafe fn base64(from: *const u8, to: *mut u8) -> bool {
-        let mut out = Vec::new();
-        let ok = super::plain::base64(unsafe { core::slice::from_raw_parts(from, 16) }, &mut out)
-            .is_ok();
-        unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), to, out.len()) };
-        ok
     }
 }
 

@@ -8,8 +8,6 @@ final class SSHSubmissionIntegrationTests: RecordedCase {
     func testTmuxExitAfterPastePreservesDraftAndDoesNotSendReturnToShell() async throws { try await exitAfterPaste("tmux") }
     func testTmuxExitCommandRechecksOwnershipBeforeReturn() async throws { try await exitAfterPaste("tmux", draft: "/exit") }
     func testTmuxQuitCommandRechecksOwnershipBeforeReturn() async throws { try await exitAfterPaste("tmux", draft: "/quit") }
-    func testHerdrExitAfterPastePreservesDraftAndDoesNotSendReturnToShell() async throws { try await exitAfterPaste("herdr") }
-    func testLocalHerdrExitAfterPastePreservesDraftAndDoesNotSendReturnToShell() async throws { try await exitAfterPaste("local-herdr") }
 
     private func exitAfterPaste(_ backend: String, draft: String = "DO_NOT_RUN_THIS_IN_A_SHELL\nsecond line · λ") async throws {
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
@@ -22,35 +20,26 @@ final class SSHSubmissionIntegrationTests: RecordedCase {
         runtime.chat = ChatCoordinator(enabled: true)
         defer { AppReplay.retire { runtime.chat = previousChat } }
         let app = try await TmuxWalkthrough(autoClose: false); defer { await AppReplay.retire { await app.close() } }
-        let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let origin = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let original = try XCTUnwrap(runtime.views[origin])
-        let remote = backend != "local-herdr"
-        if remote {
-            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
-            try await TestSupport.eventually(timeout: .seconds(20)) {
-                TerminalTestSupport.loggedIn(runtime, origin)
-            }
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: original)
+        try await TestSupport.eventually(timeout: .seconds(20)) {
+            TerminalTestSupport.loggedIn(runtime, origin)
         }
         if backend == "tmux" {
-            TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: original)
+            TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: original)
             try await app.wait { app.workspace.current?.structured == true }
-        } else if backend == "herdr" || backend == "local-herdr" {
-            TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path) +
-                "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: original)
-            try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
         }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id])
         let command = ["/usr/bin/python3", CodexTestSupport.root.appendingPathComponent("scripts/submission_fixture.py").path,
-                       "--binary", binary.path, "--state", state.path].map(HerdrLaunch.quote).joined(separator: " ")
+                       "--binary", binary.path, "--state", state.path].map(ShellQuoting.quote).joined(separator: " ")
         TerminalTestSupport.send(command, to: terminal)
         let session = runtime.chat.session(for: id)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "\(session.status ?? "No submission fixture")\n\(TerminalTestSupport.screen(terminal: terminal))") {
-            session.active && (remote ? session.remoteAgent != nil : session.process != nil) &&
+            session.active && session.remoteAgent != nil &&
                 TerminalTestSupport.screen(terminal: terminal).contains("DISPATCH_EXIT_FIXTURE_READY")
         }
         let identity = session.remoteAgent
@@ -79,6 +68,6 @@ final class SSHSubmissionIntegrationTests: RecordedCase {
         XCTAssertEqual(session.draft, draft, "An incomplete checked submission must retain the draft")
         XCTAssertNotNil(session.submissionFailure, "An exit event cannot turn refused delivery into success")
         XCTAssertFalse(session.active)
-        if remote { XCTAssertEqual(session.remoteAgent?.key, try XCTUnwrap(identity).key) }
+        XCTAssertEqual(session.remoteAgent?.key, try XCTUnwrap(identity).key)
     }
 }

@@ -279,7 +279,7 @@ struct HostConnectionDetails: View {
     }
     private var backendHelp: String {
         if backends == nil { return checkingBackends ? "Checking available backends…" : "Backend availability unknown" }
-        return backendNames.isEmpty ? "No tmux or herdr backend detected" : "Available backends: " + backendNames.joined(separator: ", ")
+        return backendNames.isEmpty ? "No tmux backend detected" : "Available backends: " + backendNames.joined(separator: ", ")
     }
 
     var body: some View {
@@ -320,7 +320,7 @@ struct HostConnectionDetails: View {
 
     private var backendsValue: Text {
         if backends == nil { return Text(checkingBackends ? "checking…" : "—").foregroundColor(StatsStyle.muted) }
-        if backendNames.isEmpty { return Text("no tmux or herdr").foregroundColor(Chrome.palette.warning) }
+        if backendNames.isEmpty { return Text("no tmux").foregroundColor(Chrome.palette.warning) }
         return backendNames.dropFirst().reduce(Text(backendNames[0]).foregroundColor(StatsStyle.secondary)) {
             $0 + Text(" · ").foregroundColor(StatsStyle.muted) + Text($1).foregroundColor(StatsStyle.secondary)
         }

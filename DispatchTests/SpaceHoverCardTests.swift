@@ -151,14 +151,12 @@ final class SpaceHoverCardTests: RecordedCase {
         XCTAssertEqual(plain.line, "ssh homelab · terminal · 1 tab")
         XCTAssertFalse(plain.summary.contains("nightly"))
         for remoteHost in [false, true] {
-            for backend in ["tmux", "herdr"] {
-                var multiplexed = Space(name: backend, directory: "/stale/launch/path")
-                multiplexed.hostID = remoteHost ? host.id : .local
-                if remoteHost { multiplexed.panes[0].tabs[0].machine = .ssh(SSHShell(destination: "ops@10.0.0.12")) }
-                multiplexed.structure([multiplexed.panes[0].tabs[0]], selected: 0, backend: backend == "tmux" ? 1 : 2)
-                let details = SpaceHoverDetails.make(space: multiplexed, host: remoteHost ? host : .local, runtime: runtime)
-                XCTAssertFalse(details.summary.contains("/stale/launch/path"))
-            }
+            var multiplexed = Space(name: "tmux", directory: "/stale/launch/path")
+            multiplexed.hostID = remoteHost ? host.id : .local
+            if remoteHost { multiplexed.panes[0].tabs[0].machine = .ssh(SSHShell(destination: "ops@10.0.0.12")) }
+            multiplexed.structure([multiplexed.panes[0].tabs[0]], selected: 0)
+            let details = SpaceHoverDetails.make(space: multiplexed, host: remoteHost ? host : .local, runtime: runtime)
+            XCTAssertFalse(details.summary.contains("/stale/launch/path"))
         }
         let local = Space(name: "scratch", directory: System.home.path + "/src")
         XCTAssertEqual(SpaceHoverDetails.make(space: local, host: .local, runtime: runtime).line, "local · terminal · 1 tab")
@@ -288,15 +286,15 @@ final class SpaceHoverCardTests: RecordedCase {
         let working = try await rendered { $0.contains("Running tests") }
         XCTAssertTrue(working.contains("Running tests"))
         XCTAssertTrue(NSApp.keyWindow === key)
-        row.configuration.spaceHover = .init(remote: true, route: "ops@example.net", backend: "herdr",
+        row.configuration.spaceHover = .init(remote: true, route: "ops@example.net", backend: "tmux",
             title: "Remote workspace", activity: "Claude Code · Idle")
         row.configuration.hoverFontSize = 18
         row.hover.refresh(from: row)
         XCTAssertTrue(row.hover.panel === panel)
-        let changed = try await rendered { $0.contains("herdr") }
+        let changed = try await rendered { $0.contains("ops@example.net") }
         XCTAssertFalse(changed.contains("Remote workspace"), changed)
         XCTAssertTrue(changed.contains("ops@example.net"), changed)
-        XCTAssertTrue(changed.contains("herdr"), changed)
+        XCTAssertTrue(changed.contains("tmux"), changed)
         XCTAssertTrue(changed.contains("Idle"), changed)
         XCTAssertFalse(changed.contains("Running tests"), changed)
         XCTAssertTrue(try XCTUnwrap(window.screen).visibleFrame.contains(panel.frame))

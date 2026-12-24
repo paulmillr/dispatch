@@ -12,7 +12,7 @@ final class TabsQueryTests: RecordedCase {
         let route: UInt64 = 1
         model.workspace(TabsFixtures.host.id)?.connect(route)
         XCTAssertEqual(model.recentSpace?.name, "app")
-        model.visited(SpaceRef(host: TabsFixtures.host.id, key: "herdr:docs"))
+        model.visited(SpaceRef(host: TabsFixtures.host.id, key: "tmux:docs"))
         XCTAssertEqual(model.recentSpace?.name, "docs")
     }
 
@@ -37,9 +37,9 @@ final class TabsQueryTests: RecordedCase {
         let other = TabsHost(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000B2")!, name: "ai", tint: .purple, home: "/home/alex")
         let mine = TabsFixtures.app()
         let theirs = TopologySketch(backend: 1, first: 700, spaces: [
-            .init(key: "herdr:curves", name: "curves", tabs: [
-                .init(key: "herdr:curves:1", name: "codex", panes: [.init(key: "p:codex", cwd: "/home/alex/curves", agent: "s9")]),
-                .init(key: "herdr:curves:2", name: "btop", panes: [.init(key: "p:btop", cwd: "/home/alex")]),
+            .init(key: "tmux:curves", name: "curves", tabs: [
+                .init(key: "tmux:curves:1", name: "codex", panes: [.init(key: "p:codex", cwd: "/home/alex/curves", agent: "s9")]),
+                .init(key: "tmux:curves:2", name: "btop", panes: [.init(key: "p:btop", cwd: "/home/alex")]),
             ]),
         ])
         for (key, minutes) in [("p:claude", 1.0), ("p:dev", 5), ("p:zsh1", 30), ("p:docs", 50)] {
@@ -79,9 +79,9 @@ final class TabsQueryTests: RecordedCase {
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         // claude's newest record is older than what the phone saw in dev (5 min) and zsh (30 min).
         model.agentActivity = { _, terminal in keys[terminal] == "p:claude" ? base.addingTimeInterval(-3600) : nil }
-        let app = try XCTUnwrap(model.space(SpaceRef(host: TabsFixtures.host.id, key: "herdr:app")))
-        XCTAssertEqual(model.rows(in: app).map(\.tab.ref.key), ["herdr:app:2", "herdr:app:3", "herdr:app:1"])
-        XCTAssertEqual(model.rows(in: app, serverOrder: true).map(\.tab.ref.key), ["herdr:app:1", "herdr:app:2", "herdr:app:3"])
+        let app = try XCTUnwrap(model.space(SpaceRef(host: TabsFixtures.host.id, key: "tmux:app")))
+        XCTAssertEqual(model.rows(in: app).map(\.tab.ref.key), ["tmux:app:2", "tmux:app:3", "tmux:app:1"])
+        XCTAssertEqual(model.rows(in: app, serverOrder: true).map(\.tab.ref.key), ["tmux:app:1", "tmux:app:2", "tmux:app:3"])
     }
 
     /// By time, a tab whose agent works comes first, though its newest record is the space's oldest; the rest by
@@ -91,9 +91,9 @@ final class TabsQueryTests: RecordedCase {
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         model.agentActivity = { _, terminal in keys[terminal] == "p:claude" ? base.addingTimeInterval(-3600) : nil }
         model.status = { _, terminal in keys[terminal] == "p:claude" ? TabsStatus(text: "working", since: base.addingTimeInterval(-600)) : nil }
-        let app = try XCTUnwrap(model.space(SpaceRef(host: TabsFixtures.host.id, key: "herdr:app")))
-        XCTAssertEqual(model.rows(in: app).map(\.tab.ref.key), ["herdr:app:1", "herdr:app:2", "herdr:app:3"])
-        XCTAssertEqual(model.rows(in: app, serverOrder: true).map(\.tab.ref.key), ["herdr:app:1", "herdr:app:2", "herdr:app:3"])
+        let app = try XCTUnwrap(model.space(SpaceRef(host: TabsFixtures.host.id, key: "tmux:app")))
+        XCTAssertEqual(model.rows(in: app).map(\.tab.ref.key), ["tmux:app:1", "tmux:app:2", "tmux:app:3"])
+        XCTAssertEqual(model.rows(in: app, serverOrder: true).map(\.tab.ref.key), ["tmux:app:1", "tmux:app:2", "tmux:app:3"])
     }
 
     /// Tabs with no time yet go after the timed ones, among themselves in server order.
@@ -101,10 +101,10 @@ final class TabsQueryTests: RecordedCase {
         let store = TabActivityStore()
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         let sketch = TopologySketch(backend: 1, first: 900, spaces: [
-            .init(key: "herdr:ops", name: "ops", tabs: [
-                .init(key: "herdr:ops:1", name: "top", panes: [.init(key: "p:top", cwd: "/home/alex")]),
-                .init(key: "herdr:ops:2", name: "logs", panes: [.init(key: "p:logs", cwd: "/home/alex")]),
-                .init(key: "herdr:ops:3", name: "deploy", panes: [.init(key: "p:deploy", cwd: "/home/alex")]),
+            .init(key: "tmux:ops", name: "ops", tabs: [
+                .init(key: "tmux:ops:1", name: "top", panes: [.init(key: "p:top", cwd: "/home/alex")]),
+                .init(key: "tmux:ops:2", name: "logs", panes: [.init(key: "p:logs", cwd: "/home/alex")]),
+                .init(key: "tmux:ops:3", name: "deploy", panes: [.init(key: "p:deploy", cwd: "/home/alex")]),
             ]),
         ])
         let host = TabsHost(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000B3")!, name: "ops", tint: .orange, home: "/home/alex")
@@ -113,7 +113,7 @@ final class TabsQueryTests: RecordedCase {
         workspace.apply(sketch.topology)
         let (model, _) = model()
         model.insert(workspace)
-        let ops = try XCTUnwrap(model.space(SpaceRef(host: host.id, key: "herdr:ops")))
+        let ops = try XCTUnwrap(model.space(SpaceRef(host: host.id, key: "tmux:ops")))
         XCTAssertEqual(model.rows(in: ops).map(\.tab.name), ["deploy", "top", "logs"])
     }
 
@@ -127,9 +127,9 @@ final class TabsQueryTests: RecordedCase {
         model.agentActivity = { _, terminal in keys[terminal].flatMap { agents[$0] } }
         let curves = try XCTUnwrap(model.workspaces.first { $0.id != TabsFixtures.host.id }?.spaces.first)
         XCTAssertEqual(model.rows(in: curves).first?.activity, base, "codex's newest record")
-        let claude = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "herdr:app:1")))
+        let claude = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "tmux:app:1")))
         XCTAssertEqual(model.activity(of: claude), base.addingTimeInterval(-600), "the agent's, not the later change")
-        let dev = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "herdr:app:2")))
+        let dev = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "tmux:app:2")))
         XCTAssertEqual(model.activity(of: dev), base.addingTimeInterval(-300), "no agent: what the phone saw")
         XCTAssertEqual(model.activity(of: model.space(claude.space)!), base.addingTimeInterval(-300))
         agents["p:claude"] = nil
@@ -141,7 +141,7 @@ final class TabsQueryTests: RecordedCase {
     func testATabsLineIsItsAgentOrProgramNeverWhereItRuns() throws {
         let (model, _) = model()
         let tab = { (key: String) in try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: key))) }
-        let claude = try tab("herdr:app:1"), dev = try tab("herdr:app:2"), zsh = try tab("herdr:app:3")
+        let claude = try tab("tmux:app:1"), dev = try tab("tmux:app:2"), zsh = try tab("tmux:app:3")
         let quiet: @MainActor (UUID, UInt64) -> TabsStatus? = { _, _ in nil }
         let working = TabsStatus(text: "Editing Sidebar.tsx", since: Date(timeIntervalSince1970: 0))
         XCTAssertEqual(TabsTabLine.line(claude, label: "claude", status: { _, _ in working }), "Editing Sidebar.tsx",
@@ -157,10 +157,10 @@ final class TabsQueryTests: RecordedCase {
         let (model, keys) = model()
         model.status = { _, terminal in keys[terminal] == "p:claude" ? TabsStatus(text: "Allow cargo test --workspace?") : nil }
         model.paneTitle = { _, key in key == "p:zsh2" ? "vite ready · localhost:5173" : nil }
-        let app = try XCTUnwrap(model.space(SpaceRef(host: TabsFixtures.host.id, key: "herdr:app")))
+        let app = try XCTUnwrap(model.space(SpaceRef(host: TabsFixtures.host.id, key: "tmux:app")))
         XCTAssertEqual(model.rows(in: app).map { SpaceTabRow.line($0, model: model)?.text },
                        ["Allow cargo test --workspace?", "app", "vite ready · localhost:5173"])
-        let docs = try XCTUnwrap(model.space(SpaceRef(host: TabsFixtures.host.id, key: "herdr:docs")))
+        let docs = try XCTUnwrap(model.space(SpaceRef(host: TabsFixtures.host.id, key: "tmux:docs")))
         XCTAssertEqual(model.rows(in: docs).map { SpaceTabRow.line($0, model: model)?.text }, ["docs"], "a shell: its folder's name, as its header says it")
     }
 
@@ -168,7 +168,7 @@ final class TabsQueryTests: RecordedCase {
     /// title; back on another segment the usual name returns.
     func testATabOnFilesIsNamedByWhatItShows() throws {
         let (model, _) = model()
-        let claude = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "herdr:app:1")))
+        let claude = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "tmux:app:1")))
         let usual = model.label(of: claude, host: nil)
         model.filesName = { _, mode in mode == .files ? "auth/token.ts" : "Commits main" }
         XCTAssertEqual(model.label(of: claude, host: nil), usual, "not on Files")
@@ -183,9 +183,9 @@ final class TabsQueryTests: RecordedCase {
     /// The agent's mark: Chat's key when it knows, else the bound process's or the topology's names.
     func testTheAgentMarkComesFromChatOrTheNames() throws {
         let (model, keys) = model()
-        let claude = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "herdr:app:1")))
-        let dev = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "herdr:app:2")))
-        let codex = try XCTUnwrap(model.workspaces.first { $0.id != TabsFixtures.host.id }?.tab("herdr:curves:1"))
+        let claude = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "tmux:app:1")))
+        let dev = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "tmux:app:2")))
+        let codex = try XCTUnwrap(model.workspaces.first { $0.id != TabsFixtures.host.id }?.tab("tmux:curves:1"))
         XCTAssertEqual(model.agent(of: claude), "claude", "the tab's name")
         XCTAssertEqual(model.agent(of: codex), "codex")
         XCTAssertNil(model.agent(of: dev), "no agent")
@@ -196,7 +196,7 @@ final class TabsQueryTests: RecordedCase {
     /// Dots: a tab shows its most urgent pane, a space its most urgent tab; the back pill counts waiting tabs elsewhere.
     func testDotsAndNeedsYouCount() throws {
         let (model, _) = model(["p:zsh1": .unseen, "p:zsh2": .needsYou, "p:claude": .working, "p:codex": .needsYou])
-        let zsh = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "herdr:app:3")))
+        let zsh = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "tmux:app:3")))
         XCTAssertEqual(model.urgency(of: zsh), .needsYou)
         XCTAssertEqual(model.urgency(of: model.space(zsh.space)!), .needsYou)
         XCTAssertEqual(model.needsYou(), 2)

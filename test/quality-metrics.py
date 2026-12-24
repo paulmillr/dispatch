@@ -15,7 +15,7 @@ class QualityMetricsTests(unittest.TestCase):
     def test_writers_include_subscripts_compound_and_optional_chains(self):
         for source in [
             'workspace.spaces = spaces', 'workspace.spaces += restored',
-            'workspace.spaces[s].panes[p].tabs[t].herdr?.focusedSurface = id',
+            'workspace.spaces[s].panes[p].tabs[t].terminal?.focusedSurface = id',
             'workspace.spaces[s].tmuxTabs[w].arrangement.panes[0].tabs = [tab]',
             'workspace.spaces.removeAll { $0.id == id }', 'workspace.spaces[s].panes.append(pane)',
             'workspace.spaces[s].panes[p].tabs.removeSubrange(0..<2)',

@@ -41,7 +41,7 @@ final class ChatSideCustomConfigTests: RecordedCase {
         let session = runtime.chat.session(for: id)
         // The synthetic key the fixture accepts, in the parent's environment only.
         TerminalTestSupport.send("FIXTURE_PROVIDER_KEY=dispatch-fixture " + CodexTestSupport.command(state: fixture.state, binary: fixture.binary)
-            + " --dispatch " + options.map { HerdrLaunch.quote("--codex-arg=" + $0) }.joined(separator: " "), to: terminal)
+            + " --dispatch " + options.map { ShellQuoting.quote("--codex-arg=" + $0) }.joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: terminal.agentMenuScreen) {
             session.active && terminal.agentMenuScreen.contains("dispatch-custom-model")
         }
@@ -110,7 +110,7 @@ final class ChatSideCustomConfigTests: RecordedCase {
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
         session.manualViewChoice = true
         TerminalTestSupport.send(["python3", script, "launch", "--state", state.path, "--claude", claude, "--integration", "--api-key-helper"]
-            .map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            .map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: terminal.agentMenuScreen) {
             session.active && session.agentID == "claude" && !session.loadingHistory && !session.busy
                 && terminal.agentMenuScreen.contains("for shortcuts")

@@ -23,11 +23,8 @@ The host needs Apple Silicon, Xcode with first launch completed, Homebrew in `/o
 download is about 69 GB, plus disk and build products. The guest gets 4 CPUs (6 on a host with 16 or more), 8 GB of
 RAM and a 1920×1080 pt Retina display.
 
-`setup` copies two host binaries into the guest: Codex from the pinned tools, and herdr from the **fixed path**
-`/opt/homebrew/bin/herdr` (finding it on `PATH` isn't enough). If the host's Homebrew can't be upgraded, that copy can
-lag the pin in `scripts/test-tools.lock.json`: install the pinned `build/test-tools/bin/herdr` into the guest's
-`/opt/homebrew/bin/herdr` instead. The tools a test run copies are checked first: one built for a newer macOS than the
-guest's, or linked to host libraries, is refused.
+`setup` copies the pinned Codex into the guest. The tools a test run copies are checked first: one built for a newer macOS
+than the guest's, or linked to host libraries, is refused.
 
 ```sh
 python3 test/vm.py setup            # creates/reuses the VM from the digest-pinned image; copies host Rust + XcodeGen
@@ -87,7 +84,7 @@ Results are in `build/vm-tests/<run>/` (`test.log`, `TestSummary.json`, xcresult
 | Wrong display | `python3 test/vm.py stop`: the next test run boots the VM at 1920×1080 pt, the size the recordings were made at (a 1280×832 pt guest stalls every replay whose windows follow the screen). Boot it while a Retina display is the host's main display, for 2×. |
 | Replays stall or name unrecorded tool paths | The guest needs the corpus (`replays/`, synchronized when the host has it), the host's tool paths (`vm-guest.sh` links the VM's tools into `build/test-tools/bin`) and the unprivileged SSH fixture (`DISPATCH_UNPRIVILEGED_SSHD=1`, the default). `--live` runs everything live instead. |
 | Missing Claude/Pi | `./build.sh --test` on the host prepares the pins `vm.py` copies; or select only suites whose dependencies are ready. |
-| A handful of SSH, tmux and herdr integration cases fail in a full run | Under load about ten fail and pass on rerun: `python3 test/vm.py test --failed <run>` before diagnosing. Several selectors kept in one zsh variable reach `vm.py` as one argument ("Invalid XCTest identifier"): use an array. |
+| A handful of SSH and tmux integration cases fail in a full run | Under load about ten fail and pass on rerun: `python3 test/vm.py test --failed <run>` before diagnosing. Several selectors kept in one zsh variable reach `vm.py` as one argument ("Invalid XCTest identifier"): use an array. |
 | A VM will not start | Virtualization allows two macOS guests at a time: stop one (`python3 test/vm.py --vm NAME stop`). After a host reboot, guests start only once someone has logged in at the host's desktop; over SSH alone tart fails with `VZErrorDomain -9` ("Failed to get current host key"). |
 | Every phase is slower than its recorded timings (OCR passes several times slower) | Check the host before the code: `notifyutil -g com.apple.system.thermalpressurelevel` above 0 at idle, or a sustained multithreaded CPU loop losing most of its speed within seconds, means the host is throttled. Guests have no Neural Engine, so their OCR runs on the CPU and shows it first. A full shutdown with the power unplugged has cleared spurious thermal pressure after an OS update. |
 | `TerminalPageMemoryTests/testClearedScrollbackLeavesTheFootprint` fails in the guest only ("module compiled with Swift 6.4.2 cannot be imported by the Swift 6.2.3 compiler") | It compiles a probe against the copied `Term.framework` with the guest's `swiftc`, which cannot import a module built by the host's newer Xcode. It passes with `--guest-build`. |
@@ -140,9 +137,8 @@ maintainer.
 | File | SHA-256 |
 | --- | --- |
 | `ubuntu-26.04-arm64.raw` | `7efd5db211147e80053e3e998ab232845b3c10a5aa4e76b6f2c575a84608c863` |
-| `herdr-0.9.5-linux-aarch64` | `17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c` |
 
-`ssh-vm.py` installs herdr only if it's missing. It never provisions agent CLIs, system tmux, Python, or the supported
+`ssh-vm.py` never provisions agent CLIs, system tmux, Python, or the supported
 tmux fixture (normally `/opt/dispatch-test-tools/tmux/bin/tmux`). Prepare those explicitly and keep system tmux
 alongside. `python3 scripts/setup-linux-tmux.py` builds the fixture from the release and SHA-256 that
 `scripts/test-tools.lock.json` pins for macOS. Each agent CLI is the publisher's Linux arm64 build, checked against
@@ -170,7 +166,7 @@ profile makes the Linux tests fail instead of skip. A VM listed as "Broken" ("vz
 not") recovers with `limactl stop -f NAME` then `limactl start -y NAME`.
 
 **UDP to the Linux VM.** The desktop VMs reach the Linux VM over SSH only (the host's TCP relay; Virtualization's NAT
-keeps a tart guest from Lima's own address). `HostLinuxIntegrationTests/testLinuxIdentityAndCreationInRemoteHerdr`
+keeps a tart guest from Lima's own address). `HostLinuxIntegrationTests/testLinuxIdentityAndCreationInRemoteTmuxOverUDP`
 grants its host UDP and runs with the automatic transport (`transports` in `test/suites.json`: `auto`), so it uses UDP
 where a lane exists and falls back to SSH without one ("route 1 ssh (udp blocked)" in its log); pinned to `udp` it
 would end with "dispatch-helper: UDP required: udp blocked" without a lane. The lane: `linux_udp=1` in
@@ -185,8 +181,8 @@ join the full suite. The VMs are ARM64, so they give no x86-64 coverage.
 ## Existing local test resources
 
 Ignored, host-local `build/test-environment.json` can rename VMs and move archives: `macos_vm`, `macos_shard_vm`,
-`manual_ssh_vm`, `linux_test_vm`, `linux_image`, `linux_herdr` (absolute paths; `~` isn't expanded), `linux_udp` (`1`:
-the Linux VM's [UDP lane](#pair-and-validate)). `--vm`/`DISPATCH_VM` take precedence. It never changes the herdr path
-`setup` copies from, and is never copied to a guest.
+`manual_ssh_vm`, `linux_test_vm`, `linux_image` (absolute paths; `~` isn't expanded), `linux_udp` (`1`:
+the Linux VM's [UDP lane](#pair-and-validate)). `--vm`/`DISPATCH_VM` take precedence. The file is never copied
+to a guest.
 
 `test/xcode.py` ends a case after 300 s: a hung case fails instead of hanging the run.

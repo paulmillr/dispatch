@@ -86,7 +86,7 @@ cargo build --release --offline --manifest-path oracle/Cargo.toml
 
 ### Over the whole replay corpus
 
-Extract every pty stream and herdr `terminal.frame` stream with the capture tool (a helper built with the `capture`
+Extract every pty stream with the capture tool (a helper built with the `capture`
 feature, docs/replay.md), then run either comparison on the directory:
 
 ```sh

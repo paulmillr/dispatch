@@ -26,7 +26,7 @@ extension TabBarPlacement {
     @MainActor static func markReplacesSidebarToggle(space: Space?, workspace: Workspace, sidebarVisible: Bool,
                                                      fullScreen: Bool) -> Bool {
         guard !sidebarVisible, let space else { return false }
-        guard workspace.lastingSpaceCount > 1 || leadingStripHost(space) != nil else { return false }
+        guard workspace.spaces.count > 1 || leadingStripHost(space) != nil else { return false }
         // Vertical tabs has no strip: the toggle floats beside the window's controls (MainView).
         guard fullScreen else { return !workspace.verticalTabs }
         if space.structured { return WindowTabBar.showsTabs(space: space, verticalTabs: workspace.verticalTabs) }
@@ -143,7 +143,7 @@ struct TabBar<Row: View>: View {
         guard !split || space.numberedPaneIDs.first == paneID || placement.sidebarSlot || placement.titlebar?.leading == true
         else { return nil }
         if let host { return host }
-        guard workspace.lastingSpaceCount > 1 else { return nil }
+        guard workspace.spaces.count > 1 else { return nil }
         return StripHost(record: .local, tint: nil)
     }
     /// A window's title row with a lone strip of one tab: just the tab's title, like a window title, without the track.

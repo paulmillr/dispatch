@@ -129,13 +129,13 @@ final class TabsRenderTests: RecordedCase {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         let model = MobileTabs(activity: TabActivityStore(), defaults: defaults)
-        let sketch = TopologySketch(spaces: [.init(key: "herdr:ciphers", name: space, tabs: [
-            .init(key: "herdr:ciphers:1", name: tab, renamed: true,
+        let sketch = TopologySketch(spaces: [.init(key: "tmux:ciphers", name: space, tabs: [
+            .init(key: "tmux:ciphers:1", name: tab, renamed: true,
                   panes: [.init(key: "p:ciphers", cwd: "/Users/alex/src/ciphers", agent: "s1")]),
         ])])
         model.sync([TabsHostInput(host: TabsFixtures.host, route: route, topology: sketch.topology)])
         let ref = model.workspace(TabsFixtures.host.id)!.tabs[0].ref
-        return (model, ref, SpaceRef(host: TabsFixtures.host.id, key: "herdr:ciphers"))
+        return (model, ref, SpaceRef(host: TabsFixtures.host.id, key: "tmux:ciphers"))
     }
 
     /// The bar at the device's width (or `width`) keeps every item: no "More" button (the overflow menu's "…").
@@ -231,7 +231,7 @@ final class TabsRenderTests: RecordedCase {
     /// (an agent's state, a terminal's title or its folder).
     func testSpaceRowsHaveTheMockupHeight() throws {
         let model = TabsSample.spacesMockup(variant: "P1")
-        let space = try XCTUnwrap(model.space(SpaceRef(host: TabsSample.mba2.id, key: "herdr:app")))
+        let space = try XCTUnwrap(model.space(SpaceRef(host: TabsSample.mba2.id, key: "tmux:app")))
         let rows = model.rows(in: space)
         XCTAssertEqual(rows.map(\.label), ["Sidebar theme toggle", "pnpm dev", "zsh", "Rate limiter for the API", "Docs site migration"])
         XCTAssertEqual(rows.map { SpaceTabRow.line($0, model: model)?.text },
@@ -314,7 +314,7 @@ extension TabsRenderTests {
 extension TabsRenderTests {
     func testALongTitleTruncatesBeforeTheTime() throws {
         let model = TabsSample.spacesMockup(variant: "P1")
-        let space = try XCTUnwrap(model.space(SpaceRef(host: TabsSample.mba2.id, key: "herdr:app")))
+        let space = try XCTUnwrap(model.space(SpaceRef(host: TabsSample.mba2.id, key: "tmux:app")))
         let rows = model.rows(in: space)
         final class Widths { var time: [CGFloat] = [] }
         for width in [280.0, 320.0, 370.0] {

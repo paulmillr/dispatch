@@ -28,13 +28,7 @@ struct SSHLinuxTestProfile: Decodable {
     let supportedTmux: String?
     let distribution: String?
     let label: String?
-    /// herdr on the Linux host (a user install such as ~/.local/bin/herdr is outside the fixture's PATH).
-    /// The shell runs the helper's `herdr` function, and the helper finds the real one on PATH. The link
-    /// and the file it resolves to are both named herdr: the helper only trusts a server executable named herdr.
-    let herdr: String?
     var codexPath: String { codex ?? "/usr/local/bin/codex" }
-    /// The fixture shell's PATH: herdr's directory first when configured.
-    var path: String { (herdr.map { ($0 as NSString).deletingLastPathComponent + ":" } ?? "") + "/usr/local/bin:/usr/bin:/bin" }
     var supportedTmuxPath: String { supportedTmux ?? "/opt/dispatch-test-tools/tmux/bin/tmux" }
 }
 
@@ -77,7 +71,7 @@ final class SSHTestServer {
         let privileged = self.privileged
         // Loopback sessions and retained local servers share this run's private helper
         // registry. Never make test hook senders fall back to the real account registry.
-        let environment = ["DISPATCH_TEST_ROOT", "HERDR_CONFIG_PATH"].compactMap { name in
+        let environment = ["DISPATCH_TEST_ROOT"].compactMap { name in
             System.environment(name).map { name + "=" + $0 }
         }
         let pattern = AppReplay.capture
@@ -130,7 +124,7 @@ final class SSHTestServer {
             PasswordAuthentication \(passwords ? "yes" : "no")
             KbdInteractiveAuthentication no
             PubkeyAuthentication yes
-            SetEnv \(([path, "TZ=UTC", "LANG=en_US.UTF-8", "LC_ALL=en_US.UTF-8", "DISPATCH_TESTING=1", "HOME=" + home.path, "ZDOTDIR=" + home.path, "ENV=" + home.appendingPathComponent(".shrc").path, "HOST=hostname", "PS1=fixture%#"] + homes + environment).map(HerdrLaunch.quote).joined(separator: " "))
+            SetEnv \(([path, "TZ=UTC", "LANG=en_US.UTF-8", "LC_ALL=en_US.UTF-8", "DISPATCH_TESTING=1", "HOME=" + home.path, "ZDOTDIR=" + home.path, "ENV=" + home.appendingPathComponent(".shrc").path, "HOST=hostname", "PS1=fixture%#"] + homes + environment).map(ShellQuoting.quote).joined(separator: " "))
             LogLevel ERROR
             """ + (accepting.isEmpty ? "" : "\nAcceptEnv " + accepting.joined(separator: " ") + "\n")).write(to: config, atomically: true, encoding: .utf8)
             let knownHosts = root.appendingPathComponent("known_hosts")
@@ -233,7 +227,7 @@ final class SSHTestServer {
             }
             return true
         }
-        guard cut else { throw HerdrFailure("No session of the test SSH daemon to cut") }
+        guard cut else { throw ShownFailure("No session of the test SSH daemon to cut") }
     }
 
     /// A network loss of a UDP session: its host's UDP helper (this fixture's account, `dispatch-helper udp` under its home)
@@ -249,17 +243,11 @@ final class SSHTestServer {
         let stopped = try await AppReplay.call("fixture.udp.stop", root) { try signal("STOP") }
         try await Task.sleep(for: duration)
         let resumed = try await AppReplay.call("fixture.udp.continue", root) { try signal("CONT") }
-        guard stopped, resumed else { throw HerdrFailure("No UDP helper of the test SSH daemon to silence") }
+        guard stopped, resumed else { throw ShownFailure("No UDP helper of the test SSH daemon to silence") }
     }
 
-    func stop(herdr: String? = nil) async {
+    func stop() async {
         do {
-            if let herdr {
-                _ = try await TestSupport.fixture("herdr.stop", input: herdr) {
-                    if let api = try? await HerdrSocket(path: herdr) { try? await api.request("server.stop") }
-                    return true
-                }
-            }
             _ = try await AppReplay.call("fixture.ssh.stop", root) {
                 if daemon.isRunning {
                     if !privileged {
@@ -270,7 +258,7 @@ final class SSHTestServer {
                         let stop = Process(); stop.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
                         stop.arguments = ["-n", "/bin/kill", "-TERM", String(daemon.processIdentifier)]
                         stop.standardOutput = FileHandle.nullDevice; stop.standardError = FileHandle.nullDevice
-                        guard try TestSupport.live(stop).status == 0 || !daemon.isRunning else { throw HerdrFailure("Cannot stop test SSH daemon") }
+                        guard try TestSupport.live(stop).status == 0 || !daemon.isRunning else { throw ShownFailure("Cannot stop test SSH daemon") }
                     }
                 }
                 daemon.wait()
@@ -280,7 +268,6 @@ final class SSHTestServer {
                 leftovers.arguments = ["-TERM", "-f", root.path]
                 leftovers.standardOutput = FileHandle.nullDevice; leftovers.standardError = FileHandle.nullDevice
                 _ = try? TestSupport.live(leftovers)
-                HerdrTestSupport.stop(under: root)
                 if Self.captureSources[root] != nil { Self.captureSources[root]?.stopped = true }
                 else { try? FileManager.default.removeItem(at: root) }
                 return true

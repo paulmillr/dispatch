@@ -57,76 +57,6 @@ final class TerminalView: NSView {
     /// Plain text typed since the last Return; nil once another key (arrows, chords, paste) may
     /// have edited the line. Chat adopts what was typed into an agent's prompt before it opened.
     var typeahead: String? = ""
-    var inputSuspensions = 0 {
-        didSet {
-            if inputSuspensions == 0 { releaseHeldKeys() }
-            updateFocus()
-        }
-    }
-    /// Keys typed while input is suspended (a herdr launcher during its release round trip), in order: input is an
-    /// append-only list in strict order (spec "Mosh"), so none is dropped. When input resumes they go to `heldTarget` (the
-    /// terminal the suspension handed the typing to: the released herdr space's pane), else to this terminal; what is
-    /// typed here after that hand-off follows it while this view stays shown.
-    var heldKeys: [TerminalKey] = []
-    var heldTarget: TerminalView?
-    /// A herdr launch typed here: herdr drops input that comes before its client is ready, so keys typed after the
-    /// command are held (inputSuspensions) until herdr's release takes them to its pane (HelperWorkspace.release), the
-    /// helper sees a client it will not release, the command ends, or the time runs out (5 s for a client to show, 30 s
-    /// more for its release); then they are typed in order (spec "Mosh": nothing typed is dropped).
-    private var herdrLaunchHold: Task<Void, Never>?
-
-    func holdForHerdrLaunch() {
-        // With herdr spaces off no release comes: herdr keeps the terminal and gets typing as typed.
-        guard herdrLaunchHold == nil, TerminalRuntime.shared.preferences.spaces[on: "herdr"] else { return }
-        inputSuspensions += 1
-        holdHerdrLaunch(for: 5)
-    }
-
-    /// herdr's client showed and its release follows: the hold waits for it.
-    func awaitHerdrRelease() {
-        guard herdrLaunchHold != nil else { return }
-        holdHerdrLaunch(for: 30)
-    }
-
-    private func holdHerdrLaunch(for seconds: Int) {
-        herdrLaunchHold?.cancel()
-        herdrLaunchHold = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            if !Task.isCancelled { self?.endHerdrLaunchHold() }
-        }
-    }
-
-    func endHerdrLaunchHold() {
-        guard let hold = herdrLaunchHold else { return }
-        herdrLaunchHold = nil
-        hold.cancel()
-        inputSuspensions -= 1
-    }
-
-    /// Keys given to this terminal before it has a pane to send them to (a herdr space's view made by the hand-off).
-    private var pendingKeys: [TerminalKey] = []
-
-    private func releaseHeldKeys() {
-        let keys = heldKeys
-        heldKeys = []
-        if let target = heldTarget, target !== self { target.take(keys); return }
-        heldTarget = nil
-        guard let surface else { return }
-        for key in keys { _ = surface.key(key) }
-    }
-
-    /// Keys handed over from another terminal: sent now, or once this view's pane exists.
-    func take(_ keys: [TerminalKey]) {
-        guard !keys.isEmpty else { return }
-        guard let surface, !previewing, pendingKeys.isEmpty else { pendingKeys += keys; return }
-        for key in keys { _ = surface.key(key) }
-    }
-
-    private func sendPendingKeys() {
-        let keys = pendingKeys
-        pendingKeys = []
-        if let surface { for key in keys { _ = surface.key(key) } }
-    }
     var isPresented = true {
         didSet {
             guard oldValue != isPresented else { return }
@@ -232,7 +162,6 @@ final class TerminalView: NSView {
             previewing = false
             TerminalRuntime.shared.restoredHistory.removeValue(forKey: id)
             surface = pane
-            sendPendingKeys()
             (window as? MainWindow)?.typeWaiting(into: self)
             updateVisibility()
             updateGeometry()
@@ -315,9 +244,6 @@ final class TerminalView: NSView {
         // Popover dismissal can restore a responder before SwiftUI unmounts its
         // old space. The workspace is authoritative during that short interval.
         guard acceptsFirstResponder, super.becomeFirstResponder() else { return false }
-        // Focused again, a launcher types into its own terminal; the pane it handed its typing to has the keyboard now.
-        heldTarget = nil
-        if let window = window as? MainWindow, window.handingOff?.heldTarget === self || window.handingOff === self { window.handingOff = nil }
         updateFocus()
         select()
         return true

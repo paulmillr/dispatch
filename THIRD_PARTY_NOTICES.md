@@ -116,7 +116,7 @@ copyright notices and attribution are preserved in
 ## yyjson
 
 Dispatch builds and ships no yyjson source. An earlier JSON reader of the helper was a Rust port of yyjson 0.12.0,
-copyright 2020 YaoYuan, under the MIT license. The helper's reader for herdr's JSON
+copyright 2020 YaoYuan, under the MIT license. The JSON reader of the tmux adapter
 (`helper/multiplexers/src/json.rs`) keeps a document as one flat list of nodes, as that port did, so the notice stays.
 The license is bundled in `ThirdPartyLicenses/yyjson-MIT.txt`.
 Source: https://github.com/ibireme/yyjson/tree/0.12.0.

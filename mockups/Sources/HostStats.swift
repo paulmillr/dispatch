@@ -35,7 +35,7 @@ struct SpacesTreeMock: View {
             ScrollView {
                 VStack(spacing: 22) {
                     FilterRow(selected: 0)
-                    hostSection("mba2", glyph: "apple.logo", tint: hostTint, mux: "herdr", spaces: [("app", "1", true), ("e2e", "", false)])
+                    hostSection("mba2", glyph: "apple.logo", tint: hostTint, mux: "tmux", spaces: [("app", "1", true), ("e2e", "", false)])
                     hostSection("studio", glyph: "apple.logo", tint: .primary, mux: "tmux", spaces: [], collapsed: "2 spaces · 1")
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 6) {
@@ -61,7 +61,7 @@ struct SpacesTreeMock: View {
                         }
                         .zIndex(1)
                         if offlineCollapsed { EmptyView() } else {
-                        hostSection("ai", glyph: "point.3.connected.trianglepath.dotted", tint: Color.codeType, mux: "herdr",
+                        hostSection("ai", glyph: "point.3.connected.trianglepath.dotted", tint: Color.codeType, mux: "tmux",
                                     spaces: [], offline: "2h ago")
                         hostSection("build", glyph: "server.rack", tint: Color.caution, mux: "tmux",
                                     spaces: [], offline: "yesterday")

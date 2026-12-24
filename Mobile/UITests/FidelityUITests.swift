@@ -32,28 +32,28 @@ final class FidelityUITests: XCTestCase {
             Screen(id: "M5e", environment: ["DISPATCH_MOBILE_CHAT_DEMO": "M5e"], arguments: ["-composer.codeKeys", "YES"]),
             // The sample's dev tab on its Terminal segment, showing the M6a fixture; a tap raises the keyboard and the
             // key capsule.
-            Screen(id: "M6a", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:2"], then: { app in
+            Screen(id: "M6a", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:2"], then: { app in
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             }),
             appearance["M7a"]!,
             appearance["M8a"]!,
             demo("M9a"),
             // The redesign (mockups/): the dev tab's capsule, and Files on mba2 as plain SSH and without the grant.
-            Screen(id: "H0", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:2"]),
-            Screen(id: "S1", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
+            Screen(id: "H0", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:2"]),
+            Screen(id: "S1", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                                   "-DispatchTabsFiles", "plain"]),
-            Screen(id: "S2", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
+            Screen(id: "S2", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                                   "-DispatchTabsFiles", "denied"]),
             // Files mode in the sample's web app: src's listing, and theme.ts pushed.
-            Screen(id: "H1", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
+            Screen(id: "H1", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                                   "-DispatchFilesFolder", "src"]),
-            Screen(id: "F2", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
+            Screen(id: "F2", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                                   "-DispatchFilesPreview", "src/theme.ts"]),
             // Commits (the sample's repository, `CommitsFixture`): the log, and its newest commit pushed (C2-commit: the
             // chat screens have a C2 of their own).
-            Screen(id: "H3", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
+            Screen(id: "H3", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                                   "-DispatchTabsFilesMode", "commits"]),
-            Screen(id: "C2-commit", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
+            Screen(id: "C2-commit", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                                   "-DispatchTabsFilesMode", "commits", "-DispatchTabsFilesRoute",
                                                   "commits:c81a2f49e0b3d5a7c1f2e4b6d8a0c3e5f7a9b1d2"]),
             // Commits' first row opened: the uncommitted changes as a commit (C2b), and Commits offline (S3).
@@ -63,7 +63,7 @@ final class FidelityUITests: XCTestCase {
     }()
 
     /// The claude tab's Files segment on Commits.
-    static let commits = ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "commits"]
+    static let commits = ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "commits"]
 
     /// The host stats screens (W1a–W7, I5) on the simulator demo's mba2 (`HostStatsDemo`'s launch arguments); their
     /// renders are the mockup app's shots (`mockups/shots/<ID>-<name>-<scheme>.png`).

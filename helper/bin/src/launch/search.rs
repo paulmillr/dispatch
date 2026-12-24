@@ -1,10 +1,10 @@
 //! The program search path of a helper started on a plain SSH exec channel (the iPhone app:
 //! `dispatch-helper --remote --capabilities … --stdio`, no `login` wrapper, no login shell).
 //! sshd gives such a command only its compiled-in PATH (macOS `/usr/bin:/bin:/usr/sbin:/sbin`),
-//! so tmux, herdr and the agents installed by Homebrew, `~/.local/bin` or Nix are not found,
-//! neither by the helper nor by the tmux/herdr servers and launches it starts. The Mac app's
+//! so tmux and the agents installed by Homebrew, `~/.local/bin` or Nix are not found,
+//! neither by the helper nor by the tmux servers and launches it starts. The Mac app's
 //! helper inherits a login shell's PATH from the shell it wraps; this asks the user's login
-//! shell once instead, as herdr's own lookup does (multiplexers/herdr/src/availability.rs).
+//! shell once instead.
 use std::{
     ffi::{OsStr, OsString},
     io::Read,

@@ -738,7 +738,7 @@ final class FileTransferEngineTests: RecordedCase {
                        "2 copies in Files are still running. Closing the space stops them. Files already copied stay.")
         let both = AppDelegate.closeConfirmation(.quit, programs: ["vim"], copies: 3)
         XCTAssertEqual(both.information, "“vim” is still running in Dispatch's tabs, and 3 copies in Files. Quitting ends it and "
-                       + "stops the copies. Files already copied stay. tmux and herdr sessions keep running.")
+                       + "stops the copies. Files already copied stay. tmux sessions keep running.")
         XCTAssertEqual(both.action, "Quit")
         XCTAssertEqual(AppDelegate.closeConfirmation(.tab("api"), programs: [], copies: 0).information,
                        "A process is still running in this tab. Closing the tab ends it.")

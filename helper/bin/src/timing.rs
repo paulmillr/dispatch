@@ -23,8 +23,7 @@ impl Timing {
     pub fn observe_rtt(&self, rtt: Option<u64>) { self.0.3.store(rtt.unwrap_or(0), Relaxed) }
     pub fn rtt(&self) -> Option<u64> { Some(self.0.3.load(Relaxed)).filter(|rtt| *rtt > 0) }
     /// Whether a client is there: a UDP server's viewer heard within `udp::UNATTENDED` (its heartbeat is 3 s). A helper
-    /// nobody views samples nothing and lets go of the herdr terminals its views held (herdr has one controller a
-    /// terminal: a client-less helper kept another device's view of it reconnecting), until its viewer is back.
+    /// nobody views samples nothing until its viewer is back.
     pub fn attended(&self) -> bool { self.0.4.load(Relaxed) }
     pub fn set_attended(&self, attended: bool) { self.0.4.store(attended, Relaxed) }
     pub fn resend(&self, resend: &mut state::Resend) {

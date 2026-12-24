@@ -13,7 +13,6 @@ pub fn shape(section: &str, op: &str, output: bool) -> Shape {
     if output && op=="read" && section.starts_with("native/startup/file/") {return Shape::Bytes}
     if !output&&op=="open"&&section.strip_prefix("stats/job/").is_some_and(|slot|slot.parse::<u8>().is_ok()) {return Shape::Start}
     if !output && section == "native/idle" && matches!(op,"request"|"complete") { return Shape::Named("ssh_process") }
-    if output && section.starts_with("native/herdr/control/") && op == "nonce" { return Shape::Fixed(8) }
     // A process's facts, asked of it (process/observed.rs `arguments` wherever a process is observed).
     if !output && op == "arguments" { return Shape::Named("ssh_process") }
     // A codex connection's spawn, `spawn` or a restart's `spawn.<generation>` (codex/connection.rs).
@@ -27,22 +26,19 @@ pub fn shape(section: &str, op: &str, output: bool) -> Shape {
     }
     if output && (section == "native/hooks" && op == "owner" || section.starts_with("chat/hook/") && op == "agent") { return Shape::Named("ssh_process") }
     if output && section.starts_with("chat/") && section.ends_with("/scope") && op == "process" { return Shape::Named("ssh_process") }
-    if output && op == "peer" && (section.starts_with("chat/codex/") && section.ends_with("/channel") || section.starts_with("native/herdr/") || section.starts_with("native/tmux/") || section.strip_prefix("chat/pi/").is_some_and(|id| id.parse::<u64>().is_ok())) { return Shape::Named("ssh_process") }
+    if output && op == "peer" && (section.starts_with("chat/codex/") && section.ends_with("/channel") || section.starts_with("native/tmux/") || section.strip_prefix("chat/pi/").is_some_and(|id| id.parse::<u64>().is_ok())) { return Shape::Named("ssh_process") }
     if section.starts_with("chat/") && section.contains("/uploads/") && op == "folder" && output { return Shape::Fixed(16) }
     // A host chat queue's random token (its store's owner token, its item ids): eight raw bytes (chat/queue/io.rs `random`).
     if output && op == "random" && section.starts_with("chat/") && section.contains("/queue/") { return Shape::Fixed(8) }
     if op == "said" && output { return Shape::Text }
+    // The recorder's last 15 minutes, as it answers them (parts/stats.rs).
+    if output && op == "read" && section.strip_prefix("stats/history/").is_some_and(|call| call.parse::<u64>().is_ok()) { return Shape::Named("stats_history") }
     if section == "stats" {
         if op == "os" && output { return Shape::Text }
         if !output && op == "start" { return Shape::Start }
         if !output && matches!(op,"done"|"cancel"|"stopped") { return Shape::Slot }
     }
     if !output && op == "connect" && section.starts_with("ssh/pane.") { return Shape::Named("ssh_process") }
-    // A Herdr launcher release's reply ownership names the released client, an SshProcess (native/herdr/controller.rs
-    // `release_launcher`).
-    if !output && op == "suppress" && section.starts_with("native/herdr/release/") && section.ends_with("/reply-ownership") {
-        return Shape::Named("ssh_process")
-    }
     // When a Codex TUI on a shared app server started, asked of its process, an SshProcess (codex/connection.rs `shown`).
     if !output && op == "started" && section.strip_prefix("chat/codex/").is_some_and(|id| id.parse::<u64>().is_ok()) {
         return Shape::Named("ssh_process")

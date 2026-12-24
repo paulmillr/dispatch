@@ -23,14 +23,14 @@ final class SSHBootstrapFallbackIntegrationTests: RecordedCase {
           command=$argument
         done
         if test "$auxiliary" = yes; then
-          case \(HerdrLaunch.quote(stage)) in
-            probe) case "$command" in *DISPATCH_PLATFORM*) printf reached > \(HerdrLaunch.quote(reached.path)); printf 'DISPATCH_PLATFORM=Unknown:mips\\n'; exit 0;; esac ;;
+          case \(ShellQuoting.quote(stage)) in
+            probe) case "$command" in *DISPATCH_PLATFORM*) printf reached > \(ShellQuoting.quote(reached.path)); printf 'DISPATCH_PLATFORM=Unknown:mips\\n'; exit 0;; esac ;;
             upload)
               case "$command" in
-                *'cat >'*) printf reached > \(HerdrLaunch.quote(reached.path)); exit 1 ;;
+                *'cat >'*) printf reached > \(ShellQuoting.quote(reached.path)); exit 1 ;;
                 *'safe_file dispatch-helper && test -x dispatch-helper'*) exit 1 ;;
               esac ;;
-            greeting) case "$command" in *DISPATCH_START*) printf reached > \(HerdrLaunch.quote(reached.path)); printf invalid-greeting; exit 0;; esac ;;
+            greeting) case "$command" in *DISPATCH_START*) printf reached > \(ShellQuoting.quote(reached.path)); printf invalid-greeting; exit 0;; esac ;;
           esac
         fi
         exec /usr/bin/ssh "$@"
@@ -46,8 +46,8 @@ final class SSHBootstrapFallbackIntegrationTests: RecordedCase {
         let command = "printf 'FALLBACK_COMMAND_%s\\n' OK; exit 23"
         try await SSHTestServer.authorize(arguments: ["-tt"] + arguments + [command], executable: executable.path)
         try await SSHTestServer.authorize(arguments: arguments, executable: executable.path)
-        TerminalTestSupport.send("export DISPATCH_SSH_EXECUTABLE=" + HerdrLaunch.quote(executable.path) +
-            "; ssh -tt " + (arguments + [command]).map(HerdrLaunch.quote).joined(separator: " ") +
+        TerminalTestSupport.send("export DISPATCH_SSH_EXECUTABLE=" + ShellQuoting.quote(executable.path) +
+            "; ssh -tt " + (arguments + [command]).map(ShellQuoting.quote).joined(separator: " ") +
             "; printf 'FALLBACK_STATUS_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.screen(terminal: terminal).contains("FALLBACK_STATUS_23")
@@ -58,7 +58,7 @@ final class SSHBootstrapFallbackIntegrationTests: RecordedCase {
         try await app.wait { app.runtime.ssh.machine(for: source) == nil }
         XCTAssertTrue(app.runtime.ssh.links.isEmpty)
 
-        TerminalTestSupport.send("ssh " + arguments.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + arguments.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         if stage == "probe" {
             // The login is remembered as having no helper for its platform: plain SSH at once, without trying (and
             // saying so) again. Typed ahead, the command waits for the remote shell.

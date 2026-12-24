@@ -75,7 +75,7 @@ struct MainView: View {
         guard controller.windowState.isFullScreen, !sidebarVisible, !hasLeadingTabRow,
               let space = workspace.current else { return nil }
         if let host = runtime.ssh.stripHost(active: space.activeTab, among: space.tabs) { return host }
-        return workspace.lastingSpaceCount > 1 ? StripHost(record: .local, tint: nil) : nil
+        return workspace.spaces.count > 1 ? StripHost(record: .local, tint: nil) : nil
     }
 
     private var leadingRowHeight: CGFloat {

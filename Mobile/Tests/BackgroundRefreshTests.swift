@@ -412,7 +412,6 @@ extension BackgroundRefreshTests {
     /// A native question in the followed real tmux server, with its actual topology key and summary.
     private func notificationHost() async throws -> (HostSessions, HostRecord, ChatConversationKey) {
         var record = studio
-        record.multiplexer = .tmux
         let hosts = try await TestSupport.fixtureSessions([record], active: true)
         record = try XCTUnwrap(hosts.store.record(record.id))
         let session = try XCTUnwrap(hosts.session(record.id))

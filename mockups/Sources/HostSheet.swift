@@ -107,7 +107,7 @@ struct HostSheet: View {
                         Hairline()
                         row("Latency", "18 ms")
                         Hairline()
-                        row("Multiplexer", "herdr 0.9.5")
+                        row("Multiplexer", "tmux 3.7")
                         Hairline()
                         row("Helper", "Full features", chevron: true)
                         Hairline()
@@ -190,7 +190,7 @@ struct HostStatsCompact: View {
                         Hairline()
                         compactRow("Key", "ED25519 · Face ID")
                         Hairline()
-                        compactRow("Multiplexer", "herdr 0.9.5")
+                        compactRow("Multiplexer", "tmux 3.7")
                     }
                     .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 20))
                 } else {

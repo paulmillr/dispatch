@@ -49,7 +49,7 @@ final class SSHStatisticsStoreTests: RecordedCase {
             defer { pending -= 1 }
             let fails = failing
             try await System.sleep(for: .milliseconds(5), "sample")
-            if fails { throw HerdrFailure("Disconnected") }
+            if fails { throw ShownFailure("Disconnected") }
             let cpu: Double?
             if repeatsCounters {
                 cpu = nil
@@ -319,8 +319,8 @@ extension SSHStatisticsStoreTests {
         func measuredProcesses() async throws -> (processes: [HostProcess], partial: Bool)? {
             processCalls += 1
             if slow { try await System.sleep(for: .milliseconds(150), "processes") }
-            if failing { throw HerdrFailure("Process permission denied") }
-            if invalid { throw HerdrFailure("Invalid remote process statistics.") }
+            if failing { throw ShownFailure("Process permission denied") }
+            if invalid { throw ShownFailure("Invalid remote process statistics.") }
             return (processes: [.init(id: 7, name: "worker", cpu: 200, memory: 100)], partial: true)
         }
     }

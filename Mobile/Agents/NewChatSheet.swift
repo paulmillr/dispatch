@@ -2,7 +2,7 @@ import DispatchCore
 import DispatchWire
 import SwiftUI
 
-/// A space a new chat can start in: a workspace (herdr workspace, tmux session) on a connected host, by its topology
+/// A space a new chat can start in: a workspace (a tmux session) on a connected host, by its topology
 /// key, which outlives the connection (its node id does not: `start` looks the id up when it runs).
 struct ChatSpaceChoice: Identifiable, Hashable {
     let host: UUID
@@ -66,7 +66,7 @@ extension ChatConversations {
 /// What Tabs lends New chat to make a space (it owns New space, M7a): the form, and the quick menu's places and maker.
 /// A space made here becomes the chat's, rather than opening in Terminal as it does from Spaces.
 struct NewChatSpaceMaker {
-    /// The quick menu's places: every connected host's multiplexers (`NewSpaceDestination.all`).
+    /// The quick menu's places: every connected host with a multiplexer (`NewSpaceDestination.all`).
     var destinations: @MainActor () -> [NewSpaceDestination]
     /// A space with New space's defaults there (`SpacesNavigator.makeSpace`): its host and key.
     var quick: @MainActor (NewSpaceDestination) async throws -> SpaceRef
@@ -76,7 +76,7 @@ struct NewChatSpaceMaker {
 
 /// M9a: New chat, from the New button on Agents (`MobileSheet.newChat`). Space is a pull-down of existing spaces with
 /// "New space…" at the end (the form over this sheet) and, as holding New space does in Spaces, a "New space on" menu
-/// of hosts and multiplexers that makes one at once with the form's defaults (a pull-down's items cannot be held, so
+/// of hosts that makes one at once with the form's defaults (a pull-down's items cannot be held, so
 /// the quick menu is a submenu here). Either way the new space becomes the chat's, its field showing the making in
 /// place of a name until the space is listed. Agent, model and effort follow: the last agent used, on its own default
 /// model (Claude's `/model` default) unless another is picked here. Start opens the thread in Chat with the keyboard up.

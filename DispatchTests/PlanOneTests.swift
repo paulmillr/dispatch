@@ -426,6 +426,40 @@ extension PlanOneTests {
 /// A window the phone's launch named after its agent (`launch.names`: `new-window -n claude`) reads as renamed from
 /// tmux, but follows its conversation as an unnamed one does; a name the user gave, or another agent's, stays.
 extension PlanOneTests {
+    /// An agent started through the typed launcher (`dispatch-helper launch claude`) gets the launcher's name from tmux
+    /// (a window) or the helper (a terminal, by its path): the bound agent's shows instead, as on the phone, until the
+    /// conversation has a title. Without an agent, or for any other name, nothing changes. The agent is Chat's key once
+    /// it binds, before that the one the topology found (saved with the tab). A space named after the launcher shows its
+    /// first pane's folder.
+    func testTheLaunchersNameShowsAsItsAgent() throws {
+        var found = TerminalTab(directory: "/work/api")
+        found.title = "dispatch-helper"
+        found.agent = TerminalTab.agent(named: ["claude", "dispatch-helper", nil])
+        XCTAssertEqual(TerminalRuntime.agent(of: found, session: nil), "claude", "the topology's, before Chat binds")
+        XCTAssertEqual(found.displayLabel(automatic: true, conversation: nil, agent: TerminalRuntime.agent(of: found, session: nil)), "claude")
+        // Saved: a relaunch shows the agent while its host is still disconnected (no topology to find it again yet).
+        let restored = try JSONDecoder().decode(TerminalTab.self, from: try JSONEncoder().encode(found))
+        XCTAssertEqual(restored.displayLabel(automatic: true, conversation: nil, agent: TerminalRuntime.agent(of: restored, session: nil)),
+                       "claude")
+        // A space the helper named after the launcher (a window split off while tmux named it so) shows its folder.
+        var space = Space(name: "dispatch-helper", tab: found)
+        XCTAssertEqual(space.name, "api")
+        space.name = "/opt/dispatch/bin/dispatch-helper"
+        XCTAssertEqual(space.name, "api")
+        space.name = "billing"
+        XCTAssertEqual(space.name, "billing", "any other name stays")
+        let window = ContainerTab(id: System.uuid(), node: 1, name: "dispatch-helper", renamed: false,
+                                  arrangement: PaneArrangement(tab: TerminalTab(directory: "/tmp")))
+        XCTAssertEqual(window.displayLabel(automatic: true, conversation: nil, agent: "claude"), "claude")
+        XCTAssertEqual(window.displayLabel(automatic: true, conversation: "Fix startup", agent: "claude"), "Fix startup")
+        XCTAssertEqual(window.displayLabel(automatic: true, conversation: nil), "dispatch-helper")
+        var pane = TerminalTab(directory: "/work/api")
+        pane.title = "/opt/dispatch/bin/dispatch-helper"
+        XCTAssertEqual(pane.displayLabel(automatic: true, conversation: nil, agent: "codex"), "codex")
+        pane.title = "vim"
+        XCTAssertEqual(pane.displayLabel(automatic: true, conversation: nil, agent: "codex"), "vim")
+    }
+
     func testALaunchNamedWindowFollowsItsConversation() {
         let tab = TerminalTab(directory: "/work/src/project")
         var window = ContainerTab(id: System.uuid(), node: 1, name: "claude", arrangement: PaneArrangement(tab: tab))

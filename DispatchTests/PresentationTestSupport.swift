@@ -515,7 +515,7 @@ enum PresentationTestSupport {
         // supplied menu action without blocking the async test's main-actor executor.
         let choices = await NewSpaceMenu.groups(workspace: workspace, host: nil).flatMap(\.options)
         let choice = try XCTUnwrap(choices.first { $0.choice.label == title && $0.choice.host == host }, "Missing new-space option: \(title) on \(host)")
-        try XCTUnwrap(choice.action)()
+        choice.action()
     }
 
     static func chooseNewSpaceOption(_ title: String, in window: NSWindow) async throws {

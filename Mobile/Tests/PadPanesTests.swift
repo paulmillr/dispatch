@@ -9,9 +9,9 @@ import XCTest
 final class PadPanesTests: XCTestCase {
     private let mba2 = TabsSample.mba2.id, studio = TabsSample.studio.id
     private func tab(_ host: UUID, _ key: String) -> TabRef { TabRef(host: host, key: key) }
-    private var claude: TabRef { tab(mba2, "herdr:app:1") }
-    private var dev: TabRef { tab(mba2, "herdr:app:2") }
-    private var zsh: TabRef { tab(mba2, "herdr:app:3") }
+    private var claude: TabRef { tab(mba2, "tmux:app:1") }
+    private var dev: TabRef { tab(mba2, "tmux:app:2") }
+    private var zsh: TabRef { tab(mba2, "tmux:app:3") }
     private var docs: TabRef { tab(studio, "tmux:docs:@1") }
 
     /// A 13-inch iPad's detail column on its side beside the sidebar.
@@ -217,23 +217,23 @@ final class PadPanesTests: XCTestCase {
     func testAPaneWhoseTabTheHostClosesHandsOn() {
         let model = MobileTabs(activity: TabActivityStore(), defaults: UserDefaults(suiteName: "pad-panes-host-close")!)
         func sync(_ keys: [String]) {
-            let sketch = TopologySketch(spaces: [.init(key: "herdr:app", name: "app", tabs: keys.map { key in
+            let sketch = TopologySketch(spaces: [.init(key: "tmux:app", name: "app", tabs: keys.map { key in
                 .init(key: key, name: "zsh", panes: [.init(key: "p:" + key, cwd: "/Users/alex/src/app")])
             })])
             model.sync([TabsHostInput(host: TabsFixtures.host, route: nil, topology: sketch.topology)])
         }
-        sync(["herdr:app:1", "herdr:app:2", "herdr:app:3", "herdr:app:4"])
+        sync(["tmux:app:1", "tmux:app:2", "tmux:app:3", "tmux:app:4"])
         let navigator = navigator(model)
         let host = TabsFixtures.host.id
-        func ref(_ n: Int) -> TabRef { TabRef(host: host, key: "herdr:app:\(n)") }
+        func ref(_ n: Int) -> TabRef { TabRef(host: host, key: "tmux:app:\(n)") }
         navigator.path = [.tab(ref(2))]
         navigator.split(0, .columns, showing: ref(4))
-        sync(["herdr:app:1", "herdr:app:2", "herdr:app:3", "herdr:app:4"])
-        sync(["herdr:app:1", "herdr:app:3", "herdr:app:4"])
+        sync(["tmux:app:1", "tmux:app:2", "tmux:app:3", "tmux:app:4"])
+        sync(["tmux:app:1", "tmux:app:3", "tmux:app:4"])
         XCTAssertEqual(navigator.paneTab(0), ref(3), "The other pane: its next")
         XCTAssertEqual(navigator.splitPath.tab, ref(4))
-        sync(["herdr:app:3", "herdr:app:4"])
-        sync(["herdr:app:3"])
+        sync(["tmux:app:3", "tmux:app:4"])
+        sync(["tmux:app:3"])
         XCTAssertEqual(navigator.panes.count, 1, "No free neighbour: the pane went")
         XCTAssertEqual(navigator.splitPath.tab, ref(3))
     }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A tab as the sidebar lists it: a native tab, or a structured space's window (a tmux or herdr window, whose panes
+/// A tab as the sidebar lists it: a native tab, or a structured space's window (a tmux window, whose panes
 /// are terminals), which its strip would show as a tab. Vertical tabs lists the shown space's; the Nautical radar plots
 /// every space's.
 struct SidebarTab: Identifiable, Equatable {

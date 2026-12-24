@@ -127,9 +127,9 @@ impl Adapter for Native {
                 model.remove(if self.session.is_some() { window } else { session });
                 self.nodes = None;
             }
-            Command::Focus(id) | Command::Attach { pane: id, .. } | Command::Detach(id)
+            Command::Focus(id) | Command::Detach(id)
                 if ours(id) => {}
-            Command::Create { .. } | Command::Split { .. } | Command::Scroll { .. } => return Err(Error::Unsupported),
+            Command::Create { .. } | Command::Split { .. } => return Err(Error::Unsupported),
             _ => return Err(Error::Unknown),
         }
         Ok(())

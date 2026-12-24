@@ -35,13 +35,13 @@ if [[ ! -x build/test-tools/vm-preflight || ! -f build/test-tools/vm-preflight.k
 fi
 timed desktop_preflight build/test-tools/vm-preflight
 fi
-for binary in /opt/homebrew/bin/xcodegen /opt/homebrew/bin/tmux /opt/homebrew/bin/herdr; do
+for binary in /opt/homebrew/bin/xcodegen /opt/homebrew/bin/tmux; do
   [[ -x "$binary" ]] || { echo "Missing test dependency: $binary. Run VM setup first." >&2; exit 1; }
 done
 # Recordings name each agent and multiplexer by the checkout's build/test-tools/bin path (TestSupport.tool), as a
 # host run that prepared its tools sees them: link the VM's own there, in TestSupport.tool's fallback order.
 mkdir -p build/test-tools/bin
-for tool in agy claude codex herdr pi tmux; do
+for tool in agy claude codex pi tmux; do
   if [[ -x "build/test-tools/bin/$tool" ]]; then continue; fi
   candidates=("/Users/admin/dispatch-tests/test-tools/$tool")
   if [[ "$tool" == codex ]]; then

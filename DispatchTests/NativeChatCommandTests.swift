@@ -91,7 +91,7 @@ final class NativeChatCommandTests: RecordedCase {
         if let server {
             let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
             try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
-            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "),
+            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "),
                                      to: try XCTUnwrap(runtime.views[origin]))
             try await TestSupport.eventually(timeout: .seconds(20)) {
                 runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil }
@@ -121,7 +121,7 @@ final class NativeChatCommandTests: RecordedCase {
         // This fixture's tmux server starts outside Dispatch, as in CodexMainThreadTests: supply the managed
         // terminal's launch context so the fixture uses the shipping launcher rather than standalone --no-daemon.
         let launchContext = backend.hasPrefix("local") ? "" : "env DISPATCH_HELPER_EXECUTABLE="
-            + HerdrLaunch.quote(AppHelper.executable.path) + " "
+            + ShellQuoting.quote(AppHelper.executable.path) + " "
         TerminalTestSupport.send((backend == "local-exec" ? "exec " : "") + launchContext
             + CodexTestSupport.command(state: fixture.state, binary: fixture.binary), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) {
@@ -159,11 +159,11 @@ final class NativeChatCommandTests: RecordedCase {
         let origin = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let original = try XCTUnwrap(runtime.views[origin])
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: original)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             TerminalTestSupport.loggedIn(runtime, origin)
         }
-        try await app.attach(command: "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge")
+        try await app.attach(command: "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge")
         try await app.ready()
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)

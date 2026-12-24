@@ -219,11 +219,11 @@ final class MobileSplitTests: RecordedCase {
         // Tabs the host shows (a tab it no longer has gives the window nothing, `canToggleSidebar`).
         let navigator = SpacesNavigator(model: TabsSample.model())
         let mba2 = TabsSample.mba2.id
-        func tab(_ key: String) -> TabRef { TabRef(host: mba2, key: key == "a" ? "herdr:app:1" : "herdr:app:2") }
+        func tab(_ key: String) -> TabRef { TabRef(host: mba2, key: key == "a" ? "tmux:app:1" : "tmux:app:2") }
         navigator.split = true
         navigator.toggleSidebar()
         XCTAssertFalse(navigator.sidebarIsHidden, "Nothing to give the window to")
-        navigator.path = [.space(SpaceRef(host: mba2, key: "herdr:app")), .tab(tab("a"))]
+        navigator.path = [.space(SpaceRef(host: mba2, key: "tmux:app")), .tab(tab("a"))]
         XCTAssertTrue(navigator.canToggleSidebar)
         navigator.toggleSidebar()
         XCTAssertTrue(navigator.sidebarIsHidden)
@@ -248,7 +248,7 @@ final class MobileSplitTests: RecordedCase {
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
         let model = TabsSample.model()
-        let shown = TabRef(host: TabsSample.mba2.id, key: "herdr:app:2")
+        let shown = TabRef(host: TabsSample.mba2.id, key: "tmux:app:2")
         func launch() -> SpacesNavigator { SpacesNavigator(model: model, memory: memory) }
 
         let phone = launch()
@@ -260,7 +260,7 @@ final class MobileSplitTests: RecordedCase {
         let first = launch()
         first.restoreSplit(splits: true)
         XCTAssertEqual(first.path, [], "Nothing kept yet")
-        first.path = [.space(SpaceRef(host: shown.host, key: "herdr:app")), .tab(shown)]
+        first.path = [.space(SpaceRef(host: shown.host, key: "tmux:app")), .tab(shown)]
         first.toggleSidebar()
         XCTAssertTrue(first.sidebarIsHidden)
 
@@ -279,7 +279,7 @@ final class MobileSplitTests: RecordedCase {
         XCTAssertFalse(third.sidebarIsHidden, "Shown when it was left shown")
         third.closed(.tab(shown))
         let neighbour = try memory.data(forKey: SpacesNavigator.shownTabKey).map { try JSONDecoder().decode(TabRef.self, from: $0) }
-        XCTAssertEqual(neighbour, TabRef(host: shown.host, key: "herdr:app:3"), "Closed, the strip's neighbour is kept")
+        XCTAssertEqual(neighbour, TabRef(host: shown.host, key: "tmux:app:3"), "Closed, the strip's neighbour is kept")
         third.path = []
         XCTAssertNil(memory.object(forKey: SpacesNavigator.shownTabKey), "No tab left")
 
@@ -288,7 +288,7 @@ final class MobileSplitTests: RecordedCase {
         narrow.restoreSplit(splits: false)
         XCTAssertEqual(narrow.path, [], "A stacked window opens on the tab bar")
 
-        memory.set(try JSONEncoder().encode(TabRef(host: shown.host, key: "herdr:gone:1")), forKey: SpacesNavigator.shownTabKey)
+        memory.set(try JSONEncoder().encode(TabRef(host: shown.host, key: "tmux:gone:1")), forKey: SpacesNavigator.shownTabKey)
         let gone = launch()
         gone.restoreSplit(splits: true)
         XCTAssertEqual(gone.path, [], "A tab the host no longer has")
@@ -300,7 +300,7 @@ final class MobileSplitTests: RecordedCase {
         let suite = "mobile-split-launch-\(UUID().uuidString)"
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
-        let shown = TabRef(host: TabsSample.mba2.id, key: "herdr:app:2")
+        let shown = TabRef(host: TabsSample.mba2.id, key: "tmux:app:2")
         memory.set(try JSONEncoder().encode(shown), forKey: SpacesNavigator.shownTabKey)
         memory.set(true, forKey: SpacesNavigator.sidebarHiddenKey)
         let app = composition(memory: memory)
@@ -372,7 +372,7 @@ final class MobileSplitTests: RecordedCase {
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
         let model = TabsSample.model()
-        let tab = TabRef(host: TabsSample.mba2.id, key: "herdr:app:1")
+        let tab = TabRef(host: TabsSample.mba2.id, key: "tmux:app:1")
         let navigator = SpacesNavigator(model: model, memory: memory)
         navigator.restoreSplit(splits: true)
         navigator.foldSidebar(true)

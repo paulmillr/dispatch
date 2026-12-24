@@ -91,8 +91,8 @@ impl Helper {
     }
 }
 
-/// The shell integration of a helper with these grants: its typed wrappers (herdr only with herdr.start, the agents
-/// with hooks.configure), as every shell it starts gets them (Native::prepare, Native::herdr).
+/// The shell integration of a helper with these grants: its typed wrappers (the agents,
+/// with hooks.configure), as every shell it starts gets them (Native::prepare).
 pub(crate) fn integration(grants:&crate::parts::permission::Grants,remote:bool,registered:&crate::assemble::Programs)->crate::startup::Integration {
     use messages::api::permission_capability_names as cap;
     let programs=crate::assemble::typed(remote).filter(|(_,key)|registered.contains(*key)).filter(|(_,key)|crate::parts::permission::permits(grants,if *key=="herdr"{cap::HERDR_START}else{cap::HOOKS_CONFIGURE})).map(|(p,k)|(p.to_string(),k.to_string())).collect::<Vec<_>>();

@@ -57,14 +57,6 @@ final class Workspace {
     var closeLaunching: [String: Bool] = [:]
     /// Logins a Disconnect ended as their route's carriers (HelperWorkspace.stop): their panes here stay hidden.
     @ObservationIgnored var endedCarriers: Set<UUID> = []
-    /// Launching tabs that close once their multiplexer releases them (Herdr): shown until then, already leaving.
-    var retiringLaunchers: Set<UUID> = []
-    /// Spaces the chrome tells apart (a sidebar hidden for one space, the title row's space name). A space of
-    /// only retiring launchers is leaving: counting it beside the spaces they launched would flash both.
-    var lastingSpaceCount: Int {
-        guard !retiringLaunchers.isEmpty else { return spaces.count }
-        return spaces.count { space in space.tabs.isEmpty || !space.tabs.allSatisfy { retiringLaunchers.contains($0.id) } }
-    }
 
     /// Compute the complete next layout off the observable storage. A throwing
     /// mutation leaves the current layout and its effects unchanged.

@@ -397,7 +397,7 @@ final class FilesLoadingTests: RecordedCase {
         XCTAssertEqual(map("invalid_request"), .other(code: "invalid_request", message: "The helper on homelab failed (invalid_request)"))
         XCTAssertEqual(FilesSourceError(CancellationError(), path: path, host: "homelab"), .cancelled)
         XCTAssertEqual(FilesSourceError(FilesSourceError.busy("x"), path: path, host: "homelab"), .busy("x"))
-        let timeout = HerdrFailure("The remote operation timed out. Its outcome may be uncertain; it was not retried.")
+        let timeout = ShownFailure("The remote operation timed out. Its outcome may be uncertain; it was not retried.")
         XCTAssertEqual(FilesSourceError(timeout, path: path, host: "homelab"), .other(code: "uncertain", message: timeout.message))
 
         // A broken stream ends the connection: offline remotely, a transport failure on this Mac, retryable both.

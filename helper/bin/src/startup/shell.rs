@@ -122,18 +122,9 @@ impl Integration {
     }
 }
 
-/// The environment `command` starts with from the inherited `env`: what it sets, without what it removes, else `env`'s.
-pub fn started<'a>(command: &'a Command, env: &'a dyn Fn(&str) -> Option<OsString>) -> impl Fn(&str) -> Option<OsString> + 'a {
-    move |key| match command.get_envs().find(|(name, _)| *name == key) {
-        Some((_, value)) => value.map(OsString::from),
-        None => env(key),
-    }
-}
-
 /// What a server a shell of this integration starts needs so that its own shells read the same startup files (ssh typed
-/// in them goes through the helper too): the native integration's tmux function (`native`) in Rust, for the servers no
-/// such function starts (herdr: the helper's, a typed launch's). That function's text cannot carry herdr: the
-/// integration's text is part of every native/startup prepare record. Nothing without an integration.
+/// in them goes through the helper too): the native integration's tmux function (`native`) in Rust, for the
+/// servers no such function starts (cli.rs `tmux`). Nothing without an integration.
 pub fn reentry(env: &dyn Fn(&str) -> Option<OsString>, home: &Path) -> Vec<(String, String)> {
     let Some(startup) = env("DISPATCH_SSH_STARTUP") else { return Vec::new() };
     // `${X:-...}`: an empty value is no value.

@@ -61,7 +61,7 @@ final class ClaudeChatIntegrationTests: RecordedCase {
             let args = ["python3", CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py").path,
                         "launch", "--state", state.path, "--claude", claude, "--integration"]
             phaseTimings.begin("agent_readiness")
-            TerminalTestSupport.send(args.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            TerminalTestSupport.send(args.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
             func screen() -> String { terminal.agentMenuScreen }
             func wait(_ text: String) async throws {
                 try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "Expected \(text)\n\(screen())") { screen().contains(text) }

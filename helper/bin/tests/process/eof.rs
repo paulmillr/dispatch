@@ -58,7 +58,7 @@ notice,send=os.pipe()
 parent=os.fork()
 if parent==0:
     os.close(notice)
-    env=dict(os.environ,HOME=root,DISPATCH_TEST_ROOT=root,SHELL='/bin/sh',CODEX_HOME=root+'/codex',CLAUDE_CONFIG_DIR=root+'/claude',PI_CODING_AGENT_DIR=root+'/pi',XDG_CONFIG_HOME=root+'/config',XDG_DATA_HOME=root+'/data',TMUX_TMPDIR=root+'/tmux',HERDR_SOCKET_PATH=root+'/herdr.sock')
+    env=dict(os.environ,HOME=root,DISPATCH_TEST_ROOT=root,SHELL='/bin/sh',CODEX_HOME=root+'/codex',CLAUDE_CONFIG_DIR=root+'/claude',PI_CODING_AGENT_DIR=root+'/pi',XDG_CONFIG_HOME=root+'/config',XDG_DATA_HOME=root+'/data',TMUX_TMPDIR=root+'/tmux')
     for key in ('DISPATCH_CAPTURE','DISPATCH_REPLAY','TMUX','TMUX_PANE'):env.pop(key,None)
     with open(root+'/parent-helper.log','wb') as log:
         child=subprocess.Popen([helper,'local'],stdin=read,stdout=output,stderr=log,env=env,start_new_session=True)

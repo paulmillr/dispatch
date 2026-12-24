@@ -4,13 +4,12 @@ import Observation
 import SwiftUI
 
 enum SpaceBackend: String, CaseIterable, Codable, Sendable {
-    case native, tmux, herdr
+    case native, tmux
 
     var title: String {
         switch self {
         case .native: "New space"
         case .tmux: "New tmux space"
-        case .herdr: "New herdr space"
         }
     }
 
@@ -18,7 +17,6 @@ enum SpaceBackend: String, CaseIterable, Codable, Sendable {
         switch self {
         case .native: "New plain space"
         case .tmux: "New tmux space"
-        case .herdr: "New herdr space"
         }
     }
 
@@ -26,7 +24,6 @@ enum SpaceBackend: String, CaseIterable, Codable, Sendable {
         switch self {
         case .native: nil
         case .tmux: "tmux -CC new-session"
-        case .herdr: "herdr"
         }
     }
 
@@ -74,9 +71,7 @@ enum SpaceBackend: String, CaseIterable, Codable, Sendable {
     static func installed(on machine: TerminalMachine) async -> Set<Self>? {
         guard case .ssh(let shell) = machine else { return nil }
         let probe = """
-        for name in tmux herdr; do
-          if command -v "$name" >/dev/null 2>&1; then printf 'dispatch-backend:%s\\n' "$name"; fi
-        done
+        if command -v tmux >/dev/null 2>&1; then printf 'dispatch-backend:tmux\\n'; fi
         printf 'dispatch-backend:complete\\n'
         """
         let executable = shell.executable
@@ -96,9 +91,9 @@ enum SpaceBackend: String, CaseIterable, Codable, Sendable {
     private static func remoteProbeCommand(_ probe: String) -> String {
         // Load the account's actual interactive login PATH (zprofile/zshrc on
         // macOS), then run the portable probe in sh so fish syntax also works.
-        let command = "exec /bin/sh -c " + HerdrLaunch.quote(probe)
-        let login = "exec \"${SHELL:-/bin/sh}\" -lic " + HerdrLaunch.quote(command)
-        return "/bin/sh -c " + HerdrLaunch.quote(login)
+        let command = "exec /bin/sh -c " + ShellQuoting.quote(probe)
+        let login = "exec \"${SHELL:-/bin/sh}\" -lic " + ShellQuoting.quote(command)
+        return "/bin/sh -c " + ShellQuoting.quote(login)
     }
 
 }
@@ -287,8 +282,7 @@ enum NewSpaceMenu {
 
     struct Option {
         let choice: Choice
-        let unavailableReason: String?
-        let action: (() -> Void)?
+        let action: () -> Void
     }
 
     struct HostGroup {
@@ -297,18 +291,16 @@ enum NewSpaceMenu {
     }
 
     static func groups(workspace: Workspace, host: HostID? = nil,
-                       probe: (@Sendable (TerminalMachine) async -> Set<SpaceBackend>)? = nil,
-                       helperAvailable: ((HostID) -> Bool)? = nil) async -> [HostGroup] {
+                       probe: (@Sendable (TerminalMachine) async -> Set<SpaceBackend>)? = nil) async -> [HostGroup] {
         let choices = await choices(workspace: workspace, host: host, probe: probe)
         let hosts = host.map { [workspace.hosts.record($0)] } ?? workspace.liveHosts
-        return groups(workspace: workspace, hosts: hosts, choices: choices, helperAvailable: helperAvailable)
+        return groups(workspace: workspace, hosts: hosts, choices: choices)
     }
 
     /// Open menus from the last discovery plus direct evidence from attached
     /// spaces. Controls start a refresh when mounted, so menu presentation never
     /// waits for a local shell or SSH round trip.
-    static func immediateGroups(workspace: Workspace, host: HostID? = nil,
-                                helperAvailable: ((HostID) -> Bool)? = nil) -> [HostGroup] {
+    static func immediateGroups(workspace: Workspace, host: HostID? = nil) -> [HostGroup] {
         let hosts = host.map { [workspace.hosts.record($0)] } ?? workspace.liveHosts
         let availability = Dictionary(hosts.compactMap { record in
             workspace.newSpaceMachine(on: record.id).map { _ in
@@ -318,16 +310,13 @@ enum NewSpaceMenu {
             }
         }, uniquingKeysWith: { first, _ in first })
         let choices = choices(workspace: workspace, hosts: hosts, availability: availability, scoped: host != nil)
-        return groups(workspace: workspace, hosts: hosts, choices: choices, helperAvailable: helperAvailable)
+        return groups(workspace: workspace, hosts: hosts, choices: choices)
     }
 
-    private static func groups(workspace: Workspace, hosts: [HostRecord], choices: [Choice],
-                               helperAvailable: ((HostID) -> Bool)?) -> [HostGroup] {
-        return hosts.compactMap { host in
+    private static func groups(workspace: Workspace, hosts: [HostRecord], choices: [Choice]) -> [HostGroup] {
+        hosts.compactMap { host in
             let options = choices.filter { $0.host == host.id }.map { choice in
-                let supported = choice.backend != .herdr || host.id == .local
-                    || (helperAvailable?(host.id) ?? hasHelper(workspace: workspace, host: host.id))
-                let create: () -> Void = {
+                Option(choice: choice) {
                     if let mux = choice.mux,
                        let space = ([workspace.current].compactMap { $0 } + workspace.presentationSpaces).first(where: { space in
                            space.hostID == choice.host && space.structured
@@ -341,16 +330,9 @@ enum NewSpaceMenu {
                         workspace.newSpace(on: choice.host, backend: choice.backend)
                     }
                 }
-                return Option(choice: choice, unavailableReason: supported ? nil : "no helper",
-                              action: supported ? create : nil)
             }
             return options.isEmpty ? nil : HostGroup(host: host, options: options)
         }
-    }
-
-    /// A remote multiplexer opens as spaces only through that host's helper.
-    private static func hasHelper(workspace: Workspace, host: HostID) -> Bool {
-        workspace.helpers.values.contains { $0.endpoint != .local && $0.host == host }
     }
 
     static func choices(workspace: Workspace, host: HostID? = nil,
@@ -541,12 +523,6 @@ final class NewSpaceNativeButton: NSButton {
             item.target = self
             item.tag = choices.count
             choices.append(option.action)
-            item.isEnabled = option.action != nil
-            if let reason = option.unavailableReason {
-                item.attributedTitle = NSAttributedString(string: item.title + "    " + reason,
-                    attributes: [.font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.disabledControlTextColor])
-                item.toolTip = "Requires an active SSH helper with All features on this connection."
-            }
             menu.addItem(item)
         }
     }

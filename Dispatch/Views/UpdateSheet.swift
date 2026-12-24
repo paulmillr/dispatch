@@ -410,7 +410,7 @@ struct UpdateChanges: View {
         case "chat", "claude", "codex", "agents": return Chrome.accent
         case "files", "commits", "review", "git": return theme.green
         case "iphone", "ipad", "ios", "watch": return theme.keyword
-        case "ssh", "tmux", "herdr", "pi": return theme.yellow
+        case "ssh", "tmux", "pi": return theme.yellow
         default: return theme.cyan
         }
     }

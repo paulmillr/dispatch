@@ -56,7 +56,7 @@ struct AttentionEntry: Identifiable {
                     // As the sidebar names the tab: a multiplexer's window by its own rules (a name the user chose, the
                     // conversation, the launcher's as the agent's), else the pane.
                     let window = space.containers.first { $0.terminals.contains { $0.id == tab.id } }
-                    let label = window?.displayLabel(automatic: automaticNames, conversation: conversation, focused: shown, agent: agent)
+                    let label = window?.displayLabel(automatic: automaticNames, conversation: conversation, agent: agent)
                         ?? shown.displayLabel(automatic: automaticNames, conversation: conversation, agent: agent)
                     let title = TerminalTab.shown(label, agent: agent)
                     let name = urgency == .idle ? space.name : workspace.liveName(space)

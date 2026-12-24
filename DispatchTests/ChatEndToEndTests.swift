@@ -40,7 +40,7 @@ final class ChatEndToEndTests: RecordedCase {
             }
         } }
         let command = ["/usr/bin/python3", CodexTestSupport.root.appendingPathComponent("scripts/offline-codex-demo.py").path,
-                       "resume", "--state", fixture.state.path, "--codex", installed].map(HerdrLaunch.quote).joined(separator: " ")
+                       "resume", "--state", fixture.state.path, "--codex", installed].map(ShellQuoting.quote).joined(separator: " ")
         TerminalTestSupport.send("env PATH=\(TestSupport.path):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin " + command, to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) { session.active && AgentModelMenu.containsModel(terminal.agentMenuScreen, slug: "dispatch-fixture", name: "Dispatch fixture") }
         runtime.chat.chooseChat(true, session: session)
@@ -79,7 +79,7 @@ final class ChatEndToEndTests: RecordedCase {
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
         let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary]
-        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send(command.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         func diagnostic() -> String {
             "\(session.status ?? "no status") / \(session.submissionFailure ?? "no failure")\n\(terminal.agentMenuScreen)"
         }
@@ -196,7 +196,7 @@ final class ChatEndToEndTests: RecordedCase {
         try await app.wait { runtime.views[resumedID]?.surface != nil }
         let second = try XCTUnwrap(runtime.views[resumedID])
         let resumed = runtime.chat.session(for: resumedID)
-        TerminalTestSupport.send((command + ["--", "--resume", original]).map(HerdrLaunch.quote).joined(separator: " "), to: second)
+        TerminalTestSupport.send((command + ["--", "--resume", original]).map(ShellQuoting.quote).joined(separator: " "), to: second)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: second.agentMenuScreen) {
             resumed.active && resumed.sessionID == original
         }
@@ -235,7 +235,7 @@ final class ChatEndToEndTests: RecordedCase {
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
         let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary, "--untrusted"]
-        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send(command.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         func diagnostic() -> String {
 "\(session.status ?? "no status") / \(session.submissionFailure ?? "no failure") / chat \(session.showChat) / model \(session.model)\n\(terminal.agentMenuScreen)"
         }
@@ -316,7 +316,7 @@ final class ChatEndToEndTests: RecordedCase {
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
         let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary]
-        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send(command.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         func diagnostic() -> String {
             "\(session.status ?? "no status") / \(session.submissionFailure ?? "no failure") / busy \(session.busy) / shells "
                 + "\(session.shells.map { $0.command ?? $0.id })\n\(terminal.agentMenuScreen)"
@@ -399,7 +399,7 @@ final class ChatEndToEndTests: RecordedCase {
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
         let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary]
-        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send(command.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         func diagnostic() -> String {
             "\(session.status ?? "no status") / \(session.submissionFailure ?? "no failure") / busy \(session.busy) / queue "
                 + "\(session.queuedMessages.map { "\($0.text) pending=\($0.pending) held=\($0.held) pause=\(String(describing: $0.pause))" }) "
@@ -517,7 +517,7 @@ final class ChatEndToEndTests: RecordedCase {
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
         let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary]
-        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send(command.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         func diagnostic() -> String {
             "busy \(session.busy) / agents \(session.subagents.map(\.kind)) / queue \(session.queuedMessages.map(\.text)) / "
                 + "blocked \(runtime.chat.inputBlockReason(session) ?? "no") / \(session.status ?? "no status") / "

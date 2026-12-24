@@ -13,21 +13,12 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
         case key(UUID)
     }
 
-    /// Which multiplexer's sessions become spaces (plan 3.2): herdr when both are installed, unless the host says.
-    enum MultiplexerPreference: String, Codable, CaseIterable, Sendable {
-        case automatic = "auto", herdr, tmux
-        var title: String {
-            switch self { case .automatic: "Automatic"; case .herdr: "herdr"; case .tmux: "tmux" }
-        }
-    }
-
     let id: UUID
     var name: String
     var address: String
     var port: Int = 22
     var user: String
     var auth: Auth
-    var multiplexer: MultiplexerPreference = .automatic
     /// Upload and run the helper (docs/ios.md, Plain SSH): off, the phone only opens PTY shells on its own SSH
     /// connection, without Chat, Agents, Files, spaces from a server or background refresh. Turning it off turns `chat`
     /// and `files` off too.
@@ -71,7 +62,7 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
     var osLabel: String?
 
     init(id: UUID = UUID(), name: String, address: String, port: Int = 22, user: String, auth: Auth,
-         multiplexer: MultiplexerPreference = .automatic, helper: Bool = true, chat: Bool = true, files: Bool = true, udp: Bool = false, order: Int = 0,
+         helper: Bool = true, chat: Bool = true, files: Bool = true, udp: Bool = false, order: Int = 0,
          lastConnected: Date? = nil, tintSeed: String? = nil, system: HostSystem? = nil, osLabel: String? = nil) {
         self.id = id
         self.name = name
@@ -79,7 +70,6 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
         self.port = port
         self.user = user
         self.auth = auth
-        self.multiplexer = multiplexer
         self.helper = helper
         self.chat = chat && helper
         self.files = files && helper
@@ -110,7 +100,8 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
 
 extension HostRecord {
     /// Records saved before a field existed read with its default (`helper` and `chat` on, `files` and UDP off); a record without
-    /// the helper reads with Chat and Files off whatever the file says.
+    /// the helper reads with Chat and Files off whatever the file says. The `multiplexer` older builds saved (which one's
+    /// sessions become spaces) is not read: tmux is the only one.
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         id = try fields.decode(UUID.self, forKey: .id)
@@ -119,8 +110,6 @@ extension HostRecord {
         port = try fields.decodeIfPresent(Int.self, forKey: .port) ?? 22
         user = try fields.decode(String.self, forKey: .user)
         auth = try fields.decode(Auth.self, forKey: .auth)
-        // A preference this build does not know (a newer build's, after a downgrade) is Automatic, not an unreadable file.
-        multiplexer = (try? fields.decodeIfPresent(MultiplexerPreference.self, forKey: .multiplexer)) ?? .automatic
         helper = try fields.decodeIfPresent(Bool.self, forKey: .helper) ?? true
         chat = try (fields.decodeIfPresent(Bool.self, forKey: .chat) ?? true) && helper
         files = try (fields.decodeIfPresent(Bool.self, forKey: .files) ?? false) && helper

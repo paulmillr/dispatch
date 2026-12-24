@@ -38,7 +38,7 @@ struct WatchSnapshotBuilder {
                          tint: summary.offline ? nil : Self.tint(record.tint),
                          system: record.system.map { $0.os == "Darwin" ? "macos" : "linux" }, osLabel: summary.osLabel,
                          problem: problem.map { Self.redact($0, host: record) }, blocked: blocked(session), chat: record.chat,
-                         live: session.topologyIsLive && !session.switchingMultiplexer, multiplexer: session.spacesMultiplexer,
+                         live: session.topologyIsLive, multiplexer: session.spacesMultiplexer,
                          sameMachine: sameMachine, lastConnected: record.lastConnected,
                          latency: state == .connected ? session.latency.map(Self.milliseconds) : nil,
                          offlineSince: state == .offline ? session.droppedAt : nil, stats: stats?.stats(for: record.id))

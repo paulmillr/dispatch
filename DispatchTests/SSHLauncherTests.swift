@@ -19,8 +19,7 @@ final class SSHLauncherTests: RecordedCase {
                 .write(to: path, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path.path)
         }
-        let environment = ["DISPATCH_HERDR_DIRECTORY": root.appendingPathComponent("current").path,
-                           "PATH": folders.map { root.appendingPathComponent($0).path }.joined(separator: ":")]
+        let environment = ["PATH": folders.map { root.appendingPathComponent($0).path }.joined(separator: ":")]
         XCTAssertEqual(wrapper.executable(in: environment), root.appendingPathComponent("user/bin/" + wrapper.name).path)
         XCTAssertNil(wrapper.executable(in: ["PATH": root.appendingPathComponent("retired/bin").path]))
     }
@@ -51,7 +50,7 @@ final class SSHLauncherTests: RecordedCase {
             process.executableURL = URL(fileURLWithPath: executable); process.arguments = arguments; process.environment = environment
             process.standardInput = FileHandle.nullDevice; process.standardOutput = pipe; process.standardError = pipe
             let exit = try TestSupport.live(process), text = String(decoding: exit.output, as: UTF8.self)
-            guard exit.status == 0 else { throw HerdrFailure(text) }
+            guard exit.status == 0 else { throw ShownFailure(text) }
             return text
         }.value
     }

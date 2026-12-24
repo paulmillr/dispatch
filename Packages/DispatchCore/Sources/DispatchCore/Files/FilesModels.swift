@@ -350,7 +350,7 @@ public extension FilesSourceError {
         if let error = error as? FilesSourceError { return error }
         if error is CancellationError { return .cancelled }
         // SSHTimeout's own failure: the request may still complete on the host.
-        if let timeout = error as? HerdrFailure { return .other(code: "uncertain", message: timeout.message) }
+        if let timeout = error as? ShownFailure { return .other(code: "uncertain", message: timeout.message) }
         return FilesSourceFailure.map(error, path: path, context: .desktop(host: host))
     }
 }

@@ -27,18 +27,16 @@ fn a_pane_reads_its_screen_again_only_once_the_terminal_changed() {
     assert_eq!((second.text.as_str(), second.cursor), ("hello!    \n          ", (6, 0)));
 }
 
-/// A typed launch in a terminal a multiplexer started (a Herdr pane: not this helper's child) reaches this helper on the
-/// one hook endpoint every such terminal is given (Native::herdr), and belongs to the pane whose verified shell it
-/// descends from on that shell's terminal (upstream herdr client.rs Herdr::environment DISPATCH_HELPER_ENDPOINT): without
-/// it the launch could not configure its agent's hooks, and a Claude Code that waited on a dialog was never found.
+/// A typed launch in a terminal a multiplexer started (a tmux pane: not this helper's child) reaches this helper on the
+/// hook endpoint of the terminal its server was started from, and belongs to the pane whose verified shell it descends
+/// from on that shell's terminal: without it the launch could not configure its agent's hooks, and a Claude Code that
+/// waited on a dialog was never found.
 #[test]
-fn a_multiplexer_terminals_launch_reaches_the_shared_hook_endpoint() {
+fn a_multiplexer_terminals_launch_reaches_its_origins_hook_endpoint() {
     use messages::api::{self,Call,Outcome,commands};
     use std::time::{Duration,Instant};
     let mut native = Native::new(false, &crate::tape::Tape::default()).unwrap();
-    let environment = native.hooks.shared().expect("a shared hook endpoint").into_iter().collect::<BTreeMap<_, _>>();
-    assert_eq!(native.hooks.shared().unwrap().into_iter().collect::<BTreeMap<_, _>>(), environment, "one endpoint for every terminal");
-    assert_eq!(environment[crate::hooks::CAPABILITY].len(), 32);
+    let reservation = native.hooks.reserve().expect("a hook endpoint");
     // The pane's shell, which is the launch here: this test binary again on a terminal of its own, given what the
     // pane is given.
     let (master, path) = interop::sys::pty().unwrap();
@@ -47,8 +45,11 @@ fn a_multiplexer_terminals_launch_reaches_the_shared_hook_endpoint() {
     std::thread::spawn(move || { let mut sink = [0; 4096]; while matches!(std::io::Read::read(&mut master, &mut sink), Ok(n) if n > 0) {} });
     let side = || std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", "native::tests::a_launch_asks_its_terminals_hook_endpoint", "--ignored"]).envs(&environment)
+    command.args(["--exact", "native::tests::a_launch_asks_its_terminals_hook_endpoint", "--ignored"])
         .stdin(side()).stdout(side()).stderr(side());
+    reservation.environment(&mut command);
+    // The terminal the multiplexer's server was started from: this process stands for its shell.
+    native.hooks.insert(3, crate::process::identity(std::process::id()).unwrap(), reservation).unwrap();
     let mut child = interop::sys::controlled(&mut command).spawn().unwrap();
     // As process::spawned, for a child of this very image: its new arguments say its exec finished.
     let launched = Instant::now() + Duration::from_secs(5);
@@ -81,7 +82,7 @@ fn a_multiplexer_terminals_launch_reaches_the_shared_hook_endpoint() {
 #[ignore]
 fn a_launch_asks_its_terminals_hook_endpoint() {
     use messages::api::{self,Call,EnvelopeCall,Outcome,commands};
-    let endpoint = std::env::var_os(crate::hooks::ENDPOINT).expect("run by a_multiplexer_terminals_launch_reaches_the_shared_hook_endpoint");
+    let endpoint = std::env::var_os(crate::hooks::ENDPOINT).expect("run by a_multiplexer_terminals_launch_reaches_its_origins_hook_endpoint");
     let params = api::ChatSetupParams { harness: "claude".into(), ..Default::default() };
     let call = EnvelopeCall { route: 0, call: 1, part: commands::ChatSetup::PART, command: commands::ChatSetup::ID, params: params.encoded() };
     let outcome = crate::hooks::exchange(std::path::Path::new(&endpoint), call, std::time::Duration::from_secs(10));

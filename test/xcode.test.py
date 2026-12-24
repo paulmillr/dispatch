@@ -170,7 +170,7 @@ class Processes(unittest.TestCase):
                        'Dispatch/Helper/System.swift': 'try process.run()\n',
                        'DispatchTests/Fixture.swift': 'let exit = try System.run(process)\n'
                                                       'try process.run()\n'
-                                                      'send(herdr.launch())\n'
+                                                      'send(server.launch())\n'
                                                       'child.waitUntilExit()\n'}
             for name, text in sources.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)

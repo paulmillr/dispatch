@@ -155,9 +155,9 @@ fn what_a_client_that_tmux_ended_held_is_gone() {
 /// Upstream core/src/dispatch/features.test.rs version vectors, shared by both real multiplexer queries.
 #[test]
 fn multiplexer_versions_come_from_the_first_lines_last_word(){
-    let version=super::super::herdr::availability::version;
+    let version=super::version::version;
     assert_eq!(version(b"tmux 3.7c\n").as_deref(),Some("3.7c"));
-    assert_eq!(version(b"herdr 0.9.3\nextra").as_deref(),Some("0.9.3"));
+    assert_eq!(version(b"tmux 3.7\nextra").as_deref(),Some("3.7"));
     assert_eq!(version(b"usage: nothing"),None);
     assert_eq!(version(b""),None);
 }

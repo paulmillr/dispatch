@@ -12,9 +12,9 @@ final class ChatModelChoicesCacheTests: RecordedCase {
         cache.rememberAlias("provider/model-a", menuName: "model-a")
         let picker = ChatModelPicker(model: "provider/model-a", effort: "high", column: .effort, cache: cache,
             transport: .init(
-                catalog: { XCTFail("Cached browsing must not request catalog"); throw HerdrFailure("unexpected") },
-                efforts: { _ in XCTFail("Cached browsing must not request efforts"); throw HerdrFailure("unexpected") },
-                select: { _, _ in XCTFail("Browsing must not change selection"); throw HerdrFailure("unexpected") }),
+                catalog: { XCTFail("Cached browsing must not request catalog"); throw ShownFailure("unexpected") },
+                efforts: { _ in XCTFail("Cached browsing must not request efforts"); throw ShownFailure("unexpected") },
+                select: { _, _ in XCTFail("Browsing must not change selection"); throw ShownFailure("unexpected") }),
             confirmed: { _, _ in XCTFail("Browsing must not change selection") }, finished: { _ in })
         picker.start()
         XCTAssertFalse(picker.loading); XCTAssertEqual(picker.selectedModel, "model-a")
@@ -39,9 +39,9 @@ final class ChatModelChoicesCacheTests: RecordedCase {
                 cache.store(models: models, quickModels: [])
                 let picker = ChatModelPicker(model: model, effort: nil, column: .model, cache: cache,
                     transport: .init(
-                        catalog: { XCTFail("Cached browsing must not request catalog"); throw HerdrFailure("unexpected") },
-                        efforts: { _ in XCTFail("Cached browsing must not request efforts"); throw HerdrFailure("unexpected") },
-                        select: { _, _ in XCTFail("Browsing must not change selection"); throw HerdrFailure("unexpected") }),
+                        catalog: { XCTFail("Cached browsing must not request catalog"); throw ShownFailure("unexpected") },
+                        efforts: { _ in XCTFail("Cached browsing must not request efforts"); throw ShownFailure("unexpected") },
+                        select: { _, _ in XCTFail("Browsing must not change selection"); throw ShownFailure("unexpected") }),
                     confirmed: { _, _ in XCTFail("Browsing must not change selection") }, finished: { _ in })
                 picker.start()
                 XCTAssertFalse(picker.loading)
@@ -192,9 +192,9 @@ final class ChatModelChoicesCacheTests: RecordedCase {
         var calls = 0
         let picker = ChatModelPicker(model: "model-a", effort: "high", column: .effort, cache: cache,
             transport: .init(
-                catalog: { XCTFail("Cached catalog should be reused"); throw HerdrFailure("unexpected") },
-                efforts: { _ in XCTFail("Cached efforts should be reused"); throw HerdrFailure("unexpected") },
-                select: { _, _ in calls += 1; throw HerdrFailure("Agent changed") }),
+                catalog: { XCTFail("Cached catalog should be reused"); throw ShownFailure("unexpected") },
+                efforts: { _ in XCTFail("Cached efforts should be reused"); throw ShownFailure("unexpected") },
+                select: { _, _ in calls += 1; throw ShownFailure("Agent changed") }),
             confirmed: { _, _ in XCTFail("Unverified selection") }, finished: { _ in })
         picker.start(); XCTAssertEqual(calls, 0)
         picker.selectEffort(try XCTUnwrap(picker.efforts.first { $0.effort == "low" }))

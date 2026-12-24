@@ -55,7 +55,7 @@ final class SSHFileConsistencyTests: RecordedCase {
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[origin]?.surface != nil }
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "),
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "),
                                  to: try XCTUnwrap(app.runtime.views[origin]))
         try await TestSupport.eventually(timeout: .seconds(20)) {
             TerminalTestSupport.loggedIn(app.runtime, origin)

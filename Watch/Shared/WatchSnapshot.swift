@@ -140,7 +140,7 @@ struct WatchHost: Codable, Equatable, Sendable, Identifiable {
     var chat: Bool
     /// The rows are this connection's (`TabsHost.live`, `HostSession.topologyIsLive`); false: last-known, shown dimmed.
     var live: Bool
-    /// "tmux" or "herdr" (`HostSession.spacesMultiplexer`).
+    /// "tmux" (`HostSession.spacesMultiplexer`).
     var multiplexer: String?
     /// The earlier host that reaches the same machine and account (`MobileComposition.sameMachine`): its spaces and
     /// agents show there, and this one says "Same machine as …".
@@ -272,7 +272,7 @@ struct WatchConversation: Codable, Equatable, Sendable, Identifiable {
     var displayTitle: String { name }
 }
 
-/// One space (`MobileSpace`, `SpacesSpaceRow`): a tmux session or a herdr workspace.
+/// One space (`MobileSpace`, `SpacesSpaceRow`): a tmux session.
 struct WatchSpace: Codable, Equatable, Sendable, Identifiable {
     var host: String
     /// Its topology key (`SpaceRef.key`).
@@ -309,7 +309,7 @@ enum WatchUrgency: String, WatchTolerantValue {
     var dot: WatchDot { self == .working ? .working : .unread }
 }
 
-/// One tab (`MobileTab`, `TabsEntry`): a tmux window or a herdr tab.
+/// One tab (`MobileTab`, `TabsEntry`): a tmux window.
 struct WatchTab: Codable, Equatable, Sendable, Identifiable {
     var host: String
     /// Its space's key (`WatchSpace.key`).

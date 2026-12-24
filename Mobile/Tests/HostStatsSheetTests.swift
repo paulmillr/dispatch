@@ -175,7 +175,7 @@ extension HostStatsSheetTests {
         try await TestSupport.eventually(timeout: .seconds(30)) { session.latency != nil }
         XCTAssertEqual(HostStatsPresentation(session: session).line, try Self.identityLine(session))
         XCTAssertEqual(HostStatsPresentation(session: session).address, session.host.user + "@" + session.host.address + ":" + String(session.host.port))
-        let mux = try XCTUnwrap(session.activeMultiplexer)
+        let mux = try XCTUnwrap(session.multiplexers.first)
         XCTAssertEqual(HostStatsPresentation(session: session).multiplexer, [mux.name, mux.version].compactMap { $0 }.joined(separator: " "))
         XCTAssertNil(HostStatsPresentation(session: session).offlineBanner)
         let os = try XCTUnwrap(session.machine?.identity?.osLabel)

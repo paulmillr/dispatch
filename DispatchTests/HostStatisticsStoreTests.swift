@@ -326,7 +326,7 @@ extension HostStatisticsStoreTests {
         func measuredSample() async throws -> SSHStatisticsSample? { nil }
         func disks() async throws -> [SSHStatisticsDisk] { [] }
         func history() async throws -> [Stats.Recorded] {
-            guard let points else { throw HerdrFailure("no recorder") }
+            guard let points else { throw ShownFailure("no recorder") }
             return points
         }
     }

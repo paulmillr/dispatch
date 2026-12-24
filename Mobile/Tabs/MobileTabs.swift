@@ -9,7 +9,7 @@ struct TabsHostInput {
     var host: TabsHost
     var route: UInt64?
     var topology: Mux.Tree?
-    /// "herdr" or "tmux" when the host's record overrides the preference.
+    /// The multiplexer the host's session follows (`HostSession.following`).
     var multiplexer: String? = nil
     /// How the host is reached: the connection's mode (`HostSession.mode`), or plain while not connected when the host's
     /// Helper switch is off (it will be plain again). `.plain` lists the Shell space instead of a topology's spaces.
@@ -71,9 +71,6 @@ final class MobileTabs {
     /// Pull to refresh: asks every host and returns once they answered (`HostSessions.refresh`). The composition sets
     /// it; nil offers none.
     @ObservationIgnored var refresh: (@MainActor () async -> Void)?
-    /// (host, multiplexer name) → the host follows that multiplexer from now on (its saved preference, as Edit host
-    /// sets it): New space on another multiplexer than the one shown. The composition sets it.
-    @ObservationIgnored var follow: @MainActor (UUID, String) -> Void = { _, _ in }
     /// host → its shell tabs (`HostSession.shells`), for New tab, Close tab and Close space in a Shell space. The
     /// composition sets it.
     @ObservationIgnored var shellSessions: @MainActor (UUID) -> ShellSessions? = { _ in nil }
@@ -84,7 +81,7 @@ final class MobileTabs {
     @ObservationIgnored let deviceState: SpacesDeviceState
     @ObservationIgnored private var detecting: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var topologies: [UUID: Mux.Tree] = [:]
-    /// The multiplexer each host's detection last ran for (a new choice detects again).
+    /// The multiplexer each host's detection last ran for (another followed one detects again).
     @ObservationIgnored private var detected: [UUID: String?] = [:]
 
     /// The filter and the OFFLINE group name no host: they stay in UserDefaults with the other preferences.
@@ -124,20 +121,19 @@ final class MobileTabs {
                 topologies[input.host.id] = topology
                 // Applied first: a snapshot naming the same nodes under a new backend id (a reconnect, or the live data
                 // after the cached) replaces the old one in place, so every row keeps its object. Whatever is left of the
-                // old backend (another multiplexer's) goes after.
+                // old backend (an ended server's) goes after.
                 workspace.apply(topology)
                 if let previous, previous.backend != topology.backend { workspace.remove(backend: previous.backend) }
             } else if input.topology == nil, input.route != nil, let previous = topologies.removeValue(forKey: input.host.id) {
-                // Connected without a snapshot: the followed multiplexer changed to one with no server yet.
+                // Connected without a snapshot: the followed multiplexer has no server now.
                 workspace.remove(backend: previous.backend)
             }
             let multiplexerChanged = detected[input.host.id].map { $0 != input.multiplexer } ?? false
             if reconnected || multiplexerChanged, input.route != nil {
                 detected[input.host.id] = .some(input.multiplexer)
                 detecting[input.host.id]?.cancel()
-                let override = input.multiplexer
                 detecting[input.host.id] = Task { [weak workspace] in
-                    _ = try? await workspace?.detect(override: override)
+                    _ = try? await workspace?.detect()
                     // Ready before New space opens, so its folders are there from the first frame.
                     await workspace?.recentProjects()
                 }
@@ -277,14 +273,12 @@ final class MobileTabs {
         return (online, offline)
     }
 
-    /// New space (M7a's Create, and the quick menu's entries) on `multiplexer` (nil: the one the host shows): its first
-    /// tab once the host shows it. Another multiplexer than the one shown becomes the host's (`follow`).
-    func createSpace(on host: UUID, name: String, directory: String?, multiplexer: MultiplexerChoice? = nil) async throws -> MobileTab {
+    /// New space (M7a's Create, and the quick menu's entries): its first tab once the host shows it.
+    func createSpace(on host: UUID, name: String, directory: String?) async throws -> MobileTab {
         guard let workspace = workspace(host) else { throw TabsFailure.disconnected }
         // Not detected yet (just connected): where the host's spaces are, as `sync` would detect it.
-        if workspace.choice == nil { try await workspace.detect(override: detected[host] ?? nil) }
-        let follow = follow
-        return try await workspace.createSpace(name: name, directory: directory, on: multiplexer, follow: { follow(host, $0) })
+        if workspace.choice == nil { try await workspace.detect() }
+        return try await workspace.createSpace(name: name, directory: directory)
     }
 
     /// Adds a workspace directly (previews, tests).
@@ -348,7 +342,7 @@ final class MobileTabs {
     }
 
     /// The tab's own title, whatever its segment shows (not Files' name): what Rename starts from. A tab the user
-    /// named is that name; otherwise the title Dispatch gives it (the conversation's, the pane's), never the
+    /// named is that name; otherwise the title Dispatch gives it (the conversation's), never the
     /// multiplexer's automatic name, which is the running command (`dispatch-helper`, the agent's launcher).
     func ownTitle(of tab: MobileTab) -> String {
         title(of: tab, host: workspace(tab.ref.host)?.host, conversation: nil)
@@ -356,8 +350,7 @@ final class MobileTabs {
 
     private func title(of tab: MobileTab, host: TabsHost?, conversation shown: String?) -> String {
         let conversation = shown ?? tab.agentPane.flatMap { conversationTitle(tab.ref.host, $0.id) }
-        return tab.label(conversation: conversation, homes: host?.homes ?? HomePath(account: nil),
-                  paneTitle: tab.activePane.flatMap { paneTitle(tab.ref.host, $0.key) }, agent: agent(of: tab))
+        return tab.label(conversation: conversation, agent: agent(of: tab))
     }
 
     /// Chat's count of conversations waiting for the user, but `excluding`'s (the back pill); nil: counted from the rows.

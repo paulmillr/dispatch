@@ -1,8 +1,7 @@
 # HelperClient fixtures
 
-`mux-native-keys.json` holds 53 trees taken from recorded test runs: 26 of the helper's own terminals, 16 of tmux and
-11 of herdr. `HelperAppTests.testMuxNativeKeysAreIndependentOfOpaqueNodeNumbers` decodes each one and checks that
-every node the app shows keeps its server's own key, whatever number the helper gave it.
+`mux-native-keys.json` holds 32 trees taken from recorded test runs: 16 of the helper's own terminals and 16 of tmux.
+`HelperAppTests.testMuxNativeKeysAreIndependentOfOpaqueNodeNumbers` decodes each one and checks that every node the app shows keeps its server's own key, whatever number the helper gave it.
 
 Each record has:
 

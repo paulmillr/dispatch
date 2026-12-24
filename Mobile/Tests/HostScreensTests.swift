@@ -206,15 +206,15 @@ final class HostScreensTests: RecordedCase {
 
     private static func labels(_ elements: [NSObject]) -> [String] { elements.compactMap(\.accessibilityLabel) }
 
-    /// New host's Helper switch (default on) under the multiplexer: off hides the multiplexer and Chat and the helper's
+    /// New host's Helper switch (default on): off hides Chat and the helper's
     /// words, and says what plain SSH does instead; on again gives Chat back as it was (the sheet's own draft).
-    func testNewHostHelperSwitchHidesChatAndTheMultiplexer() async throws {
+    func testNewHostHelperSwitchHidesChat() async throws {
         var draft = HostFeatureDraft()
         XCTAssertTrue(draft.helper, "the helper is on by default")
         XCTAssertTrue(draft.chat)
         XCTAssertTrue(draft.showsHelperRows)
         draft.helper = false
-        XCTAssertFalse(draft.showsHelperRows, "no multiplexer or Chat without the helper")
+        XCTAssertFalse(draft.showsHelperRows, "no Chat without the helper")
         var record = HostRecord(name: "studio", address: "studio.tail3f.ts.net", user: "alex", auth: .password)
         draft.apply(to: &record)
         XCTAssertFalse(record.helper)
@@ -225,15 +225,12 @@ final class HostScreensTests: RecordedCase {
         XCTAssertTrue(record.helper)
         XCTAssertTrue(record.chat)
         draft.chat = false
-        draft.multiplexer = .tmux
         draft.apply(to: &record)
-        XCTAssertEqual(record.multiplexer, .tmux)
         XCTAssertFalse(record.chat)
         var plain = record
         plain.helper = false
         let reopened = HostFeatureDraft(plain)
         XCTAssertFalse(reopened.helper)
-        XCTAssertEqual(reopened.multiplexer, .tmux)
         XCTAssertTrue(reopened.chat, "a host saved without the helper gets Chat on with it")
 
         XCTAssertTrue(String(NewHostSheet.statement(helper: true).characters).hasPrefix("Dispatch installs its helper"))
@@ -248,7 +245,7 @@ final class HostScreensTests: RecordedCase {
         })
         XCTAssertTrue(helperOn.contains("Helper"), "\(helperOn)")
         XCTAssertTrue(helperOn.contains("Chat"), "\(helperOn)")
-        XCTAssertTrue(helperOn.contains("Multiplexer, Automatic"), "\(helperOn)")
+        XCTAssertFalse(helperOn.contains { $0.hasPrefix("Multiplexer") }, "tmux is the only one: \(helperOn)")
         XCTAssertFalse(helperOn.contains(NewHostSheet.plainStatement))
 
         let off = Self.labels(try await spoken(NewHostSheet(editing: plain), sessions: sessions) { elements in
@@ -323,7 +320,6 @@ final class HostScreensTests: RecordedCase {
     }
 
     func testHintNamesBothMultiplexers() {
-        XCTAssertTrue(MultiplexerHint.herdr.allSatisfy { $0.text.contains("herdrdev/herdr/releases/download/v0.9.5") })
         XCTAssertEqual(MultiplexerHint.tmux.map(\.text).first, "brew install tmux")
         XCTAssertTrue(String(NewHostSheet.helperStatement.characters).contains("~/.dispatch"))
         XCTAssertNotNil(NewHostSheet.helperStatement.runs.compactMap(\.link).first { $0.absoluteString.hasSuffix("docs/security.md#ssh-integration") })

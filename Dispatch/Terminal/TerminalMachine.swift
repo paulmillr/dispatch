@@ -67,9 +67,9 @@ struct SSHShell: Equatable, Codable, Sendable {
     /// ordinary `ssh` typed in a terminal, which the terminal's shell runs as the helper's ssh (a host typed in a pane),
     /// with the same options. A clone runs from the original's folder (`DISPATCH_SSH_DIRECTORY`).
     func command(running remote: String? = nil) -> String {
-        let command = (["ssh"] + (arguments + (remote.map { [$0] } ?? [])).map(HerdrLaunch.quote)).joined(separator: " ")
+        let command = (["ssh"] + (arguments + (remote.map { [$0] } ?? [])).map(ShellQuoting.quote)).joined(separator: " ")
         guard let directory else { return command }
-        return (["/usr/bin/env", "DISPATCH_SSH_DIRECTORY=" + directory]).map(HerdrLaunch.quote).joined(separator: " ") + " " + command
+        return (["/usr/bin/env", "DISPATCH_SSH_DIRECTORY=" + directory]).map(ShellQuoting.quote).joined(separator: " ") + " " + command
     }
     #endif
 

@@ -272,60 +272,6 @@ final class TmuxIntegrationTests: RecordedCase {
         XCTAssertNotNil(workspace.spaces.first { $0.id == original.id })
     }
 
-    func testHerdrAndTmuxCoexistWithoutSharingLayoutsOrInput() async throws {
-        guard FileManager.default.isExecutableFile(atPath: TestSupport.tool("herdr")) else { throw XCTSkip("Requires herdr") }
-        let app = try await TmuxWalkthrough()
-        defer { await AppReplay.retire { await app.close() } }
-        try await app.attach(); try await app.ready()
-        let workspace = app.workspace, runtime = app.runtime
-        let tmuxTab = try XCTUnwrap(workspace.activeTab), tmuxSpace = try XCTUnwrap(workspace.current)
-        let tmuxTerminal = try XCTUnwrap(runtime.views[tmuxTab.id]), tmuxSurface = tmuxTerminal.surface
-        let root = URL(fileURLWithPath: "/tmp/hm-\(System.uuid().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let socket = root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire {
-            _ = try? await HerdrSocket(path: socket).request("server.stop")
-            try? FileManager.default.removeItem(at: root)
-        } }
-        workspace.newLocalSpace()
-        let localID = workspace.activeTab!.id
-        try await TestSupport.eventually { runtime.views[localID]?.surface != nil }
-        TerminalTestSupport.send("export PATH=\(TestSupport.path):/usr/bin:/bin:$PATH; export XDG_CONFIG_HOME=\(HerdrLaunch.quote(root.path)); export XDG_STATE_HOME=\(HerdrLaunch.quote(root.path)); export HERDR_SOCKET_PATH=\(HerdrLaunch.quote(socket)); herdr", to: runtime.views[localID]!)
-        try await TestSupport.eventually(timeout: .seconds(15)) { workspace.current?.structured == true && workspace.current?.id != tmuxSpace.id }
-        let herdrSpaceID = workspace.current!.id, herdrTab = workspace.activeTab!, herdrID = herdrTab.focusedSurfaceID
-        workspace.newTab()
-        try await TestSupport.eventually { workspace.current?.tabs.count == 2 && workspace.activeTab?.isConnecting == false }
-        XCTAssertTrue(workspace.applyLayout(.rows))
-        let herdrLayout = workspace.current!.layout
-        workspace.selectTab(herdrTab.id)
-        try await TestSupport.eventually { runtime.views[herdrID]?.surface != nil }
-        let herdrTerminal = runtime.views[herdrID]!, herdrSurface = herdrTerminal.surface
-        TerminalTestSupport.send("printf 'HERDR_COEXIST_%s\\n' READY", to: herdrTerminal)
-        try await TestSupport.eventually { TerminalTestSupport.screen(terminal: herdrTerminal).contains("HERDR_COEXIST_READY") }
-        workspace.selectTab(tmuxTab.id)
-        try await app.ready()
-        workspace.newTab()
-        try await app.wait { workspace.current?.windows.count == 2 && workspace.activeTab?.isConnecting == false }
-        XCTAssertEqual(workspace.spaces.first { $0.id == herdrSpaceID }?.layout, herdrLayout)
-        workspace.selectTab(tmuxTab.id)
-        try await app.ready()
-        TerminalTestSupport.send("printf 'TMUX_COEXIST_%s\\n' READY", to: tmuxTerminal)
-        try await TestSupport.eventually { TerminalTestSupport.screen(terminal: tmuxTerminal).contains("TMUX_COEXIST_READY") }
-        XCTAssertFalse(TerminalTestSupport.screen(terminal: herdrTerminal).contains("TMUX_COEXIST_READY"))
-        XCTAssertTrue(tmuxTerminal.surface === tmuxSurface)
-        workspace.selectTab(herdrTab.id)
-        try await TestSupport.eventually { herdrTerminal.window === app.window }
-        XCTAssertTrue(herdrTerminal.surface === herdrSurface)
-        workspace.detachSpace(tmuxSpace.id)
-        try await app.wait { !workspace.spaces.contains { $0.id == tmuxSpace.id } }
-        XCTAssertEqual(workspace.selectedSpace, herdrSpaceID)
-        XCTAssertFalse(workspace.spaces.contains { $0.id == tmuxSpace.id })
-        XCTAssertEqual(workspace.current?.layout, herdrLayout)
-        TerminalTestSupport.send("printf 'HERDR_AFTER_DETACH_%s\\n' READY", to: herdrTerminal)
-        try await TestSupport.eventually { TerminalTestSupport.screen(terminal: herdrTerminal).contains("HERDR_AFTER_DETACH_READY") }
-        XCTAssertNil(runtime.helpers[.local]?.error)
-    }
-
     func testControlModeCreatesNativePanesAndReconnectsToSurvivingShells() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
         defer { AppReplay.retire { restoreRuntime() } }
@@ -360,7 +306,7 @@ final class TmuxIntegrationTests: RecordedCase {
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
         let workspace = controller.workspace
         runtime.workspace = workspace
-        let preferences = Preferences(); workspace.closeLaunching = ["tmux": false, "herdr": false]
+        let preferences = Preferences(); workspace.closeLaunching = ["tmux": false]
         runtime.start(preferences: preferences)
         XCTAssertNil(runtime.error)
         workspace.onCloseTabs = { runtime.close($0) }

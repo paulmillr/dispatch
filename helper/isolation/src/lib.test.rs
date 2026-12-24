@@ -58,7 +58,7 @@ fn a_test_runs_in_the_beds_world() {
     passed(&output);
     let seen = String::from_utf8(output.stdout).unwrap().lines().find_map(|line| line.strip_prefix("world ").map(String::from));
     // The run's RUST_, DISPATCH_ and MALLOC_ settings pass, and its PATH after the namespace's own programs and the pinned
-    // tmux and herdr; nothing else of the caller (HOME, USER, TMPDIR, TMUX_TMPDIR, cargo's own) does.
+    // tmux; nothing else of the caller (HOME, USER, TMPDIR, TMUX_TMPDIR, cargo's own) does.
     let path = format!("{}:{}", tools().display(), std::env::var("PATH").unwrap());
     let mut environment: Vec<(String, String)> = std::env::vars()
         .filter(|(name, _)| ["RUST_", "DISPATCH_", "MALLOC_"].iter().any(|prefix| name.starts_with(prefix)))

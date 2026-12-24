@@ -6,7 +6,7 @@ runs another one on each SSH host. What it reads, writes and sends is in `docs/s
 
 ## What it is built from
 
-`helper/term` (screens), `helper/multiplexers` (tmux, herdr and native panes), `helper/predict` (local echo),
+`helper/term` (screens), `helper/multiplexers` (tmux and native panes), `helper/predict` (local echo),
 `helper/udp` and `helper/protocol/ssp` (datagrams), `helper/protocol/state` (states in pieces over UDP),
 `helper/plugins/*`, `helper/chat-core` and `helper/files-native`. No package comes from a registry, for tests either.
 
@@ -156,7 +156,7 @@ same result for the audit, the install and the status, and keep path bytes as th
   panes, heartbeats and probes wait longer; an action of the user never does.
 - **`local.output`** is Slow connection mode, which no app turns on (the Mac had a setting for it). A view whose newest state has waited for a round trip and 250 ms holds
   its pane: a native terminal is not read, a tmux pane is paused and captured again when it continues; keys still go
-  in. A herdr pane is left alone, since herdr cannot pause a program for a client. Hosts hear of the mode only once it
+  in. Hosts hear of the mode only once it
   was on.
 - **`local.links { debug: true }`** returns each route's measured round trip, loss, delivery rate, bytes in flight and
   MTU; without the flag it is `Unsupported`. `lost_unreliable` counts notifications that were never sent again, not
@@ -205,4 +205,4 @@ same result for the audit, the install and the status, and keep path bytes as th
   `mosh.open` is refused while a view is still ending.
 - **The relay** forgets an app's object when its close is answered and drops a later notification for it.
 - **One viewer per UDP server.** Apps with distinct identities get separate servers on a host. These can share a tmux
-  or herdr session, but not native terminals.
+  session, but not native terminals.

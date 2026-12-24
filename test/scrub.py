@@ -38,8 +38,6 @@ AUTOMATIC = ('machine, boot and hardware ids', 'network addresses', 'time zone',
              '"Last login" banner times', 'capture run name')
 # A recorded environment variable named like this holds a secret nobody listed: stop.
 CREDENTIAL = re.compile(r'TOKEN|SECRET|PASSW|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH', re.I)
-# The app's own per-launch values, made from the journal's seed (HerdrLaunch): worthless after the run, needed by replay.
-MADE = {'DISPATCH_HERDR_TOKEN'}
 # The test fixtures' own public placeholders (scripts/claude_fixture.py): allowed only with exactly these values.
 FIXTURE = {'ANTHROPIC_API_KEY': {'dispatch-local-fixture'}}
 # A socket path, not a secret: a login shell may point it at its own agent (a gpg agent's socket in the home folder), and
@@ -128,7 +126,7 @@ def environment(helper, directory):
 
 def credentials(names):
     """The credential-like names among `names` (name -> recorded values): all but the app's own and the fixtures'."""
-    return sorted(name for name, values in names.items() if CREDENTIAL.search(name) and name not in MADE | PATHS | MASKED
+    return sorted(name for name, values in names.items() if CREDENTIAL.search(name) and name not in PATHS | MASKED
                   and not (name in FIXTURE and values and values <= FIXTURE[name]))
 
 

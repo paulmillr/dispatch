@@ -155,7 +155,7 @@ final class TmuxEdgeCaseTests: RecordedCase {
         _ = try await app.server(["-L", other, "-f", "/dev/null", "new-session", "-d", "-s", "edge", "/bin/sh"])
         _ = try await app.server(["-L", other, "new-window", "-d", "/bin/sh"])
         app.workspace.newLocalSpace()
-        try await app.attach(command: "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(other) -CC attach -t edge")
+        try await app.attach(command: "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(other) -CC attach -t edge")
         try await app.ready()
         let (second, secondPanes) = try await app.detach(try XCTUnwrap(app.workspace.current?.activeWindow))
         XCTAssertEqual(firstPanes, secondPanes)
@@ -582,7 +582,7 @@ final class TmuxEdgeCaseTests: RecordedCase {
         var preferences = app.runtime.preferences
         preferences.spaces[on: "tmux"] = false
         try app.runtime.apply(preferences)
-        TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: source)
+        TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: source)
         try await TestSupport.eventually { try await app.server(["list-clients", "-F", "#{client_control_mode}"]).contains("1") }
         try await app.wait { source.foregroundPID != shellPID }
         XCTAssertTrue(!app.workspace.spaces.contains(where: \.structured))
@@ -750,6 +750,147 @@ final class TmuxEdgeCaseTests: RecordedCase {
         let thirdSelection = try await app.query("#{window_id}")
         XCTAssertEqual(thirdSelection, thirdKey)
         XCTAssertEqual(workspace.activeTab?.id, thirdTab.id)
+    }
+
+    /// Server events that leave everything the app shows unchanged invalidate nothing; a real change keeps every id.
+    func testUnchangedServerStatesLeaveTheInterfaceAlone() async throws {
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let workspace = app.workspace
+        for _ in 0..<5 { _ = try await app.server(["new-window", "-d", "/bin/sh"]) }
+        _ = try await app.server(["rename-window", "-t", "@5", "Original"])
+        try await app.attach(); try await app.ready()
+        func name() -> String? { workspace.spaces.flatMap(\.windows).first { app.target($0) == "@5" }?.name }
+        try await app.wait { name() == "Original" && app.settled }
+        let ids = workspace.allSurfaceIDs
+        let changes = OSAllocatedUnfairLock(initialState: 0)
+        func observe() {
+            changes.withLock { $0 = 0 }
+            withObservationTracking {
+                _ = workspace.spaces; _ = app.runtime.helpers[.local]?.error
+            } onChange: { changes.withLock { $0 += 1 } }
+        }
+        // The new windows' shells still report their folders and titles: count from the first quiet half second.
+        for _ in 0..<20 {
+            observe()
+            try await TestSupport.pause(for: .milliseconds(500))
+            if changes.withLock({ $0 }) == 0 { break }
+        }
+        XCTAssertEqual(changes.withLock { $0 }, 0, "The attached session settles")
+        observe()
+        for _ in 0..<20 { _ = try await app.server(["rename-window", "-t", "@5", "Original"]) }
+        try await TestSupport.pause(for: .milliseconds(500))
+        XCTAssertEqual(changes.withLock { $0 }, 0, "Identical server states must not invalidate the native UI")
+        var closed: [UUID] = []
+        let close = workspace.onCloseTabs
+        workspace.onCloseTabs = { closed += $0; close($0) }
+        for index in 0..<6 {
+            let label = index.isMultiple(of: 2) ? "Updated" : "Original"
+            _ = try await app.server(["rename-window", "-t", "@5", label])
+            try await TestSupport.eventually { name() == label }
+        }
+        XCTAssertEqual(workspace.allSurfaceIDs, ids, "Every native tab and terminal keeps its identity")
+        XCTAssertTrue(closed.isEmpty)
+    }
+
+    /// The order the user gives spaces of a tmux session and of this Mac survives the server's changes and another
+    /// client's selection.
+    func testMixedSpaceOrderSurvivesServerChangesAndFocus() async throws {
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let workspace = app.workspace
+        try await app.attach(); try await app.ready()
+        let first = try XCTUnwrap(workspace.current)
+        workspace.newSpace()
+        try await app.wait { workspace.spaces.filter(\.structured).count == 2 && workspace.activeTab?.isConnecting == false }
+        try await app.ready()
+        let second = try XCTUnwrap(workspace.current)
+        let windows = try [first, second].map { space in
+            try XCTUnwrap(workspace.spaces.first { $0.id == space.id }?.activeWindow.flatMap(app.target))
+        }
+        workspace.newLocalSpace()
+        let local = try XCTUnwrap(workspace.selectedSpace)
+        XCTAssertTrue(workspace.reorderSpace(local, relativeTo: first.id, after: true))
+        let order = [first.id, local, second.id]
+        XCTAssertEqual(workspace.spaces.map(\.id).filter(order.contains), order)
+        for (window, label) in [(windows[1], "two"), (windows[0], "one"), (windows[1], "two again")] {
+            _ = try await app.server(["rename-window", "-t", window, label])
+            _ = try await app.server(["select-window", "-t", window])
+            try await TestSupport.eventually { workspace.spaces.flatMap(\.windows).contains { $0.name == label } }
+            XCTAssertEqual(workspace.spaces.map(\.id).filter(order.contains), order)
+        }
+        workspace.selectSpace(local)
+        XCTAssertEqual(workspace.currentMachine, .local)
+    }
+
+    /// A restore asked for while its space is still detaching, cancelled and asked for again: the second one shows it.
+    func testCancelledRestoreWhileDetachingDoesNotRemoveRetry() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let workspace = app.workspace
+        try await app.attach(); try await app.ready()
+        let original = try XCTUnwrap(workspace.current)
+        let helper = try XCTUnwrap(workspace.helper(original))
+        try await app.stall()
+        workspace.detachSpace(original.id)
+        XCTAssertTrue(helper.detachedRoutes.contains { $0.presentation.contains { $0.id == original.id } })
+        helper.restore([original.id])
+        let first = try XCTUnwrap(workspace.spaces.first { $0.tabs.contains(where: \.isConnecting) })
+        XCTAssertTrue(helper.dismiss(first.id))
+        helper.restore([original.id])
+        let retry = try XCTUnwrap(workspace.spaces.first { $0.tabs.contains(where: \.isConnecting) })
+        XCTAssertNotEqual(first.id, retry.id)
+        await app.resume()
+        try await app.wait {
+            workspace.spaces.contains { $0.id == original.id && !$0.tabs.contains(where: \.isConnecting) }
+                && !helper.isRestoring(original.id)
+        }
+        XCTAssertEqual(workspace.spaces.first { $0.id == original.id }?.tabs.map(\.id), original.tabs.map(\.id))
+        XCTAssertFalse(workspace.spaces.contains { $0.id == first.id || $0.id == retry.id })
+        XCTAssertNil(helper.error)
+    }
+
+    func testNoWaitEndsOnAMoveItsServerHasNotAnswered() async throws {
+        // A move shows at once, before its server answers; a refused one goes back. A wait that ended on the move
+        // as shown would pass whatever the server answers.
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let workspace = app.workspace
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
+        try await app.attach(); try await app.ready()
+        let initial = try XCTUnwrap(workspace.current)
+        let window = try XCTUnwrap(initial.activeWindow).id
+        try await app.stall()
+        workspace.moveWindowToNewSpace(window)
+        XCTAssertNotEqual(workspace.current?.id, initial.id, "The moved window shows in a new space at once")
+        XCTAssertFalse(TestSupport.settled, "No wait ends while the server has not answered the move")
+        await app.resume()
+        try await TestSupport.eventually { workspace.current?.windows.map(\.id) == [window] }
+        XCTAssertTrue(TestSupport.settled)
+    }
+
+    /// A line typed at once after Cmd-T in a tmux space, while its new window still shows as connecting, reaches that
+    /// window's shell: input is never dropped (spec "Mosh").
+    func testLineTypedWhileNewTabConnectsReachesItsShell() async throws {
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        let workspace = app.workspace, window = app.window
+        try await app.attach(); try await app.ready()
+        window.makeKeyAndOrderFront(nil)
+        try await app.stall()
+        workspace.newTab()
+        XCTAssertEqual(workspace.activeTab?.isConnecting, true, "The new window shows as connecting")
+        let tab = try XCTUnwrap(workspace.activeTab).id
+        // Typed as the keyboard does, to whatever has the keyboard: `expr 40 - 2` prints 38.
+        for (code, text): (UInt16, String) in [(14, "e"), (7, "x"), (35, "p"), (15, "r"), (49, " "), (21, "4"), (29, "0"),
+                                               (49, " "), (27, "-"), (49, " "), (19, "2"), (36, "\r")] {
+            NSApp.sendEvent(TerminalTestSupport.keyEvent(code, text, in: window))
+            NSApp.sendEvent(NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+                isARepeat: false, keyCode: code)!)
+        }
+        await app.resume()
+        try await TestSupport.eventually(timeout: .seconds(10)) { workspace.activeTab?.isConnecting == false }
+        try await app.wait { app.runtime.views[tab]?.surface != nil }
+        let view = try XCTUnwrap(app.runtime.views[tab])
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "The line typed while the new tab connected must run in its shell: " + TerminalTestSupport.screen(terminal: view)) {
+            TerminalTestSupport.screen(terminal: view).split(separator: "\n").contains { $0.trimmingCharacters(in: .whitespaces) == "38" }
+        }
     }
 
     func testSuccessivePendingWindowPlacementsKeepTheLatestSpaceIdentity() async throws {
@@ -1050,7 +1191,7 @@ final class TmuxWalkthrough {
             _ = try await self.server(["-f", "/dev/null", "new-session", "-d", "-s", "edge", "-x", "100", "-y", "35", "/bin/sh"])
         }
         runtime.workspace = workspace
-        var preferences = Preferences(); workspace.closeLaunching = ["tmux": autoClose, "herdr": autoClose]
+        var preferences = Preferences(); workspace.closeLaunching = ["tmux": autoClose]
         preferences.liquidGlass = liquidGlass
         controller.settings.values = preferences
         runtime.start(preferences: preferences)
@@ -1068,9 +1209,9 @@ final class TmuxWalkthrough {
     /// terminal, so its panes carry that login's environment, as a server on an SSH host does (the test
     /// process's environment, e.g. its capture paths, never reaches an agent behind a "remote" tmux).
     func attachCommand(login: Bool = false) -> String {
-        let tmux = "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(socket)"
+        let tmux = "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(socket)"
         let attach = tmux + " -CC attach -t edge"
-        let create = (["-f", "/dev/null", "new-session", "-d", "-s", "edge", "-x", "100", "-y", "35", "/bin/sh"] + Self.titles).map(HerdrLaunch.quote).joined(separator: " ")
+        let create = (["-f", "/dev/null", "new-session", "-d", "-s", "edge", "-x", "100", "-y", "35", "/bin/sh"] + Self.titles).map(ShellQuoting.quote).joined(separator: " ")
         return login ? "\(tmux) \(create) && \(attach)" : attach
     }
 
@@ -1132,7 +1273,7 @@ final class TmuxWalkthrough {
         let id = try XCTUnwrap(workspace.activeTab?.id)
         try await wait { self.runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         origin = try XCTUnwrap(runtime.views[id])
-        TerminalTestSupport.send(command ?? "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(socket) -CC attach -t edge", to: origin!)
+        TerminalTestSupport.send(command ?? "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(socket) -CC attach -t edge", to: origin!)
         try await TestSupport.eventually(diagnostic: "Attach screen: \(origin.map { TerminalTestSupport.screen(terminal: $0) } ?? "missing"); \(runtime.helpers[.local]?.error ?? "No helper error")") { self.workspace.current?.structured == true }
     }
 
@@ -1179,9 +1320,9 @@ final class TmuxWalkthrough {
     func attachOverSSH() async throws {
         let server = try await SSHTestServer(transportOnly: true)
         ssh = server
-        let remote = "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(socket) -CC attach -t edge"
+        let remote = "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(socket) -CC attach -t edge"
         try await attach(command: "TERM=xterm-256color /usr/bin/ssh " + (["-tt"] + server.options + [server.destination, remote])
-            .map(HerdrLaunch.quote).joined(separator: " "))
+            .map(ShellQuoting.quote).joined(separator: " "))
     }
 
     func crash() async throws {
@@ -1327,7 +1468,7 @@ extension TmuxWalkthrough {
         // screen counts once nothing of the walkthrough's is in flight.
         try await wait { self.settled && self.runtime.views[surface].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[surface])
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ") + "; printf 'LOCAL_EXIT_%s\\n' \"$?\"", to: terminal)
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " ") + "; printf 'LOCAL_EXIT_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "SSH screen: \(TerminalTestSupport.screen(terminal: terminal)); sessions: \(runtime.ssh.links.values.map { ($0.grant.selectedFeatures, $0.shellPID) })") {
             TerminalTestSupport.loggedIn(self.runtime, surface)
         }

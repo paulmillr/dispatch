@@ -101,8 +101,6 @@
     @ObservationIgnored private var activating: Set<Route> = []
     /// Each pane running a backend's client, as the trees told it.
     @ObservationIgnored private var clients: [UInt64: UInt64] = [:]
-    /// A launcher released after import: its pending completion still owns handoff when the client ends.
-    @ObservationIgnored private var releasing: [UInt64: (id: UUID, backend: UInt64, pending: Bool)] = [:]
     /// Hidden tabs still own their physical carrier. Only its source epoch and backend may retire it.
     struct Carriers {
       struct Key: Hashable { let epoch: UInt64; let backend: UInt64; let pane: UInt64 }
@@ -119,12 +117,6 @@
           if let tab = tabs[pane.id] { values[key] = tab }
         }
         return ended
-      }
-      /// A tab the app hid itself as its pane's carrier (HelperWorkspace.carry), as a hidden pane's tab is kept.
-      mutating func carry(_ key: Key, _ tab: TerminalTab) {
-        guard epoch == nil || epoch == key.epoch else { return }
-        epoch = key.epoch
-        values[key] = tab
       }
       /// Stops carrying `tab`: what it named, to be closed.
       mutating func release(_ tab: UUID) -> [UUID] {
@@ -351,14 +343,19 @@
       own(cataloguing)
     }
 
+    /// The multiplexers whose sessions Dispatch shows. The protocol names more than the app supports: any other is left
+    /// out of the catalog, so it is never claimed, opened or restored.
+    nonisolated static let supported: Set<Api.MuxKind> = [.native, .tmux]
+
     private func catalogued(_ listed: Api.MuxBackends) {
       if !stopped, epoch == AppHelper.objects.epoch, let failure = listed.failure, failure.position > startupFailure {
         startupFailure = failure.position
-        fail(HerdrFailure(failure.message))
+        fail(ShownFailure(failure.message))
       }
-      multiplexers = listed.multiplexers
-      backends = listed.backends.filter { permitted(UInt64($0.kind.rawValue)) }
-      for backend in listed.backends where routes[UInt64(backend.id)] == nil {
+      multiplexers = listed.multiplexers.filter { Self.supported.contains($0.kind) }
+      let known = listed.backends.filter { Self.supported.contains($0.kind) }
+      backends = known.filter { permitted(UInt64($0.kind.rawValue)) }
+      for backend in known where routes[UInt64(backend.id)] == nil {
         routes[UInt64(backend.id)] = Self.route(backend)
       }
       for (backend, terminal) in uncatalogued {
@@ -382,7 +379,7 @@
         ?? multiplexers.first { UInt64($0.kind.rawValue) == route.mux }?.kind.name ?? "Terminal"
     }
 
-    /// Whether a backend's sessions live outside the app (tmux, herdr servers), so the app can let go of them.
+    /// Whether a backend's sessions live outside the app (a tmux server's), so the app can let go of them.
     func external(_ backend: UInt64) -> Bool { kind(of: backend)?.external == true }
 
     func kind(of backend: UInt64) -> Api.MuxMultiplexer? {
@@ -792,8 +789,7 @@
         } catch { fail(error) }
         told(tree)
         inherit(tree.backend)
-        if activating.contains(route), !releasing.values.contains(where: { $0.backend == tree.backend }),
-          let space = owned.first(where: { $0.backend == tree.backend }) {
+        if activating.contains(route), let space = owned.first(where: { $0.backend == tree.backend }) {
           activating.remove(route)
           workspace?.selectSpace(space.id)
         }
@@ -822,25 +818,13 @@
       }
       for pane in panes {
         let terminal = UInt64(pane.id)
-        guard let client = pane.client else {
-          if releasing[terminal]?.pending == false { releasing.removeValue(forKey: terminal) }
+        guard let client = pane.client, Self.supported.contains(client.kind) else {
           // A launcher can end after import while its independently observed backend stays available.
           clients.removeValue(forKey: terminal)
           continue
         }
         let backend = UInt64(client.backend)
         let changed = clients.updateValue(backend, forKey: terminal) != backend
-        if changed { releasing.removeValue(forKey: terminal) }
-        // herdr's client has its terminal: keys held since its command was typed wait for its release (to the released
-        // pane), or reach the client now if it stays.
-        if changed, let view = tab(of: terminal).flatMap({ TerminalRuntime.shared.views[$0] }) {
-          if client.kind == .herdr, permitted(UInt64(client.kind.rawValue)), TerminalRuntime.shared.preferences.spaces[on: "herdr"] {
-            view.awaitHerdrRelease()
-          } else {
-            view.endHerdrLaunchHold()
-          }
-        }
-        defer { release(backend) }
         guard changed, permitted(UInt64(client.kind.rawValue)) || (client.kind == .tmux && owns(terminal)) else { continue }
         lost.remove(backend)
         // The helper lists a client's backend in its catalog (mux.backends) too: the two are separate objects, so a tree
@@ -858,106 +842,7 @@
         + detachedWindows.filter { $0.route == started }.map(\.id))
       if !detached.isEmpty { restore(detached); return }
       activating.insert(started)
-      // An already imported server need not publish another tree when a new launcher attaches.
-      if trees[started] != nil { release(backend) }
       open(started)
-    }
-
-    /// Upstream's terminals.release receipt follows import, independently of whether its origin tab is hidden.
-    private func release(_ backend: UInt64) {
-      guard !stopped, epoch == AppHelper.objects.epoch, let target = routes[backend], target.mux == UInt64(Api.MuxKind.herdr.rawValue),
-        restoring[target] == nil, !restoreRequests.values.contains(where: { $0.route == target }),
-        permitted(target.mux), TerminalRuntime.shared.preferences.spaces[on: "herdr"],
-        owned.contains(where: { $0.backend == backend }) else { return }
-      for (origin, started) in clients where started == backend {
-        if releasing[origin]?.backend == backend { continue }
-        let id = UUID()
-        releasing[origin] = (id, backend, true)
-        let selected = workspace?.activeTab?.id
-        let tab = self.tab(of: origin)
-        // The launcher stays shown until herdr releases it, but counts as leaving meanwhile (lastingSpaceCount): its
-        // space beside the imported ones would flash a sidebar hidden for one space. It counts again once this ends.
-        let retiring = tab.flatMap { retires($0) ? $0 : nil }
-        if let retiring { workspace?.retiringLaunchers.insert(retiring) }
-        let task = perform { route in
-          defer {
-            if self.releasing[origin]?.id == id {
-              if self.clients[origin] == backend { self.releasing[origin]?.pending = false }
-              else { self.releasing.removeValue(forKey: origin) }
-            }
-          }
-          guard !self.stopped, self.epoch == AppHelper.objects.epoch, self.routes[backend] == target, self.clients[origin] == backend,
-            self.releasing[origin]?.id == id, self.tab(of: origin) == tab else { return }
-          let view = tab.flatMap { TerminalRuntime.shared.views[$0] }
-          view?.inputSuspensions += 1
-          // A launch's held keys stay held through the release, then go to the released pane.
-          view?.endHerdrLaunchHold()
-          defer { view?.inputSuspensions -= 1 }
-          do {
-            try await Mux.send(Api.Commands.MuxRelease.self, .init(kind: .herdr, origin: try Mux.node(origin)), route: route, epoch: self.epoch)
-            try Task.checkCancellation()
-            guard !self.stopped, self.epoch == AppHelper.objects.epoch, self.routes[backend] == target,
-              self.releasing[origin]?.id == id, self.clients[origin] == nil || self.clients[origin] == backend,
-              let tree = self.trees[target], tree.backend == backend else { return }
-            let focused = self.owned.first(where: { space in
-              space.backend == backend && tree.focus.flatMap { focus in space.node.map { tree.under(focus, $0) } } == true
-            }) ?? self.owned.first(where: { $0.backend == backend })
-            if self.activating.remove(target) != nil, self.workspace?.activeTab?.id == selected, let space = focused {
-              self.workspace?.selectSpace(space.id)
-            }
-            // A launcher the handoff retires was being typed into for herdr: what was typed meanwhile goes to the released
-            // space's pane when input resumes (the defer above), in order before anything typed there after. One that
-            // stays (retained, its shell back) keeps its own typing.
-            if let tab, self.retires(tab), let space = focused,
-               let shown = self.workspace?.spaces.first(where: { $0.id == space.id })?.activeTab {
-              view?.heldTarget = TerminalRuntime.shared.view(for: shown)
-              (view?.window as? MainWindow)?.handingOff = view
-            }
-            // Release ends the verified client. Handoff then retires this Mac's ordinary launcher through the helper.
-            guard !self.stopped, let tab, self.tab(of: origin) == tab, self.retires(tab) else { return }
-            // The launcher leaves the layout in this turn (close() removes it at once, as closeTab does): it stops counting
-            // as leaving in the same turn, not after the kill's round trip, which would show it gone but still retiring.
-            // As upstream's handOff, the close is not awaited.
-            self.workspace?.retiringLaunchers.remove(tab)
-            if self.observes(tab), self.transport == .udp {
-              TerminalRuntime.shared.ssh.closeTab(tab)
-              self.workspace?.closeTab(tab)
-            } else if self.observes(tab) {
-              self.carry(tab)
-            } else if self.route == 0, !self.closing.contains(origin) {
-              self.close(origin, policy: .terminate)
-            }
-          } catch {
-            if self.releasing[origin]?.id == id {
-              self.activating.remove(target)
-              self.releasing.removeValue(forKey: origin)
-            }
-            throw error
-          }
-        }
-        if let retiring {
-          Task {
-            await task.value
-            self.workspace?.retiringLaunchers.remove(retiring)
-          }
-        }
-      }
-    }
-
-    /// Whether herdr's handoff retires `tab`, the launcher its client ran in. An observed login whose route lives on its own
-    /// ssh (not UDP: spec "helper interfaces") carries the link these spaces live on, so it stays, as upstream keeps such a login for
-    /// tmux (upstream's herdr closed it only because the app's SSH master kept the connection); over UDP the route outlives it.
-    private func retires(_ tab: UUID) -> Bool {
-      workspace?.closeLaunching[on: "herdr"] == true
-    }
-
-    /// An observed login whose route stays on ssh carries that route: retiring it hides it (it leaves the layout, and an
-    /// emptied space goes) rather than closing it, until nothing it carries remains (SSHCoordinator.closeTab). Upstream
-    /// retires the launcher on any transport; on UDP it closes.
-    private func carry(_ tab: UUID) {
-      guard let watched = watching, watched.tab == tab, let backend = watched.backend, let shown = workspace?.liveTab(tab) else { return }
-      carriers.carry(.init(epoch: epoch, backend: backend, pane: watched.terminal), shown)
-      _ = workspace?.detachTab(tab)
     }
 
     /// Ends a login hidden as its route's carrier: it closes as a closed tab does.
@@ -965,17 +850,14 @@
       workspace?.onCloseTabs(carriers.release(tab))
     }
 
-    /// The carrier of the route its observed login chose (ssh_opened.transport), told again on every change of it.
-    @ObservationIgnored var transport = Api.HostTransport.ssh
-
     /// A host's login terminal (a typed host's: ssh_opened.terminal) the app shows as its own tab: its native backend's
-    /// tree is heard only for what that pane starts (mux_pane.client: tmux -CC, herdr), which opens as spaces here.
-    @ObservationIgnored private var watching: (terminal: UInt64, tab: UUID, object: AppHelper.Objects.Key?, seen: Bool, backend: UInt64?)?
+    /// tree is heard only for what that pane starts (mux_pane.client: tmux -CC), which opens as spaces here.
+    @ObservationIgnored private var watching: (terminal: UInt64, tab: UUID, object: AppHelper.Objects.Key?, seen: Bool)?
 
     func observe(_ terminal: UInt64, tab: UUID, ended: @escaping @MainActor () -> Void) {
       guard !stopped, watching?.terminal != terminal else { return }
       if let tab = watching?.tab { unobserve(tab) }
-      watching = (terminal, tab, nil, false, nil)
+      watching = (terminal, tab, nil, false)
       assigned[terminal] = tab
       perform { route in
         let listed = try await self.catalog.value.value
@@ -1003,7 +885,6 @@
                 // A confirmed handoff carries the login until its origin ends, as upstream's gateways do.
                 if pane.hidden || carried != nil { self.workspace?.detachTab(tab) }
                 self.watching?.seen = true
-                self.watching?.backend = tree.backend
                 if let workspace = self.workspace { Self.show(tab, in: workspace) }
               } else if self.watching?.seen == true { self.unobserve(tab); ended(); return }
               self.told(tree, only: terminal)
@@ -1086,7 +967,7 @@
           return entry.presentation.isEmpty ? nil : entry
         }
         guard !entries.isEmpty else { return }
-        guard let recovery else { fail(HerdrFailure("The original SSH connection cannot be restored.")); return }
+        guard let recovery else { fail(ShownFailure("The original SSH connection cannot be restored.")); return }
         for entry in entries { restoring[entry.route] = entry }
         let generation = restoration
         own(Task {
@@ -1105,7 +986,7 @@
             }
           } catch {
             let names = Set(entries.compactMap { entry in multiplexers.first { UInt64($0.kind.rawValue) == entry.route.mux }?.kind.name }).sorted().joined(separator: ", ")
-            if !Task.isCancelled, TerminalRuntime.shared.stopping == nil, restoration == generation, let workspace, workspace === TerminalRuntime.shared.workspace { fail(HerdrFailure("Could not restore detached \(names) work. " + error.localizedDescription)) }
+            if !Task.isCancelled, TerminalRuntime.shared.stopping == nil, restoration == generation, let workspace, workspace === TerminalRuntime.shared.workspace { fail(ShownFailure("Could not restore detached \(names) work. " + error.localizedDescription)) }
           }
         }, retaining: true)
         return
@@ -1160,7 +1041,6 @@
               if complete {
                 self.forget(window.id)
                 self.restoreViews()
-                if let tree = self.trees[window.route] { self.release(tree.backend) }
               }
             }
           }
@@ -1279,7 +1159,6 @@
       for tab in ended {
         let view = TerminalRuntime.shared.views[tab]
         (view?.surface as? PaneBackend)?.dropHeld()
-        view?.heldKeys = []
       }
     }
 
@@ -1537,10 +1416,8 @@
         if focusing[route, default: 0] == 0 { focusSeen[route] = [] }
         focusing[route, default: 0] += 1; focused[route, default: 0] += 1
       }
-      let answered = OSAllocatedUnfairLock(initialState: false)
       let task = perform { route in
         try await Mux.send(Api.Commands.MuxFocus.self, .init(pane: try Mux.node(node)), route: route, epoch: self.epoch)
-        answered.withLock { $0 = true }
         await self.published()
       }
       own(Task {
@@ -1549,13 +1426,12 @@
           focusTargets[node, default: 1] -= 1
           if focusTargets[node] == 0 { focusTargets.removeValue(forKey: node) }
         }
-        if let route { settled(route, unchanged: previous, leaf: leaf, node: node, answered: answered.withLock { $0 }) }
+        if let route { settled(route, unchanged: previous, leaf: leaf, node: node) }
       })
     }
 
     /// Focus updates held during our requests become authoritative when the requests settle.
-    private func settled(_ route: Route, unchanged: Api.MuxTree? = nil, leaf: Bool = false, node: UInt64? = nil,
-                         answered: Bool = false) {
+    private func settled(_ route: Route, unchanged: Api.MuxTree? = nil, leaf: Bool = false, node: UInt64? = nil) {
       focusing[route, default: 1] -= 1
       guard !stopped, focusing[route, default: 0] == 0, creating[route, default: 0] == 0, let tree = trees[route] else { return }
       // A server focus that did not move since this app asked for it (a refused or failed focus moves nothing, and the
@@ -1564,14 +1440,9 @@
       // back. A space or window focus leaves the terminal to the server: once its tree comes, the app follows it.
       // Not when the request was applied (a focus under the node it asked for came) and the focus has since left that node:
       // another client moved it back. A focus the server moved on its own meanwhile (a closed window's) is no such sign.
-      // herdr's focus is applied once answered: its helper answers after publishing the snapshot it asked after herdr's
-      // reply, which can already show another client's focus (herdr's own came and went between two snapshots). Not
-      // when no tree came while it ran: an answer given before any tree (a replay gives a state report's answer as its
-      // run allows, ahead of the tree recorded before it) says nothing of the tree this app holds yet.
       let seen = focusSeen.removeValue(forKey: route) ?? []
-      let confirmed = answered && route.mux == UInt64(Api.MuxKind.herdr.rawValue) && !seen.isEmpty
       let movedBack = node.map { node in
-        (confirmed || seen.contains { tree.under($0, node) }) && !(tree.focus.map { tree.under($0, node) } ?? false)
+        seen.contains { tree.under($0, node) } && !(tree.focus.map { tree.under($0, node) } ?? false)
       } ?? false
       let stale = !movedBack && (unchanged.map { $0.focus == tree.tree.focus } ?? false)
       lastFocus[route] = stale ? tree.focus : workspace?.activeTab?.terminal
@@ -1587,7 +1458,7 @@
       do { try apply(tree, route: route) } catch { fail(error) }
     }
 
-    /// Whether `node` still names a space, window or terminal this app shows (herdr gives a moved window a new one).
+    /// Whether `node` still names a space, window or terminal this app shows (a moved window can get a new one).
     private func known(_ node: UInt64) -> Bool {
       owned.contains { space in
         space.node == node || space.containers.contains { $0.node == node } || space.tabs.contains { $0.terminal == node }
@@ -1647,7 +1518,7 @@
         case .item(let id): container.id == id
         }
       }
-      // A moved window keeps its id when its server gives it a new key (herdr rebuilds a moved tab): until the move is
+      // A moved window keeps its id when it gets a new key where it went: until the move is
       // answered (its tree applied by then), not after.
       let adopting = moved.flatMap { moved in moved.terminals.first?.terminal.map { (terminal: $0, id: moved.id) } }
       if let adopting { adopted[adopting.terminal] = adopting.id }
@@ -1935,7 +1806,7 @@
       restored(route)
     }
 
-    /// Whether the node is a server's (tmux, herdr), whose busy work a close can detach, rather than the app's own.
+    /// Whether the node is a server's (tmux), whose busy work a close can detach, rather than the app's own.
     func serverNode(_ node: UInt64) -> Bool {
       trees.values.contains { tree in tree.nodes[node] != nil && external(tree.backend) }
     }
@@ -2164,7 +2035,7 @@
     }
 
     /// A multiplexer's own command on `node`'s server, as its control client there (a tmux prefix binding's, mux.command):
-    /// the tree it changes comes as any other; a refusal (a command that can't run, herdr, a native space) shows as the
+    /// the tree it changes comes as any other; a refusal (a command that can't run, a native space) shows as the
     /// helper's error.
     func command(_ node: UInt64, _ text: String) {
       // What the helper would refuse as a mux command is refused here, in the user's words, and never sent.
@@ -2505,7 +2376,7 @@
             guard !saved.isEmpty else { continue }
             presentation += saved
             try names.merge(entry.nodes) { current, next in
-              guard current == next else { throw HerdrFailure("The retained terminal identity is ambiguous.") }
+              guard current == next else { throw ShownFailure("The retained terminal identity is ambiguous.") }
               return current
             }
           }
@@ -2616,7 +2487,7 @@
           adoptedSpaces[UInt64($0.id)].map { !confirming.contains($0) } == true
             && tree.under(UInt64($0.id), root) && movedFrom[UInt64($0.id)] != root
         }), let placeholder = adoptedSpaces.removeValue(forKey: UInt64(created.id)) {
-          // Herdr gives a moved window a new native key; keep its app identity with its terminals.
+          // A moved window can get a new native key; keep its app identity with its terminals.
           if let window = previous.first(where: { $0.id == placeholder })?.containers.first(where: {
             $0.terminals.contains { $0.terminal == UInt64(created.id) }
           }) {
@@ -2642,7 +2513,7 @@
           let values = windows.flatMap(\.panes).filter { !$0.hidden && !closing.contains(UInt64($0.id)) }.map {
             tab($0, route: route, prior: priorTabs, default: workspace.defaultDirectory)
           }
-          // A login another helper carries for its route (herdr's handoff over ssh, `carry`) stays hidden: its pane here
+          // A login another helper carries for its route (`Carriers`) stays hidden: its pane here
           // runs no client any more, which does not make it this space's tab again.
           .filter { tab in !workspace.endedCarriers.contains(tab.id) && !workspace.helpers.values.contains { $0 !== self && $0.retains(tab.id) } }
           let removed = owned.filter { $0.backend == tree.backend }.flatMap(\.tabs).filter(gone).map(\.id)
@@ -2724,7 +2595,7 @@
             let known = Set(arrangement.panes.flatMap { $0.tabs.map(\.id) })
             arrangement.panes[0].tabs += values.filter { !known.contains($0.id) }
           }
-          // A moved window its server rebuilt under a new key (herdr) takes the id it had; one still under the key that
+          // A moved window that got a new key takes the id it had; one still under the key that
           // names it (a tree from before the move) leaves the adoption waiting.
           if let pane = shown.first(where: { self.adopted[UInt64($0.id)].map { $0 != identity[key] } == true }),
             let kept = self.adopted.removeValue(forKey: UInt64(pane.id)) {
@@ -2732,7 +2603,7 @@
             placeholders.remove(kept)
           }
           tabs.append(ContainerTab(id: id(key), node: UInt64(window.id), name: window.name, renamed: window.renamed,
-                                   numbered: window.numbered, arrangement: arrangement))
+                                   arrangement: arrangement))
         }
         // Pending windows keep their presentation groups even when a tree predates their creation; gone tabs'
         // windows (`markGone`) keep their place after the server's.
@@ -2908,7 +2779,6 @@
           if selected == from { workspace.selectTab(tab.id) }
         }
       }
-      release(tree.backend)
     }
 
     /// A window's layout as the view's: panes by their tabs' ids, each split's divider as the app's id for it (what a

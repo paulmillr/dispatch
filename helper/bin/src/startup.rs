@@ -1,7 +1,7 @@
 //! Where the helpers ssh installs on hosts come from (the pane startup it once held is core's system/startup.rs).
 mod shell;
 pub(crate) mod tmux;
-pub use shell::{Integration, bundle, login, prepare, reentry, resources, started};
+pub use shell::{Integration, bundle, login, prepare, reentry, resources};
 use messages::api::SshPayload;
 use std::io;
 use std::os::unix::ffi::OsStrExt;

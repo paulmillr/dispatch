@@ -23,10 +23,10 @@ final class AppearanceUITests: XCTestCase {
         Screen(id: "M2a", arguments: sample),
         Screen(id: "M2b", arguments: sample + ["-DispatchTabsFilter", "needsYou"]),
         Screen(id: "M1e", arguments: sample + ["-DispatchTabsShow", "edit"]),
-        Screen(id: "M2c", arguments: sample + ["-DispatchTabsShow", "space:herdr:app"]),
+        Screen(id: "M2c", arguments: sample + ["-DispatchTabsShow", "space:tmux:app"]),
         Screen(id: "M7a", arguments: sample + ["-DispatchTabsShow", "new-space"]),
         // A tab on its Terminal segment (the sample has no terminal behind it: M6a itself is AppearanceScreenshotTests').
-        Screen(id: "tab", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:2"]),
+        Screen(id: "tab", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:2"]),
     ] + ["M3a", "M3b", "M4a", "M4b", "M4c", "M5a", "M5b", "M5c", "M5f", "M9a",
          // The chat redesign: search, slash list, side conversation, goal and its sheet, conversation mode (listening
          // and reading aloud), Jump to latest, the turn summary in the bubble's corner (S6e: a turn still running).

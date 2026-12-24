@@ -1,7 +1,7 @@
 # Architecture
 
 What the Mac app must keep true: who owns what, and the rules that lose sessions, misdeliver input, leak data or cost
-frames when broken. What the interface shows and does is in [mac_ui](mac_ui.md); tmux, herdr, SSH and agent lifecycles
+frames when broken. What the interface shows and does is in [mac_ui](mac_ui.md); tmux, SSH and agent lifecycles
 in [integrations](integrations.md); build and test mechanics in the [README](../README.md#building) and
 [test/README.md](../test/README.md).
 
@@ -12,7 +12,7 @@ in [integrations](integrations.md); build and test mechanics in the [README](../
 | [TerminalRuntime](../Dispatch/Terminal/TerminalRuntime.swift) | The terminal engine and its surfaces, keyed by stable UUID. |
 | [Hosts](../Dispatch/Hosts/) | Presentation identity, kept separate from live process ownership and connection recipes. |
 | [SSH](../Dispatch/SSH/) | Enhanced-connection authentication and per-connection feature grants. |
-| [Helper](../Dispatch/Helper/) | The client of the Rust helper, whose [tmux](../helper/multiplexers/src/tmux/) and [herdr](../helper/multiplexers/src/herdr/) adapters map server-owned sessions into native spaces and tabs. |
+| [Helper](../Dispatch/Helper/) | The client of the Rust helper, whose [tmux](../helper/multiplexers/src/tmux/) adapter maps server-owned sessions into native spaces and tabs. |
 | [Chat](../Dispatch/Chat/) | Agent discovery, per-surface sessions, drafts, submissions, approvals. |
 | [Views](../Dispatch/Views/) | Presentation only. Views never own shell lifetime. |
 
@@ -47,7 +47,7 @@ with each app.
 
 - **Identity.** Host changes, reorders, splits, and Terminal↔Chat switches preserve surface and conversation identity.
   Presentation changes, layout presets included, never relaunch a shell or acquire input authority.
-- **Server-owned sessions.** Detaching a native view from tmux/herdr is not terminating server work. Backend snapshots
+- **Server-owned sessions.** Detaching a native view from tmux is not terminating server work. Backend snapshots
   reconcile existing presentation identities in place.
 - **Remote trust.** A host is one login: a machine and the account on it. Aliases of one account group; two accounts on
   one machine are two hosts that share the machine's color, each named `account@host`. A host saved without its account
@@ -302,7 +302,7 @@ with each app.
   `HostSessionStore`, `TerminalHistoryStore` and `ChatDraftRepository`; grants, host identities, consent choices and
   window state also persist in UserDefaults ([stored data](security.md#data-stored-on-your-mac)). Dispatch never
   restores shell processes. Sensitive files go through `PrivateFile` (owner-only, atomic). Agent histories and
-  tmux/herdr sessions belong to those tools.
+  tmux sessions belong to those tools.
 - **Settings keys.** Only current preference keys are read; removed settings take today's defaults and are not
   translated. The clipboard and SSH-consent keys stay unchanged, so explicit permission choices survive. An unknown
   theme resets only that choice. `verticalTabs` is stored under the older key `tabsOnly`. The files older builds left

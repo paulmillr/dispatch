@@ -779,10 +779,10 @@ extension ChatCoordinator {
                     for _ in 0... {
                         try Task.checkCancellation()
                         guard session.helper === helper, session.submissionID == id else { return }
-                        guard session.active else { throw HerdrFailure("The agent conversation ended.") }
+                        guard session.active else { throw ShownFailure("The agent conversation ended.") }
                         if session.activeTurnID != turn || !session.questions.isEmpty || session.approvals.contains(where: \.pending) { break }
                         guard ContinuousClock.now < deadline else {
-                            throw HerdrFailure("Codex has not confirmed this command. Continue in Terminal to check its result.")
+                            throw ShownFailure("Codex has not confirmed this command. Continue in Terminal to check its result.")
                         }
                         try await Task.sleep(for: .milliseconds(80))
                     }
@@ -796,7 +796,7 @@ extension ChatCoordinator {
                         guard session.helper === helper, session.submissionID == id else { return }
                         if session.sessionID != conversation { break }
                         guard ContinuousClock.now < deadline else {
-                            throw HerdrFailure("The command completed but Chat has not followed its new conversation. Continue in Terminal.")
+                            throw ShownFailure("The command completed but Chat has not followed its new conversation. Continue in Terminal.")
                         }
                         try await Task.sleep(for: .milliseconds(80))
                     }

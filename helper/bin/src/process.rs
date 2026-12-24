@@ -17,7 +17,7 @@ unsafe extern "C" { fn getuid() -> u32; fn tcgetpgrp(fd: i32) -> i32; }
 pub struct Snapshot { pub process: SshProcess, pub tty:u64, pub group:i32, pub foreground:i32, pub parent:u32, pub uid:u32 }
 impl Snapshot {
     /// The same process: pid, executable and start, its account and parent. Its terminal and groups move without it
-    /// (a herdr server's terminal's foreground follows every command typed there).
+    /// (a terminal's foreground follows every command typed there).
     pub fn same(&self,other:&Self)->bool{self.process==other.process&&self.uid==other.uid&&self.parent==other.parent}
 }
 

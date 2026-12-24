@@ -471,19 +471,9 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatModelPickerTests/testRealHerdrChatCommands",
-      "seconds": 28.673082947731018,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ChatModelPickerTests/testRealLocalChatCommands",
       "seconds": 25.50204598903656,
       "outcome": "Failed"
-    },
-    {
-      "identifier": "DispatchTests/ChatModelPickerTests/testRealLocalHerdrModelAndEffortPicker",
-      "seconds": 7.6987550258636475,
-      "outcome": "Passed"
     },
     {
       "identifier": "DispatchTests/ChatModelPickerTests/testRealLocalModelAndEffortPicker",
@@ -514,16 +504,6 @@
       "identifier": "DispatchTests/ChatModelPickerTests/testRealSSHChatCommands",
       "seconds": 28.493374943733215,
       "outcome": "Failed"
-    },
-    {
-      "identifier": "DispatchTests/ChatModelPickerTests/testRealSSHHerdrChatCommands",
-      "seconds": 73.18760597705841,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatModelPickerTests/testRealSSHHerdrModelAndEffortPicker",
-      "seconds": 44.41821599006653,
-      "outcome": "Passed"
     },
     {
       "identifier": "DispatchTests/ChatModelPickerTests/testRealSSHModelAndEffortPicker",
@@ -1246,11 +1226,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ClaudeTransportTests/testHerdrChatStopAndPicker",
-      "seconds": 10.784641027450562,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ClaudeTransportTests/testLocalStopAndRecovery",
       "seconds": 9.3783860206604,
       "outcome": "Passed"
@@ -1376,168 +1351,8 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/HerdrChatIntegrationTests/testChatFollowsRealHerdrTerminalsAcrossTabsSplitsMovesAndReattach",
-      "seconds": 13.218024015426636,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrIntegrationTests/testLaunchFailuresAliasesServerRestartAndEmptySession",
-      "seconds": 5.099581003189087,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrIntegrationTests/testRealHerdrHandoffNativeControlsAndPersistentTerminals",
-      "seconds": 4.868016958236694,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrLaunchLifecycleTests/testRuntimeRetryClearsErrorAndRealSSHUsesEachRestartedMailbox",
-      "seconds": 3.158729076385498,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrLayoutTests/testDividerEscapeCancelsAndDoubleClickBalances",
-      "seconds": 0.000980973243713379,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrLayoutTests/testSplitPathsAndPreviewCoordinates",
-      "seconds": 0.0008820295333862305,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrLocalLayoutTests/testRealLocalLayoutsPreserveHerdrTabsAndWheelScrollsServerHistory",
-      "seconds": 3.2983999252319336,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrLocalLayoutTests/testSavedLayoutsUseServerIDsAndPruneClosedTabs",
-      "seconds": 0.004212021827697754,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testCancelledHandoffDoesNotStealSelection",
-      "seconds": 0.001989006996154785,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testDeferredReattachCannotRestartStoppedCoordinator",
-      "seconds": 0.0611950159072876,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testDetachingLastHerdrTabReleasesEndpointTransport",
-      "seconds": 0.001981973648071289,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testDisconnectDuringCreationRetainsOnlyConfirmedTerminals",
-      "seconds": 0.0313340425491333,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testEndpointAliasesShareNativeIdentity",
-      "seconds": 0.003242015838623047,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testFailedHerdrFocusDoesNotSuppressLaterExternalSelection",
-      "seconds": 0.05560195446014404,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testHandoffClosesOnlyLaunchingTabAndRemovesEmptySpace",
-      "seconds": 0.00580596923828125,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testLargeSessionSkipsIdleInvalidationAndPreservesChangedIdentities",
-      "seconds": 0.33371400833129883,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testLaunchClassification",
-      "seconds": 0.0008189678192138672,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testMixedSpaceOrderSurvivesSnapshotsAndRemoteFocus",
-      "seconds": 0.002507925033569336,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testNewerSelectionSupersedesPendingTabFocus",
-      "seconds": 0.09665894508361816,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testNormalTerminalExitDoesNotDisableTakeoverAndRestartRecovery",
-      "seconds": 0.0011909008026123047,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testOptimisticCloseRetainsTerminalAndRestoresIdentityOnFailure",
-      "seconds": 0.10143792629241943,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testOptimisticCreationReusesPlaceholderAndMoveRetainsTerminal",
-      "seconds": 0.1751539707183838,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testOptimisticRenameSurvivesOldRepliesAndRollsBackAfterRead",
-      "seconds": 0.15295100212097168,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testQueuedHerdrFocusPreservesLatestSpaceAndInnerPaneSelection",
-      "seconds": 0.4354259967803955,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testQueuedLayoutPreservesOptimisticCreationIdentityAcrossConfirmation",
-      "seconds": 0.13245606422424316,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testReattachUsesServerSelectionEvenAfterBackgroundUpdates",
-      "seconds": 0.009327054023742676,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testRetainedHerdrLauncherReturnsToShellAndButtonsCreatePlainSpace",
-      "seconds": 0.006247997283935547,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testSelectingPendingTabIsSentAfterItsServerIdentityArrives",
-      "seconds": 0.08976197242736816,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testSnapshotIdentitySelectionNamespaceAndDetach",
-      "seconds": 0.010905981063842773,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testTwoAboveLayoutRecognition",
-      "seconds": 0.0014309883117675781,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrTests/testUncertainMutationIgnoresObserverReadStartedBeforeFailure",
-      "seconds": 0.10077095031738281,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/HostDisconnectTests/testDisconnectInsideLocalTmuxRestoresTheSameShellAndBackend",
       "seconds": 6.544554948806763,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HostDisconnectTests/testDisconnectReleasesRetainedHerdrAndReusedOriginWithoutKillingJobs",
-      "seconds": 5.6424949169158936,
       "outcome": "Passed"
     },
     {
@@ -1568,11 +1383,6 @@
     {
       "identifier": "DispatchTests/HostLinuxIntegrationTests/testLinuxIdentityAndCreationInPlainSSH",
       "seconds": 3.3781750202178955,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HostLinuxIntegrationTests/testLinuxIdentityAndCreationInRemoteHerdr",
-      "seconds": 2.8492389917373657,
       "outcome": "Passed"
     },
     {
@@ -1608,11 +1418,6 @@
     {
       "identifier": "DispatchTests/HostNativeIntegrationTests/testNewTmuxShellWrapsSSHAndCommandNOffersTheOwningBackend",
       "seconds": 2.893049955368042,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HostNativeIntegrationTests/testSSHInsideHerdrSplitPreservesStableTerminalAndRestoresGeometry",
-      "seconds": 13.871739029884338,
       "outcome": "Passed"
     },
     {
@@ -1776,11 +1581,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/IntegrationPreferencesTests/testHerdrToggleRetainedLauncherEOFDetachAndClose",
-      "seconds": 1.1911929845809937,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/InterfaceMotionTests/testChatArrivalFadesAndMovesWithoutChangingLayoutAndReducedMotionOnlyFades",
       "seconds": 2.964406967163086,
       "outcome": "Passed"
@@ -1896,16 +1696,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/NativeTabCloseTests/testLocalHerdrCloseTerminatesIdleButDetachesBackgroundJob",
-      "seconds": 1.2974779605865479,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/NativeTabCloseTests/testRemoteHerdrCloseTerminatesIdleButDetachesBackgroundJob",
-      "seconds": 6.024370908737183,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/NativeTabCloseTests/testRemoteTmuxCloseTerminatesIdleAndPreservesBackgroundJob",
       "seconds": 2.6996970176696777,
       "outcome": "Passed"
@@ -1941,11 +1731,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/NewSpacePresentationTests/testHostSubmenusPreserveContextAndDisableHerdrWithoutItsHelper",
-      "seconds": 0.06295907497406006,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/NewSpacePresentationTests/testInstalledBackendProbeHidesMissingCommandsAndHandlesFailure",
       "seconds": 0.6281520128250122,
       "outcome": "Passed"
@@ -1958,11 +1743,6 @@
     {
       "identifier": "DispatchTests/NewSpacePresentationTests/testRightClickPresentsCachedMenuWhileDiscoveryIsPending",
       "seconds": 0.035820960998535156,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/PaneNavigationTests/testListsHiddenTmuxPanesAndEveryHerdrSurfaceOnce",
-      "seconds": 0.0023040771484375,
       "outcome": "Passed"
     },
     {
@@ -1983,11 +1763,6 @@
     {
       "identifier": "DispatchTests/PiBridgeTests/testNativeDialogBlocksInputEvenWithoutATitleOrActiveModelTurn",
       "seconds": 0.0020750761032104492,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/PiChatIntegrationTests/testHerdrPiChatTransport",
-      "seconds": 4.492233991622925,
       "outcome": "Passed"
     },
     {
@@ -2181,21 +1956,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHChatIntegrationTests/testRemoteHerdrAgentDiscoveryHistoryAndSourcePreview",
-      "seconds": 8.152018070220947,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHChatIntegrationTests/testRemoteHerdrApprovalHooks",
-      "seconds": 13.132259964942932,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHChatIntegrationTests/testRemoteHerdrSideConversationsKeepParentRunning",
-      "seconds": 8.95766806602478,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHChatIntegrationTests/testRemotePlainAgentDiscoveryHistoryAndSourcePreview",
       "seconds": 5.238990068435669,
       "outcome": "Passed"
@@ -2239,26 +1999,6 @@
       "identifier": "DispatchTests/SSHChatIntegrationTests/testRemoteTmuxSideConversationsKeepParentRunning",
       "seconds": 6.676102995872498,
       "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHClaudeIntegrationTests/testRemoteHerdrApprovalAllowDenyAndRevocation",
-      "seconds": 13.091516017913818,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHClaudeIntegrationTests/testRemoteHerdrClaudeReattachmentRejectsOldApprovalAndRecoversQuestions",
-      "seconds": 33.85777997970581,
-      "outcome": "Failed"
-    },
-    {
-      "identifier": "DispatchTests/SSHClaudeIntegrationTests/testRemoteHerdrDiscoveryMessagesHistoryAndExit",
-      "seconds": 53.60432589054108,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHClaudeIntegrationTests/testRemoteHerdrQuestionsAnswersSkipAndRevocation",
-      "seconds": 23.279948115348816,
-      "outcome": "Failed"
     },
     {
       "identifier": "DispatchTests/SSHClaudeIntegrationTests/testRemoteIntegrationRevocationRejectsPendingApprovals",
@@ -2323,21 +2063,6 @@
     {
       "identifier": "DispatchTests/SSHConnectionLifetimeTests/testOriginShellExitWithoutNativeConsumersReleasesMaster",
       "seconds": 2.621591091156006,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHConnectionLifetimeTests/testRemoteHerdrSurvivesOriginShellExitUntilLastDetach",
-      "seconds": 3.688436985015869,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHConnectionLifetimeTests/testRemoteHerdrSurvivesOriginTabCloseUntilLastDetach",
-      "seconds": 3.5313069820404053,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHConnectionLifetimeTests/testRetainedHerdrDoesNotOwnReusedOriginSSHOrTmux",
-      "seconds": 6.099782943725586,
       "outcome": "Passed"
     },
     {
@@ -2471,18 +2196,8 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHConsumerCleanupTests/testFailedHerdrLaunchDoesNotRetainMasterAfterOriginExit",
-      "seconds": 2.917443037033081,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHConsumerCleanupTests/testRuntimeStopReleasesActiveMasterAndHelperBeforeRemovingMailbox",
       "seconds": 2.7527260780334473,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHConsumerCleanupTests/testUpstreamFinalWorkspaceCloseReleasesRetainedMasterAndHelper",
-      "seconds": 3.9464930295944214,
       "outcome": "Passed"
     },
     {
@@ -2493,51 +2208,6 @@
     {
       "identifier": "DispatchTests/SSHFileConsistencyTests/testSameInodeMiddleRewriteInvalidatesRemoteHistoryAndLiveGeneration",
       "seconds": 0.33132994174957275,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHHerdrIntegrationTests/testDisablingHelperRetainsHerdrRecovery",
-      "seconds": 6.508123993873596,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHHerdrIntegrationTests/testDisconnectDuringCreationRecoversConfirmedHerdrTerminals",
-      "seconds": 12.571158051490784,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHHerdrIntegrationTests/testHerdrThenTmuxRevocationRetainsBothSessions",
-      "seconds": 5.509851932525635,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHHerdrIntegrationTests/testQuitAndRelaunchRetainsHerdrUntilExplicitReconnect",
-      "seconds": 5.00341796875,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHHerdrIntegrationTests/testRemoteHerdrHandoffLayoutsScrollAndDetachKeepRemoteShell",
-      "seconds": 8.513538002967834,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHHerdrIntegrationTests/testRemovingHerdrPermissionRetainsRecovery",
-      "seconds": 6.5128830671310425,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHHerdrIntegrationTests/testRemovingOnlyHerdrPermissionRetainsRecovery",
-      "seconds": 6.43572199344635,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHHerdrIntegrationTests/testTmuxThenHerdrRevocationRetainsBothSessions",
-      "seconds": 5.4509899616241455,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHHostIsolationIntegrationTests/testDistinctAuthenticatedHostsIsolateCollidingHerdrAndCodexIdentities",
-      "seconds": 26.549027919769287,
       "outcome": "Passed"
     },
     {
@@ -2631,16 +2301,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHLinuxClaudeIntegrationTests/testLinuxHerdrClaudeApprovalsAndQuestions",
-      "seconds": 19.74384307861328,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHLinuxClaudeIntegrationTests/testLinuxHerdrClaudeChat",
-      "seconds": 45.54629302024841,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHLinuxClaudeIntegrationTests/testLinuxPlainClaudeApprovalsAndQuestions",
       "seconds": 13.99661910533905,
       "outcome": "Passed"
@@ -2676,16 +2336,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHLinuxIntegrationTests/testLinuxHerdrApprovalHooksAndCustomHomeTrust",
-      "seconds": 17.653748989105225,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHLinuxIntegrationTests/testLinuxHerdrChatAndRemoteFiles",
-      "seconds": 8.067540049552917,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHLinuxIntegrationTests/testLinuxPlainApprovalHooksAndCustomHomeTrust",
       "seconds": 11.091467022895813,
       "outcome": "Passed"
@@ -2716,11 +2366,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHLinuxPiIntegrationTests/testLinuxHerdrPiChat",
-      "seconds": 19.345391988754272,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHLinuxPiIntegrationTests/testLinuxPlainPiChat",
       "seconds": 15.973307967185974,
       "outcome": "Passed"
@@ -2728,11 +2373,6 @@
     {
       "identifier": "DispatchTests/SSHLinuxPiIntegrationTests/testLinuxTmuxPiChat",
       "seconds": 17.784197092056274,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHPiIntegrationTests/testRemoteHerdrPiChatAndBranchReconnect",
-      "seconds": 26.74828803539276,
       "outcome": "Passed"
     },
     {
@@ -2976,11 +2616,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHRecoveryIntegrationTests/testRemoteHerdrMasterLossPreservesDraftLayoutAndPendingApprovalWithoutReplay",
-      "seconds": 17.197216987609863,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHRecoveryIntegrationTests/testRemoteShellExitDrainsOutputAndRejectsForgedLifecycleEvents",
       "seconds": 4.14390504360199,
       "outcome": "Passed"
@@ -3063,16 +2698,6 @@
     {
       "identifier": "DispatchTests/SSHStatisticsStoreTests/testReconnectDiscardsLateProbeAndPrefersThePopupConnection",
       "seconds": 0.16217398643493652,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHSubmissionIntegrationTests/testHerdrExitAfterPastePreservesDraftAndDoesNotSendReturnToShell",
-      "seconds": 6.602199077606201,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHSubmissionIntegrationTests/testLocalHerdrExitAfterPastePreservesDraftAndDoesNotSendReturnToShell",
-      "seconds": 3.7787410020828247,
       "outcome": "Passed"
     },
     {
@@ -3301,18 +2926,8 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/TabCloseSelectionTests/testHerdrCloseSelection",
-      "seconds": 1.9640319347381592,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/TabCloseSelectionTests/testNativeCloseSelection",
       "seconds": 0.6948020458221436,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/TabCloseSelectionTests/testRemoteHerdrCloseSelection",
-      "seconds": 23.00292694568634,
       "outcome": "Passed"
     },
     {
@@ -3598,11 +3213,6 @@
     {
       "identifier": "DispatchTests/TmuxIntegrationTests/testFailedPendingCreationRemovesVisiblePlaceholder",
       "seconds": 0.6505850553512573,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/TmuxIntegrationTests/testHerdrAndTmuxCoexistWithoutSharingLayoutsOrInput",
-      "seconds": 1.816277027130127,
       "outcome": "Passed"
     },
     {
@@ -3948,11 +3558,6 @@
     {
       "identifier": "DispatchTests/WorkspaceTransactionTests/testCompoundCommandsCommitOnceAndKeepTerminalIdentity",
       "seconds": 0.0017050504684448242,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/WorkspaceTransactionTests/testCreatingHerdrSplitPublishesOneCompleteOptimisticLayout",
-      "seconds": 0.002170085906982422,
       "outcome": "Passed"
     },
     {

@@ -8,8 +8,7 @@ for iPhone and iPad ([iPad](#ipad)), with local device installs and Ad Hoc relea
 [security](security.md#dispatch-for-iphone); the Apple Watch companion in [watch](watch.md).
 
 **Hosts need** SSH (password, key or keyboard-interactive), macOS 14+ on Apple silicon or Linux arm64/x86-64, and
-tmux 3.7+ or herdr 0.9.3+ ([installing](integrations.md#tmux-and-herdr)). Shells and agents live in tmux windows or
-herdr tabs, so they outlive the connection; the app installs nothing but its helper and, with Chat on, the agents'
+tmux 3.7+ ([installing](integrations.md#tmux)). Shells and agents live in tmux windows, so they outlive the connection; the app installs nothing but its helper and, with Chat on, the agents'
 hooks. tmux before 3.7 reports no bracketed-paste state: New space warns about such a server, nothing else refuses or
 changes typing there, and Chat's sends fall back as on the Mac. Linux with systemd-logind `KillUserProcesses=yes` kills
 servers at logout unless the user runs `loginctl enable-linger $USER`. A host without the helper
@@ -228,13 +227,10 @@ login, and a helper that cannot be installed, started or used leaves the connect
   its direct login. A refused direct attempt still costs a signature: a Secure Enclave key's Face ID prompt, and one
   failed attempt against the server's `MaxAuthTries`. Password, keyboard-interactive and a key that only partially logs
   in never go direct. What is saved, and when it is forgotten: [security](security.md#dispatch-for-iphone).
-- **Which multiplexer.** Connecting never starts a server: herdr is followed only while its server runs. Automatic
-  prefers running herdr, otherwise tmux; an explicit herdr preference waits for its server without starting it.
-  A server nobody announces (herdr started outside the app) and a failed follow are looked for again 2 s after the last
-  change, then half as often each time down to every 30 s (`MuxLookups`), and at once when the helper's catalog or the
-  preference changes: a look is a round trip, and one every 2 s kept an idle host's link, and the phone's radio, awake. A preference change switches live without reconnecting; until the new one answers, the host's
-  spaces are unknown (`switchingMultiplexer`). The exec channel names no herdr socket, so the helper uses herdr's own
-  default; only variables the login shell's `-c` exports (`.zshenv`) reach it.
+- **Its tmux.** Connecting never starts a server. The phone follows the host's running tmux; a server started later and
+  a failed follow are looked for again 2 s after the last change, then half as often each time down to every 30 s
+  (`MuxLookups`), and at once when the helper's catalog changes: a look is a round trip, and one every 2 s kept an idle
+  host's link, and the phone's radio, awake.
 
 ## Helper contract
 
@@ -282,8 +278,8 @@ The client must:
 - **Steady sizes, bound first topology, no busy.** The phone's `mux.open` names `sizes.steady`, `topology.bound` and
   `busy.omitted` (`Mux.swift`); the Mac's names none. Without the first, attaching one tmux terminal at the phone's size resizes
   every other window of the session. With the second, a tmux server's first topology waits at most 1 s for the helper's
-  agent discovery, so a reconnect's tabs come back as the agents they are. herdr's come unbound first;
-  `HostSession.bindingGrace` covers both. With the third, a tree leaves out each pane's `busy`, which the phone never
+  agent discovery, so a reconnect's tabs come back as the agents they are. `HostSession.bindingGrace`
+  covers what is not bound yet. With the third, a tree leaves out each pane's `busy`, which the phone never
   shows (closing asks the helper): it changes with every tool an agent runs, and each change sent the whole tree, 14 of
   16 pushes for one working agent on a tab not shown. An older helper ignores the name and sends it.
 - **Agent activity.** The helper pushes the host's chat list over the route's shared `.list` subscription
@@ -355,10 +351,9 @@ The policies below are the ones a change must keep; the screens themselves are d
   empty, so the modes never move. A file's preview and the host sheet use the same rail. The segment and Files mode
   chosen on its side are the ones upright shows. Upright, a tab and a preview ask for the navigation bar explicitly
   (`.visible`, not `.automatic`): after a turn back from the side, `.automatic` sometimes left the bar hidden.
-- **Spaces.** herdr workspaces and tmux sessions are spaces; windows and tabs are tabs. A host shows one multiplexer's
-  spaces at a time, and the helper's native multiplexer never counts: its sessions die with the connection. A split
+- **Spaces.** tmux sessions are spaces and their windows are tabs. The helper's native multiplexer never counts: its sessions die with the connection. A split
   tmux window shows one pane: the app never creates or shows server splits.
-  - *Closing* follows the Mac's policy ([integrations](integrations.md#tmux-and-herdr)): a tab whose every pane runs an
+  - *Closing* follows the Mac's policy ([integrations](integrations.md#tmux)): a tab whose every pane runs an
     agent with its turn over ends at once; otherwise the helper checks it (`mux.dismiss` with `check`), verified idle
     work closes, and busy work, or a check that cannot answer, asks first. The tab leaves the lists while the check
     runs and comes back for the question or a failure. A space never ends by itself: it offers Detach and Terminate….
@@ -407,7 +402,7 @@ The policies below are the ones a change must keep; the screens themselves are d
     when an agent's turn on that host ends; a failed read keeps the last list. Source is the working tree's file only
     where `GitSourcePolicy` lets it stand for the change.
   - *Open in Terminal* (`FilesTerminalTyping`) types a `cd` into the pane's shell, so it must know what it types into.
-    It works only on tmux (herdr sends its own rendering, so the program's modes never reach the phone), only while the
+    It works only on tmux, only while the
     pane's program is a shell with no full-screen program up, and never for a folder name with control characters. It
     waits up to 5 s for the server's screen, reads the alternate screen and bracketed paste from it, awaits the
     helper's answer to the input (10 s in all) and shows Terminal only once it was taken. Leaving the preview first
@@ -590,7 +585,7 @@ The policies below are the ones a change must keep; the screens themselves are d
   host's terminal. All commands of a pane keep their order, attach and close included. A run of size changes reaches the
   server once, 100 ms after the last (`TerminalPresence.resizeQuiet`): the redraws of sizes the view has left would
   otherwise repaint the screen at the wrong size. A program's copy (OSC 52, kitty) never reaches the pasteboard from a
-  tmux or herdr pane; from a plain shell it does only with **Plain SSH programs can copy** on; reads are denied
+  tmux pane; from a plain shell it does only with **Plain SSH programs can copy** on; reads are denied
   everywhere. Reset terminal reattaches (an unattached one resets the emulator alone) and is refused while Chat sends
   through the terminal. The cursor blinks in 600 ms phases; one that does not blink draws no frame for them
   (`TerminalSession.blinkTick`). The iPad's rules (software keyboard placement from `keyboardLayoutGuide`, the hardware
@@ -648,7 +643,7 @@ The policies below are the ones a change must keep; the screens themselves are d
   (`Mobile/App/Settings.bundle`) mirrors the fixed choices on the same keys, not those that need live lists or a
   permission prompt. What it changes arrives as `UserDefaults.didChangeNotification` when the app is back and goes
   through the setters (`MobileSettings.reload`); `SettingsTests` keeps the page's values and defaults equal to the
-  models'. Per host, in Edit host: Helper, Chat, Files & git, UDP transport, multiplexer.
+  models'. Per host, in Edit host: Helper, Chat, Files & git, UDP transport.
   - *Terminal style.* Each change posts `TerminalStyle.changed` and every open presence restyles at once, keeping its
     own size. The font size is stored
     at the standard text size and drawn scaled as body text scales (`TerminalAdaptation.fontSize`, capped at XXXL's).
@@ -776,7 +771,7 @@ elsewhere the focused pane shows alone, and the panes come back when the window 
   has leaves its pane out.
 - Debug: `-DispatchTabsScript` takes `right:<tab key>`, `down:<tab key>`, `pane:<n>` (reading order), `layout:<name>`
   (`PadLayout`'s raw value), `merge`, `sidebar` and `rail`, e.g. `./build.sh --ios --demo`, then relaunch with
-  `-DispatchDemo YES -DispatchTabsScript "tab:herdr:web:1,sidebar,right:herdr:web:2,down:herdr:web:3"`.
+  `-DispatchDemo YES -DispatchTabsScript "tab:tmux:web:1,sidebar,right:tmux:web:2,down:tmux:web:3"`.
 - Not yet: dragging a pill into a pane, layout memory per space. Not checked: a docked software keyboard under panes
   stacked down (the column may shrink every pane by its share rather than only the bottom one).
 
@@ -858,8 +853,8 @@ Found while building the thread and its animations; each cost a debugging sessio
   `TEST_RUNNER_DISPATCH_UI_SHOTS=<folder>` keeps screenshots.
 - **Live fixture.** Makes this Mac a host: a loopback sshd with private HOME and sockets, a private tmux server, and
   Claude Code from `build/test-tools` against a local Messages API. The simulator cannot start processes, so `serve`
-  restarts sshd when a test asks. A case that needs a host without tmux or herdr asks for `no-multiplexer`: the
-  sessions then run under `sandbox-exec` refusing to read any path ending in `/tmux` or `/herdr`, since the helper
+  restarts sshd when a test asks. A case that needs a host without tmux asks for `no-multiplexer`: the
+  sessions then run under `sandbox-exec` refusing to read any path ending in `/tmux`, since the helper
   would otherwise find this Mac's own (the login shell's PATH, which `/etc/paths.d` extends, and the well-known
   folders it trusts, `helper/bin/src/launch/search.rs`).
 
@@ -937,9 +932,9 @@ Release build on a real iPhone, by hand. Nothing below has been run on a device 
   "Designed for iPad" on the Mac. Esc does not go back.
 - The iOS 26 New-button fallback (`.search` tab role) is untested: only the iOS 27 runtime has been used.
 - Keyboard-interactive is untested against a real multi-round server (OTP, PAM).
-- Live runs cover tmux; herdr only through the helper harness and scripted tests. Linux is covered on one arm64
+- Linux is covered on one arm64
   Ubuntu VM; x86-64, other distributions and a real remote Mac with Homebrew tmux are untested.
-- herdr tabs have no server time; tmux times are whole seconds and per window, not per pane.
+- tmux times are whole seconds and per window, not per pane.
 - Codex offers no "This session" approval: Codex rejects `updatedPermissions` in PermissionRequest hooks.
 - A program's copy (OSC 52) is denied behind the helper: the phone has no consent surface for it, unlike the Mac's
   "Programs can copy".

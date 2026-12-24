@@ -411,7 +411,7 @@ final class CodexMainThreadTests: RecordedCase {
         defer { AppReplay.retire { if !passed { print("Main Codex: \(session.sessionID ?? "none") / \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") } } }
         // This fixture's tmux server starts outside Dispatch. Supply the same
         // local launch context that newly managed native panes receive.
-        let launchContext = tmux ? "env DISPATCH_HELPER_EXECUTABLE=" + HerdrLaunch.quote(try XCTUnwrap(AppHelper.executable).path) + " " : ""
+        let launchContext = tmux ? "env DISPATCH_HELPER_EXECUTABLE=" + ShellQuoting.quote(try XCTUnwrap(AppHelper.executable).path) + " " : ""
         var binary = fixture.binary
         if packageLauncher {
             // Like npm's codex.js, keep a package launcher alive between

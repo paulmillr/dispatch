@@ -8,13 +8,10 @@ import XCTest
 final class SSHLinuxClaudeIntegrationTests: RecordedCase {
     func testLinuxPlainClaudeChat() async throws { try await walkthrough("plain") }
     func testLinuxTmuxClaudeChat() async throws { try await walkthrough("tmux") }
-    func testLinuxHerdrClaudeChat() async throws { try await walkthrough("herdr") }
     func testLinuxPlainTransportModelQueueAndExit() async throws { try await walkthrough("plain", transportOnly: true) }
     func testLinuxTmuxTransportModelQueueAndExit() async throws { try await walkthrough("tmux", transportOnly: true) }
-    func testLinuxHerdrTransportModelQueueAndExit() async throws { try await walkthrough("herdr", transportOnly: true) }
     func testLinuxPlainClaudeApprovalsAndQuestions() async throws { try await walkthrough("plain", hooks: true) }
     func testLinuxTmuxClaudeApprovalsAndQuestions() async throws { try await walkthrough("tmux", hooks: true) }
-    func testLinuxHerdrClaudeApprovalsAndQuestions() async throws { try await walkthrough("herdr", hooks: true) }
 
     private func walkthrough(_ backend: String, hooks: Bool = false, transportOnly: Bool = false) async throws {
         let phaseTimings = WalkthroughTimings(test: name, agent: "claude", transport: "linux-" + backend)
@@ -31,7 +28,7 @@ final class SSHLinuxClaudeIntegrationTests: RecordedCase {
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[origin])
         try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: .init(profile: .full, hooks: hooks))
-        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25), diagnostic: "Linux SSH bootstrap: " + TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.loggedIn(runtime, origin)
         }
@@ -42,7 +39,7 @@ final class SSHLinuxClaudeIntegrationTests: RecordedCase {
         @discardableResult
         func remote(_ argv: [String], input: Data = Data()) async throws -> Data {
             let result = try await SSHTestCommand.run(destination: ssh.launch.shell.destination, argv: argv, input: input)
-            guard result.status == 0 else { throw HerdrFailure("Linux fixture command failed: " + String(decoding: result.output, as: UTF8.self)) }
+            guard result.status == 0 else { throw ShownFailure("Linux fixture command failed: " + String(decoding: result.output, as: UTF8.self)) }
             return result.output
         }
         phaseTimings.begin("endpoint_startup")
@@ -55,25 +52,17 @@ final class SSHLinuxClaudeIntegrationTests: RecordedCase {
         func cleanup() async {
             // Ending tmux control mode closes this SSH session: stop the fixture first.
             await fixture.stop()
-            if backend == "herdr" {
-                do { try await SSHTestCommand.stopHerdr(destination: ssh.launch.shell.destination, socket: socket) }
-                catch { XCTFail("Cannot stop isolated Linux herdr fixture: " + error.localizedDescription) }
-            }
             if backend == "tmux" { _ = try? await remote([profile.supportedTmuxPath, "-S", socket, "kill-server"]) }
             print("Linux Claude \(backend) fixture retained at " + root)
         }
         do {
             try await fixture.waitUntilReady(marker: "Local Claude endpoint:")
             if backend == "tmux" {
-                TerminalTestSupport.send(HerdrLaunch.quote(profile.supportedTmuxPath) + " -u -S " + HerdrLaunch.quote(socket) + " -f /dev/null -CC new-session -s claude /bin/bash", to: terminal)
+                TerminalTestSupport.send(ShellQuoting.quote(profile.supportedTmuxPath) + " -u -S " + ShellQuoting.quote(socket) + " -f /dev/null -CC new-session -s claude /bin/bash", to: terminal)
                 try await app.wait { app.workspace.current?.structured == true }
-            } else if backend == "herdr" {
-                TerminalTestSupport.send("export PATH=" + HerdrLaunch.quote(profile.path) + "; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(root)
-                    + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: terminal)
-                try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: terminal)) { app.workspace.current?.shows("herdr") == true }
             }
             let launch = ["/usr/bin/env", "TZ=Asia/Kathmandu", "python3", script, "launch", "--state", state, "--claude", claude, "--integration"]
-                .map(HerdrLaunch.quote).joined(separator: " ")
+                .map(ShellQuoting.quote).joined(separator: " ")
             phaseTimings.begin("agent_readiness")
             if hooks {
                 // Login with hook routing disabled, then install only for the
@@ -124,7 +113,7 @@ final class SSHLinuxClaudeIntegrationTests: RecordedCase {
         }
         guard !installed.isEmpty else {
             let metadata = try await SSHTestCommand.run(destination: destination, argv: ["/usr/bin/stat", "-c", "%a %n", settings])
-            throw HerdrFailure("Discovery must install hooks in the isolated Claude profile: "
+            throw ShownFailure("Discovery must install hooks in the isolated Claude profile: "
                 + (runtime.chat.error ?? "no setup error") + "; " + lastRead + "; "
                 + String(decoding: metadata.output, as: UTF8.self))
         }

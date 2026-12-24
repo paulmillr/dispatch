@@ -1,4 +1,4 @@
-//! Tests that start processes (tmux, herdr, shells, sshd, a live helper) run in the bed's world (helper/bed net.py),
+//! Tests that start processes (tmux, shells, sshd, a live helper) run in the bed's world (helper/bed net.py),
 //! never the host's: `if isolation::isolated() { return; }` first in such a test runs it again in its own user, mount,
 //! PID, network and UTS namespaces, as the bed's account `user` (home /tmp/home) on host `hostname` with the bed's
 //! machine and boot ids, a private /tmp and a cleared environment, in a root of its own; every process it leaves ends
@@ -21,7 +21,7 @@ pub fn inside() -> bool {
     std::env::var_os(OWNER).is_some()
 }
 
-/// A short folder of this run's for what holds Unix sockets (a tmux or herdr server's, a helper's HOME): sun_path holds
+/// A short folder of this run's for what holds Unix sockets (a tmux server's, a helper's HOME): sun_path holds
 /// 104 bytes on macOS, 108 on Linux. In a namespace its private /tmp (TMPDIR names the same folder by the host's deeper
 /// path); elsewhere the run's DISPATCH_TEST_ROOT (helper/.cargo/config.toml), else TMPDIR, which other runs share.
 pub fn sockets() -> std::path::PathBuf {
@@ -34,7 +34,7 @@ pub fn sockets() -> std::path::PathBuf {
 }
 
 /// The pinned tool `name` (scripts/test-tools.lock.json, linked into build/test-tools/bin by scripts/setup-test-tools.py):
-/// tests run that herdr and tmux, never whichever the host has.
+/// tests run that one, never whichever the host has.
 pub fn tool(name: &str) -> std::path::PathBuf {
     let path = tools().join(name);
     assert!(path.is_file(), "pinned {name} missing at {}: run python3 scripts/setup-test-tools.py", path.display());
@@ -147,7 +147,7 @@ pub fn namespace(configure: impl FnOnce(&mut Command)) -> Output {
             let name = name.to_string_lossy();
             ["RUST_", "DISPATCH_", "MALLOC_"].iter().any(|prefix| name.starts_with(prefix))
         }))
-        // Where its tools are: the namespace's own trusted programs first, the pinned tmux and herdr, then the run's PATH.
+        // Where its tools are: the namespace's own trusted programs first, the pinned tmux, then the run's PATH.
         .env("PATH", std::env::join_paths([std::path::PathBuf::from("/own/bin"), tool("tmux").parent().unwrap().to_owned()].into_iter()
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap())
         .envs([("HOME", HOME), ("USER", "user"), ("LOGNAME", "user"), ("SHELL", SHELL), ("TZ", "UTC"), ("LANG", "en_US.UTF-8")])

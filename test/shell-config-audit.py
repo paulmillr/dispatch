@@ -65,7 +65,7 @@ class ShellConfigAudit(unittest.TestCase):
             'XDG_CONFIG_HOME': str(self.home / '.config'), 'XDG_DATA_HOME': str(self.home / '.local/share'),
             'XDG_CACHE_HOME': str(self.home / '.cache'), 'CODEX_HOME': str(self.home / '.codex'),
             'TMUX_TMPDIR': str(self.root),
-            'DISPATCH_HERDR_DIRECTORY': str(self.root), 'DISPATCH_EXECUTABLE': str(self.fake),
+            'DISPATCH_EXECUTABLE': str(self.fake),
             'DISPATCH_HELPER_EXECUTABLE': str(self.fake),
         }
         self.write('.zprofile', 'export PATH="$AUDIT_BIN:/usr/bin:/bin"\necho PROFILE\n')

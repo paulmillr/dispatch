@@ -13,7 +13,7 @@ import tempfile
 from setup_consent import ROOT, environment, load_script, show_consent
 
 LOCK = json.loads((ROOT / 'scripts/test-tools.lock.json').read_text())
-# On Linux (the helper's Rust tests, the Linux VM) the tools pinned for its architecture: herdr and tmux.
+# On Linux (the helper's Rust tests, the Linux VM) the tools pinned for its architecture (tmux).
 if platform.system() != 'Darwin':
     LOCK = {name: record for name, record in LOCK.items() if platform.machine() in record['archives']}
 tools = load_script('setup-build-tools')

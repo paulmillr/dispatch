@@ -29,7 +29,7 @@ final class TerminalIntegrationTests: RecordedCase {
         while True:
             time.sleep(1)
         """#
-        workspace.spaces[0].panes[0].tabs[0].launchCommand = "/usr/bin/python3 -u -c " + HerdrLaunch.quote(probe)
+        workspace.spaces[0].panes[0].tabs[0].launchCommand = "/usr/bin/python3 -u -c " + ShellQuoting.quote(probe)
         let id = try XCTUnwrap(workspace.activeSurfaceID)
         let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -151,7 +151,7 @@ final class TerminalIntegrationTests: RecordedCase {
         while True:
             time.sleep(1)
         """#
-        workspace.spaces[0].panes[0].tabs[0].launchCommand = "/usr/bin/python3 -u -c " + HerdrLaunch.quote(probe)
+        workspace.spaces[0].panes[0].tabs[0].launchCommand = "/usr/bin/python3 -u -c " + ShellQuoting.quote(probe)
         let id = try XCTUnwrap(workspace.activeSurfaceID)
         let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -213,7 +213,7 @@ final class TerminalIntegrationTests: RecordedCase {
             state = response.decode().split(';')[-1].rstrip('n')
             os.write(1, f'STATE_{sequence}_{state}\r\n'.encode())
         """#
-        workspace.spaces[0].panes[0].tabs[0].launchCommand = "/usr/bin/python3 -u -c " + HerdrLaunch.quote(probe)
+        workspace.spaces[0].panes[0].tabs[0].launchCommand = "/usr/bin/python3 -u -c " + ShellQuoting.quote(probe)
         let id = try XCTUnwrap(workspace.activeTab?.id)
         let session = runtime.chat.session(for: id)
         session.active = true; session.sessionID = "visibility-test"; session.showChat = true
@@ -339,7 +339,7 @@ final class TerminalIntegrationTests: RecordedCase {
         let first = try XCTUnwrap(runtime.views[firstID])
         let surface = try XCTUnwrap(first.surface)
         try await eventually { !surface.needsConfirmQuit && !self.text(surface).isEmpty }
-        try await TerminalTestSupport.assertPhysicalTyping(in: window, terminal: first, scrollback: true)
+        try await TerminalTestSupport.assertPhysicalTyping(in: window, terminal: first)
         TerminalTestSupport.send("for i in {1..200}; do printf 'LOCAL_SCROLL_%03d\\n' $i; done", to: first)
         try await eventually { TerminalTestSupport.screen(terminal: first).contains("LOCAL_SCROLL_200") }
         try await TerminalTestSupport.assertScrollbar(in: first, bottomMarker: "LOCAL_SCROLL_200")
@@ -684,38 +684,5 @@ final class TerminalIntegrationTests: RecordedCase {
             window.close()
             await runtime.stop().value
         }
-    }
-
-    /// Keys typed while a terminal's input is suspended are kept in order and never dropped (spec "Mosh": input is an
-    /// append-only list in strict order). A herdr launcher's input is suspended for its release round trip
-    /// (HelperWorkspace release); an agent command typed then, over mosh, was lost.
-    func testKeysTypedWhileInputIsSuspendedAreNotLost() async throws {
-        let restoreRuntime = TestSupport.preserveRuntime()
-        defer { AppReplay.retire { restoreRuntime() } }
-        try DesktopTestSupport.requireUnlocked()
-        let runtime = TerminalRuntime.shared
-        runtime.start(preferences: Preferences())
-        XCTAssertNil(runtime.error)
-        let script = #"IFS= read -r line; echo "got:$line"; sleep 30"#
-        let terminal = TerminalView(id: System.uuid(), directory: "/tmp", launchCommand: "/bin/sh -c " + HerdrLaunch.quote(script), presentation: .standalone)
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = terminal
-        window.makeKeyAndOrderFront(nil)
-        try await TestSupport.eventually { terminal.surface != nil }
-        terminal.inputSuspensions += 1
-        TerminalTestSupport.send("typed-while-held", to: terminal)
-        terminal.inputSuspensions -= 1
-        var shown = false
-        for _ in 0..<200 where !shown {
-            shown = TerminalTestSupport.screen(terminal: terminal).contains("got:typed-while-held")
-            if !shown { try await Task.sleep(for: .milliseconds(50)) }
-        }
-        terminal.destroy()
-        window.orderOut(nil)
-        window.contentView = nil
-        window.close()
-        await AppReplay.retire { await runtime.stop().value }
-        XCTAssertTrue(shown, "the line typed while input was suspended reached the shell")
     }
 }

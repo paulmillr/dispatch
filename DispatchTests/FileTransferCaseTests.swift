@@ -300,8 +300,8 @@ final class SSHLinuxFileTransferTests: RecordedCase {
         @discardableResult
         func remote(_ arguments: [String]) async throws -> String {
             let result = try await SSHCommand.run(executable: "/usr/bin/ssh", arguments:
-                profile.options + [profile.destination, arguments.map(HerdrLaunch.quote).joined(separator: " ")])
-            guard result.status == 0 else { throw HerdrFailure(String(decoding: result.output, as: UTF8.self)) }
+                profile.options + [profile.destination, arguments.map(ShellQuoting.quote).joined(separator: " ")])
+            guard result.status == 0 else { throw ShownFailure(String(decoding: result.output, as: UTF8.self)) }
             return String(decoding: result.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let root = try await remote(["mktemp", "-d", "/tmp/dispatch-case-XXXXXXXX"])
@@ -324,7 +324,7 @@ final class SSHLinuxFileTransferTests: RecordedCase {
         try await app.wait { app.runtime.views[tab].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[tab])
         try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: .init(profile: .full))
-        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.loggedIn(app.runtime, tab)
         }
@@ -342,9 +342,9 @@ final class SSHLinuxFileTransferTests: RecordedCase {
                 try await System.write(Data(text.utf8), to: url)
             }
             let directory = root + "/" + name
-            var script = "mkdir -p " + HerdrLaunch.quote(directory)
+            var script = "mkdir -p " + ShellQuoting.quote(directory)
             for (path, text) in existing {
-                script += " && printf %s " + HerdrLaunch.quote(text) + " > " + HerdrLaunch.quote(directory + "/" + path)
+                script += " && printf %s " + ShellQuoting.quote(text) + " > " + ShellQuoting.quote(directory + "/" + path)
             }
             _ = try await remote(["/bin/sh", "-c", script])
             return (base.appendingPathComponent("src").path, directory)

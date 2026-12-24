@@ -54,7 +54,7 @@ impl Mosh {
         Ok(())
     }
     /// One pass of an ending view's cleanup, with its nested reactor's readiness (none on the first). That reactor closes
-    /// as a reset, never as an end: its parts share the helper's terminals, tmux and herdr clients and owners with the
+    /// as a reset, never as an end: its parts share the helper's terminals, tmux clients and owners with the
     /// helper's own client, and an end would end every tmux client, hang up every terminal and release those owners; its
     /// `end` also asserts that the close finished. A close that fails, or has not finished in `VIEW_CLOSE`, ends the view
     /// where it is (a replay's failure is its recording's).
@@ -155,7 +155,7 @@ fn stock_mosh_refuses_a_foreign_pane_before_starting_a_server(){
 }
 
 /// A view's end, however it comes (its peer gone, the client that opened it closing), ends that view alone: the
-/// terminals, the tmux and herdr clients and the hook endpoint it shares with the helper's own client stay theirs, and
+/// terminals, the tmux clients and the hook endpoint it shares with the helper's own client stay theirs, and
 /// nothing in it ends the helper.
 #[test]
 fn a_views_end_leaves_what_it_shares_with_the_helper(){

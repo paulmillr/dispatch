@@ -65,9 +65,9 @@ final class SSHFixture: @unchecked Sendable {
       "KbdInteractiveAuthentication yes",
       "PubkeyAuthentication yes",
       // A private HOME and helper test root: remote commands and the helper never touch the account's own.
-      // tmux and herdr sockets under the root too (sshd sessions carry no $TMUX), so no remote command
+      // tmux's socket under the root too (sshd sessions carry no $TMUX), so no remote command
       // can reach the user's own servers.
-      "SetEnv HOME=\(home.path) DISPATCH_TEST_ROOT=\(root.path)/dt TMUX_TMPDIR=\(root.path) HERDR_SOCKET_PATH=\(root.path)/herdr.sock "
+      "SetEnv HOME=\(home.path) DISPATCH_TEST_ROOT=\(root.path)/dt TMUX_TMPDIR=\(root.path) "
         + "XDG_CONFIG_HOME=\(home.path)/.config XDG_DATA_HOME=\(home.path)/.local/share XDG_STATE_HOME=\(home.path)/.local/state "
         + "PATH=/usr/bin:/bin:/usr/sbin:/sbin TZ=UTC",
       "LogLevel \(logLevel)",

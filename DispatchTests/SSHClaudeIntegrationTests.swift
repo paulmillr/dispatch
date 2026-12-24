@@ -7,22 +7,17 @@ import XCTest
 final class SSHClaudeIntegrationTests: RecordedCase {
     func testRemotePlainDiscoveryMessagesHistoryAndExit() async throws { try await walkthrough("plain") }
     func testRemoteTmuxDiscoveryMessagesHistoryAndExit() async throws { try await walkthrough("tmux") }
-    func testRemoteHerdrDiscoveryMessagesHistoryAndExit() async throws { try await walkthrough("herdr") }
     func testRemotePlainTransportModelQueueAndExit() async throws { try await walkthrough("plain", transportOnly: true) }
     func testRemoteTmuxTransportModelQueueAndExit() async throws { try await walkthrough("tmux", transportOnly: true) }
-    func testRemoteHerdrTransportModelQueueAndExit() async throws { try await walkthrough("herdr", transportOnly: true) }
     func testRemotePlainApprovalAllowDenyAndRevocation() async throws { try await walkthrough("plain", approvals: true) }
     func testRemoteTmuxApprovalAllowDenyAndRevocation() async throws { try await walkthrough("tmux", approvals: true) }
-    func testRemoteHerdrApprovalAllowDenyAndRevocation() async throws { try await walkthrough("herdr", approvals: true) }
     func testRemotePlainQuestionsAnswersSkipAndRevocation() async throws { try await walkthrough("plain", approvals: true, questions: true) }
     func testRemoteTmuxQuestionsAnswersSkipAndRevocation() async throws { try await walkthrough("tmux", approvals: true, questions: true) }
-    func testRemoteHerdrQuestionsAnswersSkipAndRevocation() async throws { try await walkthrough("herdr", approvals: true, questions: true) }
     func testRemoteTmuxClaudeReattachmentRejectsOldApprovalAndRecoversQuestions() async throws { try await walkthrough("tmux", approvals: true, reattach: true) }
-    func testRemoteHerdrClaudeReattachmentRejectsOldApprovalAndRecoversQuestions() async throws { try await walkthrough("herdr", approvals: true, reattach: true) }
     func testRemoteTmuxClaudeChatSurvivesInPlaceReconnect() async throws { try await walkthrough("tmux", reconnectInPlace: true) }
 
     func testRemoteIntegrationRevocationRejectsPendingApprovals() async throws {
-        let backends = ["plain", "tmux", "herdr"]
+        let backends = ["plain", "tmux"]
         for backend in backends {
             try await AppReplay.lifetime(backend == backends.last) {
                 try await walkthrough(backend, approvals: true, integrationRevocation: true)
@@ -78,26 +73,20 @@ final class SSHClaudeIntegrationTests: RecordedCase {
         }
         do {
             let ssh = try await SSHTestServer(grant: .init(profile: .full, hooks: approvals)); defer { await ssh.stop() }
-            let socket = state.appendingPathComponent("herdr.sock").path
-            defer { if backend == "herdr" { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
             let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
             try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
             let original = try XCTUnwrap(runtime.views[origin])
-            TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
+            TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(ShellQuoting.quote).joined(separator: " "), to: original)
             do {
                 try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(runtime, origin) }
             } catch { print("Claude SSH bootstrap: " + TerminalTestSupport.screen(terminal: original)); throw error }
             if backend == "tmux" {
                 TerminalTestSupport.send(app.attachCommand(login: true), to: original)
                 try await app.wait { app.workspace.current?.structured == true }
-            } else if backend == "herdr" {
-                TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(state.path)
-                    + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: original)
-                try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
             }
             // Claude reads the configuration the remote helper installs its integration into (the server's own).
             let launch = "TZ=Asia/Kathmandu " + ["python3", script, "launch", "--state", state.path, "--claude", claude, "--integration",
-                "--config", ssh.agents.appendingPathComponent("claude").path].map(HerdrLaunch.quote).joined(separator: " ")
+                "--config", ssh.agents.appendingPathComponent("claude").path].map(ShellQuoting.quote).joined(separator: " ")
             phaseTimings.begin("agent_readiness")
             if reconnectInPlace {
                 try await exerciseInPlaceReconnect(app: app, origin: origin, launch: launch)
@@ -144,7 +133,7 @@ final class SSHClaudeIntegrationTests: RecordedCase {
                 }
                 runtime.chat.chooseChat(true, session: session)
                 if reattach {
-                    try await exerciseReattachment(backend, app: app, server: ssh, origin: origin, session: session, state: state, socket: socket)
+                    try await exerciseReattachment(backend, app: app, server: ssh, origin: origin, session: session, state: state)
                     let got = try await System.read(settings)
                     XCTAssertEqual(got, installed)
                     await finish()
@@ -221,7 +210,7 @@ final class SSHClaudeIntegrationTests: RecordedCase {
                     let connection = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == origin })
                     let before = try await System.read(state.appendingPathComponent("requests.jsonl"))
                     session.draft = "Keep draft while permission is revoked"
-                    let feature: HostIntegrationFeature = backend == "plain" ? .chat : (backend == "tmux" ? .tmux : .herdr)
+                    let feature: HostIntegrationFeature = backend == "plain" ? .chat : .tmux
                     runtime.ssh.permissions.save(.init(helperEnabled: true,
                         features: Set(HostIntegrationFeature.allCases).subtracting([feature])), for: connection.scope)
                     XCTAssertFalse(session.active)
@@ -300,7 +289,7 @@ final class SSHClaudeIntegrationTests: RecordedCase {
     }
 
     private func exerciseReattachment(_ backend: String, app: TmuxWalkthrough, server: SSHTestServer,
-                                      origin: UUID, session: ChatSession, state: URL, socket: String) async throws {
+                                      origin: UUID, session: ChatSession, state: URL) async throws {
         let runtime = TerminalRuntime.shared
         let connection = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == origin })
         session.draft = "permission tool before reconnect"; runtime.chat.submit(session)
@@ -329,19 +318,14 @@ final class SSHClaudeIntegrationTests: RecordedCase {
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[source])
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             TerminalTestSupport.loggedIn(runtime, source)
         }
         let reconnected = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == source })
         XCTAssertNotEqual(reconnected.launch.connectionID, connection.launch.connectionID)
-        let command = backend == "tmux" ? "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge" :
-            "export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(state.path) +
-            "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr"
-        TerminalTestSupport.send(command, to: terminal)
-        try await TestSupport.eventually(timeout: .seconds(15)) {
-            backend == "tmux" ? app.workspace.current?.structured == true : app.workspace.current?.shows("herdr") == true
-        }
+        TerminalTestSupport.send(app.attachCommand(), to: terminal)
+        try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.structured == true }
         func restoredSession() -> ChatSession? {
             app.workspace.current?.tabs.flatMap(\.surfaceIDs).compactMap { id in
                 let candidate = runtime.chat.session(for: id)

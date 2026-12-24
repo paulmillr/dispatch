@@ -30,7 +30,7 @@ final class HostNativeIntegrationTests: RecordedCase {
     }
 
     // On the helper route a host move is the app's placement (Workspace.placeHostTerminal, run by the host
-    // coordinator's synchronize); the old tmux/herdr move lock (hostMoves.isBusy) has no counterpart.
+    // coordinator's synchronize); the old tmux move lock (hostMoves.isBusy) has no counterpart.
     // Pane processes are read from the test's own tmux server.
 
     /// The tmux process of a pane ("%3"); nil once the pane is gone.
@@ -78,7 +78,7 @@ final class HostNativeIntegrationTests: RecordedCase {
         try await app.attach(command: "export PATH=\(TestSupport.path):$PATH; tmux -u -L \(app.socket) -f /dev/null -CC new-session -s edge /bin/zsh")
         try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab), view = try XCTUnwrap(app.runtime.views[tab.id])
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: view)
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: view)
         try await TestSupport.eventually(timeout: .seconds(20)) { app.workspace.hosts.terminals[tab.id]?.authenticated == true }
         XCTAssertTrue(app.runtime.ssh.links.values.contains { $0.launch.tabID == tab.id })
         TerminalTestSupport.send("exit", to: view)
@@ -138,7 +138,7 @@ final class HostNativeIntegrationTests: RecordedCase {
         try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab), view = try XCTUnwrap(app.runtime.views[tab.id])
         let window = try XCTUnwrap(app.target(try XCTUnwrap(app.workspace.current?.activeWindow)))
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: view)
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: view)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: shown(app)) {
             app.workspace.hosts.terminals[tab.id]?.authenticated == true && app.workspace.current?.id != original.id && app.workspace.activeSurfaceID == tab.id
         }
@@ -176,7 +176,7 @@ final class HostNativeIntegrationTests: RecordedCase {
         try await app.wait { app.workspace.current?.windows.count == 2 }
         try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab), view = try XCTUnwrap(app.runtime.views[tab.id])
-        let command = "ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ")
+        let command = "ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " ")
         TerminalTestSupport.send(command, to: view)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: shown(app)) { app.workspace.hosts.terminals[tab.id]?.authenticated == true && app.workspace.current?.tabs.count == 1 }
         let window = try XCTUnwrap(app.workspace.current?.activeWindow)
@@ -210,7 +210,7 @@ final class HostNativeIntegrationTests: RecordedCase {
             let original = try XCTUnwrap(app.workspace.current), tab = try XCTUnwrap(app.workspace.activeTab)
             let view = try XCTUnwrap(app.runtime.views[tab.id]), pane = try XCTUnwrap(app.target(tab))
             let process = await pid(app, pane)
-            TerminalTestSupport.send((["/usr/bin/ssh"] + server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: view)
+            TerminalTestSupport.send((["/usr/bin/ssh"] + server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: view)
             try await TestSupport.eventually(timeout: .seconds(15)) {
                 app.workspace.current?.id != original.id && app.workspace.hosts.terminals[tab.id] != nil
             }
@@ -262,7 +262,7 @@ final class HostNativeIntegrationTests: RecordedCase {
         // Invoke the `--ssh-launch` shim inside the tmux pane. Attribution must
         // identify the native pane whose real shell owns the new process.
         let arguments: [String] = [System.executable.path, "--ssh-launch"] + server.options + [server.destination]
-        let command = arguments.map(HerdrLaunch.quote).joined(separator: " ")
+        let command = arguments.map(ShellQuoting.quote).joined(separator: " ")
         TerminalTestSupport.send(command, to: view)
         app.workspace.newLocalSpace()
         let selected = app.workspace.selectedSpace, focus = app.workspace.focusRequest
@@ -294,99 +294,5 @@ final class HostNativeIntegrationTests: RecordedCase {
         XCTAssertEqual(Set(app.workspace.spaces.first(where: { $0.id == original.id })!.tabs.map(\.id)), Set(original.tabs.map(\.id)))
         XCTAssertTrue(app.runtime.views[tab.id] === view); XCTAssertTrue(view.surface === surface)
         XCTAssertEqual(draft.draft, "keep my tmux draft")
-    }
-
-    func testSSHInsideHerdrSplitPreservesStableTerminalAndRestoresGeometry() async throws {
-        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
-        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
-        let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
-        let launcher = try XCTUnwrap(app.workspace.activeTab).id
-        try await app.wait { app.runtime.views[launcher]?.surface != nil }
-        let launchView = app.runtime.views[launcher]!
-        TerminalTestSupport.send("export PATH=\(TestSupport.path):/usr/bin:/bin:$PATH; export XDG_CONFIG_HOME=\(HerdrLaunch.quote(server.root.path)); export XDG_STATE_HOME=\(HerdrLaunch.quote(server.root.path)); export HERDR_SOCKET_PATH=\(HerdrLaunch.quote(socket)); herdr", to: launchView)
-        try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
-        let original = try XCTUnwrap(app.workspace.current)
-        // The first pane: its app tab and herdr's ids (terminal id = helper node key, pane id from the server).
-        let got8 = try await HerdrTestSupport.panes(app.workspace, socket: socket)
-        let first = try XCTUnwrap(got8.first)
-        let terminalID = try XCTUnwrap(app.workspace.spaces.flatMap(\.tabs).first { $0.id == first.id }.flatMap(app.workspace.key(of:)))
-        func api(_ method: String, _ params: [String: Any]) async throws -> Data {
-            try await HerdrSocket(path: socket).request(method, params: JSONSerialization.data(withJSONObject: params))
-        }
-        _ = try await api("pane.split", ["target_pane_id": first.pane, "direction": "right", "ratio": 0.62])
-        try await TestSupport.eventually { app.workspace.spaces.first { $0.id == original.id }?.tabs.count == 2 }
-        app.workspace.selectSurface(first.id)
-        try await TestSupport.eventually { app.runtime.views[first.id]?.surface != nil }
-        let view = app.runtime.views[first.id]!, surface = view.surface
-        let before = try await HerdrTestSupport.snapshot(socket), originalIDs = Set(before.panes.map(\.terminal_id))
-        let draft = app.runtime.chat.session(for: first.id); draft.draft = "keep my herdr draft"
-        let enabled = app.runtime.chat.enabled; app.runtime.chat.setEnabled(false)
-        defer { AppReplay.retire { app.runtime.chat.setEnabled(enabled) } }
-        // An existing backend shell bypasses the wrapper, so its destination is
-        // known while authenticated identity and OS honestly remain unavailable.
-        TerminalTestSupport.send((["/usr/bin/ssh"] + server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: view)
-        app.workspace.newLocalSpace(); let selected = app.workspace.selectedSpace
-        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "Herdr native SSH extraction") {
-            app.workspace.spaces.contains { $0.hostID != .local && $0.tabs.flatMap(\.surfaceIDs) == [first.id] }
-        }
-        XCTAssertEqual(app.workspace.selectedSpace, selected)
-        XCTAssertEqual(app.workspace.hosts.terminals[first.id]?.state, .unverified)
-        let moved = try await HerdrTestSupport.snapshot(socket)
-        XCTAssertEqual(Set(moved.panes.map(\.terminal_id)), originalIDs)
-        XCTAssertNotEqual(moved.panes.first(where: { $0.terminal_id == terminalID })?.pane_id, first.pane)
-        XCTAssertTrue(app.runtime.views[first.id] === view); XCTAssertTrue(view.surface === surface)
-        app.workspace.selectSurface(first.id)
-        TerminalTestSupport.send("exit", to: view)
-        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "Herdr native SSH restoration") {
-            app.workspace.hosts.terminals[first.id] == nil && app.workspace.spaces.first(where: { $0.id == original.id })?.tabs.flatMap(\.surfaceIDs).contains(first.id) == true
-        }
-        let after = try await HerdrTestSupport.snapshot(socket)
-        XCTAssertEqual(Set(after.panes.map(\.terminal_id)), originalIDs)
-        XCTAssertEqual(after.layouts.first?.splits?.map(\.direction), before.layouts.first?.splits?.map(\.direction))
-        XCTAssertEqual(after.layouts.first?.splits?.map(\.ratio), before.layouts.first?.splits?.map(\.ratio))
-        XCTAssertTrue(app.runtime.views[first.id] === view); XCTAssertTrue(view.surface === surface)
-        XCTAssertEqual(draft.draft, "keep my herdr draft")
-        app.workspace.selectSurface(first.id)
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: view)
-        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "New local herdr shells have the private SSH wrapper") {
-            app.workspace.hosts.terminals[first.id]?.authenticated == true
-        }
-        XCTAssertTrue(app.runtime.ssh.links.values.contains { $0.launch.tabID == first.id })
-        TerminalTestSupport.send("exit", to: view)
-        try await TestSupport.eventually(timeout: .seconds(15)) {
-            app.workspace.hosts.terminals[first.id] == nil
-        }
-        // An external layout change during SSH must survive the return attempt.
-        app.workspace.selectSurface(first.id)
-        TerminalTestSupport.send("/usr/bin/ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: view)
-        try await TestSupport.eventually(timeout: .seconds(15)) {
-            app.workspace.current?.id != original.id && app.workspace.hosts.terminals[first.id] != nil
-        }
-        let separate = app.workspace.selectedSpace
-        let remaining = try XCTUnwrap(app.workspace.spaces.first { $0.id == original.id }?.tabs.first)
-        let got9 = try await HerdrTestSupport.pane(of: remaining.id, in: app.workspace, socket: socket)
-        let remainingPane = try XCTUnwrap(got9)
-        _ = try await api("pane.split", ["target_pane_id": remainingPane, "direction": "down", "ratio": 0.7])
-        try await TestSupport.eventually { app.workspace.spaces.first { $0.id == original.id }?.tabs.flatMap(\.surfaceIDs).count == 2 }
-        let changed = try await HerdrTestSupport.snapshot(socket), ids = Set(changed.panes.map(\.terminal_id))
-        TerminalTestSupport.send("exit", to: view)
-        try await TestSupport.eventually(timeout: .seconds(15)) {
-            app.workspace.hosts.terminals[first.id] == nil
-        }
-        XCTAssertEqual(app.workspace.selectedSpace, separate)
-        XCTAssertEqual(app.workspace.current?.hostID, .local)
-        let final = try await HerdrTestSupport.snapshot(socket)
-        XCTAssertEqual(Set(final.panes.map(\.terminal_id)), ids)
-        XCTAssertTrue(app.runtime.views[first.id] === view)
-        XCTAssertEqual(draft.draft, "keep my herdr draft")
-        let closing = try XCTUnwrap(app.workspace.spaces.first { $0.id == original.id })
-        let closingIDs = Set(closing.tabs.flatMap(\.surfaceIDs))
-        let closingTerminal = try XCTUnwrap(closingIDs.first)
-        app.workspace.hosts.begin(closingTerminal, generation: System.uuid(), destination: "test-remote")
-        app.workspace.placeHostTerminal(closingTerminal)
-        app.workspace.closeSpace(closing.id)
-        try await TestSupport.eventually(timeout: .seconds(12)) { closingIDs.isDisjoint(with: app.workspace.allSurfaceIDs) }
-        XCTAssertTrue(app.workspace.allSurfaceIDs.contains(first.id), "Closing the origin during a move preserves unrelated spaces")
     }
 }

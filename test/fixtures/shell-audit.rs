@@ -8,7 +8,7 @@ mod hooks {
     pub const CAPABILITY: &str = "DISPATCH_HELPER_CAPABILITY";
 }
 mod assemble {
-    pub const TYPED: [(&str, &str); 5] = [("agy", "agy"), ("claude", "claude"), ("codex", "codex"), ("pi", "pi"), ("herdr", "herdr")];
+    pub const TYPED: [(&str, &str); 4] = [("agy", "agy"), ("claude", "claude"), ("codex", "codex"), ("pi", "pi")];
 }
 
 fn main() {

@@ -135,7 +135,7 @@ enum SSHBootstrapReplayMigration {
               && arguments.first == .string("-c") && prefix.hasPrefix("HOME=")
               && (prefix.hasSuffix("; export HOME; ") || prefix.hasSuffix("; export HOME PATH; "))) else { return nil }
         let script = String(last[quoted.upperBound...].dropLast()).replacingOccurrences(of: "'\"'\"'", with: "'")
-        guard prefix + shell + HerdrLaunch.quote(script) == last else { return nil }
+        guard prefix + shell + ShellQuoting.quote(script) == last else { return nil }
         let migrated: String
         if script.hasPrefix(credit + "\nprepare() {"),
            let wait = script.range(of: "\n" + poll + "\n  test -e ready ||"),
@@ -155,7 +155,7 @@ enum SSHBootstrapReplayMigration {
             """ + "\n"
             migrated = script.replacingCharacters(in: trap, with: replacement)
         } else { return nil }
-        arguments[arguments.count - 1] = .string(prefix + shell + HerdrLaunch.quote(migrated))
+        arguments[arguments.count - 1] = .string(prefix + shell + ShellQuoting.quote(migrated))
         fields["arguments"] = .list(arguments)
         return SystemValue.map(fields).wire.encoded()
     }

@@ -201,7 +201,7 @@ final class VoiceNavigation {
         }
     }
 
-    /// A space's tabs by name: a tmux or herdr space's windows, else its terminal tabs.
+    /// A space's tabs by name: a tmux space's windows, else its terminal tabs.
     private func tabNames(_ space: Space) -> [(id: UUID, name: String)] {
         space.structured ? space.windows.map { ($0.id, $0.name) } : space.tabs.map { ($0.id, $0.label) }
     }

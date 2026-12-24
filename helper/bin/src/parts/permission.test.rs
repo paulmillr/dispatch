@@ -13,7 +13,7 @@ fn the_old_feature_table_is_preserved() {
     let methods = ["stats.sample", "stats.processes", "files.read", "files.list", "files.write", "files.git", "installation.audit", "chat.open", "queue.edit", "terminals.keys"];
     assert_eq!(methods.map(required), ["stats.sample", "stats.sample", "file.text", "file.text", "file.write", "git.read", "hooks.configure", "agent.inspect", "agent.submit", "agent.submit"]);
     let grants = std::rc::Rc::new(std::cell::RefCell::new(Some(BTreeSet::from(["stats.sample".into(), "tmux.pane".into()]))));
-    assert_eq!(["stats.sample", "tmux.pane", "file.text", "file.write", "git.read", "hooks.configure", "agent.inspect", "herdr.rpc"].map(|c| permits(&grants, c)), [true, true, false, false, false, false, false, false]);
+    assert_eq!(["stats.sample", "tmux.pane", "file.text", "file.write", "git.read", "hooks.configure", "agent.inspect"].map(|c| permits(&grants, c)), [true, true, false, false, false, false, false]);
 }
 
 #[test]

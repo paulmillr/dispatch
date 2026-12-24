@@ -59,7 +59,6 @@ extension SSHDriverLiveTests {
     /// The connection, trust, installed helper, private tmux tree and recovery assertions stay on real I/O.
     func testConnectsTrustsInstallsAndFollowsTheTopology() async throws {
         var record = ResilienceFixture.host("this-mac")
-        record.multiplexer = .tmux
         // This test interrupts the SSH carrier; the default UDP route deliberately survives that interruption.
         record.udp = false
         let sessions = try await TestSupport.fixtureSessions([record], trusted: false)
@@ -79,7 +78,7 @@ extension SSHDriverLiveTests {
         XCTAssertEqual(machine.account?.uid, world.live.uid)
         XCTAssertEqual(probe.mode, .helper)
         XCTAssertTrue(probe.multiplexers.contains { $0.kind == .tmux })
-        XCTAssertEqual(probe.following, "tmux", "Follow the running private server, never start Herdr")
+        XCTAssertEqual(probe.following, "tmux", "Follow the running private server, never start one")
         XCTAssertNotNil(probe.multiplexers.first { $0.kind == .tmux }?.version)
         let spaces = Set(probe.topology?.nodes.values.filter { $0.kind == .session }.map(\.key) ?? [])
         XCTAssertFalse(spaces.isEmpty, "The private tmux server's spaces arrived")

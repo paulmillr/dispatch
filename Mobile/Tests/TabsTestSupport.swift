@@ -13,17 +13,17 @@ enum TabsFixtures {
     static func app(backend: UInt64 = 1, first: UInt64 = 10, devName: String = "dev", extraTab: Bool = false,
                     focus: Int = 1, detachDev: Bool = false) -> TopologySketch {
         var tabs: [TopologySketch.Tab] = [
-            .init(key: "herdr:app:1", name: "claude", panes: [.init(key: "p:claude", cwd: "/Users/alex/src/app", agent: "s1")]),
-            .init(key: "herdr:app:2", name: devName, renamed: true, panes: [.init(key: "p:dev", cwd: "/Users/alex/src/app")],
+            .init(key: "tmux:app:1", name: "claude", panes: [.init(key: "p:claude", cwd: "/Users/alex/src/app", agent: "s1")]),
+            .init(key: "tmux:app:2", name: devName, renamed: true, panes: [.init(key: "p:dev", cwd: "/Users/alex/src/app")],
                   detached: detachDev),
-            .init(key: "herdr:app:3", name: "zsh", panes: [.init(key: "p:zsh1", cwd: "/Users/alex/src/app"),
+            .init(key: "tmux:app:3", name: "zsh", panes: [.init(key: "p:zsh1", cwd: "/Users/alex/src/app"),
                                                          .init(key: "p:zsh2", cwd: "/Users/alex/src/app/web")], focus: focus),
         ]
-        if extraTab { tabs.append(.init(key: "herdr:app:4", name: "zsh", panes: [.init(key: "p:new", cwd: "/Users/alex/src/app")])) }
+        if extraTab { tabs.append(.init(key: "tmux:app:4", name: "zsh", panes: [.init(key: "p:new", cwd: "/Users/alex/src/app")])) }
         return TopologySketch(backend: backend, first: first, spaces: [
-            .init(key: "herdr:app", name: "app", tabs: tabs),
-            .init(key: "herdr:docs", name: "docs", tabs: [
-                .init(key: "herdr:docs:1", name: "zsh", panes: [.init(key: "p:docs", cwd: "/Users/alex/src/docs")]),
+            .init(key: "tmux:app", name: "app", tabs: tabs),
+            .init(key: "tmux:docs", name: "docs", tabs: [
+                .init(key: "tmux:docs:1", name: "zsh", panes: [.init(key: "p:docs", cwd: "/Users/alex/src/docs")]),
             ]),
         ])
     }

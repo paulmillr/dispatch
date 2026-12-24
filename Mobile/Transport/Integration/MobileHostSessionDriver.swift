@@ -82,17 +82,6 @@ struct MobileHostSessionDriver: HostSessionDriver {
         }))
     }
 
-    /// Upstream's follower policy: the host's named multiplexer, then running Herdr or tmux, then the only
-    /// choice available. This picks a name; lookup and opening are the typed helper's work.
-    static func choose(_ value: Api.MuxBackends, override: String?, herdrRunning: Bool) -> Api.MuxMultiplexer? {
-        let installed = value.multiplexers.filter { kind in
-            kind.external && (kind.program != nil || kind.version != nil || value.backends.contains { $0.kind == kind.kind })
-        }
-        let ranked = MultiplexerChoice.ranked(installed)
-        let name = override ?? (herdrRunning ? "herdr" : "tmux")
-        return ranked.first { $0.name == name } ?? ranked.first
-    }
-
     /// How long a connected link may take to answer after a network change before it counts as lost (upstream
     /// SSHHostSessionDriver.probeTimeout).
     static let probe: Duration = .seconds(3)
@@ -119,8 +108,6 @@ struct MobileHostSessionDriver: HostSessionDriver {
         let admitted = try AppReplay.request()
         let task = Task {
             defer { AppReplay.complete(admitted) }
-            let preference = FollowPreference(host.multiplexer)
-            let preferring = Task { for await value in context.preferences { preference.set(value) } }
             // retryNow (a network change, foregrounding): a waiting reconnect tries at once; a connected link that does not
             // answer within `probe` (a change of network can leave it dead until the keepalive gives up) is closed and
             // reconnects.
@@ -146,17 +133,15 @@ struct MobileHostSessionDriver: HostSessionDriver {
                 }
                 guard let session = await connection.session else { continue }
                 await once.set()
-                live = Task { await Self.serve(session, host: host, preference: preference, events: more) }
+                live = Task { await Self.serve(session, host: host, events: more) }
             }
             // The live session's cleanup (its multiplexer follow's close) runs on the open connection, as on each state
             // change above: it ends before the connection does.
             live?.cancel()
             retrying.cancel()
-            preferring.cancel()
             await live?.value
             await connection.cancel()
             await retrying.value
-            await preferring.value
             await AppHelper.shared.retire(client: client.uuidString)
             more.finish()
         }
@@ -167,7 +152,7 @@ struct MobileHostSessionDriver: HostSessionDriver {
     /// One connection while it lasts: its shells for a route with no helper there (the native backend's panes; with the
     /// Helper switch on, the route says why no helper starts there: upstream's plain fallback), else the host ready and
     /// its multiplexer followed. A route that answers nothing usable is closed: the policy reconnects.
-    private static func serve(_ session: OpenedHost, host: HostRecord, preference: FollowPreference, events: AsyncStream<HostSessionEvent>.Continuation) async {
+    private static func serve(_ session: OpenedHost, host: HostRecord, events: AsyncStream<HostSessionEvent>.Continuation) async {
         let opened = session.host
         do {
             let backends = try await Mux.backends(route: opened.route)
@@ -182,7 +167,7 @@ struct MobileHostSessionDriver: HostSessionDriver {
             let gate = ReadyGate()
             await withTaskGroup(of: Void.self) { group in
                 group.addTask {
-                    await MobileMux.follow(opened.route, preference: preference, following: { events.yield(.following($0)) },
+                    await MobileMux.follow(opened.route, following: { events.yield(.following($0)) },
                                            topology: { if gate.offer($0) { events.yield(.topology($0)) } },
                                            none: { if gate.none() { events.yield(.noBackend) } })
                 }

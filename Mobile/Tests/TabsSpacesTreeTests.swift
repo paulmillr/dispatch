@@ -11,25 +11,22 @@ import XCTest
 final class TabsSpacesTreeTests: RecordedCase {
     func testQuickMenuEntries() {
         let route: UInt64 = 1
-        let herdr = MultiplexerChoice(name: "herdr", backend: 2)
         let tmux = MultiplexerChoice(name: "tmux", backend: 1)
         let mba2 = MobileWorkspace(host: TabsFixtures.host, route: route, activity: TabActivityStore())
-        mba2.multiplexers = [herdr, tmux]
         mba2.choice = tmux
         let studio = MobileWorkspace(host: ai, route: route, activity: TabActivityStore())
-        studio.choice = herdr
+        studio.choice = tmux
+        let bare = MobileWorkspace(host: TabsHost(id: UUID(), name: "pi", tint: .red), route: route, activity: TabActivityStore())
         let offline = MobileWorkspace(host: TabsHost(id: UUID(), name: "vps", tint: .green), activity: TabActivityStore())
-        offline.multiplexers = [tmux]
         offline.choice = tmux
-        let all = NewSpaceDestination.all([mba2, studio, offline])
-        XCTAssertEqual(all.map(\.id), ["\(mba2.id.uuidString):tmux", "\(mba2.id.uuidString):herdr", "\(ai.id.uuidString):herdr"])
-        XCTAssertEqual(all.map(\.switches), [false, true, false])
-        XCTAssertEqual(all.map { $0.title(host: nil) }, ["mba2", "mba2", "ai"])
-        XCTAssertEqual(all.map { $0.subtitle(host: nil) }, ["tmux", "Switches mba2 to herdr", "herdr"])
-        XCTAssertEqual(all[1].spoken(host: nil), "New space on mba2, Switches mba2 to herdr")
+        let all = NewSpaceDestination.all([mba2, studio, bare, offline])
+        XCTAssertEqual(all.map(\.id), ["\(mba2.id.uuidString):tmux", "\(ai.id.uuidString):tmux"], "connected hosts with a multiplexer")
+        XCTAssertEqual(all.map { $0.title(host: nil) }, ["mba2", "ai"])
+        XCTAssertEqual(all.map { $0.subtitle(host: nil) }, ["tmux", "tmux"])
+        XCTAssertEqual(all[0].spoken(host: nil), "New space on mba2, tmux")
         let own = NewSpaceDestination.all([mba2, studio, offline], host: mba2.id)
-        XCTAssertEqual(own.map { $0.title(host: mba2.id) }, ["New tmux space", "New herdr space"])
-        XCTAssertEqual(own.map { $0.subtitle(host: mba2.id) }, [nil, "Switches mba2 to herdr"])
+        XCTAssertEqual(own.map { $0.title(host: mba2.id) }, ["New tmux space"])
+        XCTAssertEqual(own.map { $0.subtitle(host: mba2.id) }, [nil])
         XCTAssertEqual(NewSpaceDestination.all([offline], host: offline.id), [], "nothing to make a space on offline")
     }
 
@@ -43,8 +40,8 @@ final class TabsSpacesTreeTests: RecordedCase {
         let model = MobileTabs(activity: store, defaults: defaults, deviceState: deviceState)
         let mine = TabsFixtures.app()
         let theirs = TopologySketch(backend: 1, first: 700, spaces: [
-            .init(key: "herdr:curves", name: "curves", tabs: [
-                .init(key: "herdr:curves:1", name: "claude", panes: [.init(key: "p:curves", cwd: "/home/alex", agent: "s9")]),
+            .init(key: "tmux:curves", name: "curves", tabs: [
+                .init(key: "tmux:curves:1", name: "claude", panes: [.init(key: "p:curves", cwd: "/home/alex", agent: "s9")]),
             ]),
         ])
         var host = TabsFixtures.host
@@ -89,8 +86,8 @@ final class TabsSpacesTreeTests: RecordedCase {
         XCTAssertFalse(model.moveSpace(SpaceRef(host: UUID(), key: "s:a"), onto: ref("b"), visible: visible()), "Another host's")
         XCTAssertEqual(names(), ["a", "b", "c"])
 
-        let payload = SpaceDrag.payload(SpaceRef(host: ai.id, key: "herdr:w:1"))
-        XCTAssertEqual(SpaceDrag.ref(payload), SpaceRef(host: ai.id, key: "herdr:w:1"), "A key with colons survives")
+        let payload = SpaceDrag.payload(SpaceRef(host: ai.id, key: "tmux:w:1"))
+        XCTAssertEqual(SpaceDrag.ref(payload), SpaceRef(host: ai.id, key: "tmux:w:1"), "A key with colons survives")
         XCTAssertNil(UUID(uuidString: payload), "Not a host")
         XCTAssertNil(SpaceDrag.ref(ai.id.uuidString), "A dragged host is not a space")
     }
@@ -223,15 +220,15 @@ final class TabsSpacesTreeTests: RecordedCase {
         let first = model(suite: suite, deviceState: SpacesDeviceState(url: url))
         first.toggle(ai.id)
         first.moveSpaces(of: TabsFixtures.host.id, from: [1], to: 0)
-        first.visited(SpaceRef(host: TabsFixtures.host.id, key: "herdr:docs"))
+        first.visited(SpaceRef(host: TabsFixtures.host.id, key: "tmux:docs"))
         let defaults = UserDefaults(suiteName: "tabs-tree-\(suite)")!
         XCTAssertTrue(SpacesDeviceState.legacyKeys.allSatisfy { defaults.object(forKey: $0) == nil }, "nothing per host in UserDefaults")
         XCTAssertEqual(try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
         XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue, 0o600)
         let second = MobileTabs(activity: TabActivityStore(), defaults: defaults, deviceState: SpacesDeviceState(url: url))
         XCTAssertTrue(second.collapsed.contains(ai.id))
-        XCTAssertEqual(second.spaceOrder[TabsFixtures.host.id], ["herdr:docs", "herdr:app"])
-        XCTAssertEqual(second.recent, SpaceRef(host: TabsFixtures.host.id, key: "herdr:docs"))
+        XCTAssertEqual(second.spaceOrder[TabsFixtures.host.id], ["tmux:docs", "tmux:app"])
+        XCTAssertEqual(second.recent, SpaceRef(host: TabsFixtures.host.id, key: "tmux:docs"))
 
         // Removed UserDefaults keys cannot populate a new device-state file.
         let old = UserDefaults(suiteName: "tabs-tree-legacy")!
@@ -362,24 +359,6 @@ final class TabsSpacesTreeTests: RecordedCase {
         XCTAssertNil(NewSpaceName.automatic("~/src", host: homeless))
         XCTAssertEqual(NewSpaceName.automatic("/srv/app", host: homeless), "app")
     }
-
-    /// New space's Multiplexer: the host's installed ones, the shown one picked; another one says Create switches the host.
-    func testTheFormsMultiplexerChoice() {
-        let herdr = MultiplexerChoice(name: "herdr", backend: 2)
-        let tmux = MultiplexerChoice(name: "tmux", backend: 1, version: "3.6a",
-                                     warning: MultiplexerChoice.tmuxWarning)
-        let options = NewSpaceMultiplexers(choices: [herdr, tmux], shown: tmux)
-        XCTAssertEqual(options.chosen(nil), tmux, "the one the host shows")
-        XCTAssertEqual(options.chosen("herdr"), herdr)
-        XCTAssertEqual(options.chosen("native"), tmux, "never offered, so never picked")
-        XCTAssertNil(options.note(for: tmux, host: "mba2"))
-        XCTAssertEqual(options.note(for: herdr, host: "mba2"),
-                       "mba2 shows one multiplexer’s spaces at a time. Create switches it from tmux to herdr, as Multiplexer in its details does.")
-        let workspace = MobileWorkspace(host: ai, activity: TabActivityStore())
-        workspace.choice = herdr
-        XCTAssertEqual(NewSpaceMultiplexers(workspace).choices, [herdr], "detected before the list was kept")
-        XCTAssertEqual(NewSpaceMultiplexers(nil).choices, [])
-    }
 }
 
 /// A plain SSH host in the tree (docs/ios.md): its section holds the Shell space, which counts no unread and shows no
@@ -426,13 +405,13 @@ extension TabsSpacesTreeTests {
     /// counted on the host's section; a tmux retained view (no parent) too.
     func testDetachedWorkIsListedPerHost() throws {
         let sketch = TopologySketch(backend: 3, first: 10, spaces: [
-            .init(key: "herdr:app", name: "app", tabs: [
-                .init(key: "herdr:app:1", name: "zsh", renamed: true, panes: [.init(key: "p:a1", cwd: "/")]),
-                .init(key: "herdr:app:2", name: "2", panes: [.init(key: "p:a2", name: "storybook", cwd: "/")], detached: true),
+            .init(key: "tmux:app", name: "app", tabs: [
+                .init(key: "tmux:app:1", name: "zsh", renamed: true, panes: [.init(key: "p:a1", cwd: "/")]),
+                .init(key: "tmux:app:2", name: "storybook", panes: [.init(key: "p:a2", name: "node", cwd: "/")], detached: true),
                 .init(key: "tmux:retained:9", name: "logs", renamed: true, panes: [.init(key: "p:r", cwd: "/")], retained: true),
             ]),
-            .init(key: "herdr:old", name: "old", tabs: [
-                .init(key: "herdr:old:1", name: "zsh", renamed: true, panes: [.init(key: "p:o1", cwd: "/")], detached: true),
+            .init(key: "tmux:old", name: "old", tabs: [
+                .init(key: "tmux:old:1", name: "zsh", renamed: true, panes: [.init(key: "p:o1", cwd: "/")], detached: true),
             ], detached: true),
         ])
         let defaults = UserDefaults(suiteName: "tabs-tree-\(#function)")!
@@ -441,15 +420,15 @@ extension TabsSpacesTreeTests {
         model.sync([TabsHostInput(host: ai, topology: sketch.topology)])
         let workspace = try XCTUnwrap(model.workspace(ai.id))
         XCTAssertEqual(workspace.spaces.map(\.name), ["app"])
-        XCTAssertEqual(workspace.tabs.map(\.ref.key), ["herdr:app:1"])
+        XCTAssertEqual(workspace.tabs.map(\.ref.key), ["tmux:app:1"])
         // The tree's order: each session's detached work in place, then the windows detached on their own.
-        XCTAssertEqual(workspace.detached.map(\.key), ["herdr:app:2", "herdr:old", "tmux:retained:9"], "in server order")
+        XCTAssertEqual(workspace.detached.map(\.key), ["tmux:app:2", "tmux:old", "tmux:retained:9"], "in server order")
         let byKey = Dictionary(uniqueKeysWithValues: workspace.detached.map { ($0.key, $0) })
-        XCTAssertEqual(byKey["herdr:app:2"]?.name, "storybook", "a numbered tab by its pane")
-        XCTAssertEqual(byKey["herdr:app:2"]?.space, "app")
-        XCTAssertEqual(byKey["herdr:app:2"]?.parent, sketch.ids["herdr:app"])
-        XCTAssertEqual(byKey["herdr:old"]?.kind, .space)
-        XCTAssertEqual(byKey["herdr:old"]?.parent, 3, "a space goes back under its backend")
+        XCTAssertEqual(byKey["tmux:app:2"]?.name, "storybook")
+        XCTAssertEqual(byKey["tmux:app:2"]?.space, "app")
+        XCTAssertEqual(byKey["tmux:app:2"]?.parent, sketch.ids["tmux:app"])
+        XCTAssertEqual(byKey["tmux:old"]?.kind, .space)
+        XCTAssertEqual(byKey["tmux:old"]?.parent, 3, "a space goes back under its backend")
         XCTAssertNil(byKey["tmux:retained:9"]?.parent)
         XCTAssertEqual(model.sections()[0].detached, 3)
     }
@@ -459,7 +438,7 @@ extension TabsSpacesTreeTests {
     func testAnAgentStartsOnceAtATime() async throws {
         let model = model()
         let navigator = SpacesNavigator(model: model)
-        let space = try XCTUnwrap(model.workspace(TabsFixtures.host.id)?.space("herdr:app"))
+        let space = try XCTUnwrap(model.workspace(TabsFixtures.host.id)?.space("tmux:app"))
         let starts = Counter()
         navigator.agentLauncher = SpacesAgentLauncher(choices: { _ in [] }, start: { _, _ in
             starts.value += 1
@@ -508,7 +487,6 @@ extension TabsSpacesTreeTests {
         var host = workspace.host
         host.home = home
         workspace.update(host: host)
-        workspace.multiplexers = [fixture.choice]
         let tabs = ShellFixtures.model()
         tabs.insert(workspace)
         let navigator = SpacesNavigator(model: tabs)

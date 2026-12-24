@@ -26,20 +26,6 @@ fn payloads() -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Every terminal frame's base64 text.
-fn frames() -> Vec<Vec<u8>> {
-    ["herdr-frames", "herdr-moves"]
-        .iter()
-        .flat_map(|name| fixture(name))
-        .filter_map(|(_, channel, line)| {
-            let rest = line
-                .strip_prefix(br#"{"bytes":""#)
-                .filter(|_| channel.starts_with("pane:"))?;
-            Some(rest[..rest.iter().position(|b| *b == b'"').unwrap()].to_vec())
-        })
-        .collect()
-}
-
 fn all(find: fn(&[u8], u8, u8) -> Option<usize>, hay: &[u8], a: u8, b: u8) -> Vec<usize> {
     let mut found = Vec::new();
     let mut at = 0;
@@ -57,7 +43,6 @@ fn all(find: fn(&[u8], u8, u8) -> Option<usize>, hay: &[u8], a: u8, b: u8) -> Ve
 fn find_matches_plain_on_every_line_and_alignment() {
     let lines: Vec<Vec<u8>> = TMUX
         .iter()
-        .chain(&["herdr-moves", "herdr-frames"])
         .flat_map(|n| fixture(n))
         .map(|r| r.2)
         .collect();
@@ -191,36 +176,5 @@ fn unescape_matches_plain() {
             assert_eq!(result, (Err(Error::Malformed), b"prefix".to_vec()));
             assert_eq!(run(unescape, &broken), result);
         }
-    }
-}
-
-/// Plain decoding is checked by encoding back to the recorded text; the vector path must give the same bytes, and
-/// the same refusal for cuts and for a character outside the alphabet.
-#[test]
-fn base64_matches_plain_and_round_trips() {
-    let mut random = Random::new(3);
-    let run = |f: fn(&[u8], &mut Vec<u8>) -> Result<(), Error>, input: &[u8]| {
-        let mut out = b"prefix".to_vec();
-        let result = f(input, &mut out);
-        (result, out)
-    };
-    let frames = frames();
-    assert!(frames.len() > 100);
-    for text in frames {
-        let plain = run(plain::base64, &text);
-        assert_eq!(plain.0, Ok(()));
-        let mut encoded = Vec::new();
-        encode(&plain.1[6..], &mut encoded);
-        assert_eq!(encoded, text);
-        assert_eq!(run(base64, &text), plain);
-        for _ in 0..4 {
-            let cut = &text[..random.below(text.len() + 1)];
-            assert_eq!(run(base64, cut), run(plain::base64, cut));
-        }
-        let mut broken = text.clone();
-        broken[random.below(text.len().saturating_sub(4))] = b'*';
-        let result = run(plain::base64, &broken);
-        assert_eq!(result, (Err(Error::Malformed), b"prefix".to_vec()));
-        assert_eq!(run(base64, &broken), result);
     }
 }

@@ -1,57 +1,35 @@
 use crate::{
     Adapter, Channel, Model,
     control::{Completion, Effect, State, Step},
-    herdr::Herdr,
-    json,
     testing::{backend, fixture},
+    tmux::Tmux,
 };
 
 #[test]
 fn results_leave_with_their_committed_tree_and_terminal_events() {
-    let line = fixture("herdr-native22")
+    let lines: Vec<_> = fixture("tmux-session")
         .into_iter()
-        .find_map(|(received, channel, bytes)| {
-            if !received || channel != "control" {
-                return None;
-            }
-            let json = json::parse(&bytes).unwrap();
-            let snapshot = json.root().get("result")?.get("snapshot")?;
-            snapshot.get("panes")?.array().next()?;
-            Some(bytes)
-        })
-        .unwrap();
-    let json = json::parse(&line).unwrap();
-    let key = json
-        .root()
-        .get("result")
-        .unwrap()
-        .get("snapshot")
-        .unwrap()
-        .get("panes")
-        .unwrap()
-        .array()
-        .next()
-        .unwrap()
-        .get("terminal_id")
-        .unwrap()
-        .str()
-        .unwrap();
+        .filter(|(received, channel, _)| *received && channel == "control")
+        .map(|(_, _, bytes)| bytes)
+        .collect();
+    let read = |model: &mut Model| {
+        let mut tmux = Tmux::new(false, backend(model, "tmux"));
+        for line in &lines {
+            tmux.receive(model, Channel::Control, line, &mut Vec::new())
+                .unwrap();
+        }
+    };
     let mut expected = Model::new();
-    let mut oracle = Herdr::new(false, backend(&mut expected, "herdr"));
-    oracle
-        .receive(&mut expected, Channel::Control, &line, &mut Vec::new())
-        .unwrap();
-    let pane = oracle.id(key).unwrap();
+    read(&mut expected);
     expected.commit();
     let version = expected.version();
     let events = expected.events();
+    assert!(!events.is_empty());
+    let pane = *expected.nodes().keys().last().unwrap();
     let mut state = State::<Result<crate::Id, &str>, ()>::new();
-    let mut herdr = Herdr::new(false, backend(state.model(), "herdr"));
-    herdr
-        .receive(state.model(), Channel::Control, &line, &mut Vec::new())
-        .unwrap();
+    read(state.model());
     state.finish(42, Err("native_error"));
-    state.finish(41, Ok(herdr.id(key).unwrap()));
+    state.finish(41, Ok(pane));
     let step = state.commit();
     assert_eq!(
         step,
@@ -109,10 +87,11 @@ fn duplicate_producer_results_are_a_bug() {
 
 #[test]
 fn native_effects_leave_once_in_order_without_completing_their_calls() {
-    let writes: Vec<_> = fixture("herdr-native22")
+    let writes: Vec<_> = fixture("tmux-session")
         .into_iter()
-        .filter(|(received, channel, _)| !received && channel == "native")
+        .filter(|(received, _, _)| !received)
         .map(|(_, _, bytes)| bytes)
+        .take(2)
         .collect();
     let mut state = State::<Result<(), &str>, Vec<u8>>::new();
     let original = state.model().snapshot();

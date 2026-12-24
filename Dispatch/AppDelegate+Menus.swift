@@ -99,7 +99,7 @@ extension AppDelegate {
         add(file, "Rename Tab…", #selector(renameTab), target: self)
         file.addItem(.separator())
         add(file, "Close Tab", #selector(closeCurrentTab), "w", target: self)
-        // In a tmux or herdr space this item is Detach Space (validateMenuItem): one item, not a second "Detach Session".
+        // In a tmux space this item is Detach Space (validateMenuItem): one item, not a second "Detach Session".
         add(file, "Close Space", #selector(closeCurrentSpace), "W", [.command, .shift], target: self)
         let edit = menu("Edit")
         add(edit, "Undo", Selector(("undo:")), "z")

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The hint for a host with neither tmux nor herdr (plan 3.2): spaces are their sessions, so the host needs one.
+/// The hint for a host without tmux (plan 3.2): spaces are its sessions, so the host needs it.
 /// The app never installs anything but its helper; these are the commands to run on the host
-/// (docs/integrations.md, tmux and herdr).
+/// (docs/integrations.md, tmux).
 struct MultiplexerHint: View {
     let hostID: UUID
     @Environment(HostSessions.self) private var sessions
@@ -13,10 +13,6 @@ struct MultiplexerHint: View {
         var id: String { title }
     }
 
-    static let herdr = [
-        Command(title: "macOS", text: "mkdir -p ~/.local/bin && curl -fL -o ~/.local/bin/herdr https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-$(uname -m | sed s/arm64/aarch64/) && chmod +x ~/.local/bin/herdr"),
-        Command(title: "Linux", text: "mkdir -p ~/.local/bin && curl -fL -o ~/.local/bin/herdr https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-$(uname -m) && chmod +x ~/.local/bin/herdr"),
-    ]
     static let tmux = [
         Command(title: "macOS (Homebrew)", text: "brew install tmux"),
         Command(title: "Debian, Ubuntu", text: "sudo apt install tmux"),
@@ -34,8 +30,8 @@ struct MultiplexerHint: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 84, height: 84)
                             .background(Color.faintFill, in: Circle())
-                        Text("No tmux or herdr").font(.title2.bold())
-                        Text("Dispatch shows the herdr workspaces or tmux sessions on \(name) as spaces, and keeps them running while your \(MobileDevice.name) is away. Install one of them on \(name), then reconnect.")
+                        Text("No tmux").font(.title2.bold())
+                        Text("Dispatch shows the tmux sessions on \(name) as spaces, and keeps them running while your \(MobileDevice.name) is away. Install tmux on \(name), then reconnect.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -43,13 +39,6 @@ struct MultiplexerHint: View {
                     .frame(maxWidth: .infinity)
                 }
                 .listRowBackground(Color.clear)
-                Section {
-                    ForEach(Self.herdr) { CommandRow(command: $0) }
-                } header: {
-                    Text("herdr")
-                } footer: {
-                    Text("Preferred when both are installed. Dispatch is validated with herdr 0.9.5.")
-                }
                 Section {
                     ForEach(Self.tmux) { CommandRow(command: $0) }
                 } header: {

@@ -14,7 +14,7 @@ pub struct Node {
     pub version: Version,
     /// The container that holds it; None for the root and for nodes no container holds (yet).
     pub parent: Option<Id>,
-    /// Its name as its multiplexer knows it (tmux `$1:@2`, a herdr terminal id), given at creation; unique within
+    /// Its name as its multiplexer knows it (tmux `$1:@2`), given at creation; unique within
     /// its backend, the same across reconnects. A backend's is its identity as the host knows it.
     pub key: String,
     pub body: Body,
@@ -125,11 +125,10 @@ impl Model {
     /// For the host's own nodes (its backends, the app's terminals); what another program describes goes through
     /// `try_create`.
     ///
-    /// Why its `expect` is unreachable: what a program describes (a tmux stream's nodes: `Keys::bounded`; herdr's:
-    /// `Keys::described`) is made only while `RESERVE` (4096) ids stay free. Of the host's own, a native terminal (3
+    /// Why its `expect` is unreachable: what a program describes (a tmux stream's nodes: `Keys::bounded`) is made only while `RESERVE` (4096) ids stay free. Of the host's own, a native terminal (3
     /// nodes) is made only while `native::ROOM` more stay free after it (the helper's `Native::create`, before its
     /// PTY opens), whoever asks and however many of them ended; what is left to come from the reserve is one backend
-    /// per tmux stream, herdr server or tmux socket followed (each a live PTY, process or socket this helper holds:
+    /// per tmux stream or tmux socket followed (each a live PTY, process or socket this helper holds:
     /// the descriptor limit bounds them) and one retained view per tmux selection
     /// a client hid, made only while `ROOM / 2` stay free (tmux/retained.rs `try_create`). No client or host route makes
     /// nodes here any other way: a host's trees are relayed, not built in this model.

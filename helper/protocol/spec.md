@@ -93,11 +93,11 @@ Rules for the definitions and the encoding.
 
 ## helper-local
 
-- `dispatch-helper local` holds everything a client shows: hosts, each host's multiplexers (tmux, herdr, its own ptys),
+- `dispatch-helper local` holds everything a client shows: hosts, each host's multiplexers (tmux, its own ptys),
   and their sessions, windows and panes.
 - Each multiplexer's tree is a state of its own, and so is each pane. They need not agree with each other, only with
   themselves.
-- Finding tmux `-CC` and herdr in a pane happens in the helper.
+- Finding tmux `-CC` in a pane happens in the helper.
 
 ## Protocol
 

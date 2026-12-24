@@ -123,23 +123,6 @@ final class SettingsTests: RecordedCase {
         XCTAssertEqual(store.double(forKey: TerminalController.fontSizeKey), 12, "The slide replaced the pinch's size")
     }
 
-    /// When the followed multiplexer changes, the old one's spaces leave and Spaces detects where New space goes again.
-    func testAFollowedSwitchReplacesTheSpaces() async throws {
-        let studio = ResilienceFixture.host("studio")
-        let driver = ScriptedHostSessionDriver { host in
-            [.event(.following("tmux"))] + Array(ScriptedHostSessionDriver.connects(host).dropLast())
-                + [.sleep(.milliseconds(100)), .event(.following("herdr")), .hold]
-        }
-        let hosts = ResilienceFixture.sessions([studio], driver: try await TestSupport.linked(driver, hosts: [studio]))
-        let app = ResilienceFixture.composition(hosts)
-        let session = try XCTUnwrap(hosts.session(studio.id))
-        try await TestSupport.eventually { session.link == .connected && !(app.tabs.workspace(studio.id)?.spaces.isEmpty ?? true) }
-        try await TestSupport.eventually { session.following == "herdr" }
-        XCTAssertNil(session.topology, "tmux's snapshot is not this host's spaces any more")
-        XCTAssertEqual(app.tabs.workspace(studio.id)?.spaces.count, 0)
-        XCTAssertEqual(MobileComposition.input(session).multiplexer, "herdr")
-    }
-
     /// Remove all data: hosts, Keychain secrets, trusted host keys, markers, the cache, drafts, the outbox, the
     /// remembered models (`ChatModelMemory`) and Spaces' per-host values (`spaces.json` and older UserDefaults keys);
     /// appearance and the font size stay.
@@ -496,8 +479,7 @@ extension SettingsTests {
     func testChatOffReducesTheGrantAndShowsTerminalsOnly() async throws {
         let owner = try await TestSupport.open()
         let claude = try await TestSupport.claude("Say fixture-ready", route: owner.route, mux: .tmux)
-        var quiet = ResilienceFixture.host("quiet", chat: false)
-        quiet.multiplexer = .tmux
+        let quiet = ResilienceFixture.host("quiet", chat: false)
         let first = AppHelper.asked.withLock { $0.count }
         let hosts = try await TestSupport.fixtureSessions([quiet], active: true)
         let app = ResilienceFixture.composition(hosts)
@@ -507,7 +489,7 @@ extension SettingsTests {
         let capabilities = Set(try XCTUnwrap(launch.permission?.capabilities))
         XCTAssertFalse(capabilities.contains("hooks.configure"))
         XCTAssertFalse(capabilities.contains { $0.hasPrefix("agent.") })
-        XCTAssertTrue(capabilities.isSuperset(of: ["tmux.pane", "herdr.terminal", "file.read", "stats.ping", "host.identity"]))
+        XCTAssertTrue(capabilities.isSuperset(of: ["tmux.pane", "file.read", "stats.ping", "host.identity"]))
         XCTAssertEqual(capabilities, Set(HelperGrant.chatOffCapabilities))
         let workspace = try XCTUnwrap(app.tabs.workspace(quiet.id))
         let topology = try XCTUnwrap(host.topology)
@@ -522,8 +504,7 @@ extension SettingsTests {
     }
 
     func testTheChatSwitchOnALiveConnection() async throws {
-        var studio = ResilienceFixture.host("studio")
-        studio.multiplexer = .tmux
+        let studio = ResilienceFixture.host("studio")
         let first = AppHelper.asked.withLock { $0.count }
         let hosts = try await TestSupport.fixtureSessions([studio], active: true)
         let app = ResilienceFixture.composition(hosts)
@@ -561,31 +542,5 @@ extension SettingsTests {
         XCTAssertEqual(restored, HelperGrant.capabilities(chat: true).sorted())
         XCTAssertEqual(host.route, route)
         XCTAssertEqual(realLaunches(since: first).count, 1, "The original login authorized Chat")
-    }
-
-    func testTheMultiplexerPreferenceIsFollowedWithoutReconnecting() async throws {
-        try await TestSupport.ask("herdr-fixture", text: "start")
-        addTeardownBlock { try await TestSupport.ask("herdr-fixture", text: "stop") }
-        var studio = ResilienceFixture.host("studio")
-        studio.multiplexer = .tmux
-        let first = AppHelper.asked.withLock { $0.count }
-        let hosts = try await TestSupport.fixtureSessions([studio], active: true)
-        _ = ResilienceFixture.composition(hosts)
-        let host = try XCTUnwrap(hosts.session(studio.id))
-        try await TestSupport.eventually { host.link == .connected && host.following == "tmux" }
-        let route = try XCTUnwrap(host.route)
-        var record = try XCTUnwrap(hosts.store.record(studio.id))
-        record.multiplexer = .herdr
-        hosts.update(record)
-        try await TestSupport.eventually { host.following == "herdr" && host.topologyIsLive }
-        XCTAssertEqual(realLaunches(since: first).count, 1)
-        XCTAssertEqual(host.route, route)
-        record.name = "studio 2"
-        hosts.update(record)
-        record.multiplexer = .automatic
-        hosts.update(record)
-        try await TestSupport.eventually { host.host.multiplexer == .automatic && host.topologyIsLive }
-        XCTAssertEqual(realLaunches(since: first).count, 1, "Preferences use the existing connection")
-        XCTAssertEqual(host.route, route)
     }
 }

@@ -26,7 +26,7 @@ the iPhone suite only once the Mac full run's host Release build has finished
 ## XCTest on the current Mac
 
 `./build.sh --test [options]` sets up a Mac and runs the tests. It asks before installing the pinned Codex, Claude
-Code, Pi, Antigravity, tmux and herdr ([`scripts/test-tools.lock.json`](../scripts/test-tools.lock.json), by version
+Code, Pi, Antigravity and tmux ([`scripts/test-tools.lock.json`](../scripts/test-tools.lock.json), by version
 and SHA-256). They stay under `build/`, linked from `build/test-tools/bin`; ordinary app builds do not install them.
 `bash test/run.sh` runs without any download.
 
@@ -86,7 +86,7 @@ with Lima's own key, so nothing in the VM changes (Lima names the guest account 
 ```
 
 Paths are absolute. `build/linux-ssh/known_hosts` holds `dispatch-linux-test-server` followed by the VM's
-`/etc/ssh/ssh_host_ed25519_key.pub`. Optional keys: `herdr` for a user-level herdr, and in a host-detection profile
+`/etc/ssh/ssh_host_ed25519_key.pub`. Optional keys, in a host-detection profile:
 `distribution` and `label` (defaults `ubuntu`, `Ubuntu 26.04`); report runs with those apart from the Ubuntu VM's. The
 profiles in `/Users/admin/dispatch-tests/` are the fallback for the macOS VM runners. While a profile exists,
 `test/scrub.py` also derives needles from that VM: delete the profiles when done, but keep them current while pushing
@@ -363,7 +363,7 @@ Replay rules (I/O through `System`, waits, ids, teardown) are in
 - **tmux always gets its own socket.** Shells started from an agent or a terminal inherit the user's `$TMUX`, and a
   tmux client uses the socket named there unless `-S`/`-L` is given: `TMUX_TMPDIR` is no isolation while `$TMUX` is
   set. Fixtures run `env -u TMUX tmux -S <private socket> …`. Never run a bare `tmux kill-server`, and never
-  `pkill`/`killall` tmux, herdr, ssh or sshd: end only the pids the fixture started and recorded. The helper already
+  `pkill`/`killall` tmux, ssh or sshd: end only the pids the fixture started and recorded. The helper already
   strips `TMUX` and passes `-S` (`helper/bin/src/native/tmux/find.rs`).
 - **Typing into an agent over SSH.** A command and its Return sent as one burst arrive as a paste, and agents do not
   submit a paste. Type the command, wait until the screen echoes it, then press Return.

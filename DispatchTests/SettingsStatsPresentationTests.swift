@@ -358,7 +358,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
         try await TestSupport.eventually { permissions.agentHooks(reached)[.codex] == true }
         let saved = try XCTUnwrap(permissions.remembered(reached))
         // UDP stays off until the user turns it on for this host.
-        XCTAssertEqual(saved.selectedFeatures, [.statistics, .chat, .tmux, .herdr, .hooks])
+        XCTAssertEqual(saved.selectedFeatures, [.statistics, .chat, .tmux, .hooks])
         XCTAssertEqual(permissions.agentHooks(reached)[.claude], false)
     }
 
@@ -376,8 +376,8 @@ final class SettingsStatsPresentationTests: RecordedCase {
             (HostIntegrationProfile.ordinary, "no helper", 12.5, 356.0),
             (.statistics, "stats only", 12.5, 356.0),
             // A full grant without hooks or UDP (UDP is opt-in per host).
-            (.full, "7 features", 12.5, 280.0),
-            (.full, "7 features", 22.0, 626.0)
+            (.full, "6 features", 12.5, 280.0),
+            (.full, "6 features", 22.0, 626.0)
         ] {
             let typography = AppTypography(contentSize: size)
             let entry = SSHIntegrationPermissions.Entry(scope: scope, grant: .init(profile: profile))
@@ -393,12 +393,12 @@ final class SettingsStatsPresentationTests: RecordedCase {
             window.makeKeyAndOrderFront(nil)
             _ = try await capture(window, "host-details-loading")
             let loadingHeight = root.fittingSize.height
-            root.rootView = content([.native, .tmux, .herdr])
+            root.rootView = content([.native, .tmux])
             let snapshot = try await capture(window, "host-details-\(profile.rawValue)-\(Int(width))")
             let text = try snapshot.text()
             // Vision can interleave right-aligned words with badges above and
             // misclassify the case of individual lowercase glyphs.
-            for label in ["ssh", "backends", "tmux", "herdr", "helper"] {
+            for label in ["ssh", "backends", "tmux", "helper"] {
                 XCTAssertTrue(text.lowercased().contains(label), text)
             }
             // The helper label leads its row (the value can say "no helper" too). Read the value from that row
@@ -422,9 +422,8 @@ final class SettingsStatsPresentationTests: RecordedCase {
             try await Task.sleep(for: .milliseconds(50))
             if width == 280 {
                 for (backends, expected, absent) in [
-                    (Set<SpaceBackend>([.native]), "no tmux or herdr", ""),
-                    ([.native, .tmux], "tmux", "herdr"),
-                    ([.native, .herdr], "herdr", "tmux")
+                    (Set<SpaceBackend>([.native]), "no tmux", ""),
+                    ([.native, .tmux], "tmux", "no tmux")
                 ] {
                     root.rootView = content(backends)
                     let snapshot = try await capture(window, "host-backends-\(expected.replacingOccurrences(of: " ", with: "-"))")
@@ -847,7 +846,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
             ("Theme", ["Colors", "Follow system", "light or dark, as macOS is", "Appearance", "opacity, contrast, host colors, glass and animations",
                        "Color scheme", "Dark", "Light", "Dispatch", "Fun", "Your color schemes"]),
             ("Keyboard", ["Number keys", "Spaces", "Tabs", "Splits", "Key bindings", "Prefix keys", "Dictate", "Option as Alt"]),
-            ("Features", ["Chat mode", "coding agent CLIs as chat", "Tmux & herdr", "open sessions as native spaces", "Files", "git commits", "Remote helper", "uploads to ~/.dispatch", "Dictation", "always local & on-device", "Notifications"]),
+            ("Features", ["Chat mode", "coding agent CLIs as chat", "Tmux", "open sessions as native spaces", "Files", "git commits", "Remote helper", "uploads to ~/.dispatch", "Dictation", "always local & on-device", "Notifications"]),
             ("Hosts", ["Hosts", "This Mac"])
         ] {
             if tab != "General" { try await PresentationTestSupport.selectSettingsTab(tab, in: window) }

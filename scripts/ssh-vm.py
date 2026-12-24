@@ -3,7 +3,6 @@
 
 import argparse
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,36 +18,12 @@ from environment import load as load_test_environment, linux_udp
 LOCAL_ENVIRONMENT = load_test_environment()
 IMAGE = Path(LOCAL_ENVIRONMENT.get("linux_image", str(Path.home() / "VM-Archives/dispatch/ubuntu-26.04-arm64.raw")))
 DIGEST = "sha256:7efd5db211147e80053e3e998ab232845b3c10a5aa4e76b6f2c575a84608c863"
-HERDR = Path(LOCAL_ENVIRONMENT.get("linux_herdr", str(IMAGE.parent / "herdr-0.9.5-linux-aarch64")))
-HERDR_DIGEST = json.loads((Path(__file__).resolve().parent / "test-tools.lock.json").read_text())["herdr"]["archives"]["aarch64"]["sha256"]
 
 
 def instances():
     output = subprocess.check_output(["limactl", "list", "--json"], text=True)
     return {item["name"]: item for line in output.splitlines()
             if line.strip() for item in [json.loads(line)]}
-
-
-def ensure_herdr(vm):
-    ssh = ["ssh", "-F", vm["sshConfigFile"], "-o", "BatchMode=yes", vm["hostname"]]
-    result = subprocess.run(ssh + [
-        "if command -v herdr >/dev/null 2>&1; then "
-        "echo 'herdr already installed; leaving it unchanged'; herdr --version; "
-        "else exit 44; fi"
-    ])
-    if result.returncode == 0:
-        return
-    if result.returncode != 44:
-        result.check_returncode()
-    if not HERDR.is_file():
-        raise SystemExit(f"Local herdr binary missing: {HERDR}. No download will be attempted.")
-    if hashlib.sha256(HERDR.read_bytes()).hexdigest() != HERDR_DIGEST:
-        raise SystemExit(f"Checksum mismatch: {HERDR}. Refusing to install.")
-    with HERDR.open("rb") as binary:
-        subprocess.run(ssh + [
-            "set -eu; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; "
-            "cat > \"$tmp\"; sudo install -m 755 \"$tmp\" /usr/local/bin/herdr; herdr --version"
-        ], stdin=binary, check=True)
 
 
 # The VM gets its own address on the host's VM network (vzNAT): the desktop VMs' SSH bridge dials its sshd there (test/vm.py:
@@ -129,7 +104,6 @@ def prepare(parser, args):
             subprocess.run(["limactl", "start", "-y", "--name", args.name,
                             str(template)], check=True)
     vm = instances()[args.name]
-    ensure_herdr(vm)
     if linux_udp(LOCAL_ENVIRONMENT):
         ensure_udp_bind(vm)
     print("Connect: " + shlex.join([

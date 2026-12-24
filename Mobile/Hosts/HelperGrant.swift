@@ -12,7 +12,7 @@ enum HelperGrant {
     static let capabilities: [String] = HostGrant.mobileAllCapabilities
 
     /// The capabilities Chat brings: hooks and the agents'. Off, the helper neither installs hooks nor reads or drives
-    /// agents; tmux, herdr, files and stats stay.
+    /// agents; tmux, files and stats stay.
     static func chatCapability(_ capability: String) -> Bool { HostGrant.isChatCapability(capability) }
 
     /// The grant with Chat off for a host (Settings), Files & git on.
@@ -40,7 +40,6 @@ enum HelperGrant {
         ("git.", "git status, diffs and history"),
         ("stats.", "CPU, memory and processes"),
         ("tmux.", "tmux"),
-        ("herdr.", "herdr"),
         ("input.", "types into them"),
         ("shell.", "opens terminals"),
         ("backend.", "opens terminals"),
@@ -50,5 +49,5 @@ enum HelperGrant {
         ("udp", "UDP"),
     ]
 
-    static let statement = "Dispatch installs its helper in ~/.dispatch on the host and runs it over this connection, as your user. It reads your tmux and herdr sessions, your coding agents’ transcripts and files your account can read when Files is on, your repositories’ git status, diffs and history (read only), the host’s CPU, memory and processes, and which machine it is; it goes on recording the last 15 minutes of CPU, memory and disk use there for a day after you disconnect; it adds hooks to Claude Code, Codex, Pi and Antigravity so you can answer them here, and opens terminals and types into them when you ask. It uses UDP when enabled and available, otherwise SSH. "
+    static let statement = "Dispatch installs its helper in ~/.dispatch on the host and runs it over this connection, as your user. It reads your tmux sessions, your coding agents’ transcripts and files your account can read when Files is on, your repositories’ git status, diffs and history (read only), the host’s CPU, memory and processes, and which machine it is; it goes on recording the last 15 minutes of CPU, memory and disk use there for a day after you disconnect; it adds hooks to Claude Code, Codex, Pi and Antigravity so you can answer them here, and opens terminals and types into them when you ask. It uses UDP when enabled and available, otherwise SSH. "
 }

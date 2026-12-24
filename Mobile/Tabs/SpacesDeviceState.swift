@@ -1,8 +1,8 @@
 import Foundation
 
 /// What Spaces keeps per host on this phone: the space New tab goes to (`recent`), the host sections the user
-/// collapsed (M2b), and the phone's order of each host's spaces (M1e). Space keys carry tmux session and herdr workspace
-/// names, so this is a private file (`spaces.json` through `PrivateFile`: owner-only, atomic, out of device backups),
+/// collapsed (M2b), and the phone's order of each host's spaces (M1e). Space keys carry tmux session names,
+/// so this is a private file (`spaces.json` through `PrivateFile`: owner-only, atomic, out of device backups),
 /// not UserDefaults, which backups include.
 @MainActor
 final class SpacesDeviceState {

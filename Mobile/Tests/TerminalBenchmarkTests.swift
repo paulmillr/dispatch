@@ -39,7 +39,7 @@ final class TerminalBenchmarkTests: RecordedCase {
     }
 
     /// `cat` of a 256 MiB file into a full-screen terminal while it draws at the display's rate, in 64 KiB
-    /// notifications (herdr and the native multiplexer send large frames): the host's ceiling.
+    /// notifications (the native multiplexer sends large frames): the host's ceiling.
     func testCatLargeFileThroughputAndFrameTime() async throws {
         let summary = try await cat(bytes: 256 << 20, chunk: 65_536)
         print("Terminal benchmark (cat 256 MiB in 64 KiB notifications): \(summary)")

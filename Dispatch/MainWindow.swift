@@ -13,21 +13,12 @@ final class MainWindow: NSWindow {
     /// AppKit has laid it out again and its current x is native.
     private var nativeControlX: [NSWindow.ButtonType: CGFloat] = [:]
     private var appliedControlX: [NSWindow.ButtonType: CGFloat] = [:]
-    /// A launcher handing its typing to herdr's pane (HelperWorkspace release): until that pane's view has the keyboard,
-    /// a key that reaches no view (the launcher hidden, the pane not focused yet) goes through the launcher, which
-    /// forwards it; input is never dropped (spec "Mosh").
-    weak var handingOff: TerminalView?
     /// Keys typed while the selected tab still shows as connecting (a server's new window, Cmd-T: no terminal yet, the
     /// keyboard still with the terminal it came from), in order, for that tab: its terminal types them once it has a
     /// pane. They never go to the old terminal nor are dropped (spec "Mosh").
     private(set) var waiting: [(tab: UUID, event: NSEvent)] = []
     override func sendEvent(_ event: NSEvent) {
         let key = event.type == .keyDown || event.type == .keyUp
-        if key, firstResponder === self, let launcher = handingOff,
-           launcher.heldTarget != nil, !event.modifierFlags.contains(.command) {
-            event.type == .keyDown ? launcher.keyDown(with: event) : launcher.keyUp(with: event)
-            return
-        }
         if key, !event.modifierFlags.contains(.command), firstResponder === self || firstResponder is TerminalView,
            let workspace = TerminalRuntime.shared.workspace, let tab = workspace.activeTab,
            let target = tab.isConnecting ? tab.id : Self.paneless(firstResponder as? TerminalView ?? TerminalRuntime.shared.views[tab.id]) {

@@ -73,9 +73,9 @@ enum TerminalTestSupport {
         let root = System.environment("DISPATCH_TEST_ROOT")
         return arguments.map { argument in
             guard let root, !root.isEmpty, argument == root || argument.hasPrefix(root + "/") else {
-                return HerdrLaunch.quote(argument)
+                return ShellQuoting.quote(argument)
             }
-            return "\"${DISPATCH_TEST_ROOT}\"" + HerdrLaunch.quote(String(argument.dropFirst(root.count)))
+            return "\"${DISPATCH_TEST_ROOT}\"" + ShellQuoting.quote(String(argument.dropFirst(root.count)))
         }.joined(separator: " ")
     }
 
@@ -104,7 +104,7 @@ enum TerminalTestSupport {
     }
 
     /// The shell in `terminal` has read everything typed into it before: a marker on a line of its own (the line killed
-    /// first) prints. A program that left its terminal's replies unread when it ended (herdr's startup colour queries,
+    /// first) prints. A program that left its terminal's replies unread when it ended (startup colour queries
     /// answered as it exits) leaves them to the shell as typed input, ahead of these keys; the next command is typed clean.
     /// `prompt`: also wait for the prompt after the marker, the line editor reading again. Until a shell's line editor
     /// runs (a login shell still starting) the tty takes typed text in canonical mode, at most MAX_CANON bytes a line
@@ -120,9 +120,7 @@ enum TerminalTestSupport {
         }
     }
 
-    /// `scrollback`: the app's terminal holds the pane's history (the helper's own terminal: a native pane); a pane a
-    /// multiplexer renders (herdr) keeps its history on its server, so the app's terminal holds only its screen.
-    static func assertPhysicalTyping(in window: NSWindow, terminal: TerminalView, scrollback: Bool) async throws {
+    static func assertPhysicalTyping(in window: NSWindow, terminal: TerminalView) async throws {
         func key(_ code: UInt16, _ text: String, modifiers: NSEvent.ModifierFlags = []) {
             NSApp.sendEvent(TerminalTestSupport.keyEvent(code, text, in: window, modifiers: modifiers))
             let up = NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: modifiers,
@@ -146,8 +144,7 @@ enum TerminalTestSupport {
         // ED2 at a prompt keeps the screen in the scrollback (Ghostty #14660); upstream's Vendor/Term (Terminal.swift:948-950) still checks only the bottom row.
         try await TestSupport.eventually(diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.viewport(terminal: terminal).trimmingCharacters(in: .whitespacesAndNewlines) == "INPUT>"
-                && (scrollback ? terminal.surface?.readText(.history).contains("INPUT_<ls>") == true
-                    : TerminalTestSupport.screen(terminal: terminal).trimmingCharacters(in: .whitespacesAndNewlines) == "INPUT>")
+                && terminal.surface?.readText(.history).contains("INPUT_<ls>") == true
         }
         for (code, text, expected): (UInt16, String, String) in [(37, "l", "INPUT> l"), (1, "s", "INPUT> ls")] {
             key(code, text)

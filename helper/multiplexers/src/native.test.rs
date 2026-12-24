@@ -74,11 +74,6 @@ fn one_pty_is_one_session_window_and_pane() {
             name: "w",
         },
         Command::Focus(PANE),
-        Command::Attach {
-            pane: PANE,
-            cols: 1,
-            rows: 1,
-        },
         Command::Detach(PANE),
         Command::Split {
             pane: PANE,
@@ -99,7 +94,6 @@ fn one_pty_is_one_session_window_and_pane() {
     assert_eq!(
         results,
         vec![
-            ok,
             ok,
             ok,
             ok,

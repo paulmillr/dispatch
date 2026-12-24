@@ -7,11 +7,9 @@ import XCTest
 final class SSHPiIntegrationTests: RecordedCase {
     func testRemotePlainPiChat() async throws { try await walkthrough("plain") }
     func testRemoteTmuxPiChatAndBranchReconnect() async throws { try await walkthrough("tmux") }
-    func testRemoteHerdrPiChatAndBranchReconnect() async throws { try await walkthrough("herdr") }
 
     func testRemotePlainTransportAndSessionLifecycle() async throws { try await walkthrough("plain", transportOnly: true) }
     func testRemoteTmuxTransportAndSessionLifecycle() async throws { try await walkthrough("tmux", transportOnly: true) }
-    func testRemoteHerdrTransportAndSessionLifecycle() async throws { try await walkthrough("herdr", transportOnly: true) }
 
     /// A host whose Pi hooks are on gets Pi's extension when it connects, though this Mac never set Pi up (no Pi here,
     /// or its This Mac switch off): the agent may run only on the host. (A host that said no:
@@ -40,7 +38,7 @@ final class SSHPiIntegrationTests: RecordedCase {
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[id])
-        TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             runtime.ssh.links.values.contains { $0.launch.tabID == id && $0.shellPID != nil }
         }
@@ -90,7 +88,7 @@ final class SSHPiIntegrationTests: RecordedCase {
         try await app.wait { runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
         defer { AppReplay.retire { print("SSH Pi managed: \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") } }
-        TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             TerminalTestSupport.loggedIn(runtime, id)
         }
@@ -189,35 +187,28 @@ final class SSHPiIntegrationTests: RecordedCase {
         let app = try await TmuxWalkthrough(server: backend != "tmux"); defer { await AppReplay.retire { await app.close() } }
         do {
             let ssh = try await SSHTestServer(grant: .init(profile: .full, hooks: true)); defer { await ssh.stop() }
-            let socket = state.appendingPathComponent("herdr.sock").path
-            defer { if backend == "herdr" { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
             let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
             try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
             let original = try XCTUnwrap(runtime.views[origin])
-            TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
+            TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(ShellQuoting.quote).joined(separator: " "), to: original)
             try await TestSupport.eventually(timeout: .seconds(20)) {
                 TerminalTestSupport.loggedIn(runtime, origin)
             }
-            let attach = backend == "tmux" ? app.attachCommand() :
-                "export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(state.path) +
-                "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr"
             if backend != "plain" {
                 // Only the initial login starts a server with this SSH environment.
                 // Reconnect must keep its existing panes and agent processes alive.
-                TerminalTestSupport.send(backend == "tmux" ? app.attachCommand(login: true) : attach, to: original)
-                try await TestSupport.eventually(timeout: .seconds(15)) {
-                    backend == "tmux" ? app.workspace.current?.structured == true : app.workspace.current?.shows("herdr") == true
-                }
+                TerminalTestSupport.send(app.attachCommand(login: true), to: original)
+                try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.structured == true }
             }
             let launch = ["/usr/bin/env", "TZ=Asia/Kathmandu", "python3", CodexTestSupport.root.appendingPathComponent("scripts/pi_fixture.py").path,
                 "--state", state.path, "--pi", pi, "--extension", CodexTestSupport.root.appendingPathComponent("helper/bin/src/parts/chat/pi.js").path,
-                "--extension", CodexTestSupport.root.appendingPathComponent("scripts/fixtures/pi-navigation.js").path].map(HerdrLaunch.quote).joined(separator: " ")
+                "--extension", CodexTestSupport.root.appendingPathComponent("scripts/fixtures/pi-navigation.js").path].map(ShellQuoting.quote).joined(separator: " ")
             phaseTimings.begin("agent_readiness")
             let exercised = try await Self.exercise(backend, app: app, launch: launch, transportOnly: transportOnly, timings: phaseTimings)
             let session: ChatSession
             if backend == "plain" { session = exercised.session }
             else {
-                session = try await reconnectBranch(exercised, app: app, ssh: ssh, origin: origin, attach: attach, state: state)
+                session = try await reconnectBranch(exercised, app: app, ssh: ssh, origin: origin, attach: app.attachCommand(), state: state)
             }
             let helper = try XCTUnwrap(session.helper), conversation = try XCTUnwrap(session.sessionID)
             runtime.chat.chooseChat(true, session: session)
@@ -370,7 +361,7 @@ final class SSHPiIntegrationTests: RecordedCase {
             if predicate(state) { return state }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw HerdrFailure("Remote Pi state did not become ready")
+        throw ShownFailure("Remote Pi state did not become ready")
     }
 
     static func waitForInputReady(_ session: ChatSession) async throws {
@@ -408,7 +399,7 @@ final class SSHPiIntegrationTests: RecordedCase {
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let shell = try XCTUnwrap(runtime.views[source])
-        TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: shell)
+        TerminalTestSupport.send("ssh " + (ssh.options + [ssh.destination]).map(ShellQuoting.quote).joined(separator: " "), to: shell)
         try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(runtime, source) }
         TerminalTestSupport.send(attach, to: shell)
         func restoredSession() -> ChatSession? {

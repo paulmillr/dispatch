@@ -4,10 +4,11 @@ use crate::{
 };
 
 fn inputs() -> Vec<Vec<u8>> {
-    fixture("herdr-native22")
+    fixture("tmux-session")
         .into_iter()
-        .filter(|(received, channel, _)| !received && channel == "native")
+        .filter(|(received, _, _)| !received)
         .map(|(_, _, bytes)| bytes)
+        .take(2)
         .collect()
 }
 

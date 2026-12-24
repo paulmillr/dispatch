@@ -20,7 +20,7 @@ final class SSHProfileIntegrationTests: RecordedCase {
         let arguments = ["-tt"] + server.options + [server.destination, command]
         try await server.authorize(grant, arguments: arguments)
         // Ordinary SSH preserves the caller's TERM and never installs terminal resources.
-        TerminalTestSupport.send("ssh " + arguments.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + arguments.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.screen(terminal: terminal).contains("PROFILE_SHELL_READY")
         }

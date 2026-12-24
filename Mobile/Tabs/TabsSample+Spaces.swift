@@ -2,8 +2,8 @@
 import SwiftUI
 
 /// The Spaces redesign's mockup data (mockups/Sources/SpacesScreens.swift: P1–P3, W0), for `-DispatchTabsSample YES
-/// -DispatchSpacesMockup P1|W0` screenshots: mba2 on herdr with app (five tabs as P2 draws them, on `dark-mode`), e2e
-/// and two detached tabs; studio on tmux with docs and billing; ai offline since two hours (W0 adds build, offline since
+/// -DispatchSpacesMockup P1|W0` screenshots: mba2 with app (five tabs as P2 draws them, on `dark-mode`), e2e
+/// and two detached tabs; studio with docs and billing; ai offline since two hours (W0 adds build, offline since
 /// yesterday). The plain sample (`TabsSample.model`) stays as it is for the other screens and tests.
 @MainActor
 extension TabsSample {
@@ -21,18 +21,18 @@ extension TabsSample {
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
         let src = "/Users/alex/src"
         let mba = TopologySketch(backend: 1, first: 10, spaces: [
-            .init(key: "herdr:app", name: "app", cwd: "\(src)/app", tabs: [
-                .init(key: "herdr:app:1", name: "claude", panes: [.init(key: "p:app:sidebar", name: "claude", cwd: "\(src)/app", agent: "m1")]),
-                .init(key: "herdr:app:2", name: "pnpm dev", renamed: true, panes: [.init(key: "p:app:dev", name: "pnpm", cwd: "\(src)/app")]),
-                .init(key: "herdr:app:3", name: "zsh", renamed: true, panes: [.init(key: "p:app:zsh", name: "zsh", cwd: "\(src)/app")]),
-                .init(key: "herdr:app:4", name: "codex", panes: [.init(key: "p:app:rate", name: "codex", cwd: "\(src)/app", agent: "m2")]),
-                .init(key: "herdr:app:5", name: "claude", panes: [.init(key: "p:app:docs", name: "claude", cwd: "\(src)/app", agent: "m3")]),
+            .init(key: "tmux:app", name: "app", cwd: "\(src)/app", tabs: [
+                .init(key: "tmux:app:1", name: "claude", panes: [.init(key: "p:app:sidebar", name: "claude", cwd: "\(src)/app", agent: "m1")]),
+                .init(key: "tmux:app:2", name: "pnpm dev", renamed: true, panes: [.init(key: "p:app:dev", name: "pnpm", cwd: "\(src)/app")]),
+                .init(key: "tmux:app:3", name: "zsh", renamed: true, panes: [.init(key: "p:app:zsh", name: "zsh", cwd: "\(src)/app")]),
+                .init(key: "tmux:app:4", name: "codex", panes: [.init(key: "p:app:rate", name: "codex", cwd: "\(src)/app", agent: "m2")]),
+                .init(key: "tmux:app:5", name: "claude", panes: [.init(key: "p:app:docs", name: "claude", cwd: "\(src)/app", agent: "m3")]),
             ]),
-            .init(key: "herdr:e2e", name: "e2e", cwd: "\(src)/e2e", tabs: [
-                .init(key: "herdr:e2e:1", name: "zsh", renamed: true, panes: [.init(key: "p:e2e:zsh", name: "zsh", cwd: "\(src)/e2e")]),
-                .init(key: "herdr:e2e:2", name: "playwright", renamed: true, panes: [.init(key: "p:e2e:pw", name: "node", cwd: "\(src)/e2e")],
+            .init(key: "tmux:e2e", name: "e2e", cwd: "\(src)/e2e", tabs: [
+                .init(key: "tmux:e2e:1", name: "zsh", renamed: true, panes: [.init(key: "p:e2e:zsh", name: "zsh", cwd: "\(src)/e2e")]),
+                .init(key: "tmux:e2e:2", name: "playwright", renamed: true, panes: [.init(key: "p:e2e:pw", name: "node", cwd: "\(src)/e2e")],
                       detached: true),
-                .init(key: "herdr:e2e:3", name: "storybook", renamed: true, panes: [.init(key: "p:e2e:sb", name: "node", cwd: "\(src)/e2e")],
+                .init(key: "tmux:e2e:3", name: "storybook", renamed: true, panes: [.init(key: "p:e2e:sb", name: "node", cwd: "\(src)/e2e")],
                       detached: true),
             ]),
         ])
@@ -47,8 +47,8 @@ extension TabsSample {
             ]),
         ])
         let curves = TopologySketch(backend: 1, first: 200, spaces: [
-            .init(key: "herdr:curves", name: "curves", cwd: "/home/alex/curves", tabs: [
-                .init(key: "herdr:curves:1", name: "zsh", renamed: true, panes: [.init(key: "p:curves:zsh", name: "zsh", cwd: "/home/alex/curves")]),
+            .init(key: "tmux:curves", name: "curves", cwd: "/home/alex/curves", tabs: [
+                .init(key: "tmux:curves:1", name: "zsh", renamed: true, panes: [.init(key: "p:curves:zsh", name: "zsh", cwd: "/home/alex/curves")]),
             ]),
         ])
         let ci = TopologySketch(backend: 1, first: 300, spaces: [
@@ -56,22 +56,22 @@ extension TabsSample {
                 .init(key: "tmux:ci:@1", name: "zsh", panes: [.init(key: "p:ci:zsh", name: "zsh", cwd: "/home/alex/ci")]),
             ]),
         ])
-        var hosts: [(TabsHost, TopologySketch, String)] = [(mba2, mba, "herdr"), (studio, studioSketch, "tmux"), (ai, curves, "herdr")]
-        if variant == "W0" { hosts.append((build, ci, "tmux")) }
+        var hosts = [(mba2, mba), (studio, studioSketch), (ai, curves)]
+        if variant == "W0" { hosts.append((build, ci)) }
         let times: [String: Date] = [
             "p:app:sidebar": now, "p:app:dev": ago(56), "p:app:zsh": ago(78), "p:app:rate": ago(93), "p:app:docs": ago(192),
             "p:e2e:zsh": ago(240), "p:docs:claude": ago(30), "p:docs:zsh": ago(300), "p:billing:codex": ago(600),
             "p:billing:zsh": ago(700),
         ]
         // Before the snapshots: a tab takes its time when its topology is applied.
-        for (sample, _, _) in hosts { for (key, date) in times { store.note(host: sample.id, key: key, at: date) } }
+        for (sample, _) in hosts { for (key, date) in times { store.note(host: sample.id, key: key, at: date) } }
         var keys: [UInt64: String] = [:]
         // A minute past the hours: the rows read "as of" on the minute's timeline.
         var offline: [UUID: Date] = [ai.id: now.addingTimeInterval(-2 * 3600 - 60)]
         offline[build.id] = Calendar.current.date(byAdding: .day, value: -1, to: now)
-        for (sample, sketch, multiplexer) in hosts {
+        for (sample, sketch) in hosts {
             var host = sample
-            host.multiplexer = multiplexer
+            host.multiplexer = "tmux"
             // The mockup draws studio's glyph in the label colour.
             if sample.id == studio.id { host.tint = .primary }
             let up = offline[sample.id] == nil
@@ -81,8 +81,7 @@ extension TabsSample {
                 host.offlineSince = offline[sample.id]
             }
             let workspace = MobileWorkspace(host: host, route: up ? route : nil, activity: store, now: { now })
-            workspace.multiplexers = multiplexers([multiplexer])
-            workspace.choice = workspace.multiplexers.first
+            workspace.choice = MultiplexerChoice(name: "tmux", backend: 1, version: "3.7")
             workspace.apply(sketch.topology)
             model.insert(workspace)
             for (key, id) in sketch.ids { keys[id] = key }
@@ -109,12 +108,12 @@ extension TabsSample {
         model.paneTitle = { _, key in paneTitles[key] }
         model.updated = { host in offline[host] ?? now }
         // P2's "open" chip: the dev tab, as if just shown.
-        if let dev = model.tab(TabRef(host: mba2.id, key: "herdr:app:2")) { model.opened(dev) }
+        if let dev = model.tab(TabRef(host: mba2.id, key: "tmux:app:2")) { model.opened(dev) }
         return model
     }
 
     /// The mockup's branches by space (P1): app on dark-mode, docs on main, billing on fix/invoices; e2e none.
-    static let spaceBranches = ["herdr:app": "dark-mode", "tmux:docs": "main", "tmux:billing": "fix/invoices"]
+    static let spaceBranches = ["tmux:app": "dark-mode", "tmux:docs": "main", "tmux:billing": "fix/invoices"]
 
     /// New tab's agents on the sample's hosts (P2e): Claude, Codex and Pi with the models New chat would use.
     static let agentLauncher = SpacesAgentLauncher(choices: { _ in

@@ -75,9 +75,7 @@ final class TerminalRuntime {
 
     func label(for window: ContainerTab, automatic: Bool) -> String {
         let focused = window.focusedTerminal
-        // Only numbered windows read the pane's title, so only they re-render on it.
-        let live = automatic && window.numbered == true ? focused.map { workspace?.liveTab($0.id) ?? $0 } : nil
-        return window.displayLabel(automatic: automatic, conversation: focused.flatMap(liveConversationTitle), focused: live,
+        return window.displayLabel(automatic: automatic, conversation: focused.flatMap(liveConversationTitle),
                                    agent: focused.flatMap(agent(of:)))
     }
 
@@ -343,7 +341,7 @@ final class TerminalRuntime {
 
     /// The local helper ended under a running workspace (a crash, or a stop that finished after this workspace began): the
     /// workspace is rebuilt on the next helper as a remote reconnect is (`previous`: identities, detached entries, hidden
-    /// launchers). tmux and herdr spaces import again there; local panes ended with their helper. A stopping runtime has
+    /// launchers). tmux spaces import again there; local panes ended with their helper. A stopping runtime has
     /// already stopped its workspaces.
     func restart(_ helper: HelperWorkspace) {
         // Shutdown still lets admitted transfers use their helper; it must not create a workspace that waits on that same shutdown.
@@ -356,7 +354,7 @@ final class TerminalRuntime {
         }
         diagnostic("Helper restart: endpoint=local")
         retire(helper)
-        // A new helper process: the dead one's ids name nothing there (native panes ended with it; tmux and herdr spaces
+        // A new helper process: the dead one's ids name nothing there (native panes ended with it; tmux spaces
         // are matched again by the backend's own identity, mux `target`, which is not wired yet: a known gap).
         helper.forgetIDs()
         // Its panes ended with it: their tabs name no node a new helper might number the same.

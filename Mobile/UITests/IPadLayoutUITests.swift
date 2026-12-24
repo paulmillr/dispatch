@@ -17,7 +17,7 @@ final class IPadLayoutUITests: XCTestCase {
     }
 
     /// The sample hosts with a chat tab open (in the split, the detail column).
-    private func launch(_ arguments: [String] = ["-DispatchTabsShow", "tab:herdr:app:1"], hardwareKeyboard: Bool = false) {
+    private func launch(_ arguments: [String] = ["-DispatchTabsShow", "tab:tmux:app:1"], hardwareKeyboard: Bool = false) {
         app = XCUIApplication()
         app.launchArguments = ["-DispatchTabsSample", "YES", "-appearance", "dark", "-DispatchHardwareKeyboard",
                                hardwareKeyboard ? "YES" : "NO"] + arguments
@@ -162,7 +162,7 @@ final class IPadLayoutUITests: XCTestCase {
         for start in [UIDeviceOrientation.portrait, .landscapeLeft] {
             XCUIDevice.shared.orientation = start
             sleep(1)
-            launch(["-DispatchTabsShow", "tab:herdr:app:2", "-terminal.keysShown", "NO"])
+            launch(["-DispatchTabsShow", "tab:tmux:app:2", "-terminal.keysShown", "NO"])
             let terminal = app.textViews["Terminal"]
             XCTAssertTrue(terminal.waitForExistence(timeout: 10), "the dev tab's terminal")
             terminal.tap()
@@ -306,7 +306,7 @@ final class IPadLayoutUITests: XCTestCase {
     /// The next launch comes back as the window was left: the tab beside the sidebar, the sidebar hidden, with no
     /// launch argument naming the tab (`-DispatchSplitMemory YES` lets the sample keep it, as the app does).
     func testALaunchRestoresTheTabAndTheHiddenSidebar() {
-        launch(["-DispatchSplitMemory", "YES", "-DispatchTabsShow", "tab:herdr:app:2"])
+        launch(["-DispatchSplitMemory", "YES", "-DispatchTabsShow", "tab:tmux:app:2"])
         hideSidebar()
         XCTAssertTrue(app.buttons["Show sidebar"].waitForExistence(timeout: 5))
         app.terminate()

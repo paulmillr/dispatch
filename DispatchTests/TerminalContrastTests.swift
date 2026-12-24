@@ -52,7 +52,7 @@ final class TerminalContrastTests: RecordedCase {
         // The green row already has enough contrast and should retain its color.
         let script = #"printf '\033[2J\033[H\033[?25l\033[48;2;255;255;255m\033[38;2;238;238;0mPALE YELLOW TEXT\033[0m\r\n\033[48;2;0;0;0m\033[38;2;0;0;51mDARK BLUE TEXT\033[0m\r\n\033[48;2;0;0;0m\033[38;2;0;255;0mREADABLE GREEN TEXT\033[0m\r\n'; sleep 120"#
         let terminal = TerminalView(id: System.uuid(), directory: "/tmp",
-            launchCommand: "/bin/sh -c " + HerdrLaunch.quote(script), presentation: .standalone)
+            launchCommand: "/bin/sh -c " + ShellQuoting.quote(script), presentation: .standalone)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 220),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

@@ -86,7 +86,7 @@ fn serving(peer: crate::surface::Peer) -> (UnixStream, Serving) {
 fn whole_reads_fill_the_cache() {
     if isolation::isolated() { return; }
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
-    let answers: Vec<_> = ["herdr-geometry.json", "order/topology.json", "herdr-geometry.json"].iter().map(|name| {
+    let answers: Vec<_> = ["order/PROVENANCE.md", "order/topology.json", "order/PROVENANCE.md"].iter().map(|name| {
         let path = fixtures.join(name);
         (path.clone(), std::fs::read(&path).unwrap(), native::revision(std::fs::metadata(&path).unwrap()).unwrap())
     }).collect();
@@ -193,7 +193,7 @@ fn a_directory_opened_and_a_file_read_on_the_link() {
     send(&mut app, 2, commands::FilesOpen::ID, open(false));
     let (notes, done) = until(&mut app, &|_, results| results.contains_key(&2));
     assert_eq!((listings(&notes).len(), &done[&1], &done[&2]), (all.len(), &Outcome::Ok(Vec::new()), &Outcome::Ok(Vec::new())));
-    let file = top.join("herdr-geometry.json");
+    let file = top.join("order/PROVENANCE.md");
     send(&mut app, 3, commands::FilesRead::ID, api::FilesReadParams { object: 2, path: file.as_os_str().as_encoded_bytes().to_vec(), ..Default::default() }.encoded());
     let (notes, done) = until(&mut app, &|_, results| results.contains_key(&3));
     let bytes = std::fs::read(&file).unwrap();

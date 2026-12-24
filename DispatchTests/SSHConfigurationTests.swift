@@ -25,7 +25,7 @@ final class SSHConfigurationTests: RecordedCase {
         XCTAssertNil(SSHShell(destination: "fixture", directory: "relative/folder").directory, "Only an absolute folder is kept")
         let sshDirectory = await TerminalMachine.ssh(shell).sshDirectory
         XCTAssertEqual(sshDirectory, directory.path)
-        XCTAssertTrue(shell.command().contains(HerdrLaunch.quote("DISPATCH_SSH_DIRECTORY=" + directory.path)), shell.command())
+        XCTAssertTrue(shell.command().contains(ShellQuoting.quote("DISPATCH_SSH_DIRECTORY=" + directory.path)), shell.command())
         XCTAssertFalse(homeless.command().contains("DISPATCH_SSH_DIRECTORY"), "A clone without a folder runs as before")
         // Saved connections from before the folder decode; new ones keep it.
         let old = try JSONDecoder().decode(SSHShell.self, from: Data(#"{"executable":"/usr/bin/ssh","options":["-p","2222"],"destination":"sam@fixture"}"#.utf8))

@@ -290,7 +290,7 @@ struct SSHHostsSettings: View {
 
     private func options(_ entry: Entry, _ draft: HostIntegrationDraft) -> some View {
         VStack(spacing: 0) {
-            option("Dispatch helper", detail: "includes tmux and herdr · off means plain SSH") {
+            option("Dispatch helper", detail: "includes tmux · off means plain SSH") {
                 switchControl("Dispatch helper", isOn: draft.helper, identifier: "settings-helper-\(entry.id)") {
                     update(entry) { $0.toggleHelper() }
                 }
@@ -412,7 +412,7 @@ struct SSHHostsSettings: View {
                 }
             } else if forgetting == id {
                 HStack(spacing: 10) {
-                    Text("Forget \(host.name)? Its tabs, helper choices and caches are removed; remote tmux, herdr and programs keep running.")
+                    Text("Forget \(host.name)? Its tabs, helper choices and caches are removed; remote tmux sessions and programs keep running.")
                         .font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
                         .fixedSize(horizontal: false, vertical: true)
                     actionLink("Cancel", identifier: "settings-reset-host-cancel-\(id)") { forgetting = nil }

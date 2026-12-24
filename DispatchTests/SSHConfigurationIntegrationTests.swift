@@ -205,13 +205,13 @@ final class SSHConfigurationIntegrationTests: RecordedCase {
     private func sessionEnvironment(_ link: SSHCoordinator.Link) async throws -> [String: String] {
         let origin = try XCTUnwrap(link.launch.origin)
         return try await TestSupport.fixture("ssh.session.environment", input: origin) {
-            guard origin.alive else { throw HerdrFailure("The original SSH launcher ended") }
+            guard origin.alive else { throw ShownFailure("The original SSH launcher ended") }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/ps")
             process.arguments = ["-E", "-ww", "-o", "command=", "-p", String(origin.pid)]
             process.standardInput = FileHandle.nullDevice
             let result = try TestSupport.live(process)
-            guard result.status == 0, origin.alive else { throw HerdrFailure("The original SSH launcher changed") }
+            guard result.status == 0, origin.alive else { throw ShownFailure("The original SSH launcher changed") }
             let values = String(decoding: result.output, as: UTF8.self).split(whereSeparator: \.isWhitespace)
                 .filter { $0.hasPrefix("SAMPLE_SENT=") }.map { ("SAMPLE_SENT", String($0.dropFirst("SAMPLE_SENT=".count))) }
             return Dictionary(values, uniquingKeysWith: { _, last in last })
@@ -246,7 +246,7 @@ final class SSHConfigurationIntegrationTests: RecordedCase {
         try await server.authorize(.init(profile: .statistics), arguments: arguments, directory: folder.path)
         let source = try XCTUnwrap(app.workspace.activeTab?.id)
         let terminal = try await origin(app, id: source)
-        TerminalTestSupport.send("cd " + HerdrLaunch.quote(folder.path) + " && " + command(arguments), to: terminal)
+        TerminalTestSupport.send("cd " + ShellQuoting.quote(folder.path) + " && " + command(arguments), to: terminal)
         try await connected(app, source: source)
         let first = try XCTUnwrap(app.runtime.ssh.links.values.first { $0.launch.tabID == source })
         XCTAssertTrue(first.launch.shell.directory?.hasSuffix("/relative") == true, first.launch.shell.directory ?? "no folder")
@@ -292,7 +292,7 @@ final class SSHConfigurationIntegrationTests: RecordedCase {
             """ + after).utf8), to: configuration)
         return ["-F", configuration.path, name]
     }
-    private func command(_ arguments: [String]) -> String { "ssh " + arguments.map(HerdrLaunch.quote).joined(separator: " ") }
+    private func command(_ arguments: [String]) -> String { "ssh " + arguments.map(ShellQuoting.quote).joined(separator: " ") }
     private func origin(_ app: TmuxWalkthrough, id: UUID) async throws -> TerminalView {
         try await app.wait { app.runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         return try XCTUnwrap(app.runtime.views[id])
@@ -322,7 +322,7 @@ private final class SSHAgentFixture {
                 child.environment = ["SSH_AUTH_SOCK": socket, "PATH": "/usr/bin:/bin"]
                 child.standardInput = FileHandle.nullDevice; child.standardError = FileHandle.nullDevice
                 let exit = try TestSupport.live(child)
-                guard exit.status == 0 else { throw HerdrFailure(path + " failed with \(exit.status)") }
+                guard exit.status == 0 else { throw ShownFailure(path + " failed with \(exit.status)") }
                 return String(decoding: exit.output, as: UTF8.self)
             }
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-agent")
@@ -332,7 +332,7 @@ private final class SSHAgentFixture {
             for _ in 0..<500 where !FileManager.default.fileExists(atPath: socket) { usleep(10_000) }
             _ = try run("/usr/bin/ssh-add", [key.path])
             let listed = try run("/usr/bin/ssh-keygen", ["-l", "-f", key.path + ".pub"])
-            guard let fingerprint = listed.split(separator: " ").dropFirst().first else { throw HerdrFailure("No fingerprint: " + listed) }
+            guard let fingerprint = listed.split(separator: " ").dropFirst().first else { throw ShownFailure("No fingerprint: " + listed) }
             return String(fingerprint)
         }
     }

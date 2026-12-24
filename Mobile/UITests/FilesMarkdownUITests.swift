@@ -10,7 +10,7 @@ final class FilesMarkdownUITests: XCTestCase {
 
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-DispatchTabsSample", "YES", "-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
+        app.launchArguments = ["-DispatchTabsSample", "YES", "-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                "-DispatchFilesPreview", "README.md", "-appearance", "dark"]
         app.launch()
         return app

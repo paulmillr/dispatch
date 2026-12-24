@@ -197,8 +197,8 @@ final class SSHSpaceTests: RecordedCase {
                 // This externally created /bin/sh pane predates Dispatch's
                 // shell integration; invoke `--ssh-launch` explicitly.
                 command = ([System.executable.path, "--ssh-launch"] + arguments)
-                    .map(HerdrLaunch.quote).joined(separator: " ")
-            } else { command = "ssh " + arguments.map(HerdrLaunch.quote).joined(separator: " ") }
+                    .map(ShellQuoting.quote).joined(separator: " ")
+            } else { command = "ssh " + arguments.map(ShellQuoting.quote).joined(separator: " ") }
             TerminalTestSupport.send(command + "; printf 'SSH_SPINNER_%s\\n' FINISHED", to: terminal)
             try await TestSupport.eventually(timeout: .seconds(5), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
                 app.workspace.hostMoveMotion.connecting.contains(terminalID)
@@ -247,7 +247,7 @@ final class SSHSpaceTests: RecordedCase {
         _ = try await app.login(server, surface: login)
         _ = try await app.server(["new-session", "-d", "-s", "other", "/bin/sh"])
         let tools = (TestSupport.tool("tmux") as NSString).deletingLastPathComponent
-        try await app.attach(command: "export PATH=\(HerdrLaunch.quote(tools)):$PATH; tmux -L \(app.socket) -CC attach -t edge")
+        try await app.attach(command: "export PATH=\(ShellQuoting.quote(tools)):$PATH; tmux -L \(app.socket) -CC attach -t edge")
         try await app.ready()
         try await app.wait { !app.workspace.allTabIDs.contains(login) }
         let space = try XCTUnwrap(app.workspace.current)
@@ -321,6 +321,22 @@ final class SSHSpaceTests: RecordedCase {
         XCTAssertEqual(app.workspace.spaces.map(\.id), [first, second], "The ended gateway's SSH login must not return as a space")
     }
 
+    /// An explicit Disconnect ends the hidden login with the route it carried: it never comes back as a local space.
+    func testDisconnectAfterAnSSHTmuxHandoffBringsNoHiddenLoginBack() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        let login = try XCTUnwrap(app.workspace.activeTab?.id)
+        _ = try await app.login(server, surface: login)
+        try await app.attach(); try await app.ready()
+        try await app.wait { !app.workspace.allTabIDs.contains(login) }
+        let host = try XCTUnwrap(app.workspace.current?.hostID)
+        app.runtime.hosts.disconnect(host)
+        try await app.wait { !app.runtime.hosts.canDisconnect(host) }
+        try await TestSupport.pause(for: .seconds(3))
+        XCTAssertFalse(app.workspace.allTabIDs.contains(login), "The hidden SSH login must not return as a space")
+        XCTAssertFalse(app.workspace.spaces.contains { $0.hostID == .local }, "no local space appears: \(app.workspace.spaces.map { ($0.name, $0.hostID) })")
+    }
+
     /// The hidden SSH login's launcher ends while offline, so recovery logs in through a temporary tab: the login's
     /// leftover shell ends with the replaced helper's gateway instead of returning as a space.
     func testSSHTmuxHandoffLoginEndsWhenRecoveryLogsInElsewhere() async throws {
@@ -385,8 +401,8 @@ final class SSHSpaceTests: RecordedCase {
         let options = ["-F", "/dev/null", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
                        "-o", "LogLevel=ERROR", "-o", "IdentitiesOnly=yes", "-i", key, "-p", String(port)]
         let host = System.machine.name + "@127.0.0.1"
-        let command = ["/usr/bin/ssh"] + options + ["-tt", host, "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge"]
-        try await app.attach(command: "TERM=xterm-256color " + command.map(HerdrLaunch.quote).joined(separator: " "))
+        let command = ["/usr/bin/ssh"] + options + ["-tt", host, "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge"]
+        try await app.attach(command: "TERM=xterm-256color " + command.map(ShellQuoting.quote).joined(separator: " "))
         try await app.ready()
         try await app.wait { if case .ssh = app.workspace.currentMachine { return true }; return false }
         try await TestSupport.eventually(timeout: .seconds(10)) {
@@ -414,9 +430,9 @@ final class SSHSpaceTests: RecordedCase {
         }
         try await app.wait { app.runtime.views[tab.id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let plain = try XCTUnwrap(app.runtime.views[tab.id])
-        TerminalTestSupport.send("printf 'LOCAL_PLAIN_%s_%s\\n' \"${TMUX-unset}\" \"${HERDR_ENV-unset}\"", to: plain)
+        TerminalTestSupport.send("printf 'LOCAL_PLAIN_%s\\n' \"${TMUX-unset}\"", to: plain)
         try await TestSupport.eventually(diagnostic: TerminalTestSupport.screen(terminal: plain)) {
-            TerminalTestSupport.screen(terminal: plain).contains("LOCAL_PLAIN_unset_unset")
+            TerminalTestSupport.screen(terminal: plain).contains("LOCAL_PLAIN_unset")
         }
         XCTAssertTrue(app.attached, "The tmux session stays attached")
         XCTAssertNil(app.runtime.helpers[.local]?.error)

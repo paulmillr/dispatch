@@ -34,7 +34,7 @@
   "ssp-client": {"command": "mosh --client=/tmp/dispatch-protocol-test/bin/ssp --ssh=\"ssh -F $HOME/.ssh/config\" server", "client": ["ssp"], "server": ["mosh-server"], "download": {"run": "scp -q -F $HOME/.ssh/config server:f ."}},
   "ssp-server": {"command": "mosh --server=/tmp/dispatch-protocol-test/bin/ssp --ssh=\"ssh -F $HOME/.ssh/config\" server", "client": ["mosh-client"], "server": ["ssp"], "download": {"run": "scp -q -F $HOME/.ssh/config server:f ."}},
   "ssp": {"command": "mosh --client=/tmp/dispatch-protocol-test/bin/ssp --server=/tmp/dispatch-protocol-test/bin/ssp --ssh=\"ssh -F $HOME/.ssh/config\" server", "client": ["ssp"], "server": ["ssp"], "download": {"run": "scp -q -F $HOME/.ssh/config server:f ."}},
-  "helper": {"command": "DISPATCH_TRANSPORT=udp /tmp/dispatch-protocol-test/bin/helper ssh --udp --ssh=\"ssh -F $HOME/.ssh/config\" --server=/tmp/dispatch-protocol-test/bin/helper server", "client": ["helper"], "server": ["helper"], "targets": ["shell", "screen", "scrollback", "wide", "codex", "pi", "scale-tmux", "scale-herdr"]},
+  "helper": {"command": "DISPATCH_TRANSPORT=udp /tmp/dispatch-protocol-test/bin/helper ssh --udp --ssh=\"ssh -F $HOME/.ssh/config\" --server=/tmp/dispatch-protocol-test/bin/helper server", "client": ["helper"], "server": ["helper"], "targets": ["shell", "screen", "scrollback", "wide", "codex", "pi", "scale-tmux"]},
   "helper-ssh": {"command": "/tmp/dispatch-protocol-test/bin/helper ssh --pipe --ssh=\"ssh -F $HOME/.ssh/config\" --server=/tmp/dispatch-protocol-test/bin/helper server", "client": ["helper", "ssh"], "server": ["helper", "sshd", "sshd-session", "sshd-auth"], "targets": ["shell", "screen", "scrollback", "wide", "codex", "pi"]}
  },
  "targets": {
@@ -96,13 +96,6 @@
     {"name": "type-busy", "keys": [], "type": "echo busy-$((6*7))-{n}", "pace": 0.15, "timeout": 120},
     {"name": "command-busy", "keys": ["Enter"], "expect": "busy-42-{n}", "timeout": 120}
   ]},
-  "scale-herdr": {"setup": "sh /tmp/dispatch-protocol-test/helper/bed/fixtures/scale.sh herdr 500", "start": ["HERDR_SOCKET_PATH=/tmp/dispatch-protocol-test/h.sock HERDR_SESSION=scale HERDR_CONFIG_PATH=/tmp/dispatch-protocol-test/helper/bed/herdr/scale.toml /tmp/dispatch-protocol-test/bin/herdr", "Enter"], "ready": "w$", "steps": [
-    {"name": "type", "keys": [], "type": "echo bed-$((6*7))-{n}", "pace": 0.15, "timeout": 60},
-    {"name": "command", "keys": ["Enter"], "expect": "bed-42-{n}", "timeout": 60},
-    {"name": "all", "keys": ["sh /tmp/dispatch-protocol-test/helper/bed/fixtures/scale.sh all-herdr; echo all-$((1+1))-{n}", "Enter"], "expect": "all-2-{n}", "timeout": 600},
-    {"name": "type-busy", "keys": [], "type": "echo busy-$((6*7))-{n}", "pace": 0.15, "timeout": 120},
-    {"name": "command-busy", "keys": ["Enter"], "expect": "busy-42-{n}", "timeout": 120}
-  ]},
   "shell": {
    "start": [],
    "ready": "user@hostname:~$",
@@ -150,17 +143,6 @@
   },
   "codex-tmux": {
    "start": ["tmux new -s work 'python3 /tmp/dispatch-protocol-test/helper/bed/fixtures/codex_fixture.py launch --state /tmp/dispatch-protocol-test/server/codex --codex /tmp/dispatch-protocol-test/bin/codex'", "Enter"],
-   "ready": "Ask Codex to do anything",
-   "steps": [
-    {"name": "menu", "keys": ["/"], "expect": "/model", "timeout": 60},
-    {"name": "nav", "keys": ["Down", "Down", "Down", "Down"], "expect": ["› /ide", "› /permissions", "› /keymap", "› /vim"], "timeout": 60},
-    {"name": "close", "keys": ["BSpace"], "gone": "› /vim", "timeout": 60},
-    {"name": "type", "keys": [], "type": "bed-ping-{n}", "pace": 0.15, "timeout": 60},
-    {"name": "prompt", "keys": ["Enter"], "expect": "Local fixture reply: bed-ping-{n}", "timeout": 120}
-   ]
-  },
-  "codex-herdr": {
-   "start": ["HERDR_CONFIG_PATH=/tmp/dispatch-protocol-test/helper/bed/herdr/codex.toml /tmp/dispatch-protocol-test/bin/herdr", "Enter"],
    "ready": "Ask Codex to do anything",
    "steps": [
     {"name": "menu", "keys": ["/"], "expect": "/model", "timeout": 60},

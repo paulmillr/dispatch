@@ -1,16 +1,9 @@
-//! Terminal multiplexer state: one versioned model of sessions -> windows -> panes for tmux, herdr and a plain pty
+//! Terminal multiplexer state: one versioned model of sessions -> windows -> panes for tmux and a plain pty
 //! ("native"), the adapters that turn each multiplexer's wire traffic into model edits and model commands into wire
 //! traffic, and the receiver side (`Replica`) that shows a tree the model had from units arriving in any order, some
 //! never.
 //! Pure: no sockets, no processes, no clocks.
-//! Start a checked native Herdr observer; execute its returned updates on the host.
-//! ```
-//! use dispatch_protocol_mux::herdr::{binary::Protocol, observer::Observer};
-//! let mut updates = Vec::new();
-//! let observer = Observer::new(Protocol::new(22).unwrap(), "terminal_id".into(), 100, 30, &mut updates);
-//! ```
 pub mod frames;
-pub mod herdr;
 pub mod json;
 pub mod lines;
 pub mod model;
@@ -50,7 +43,7 @@ pub enum Error {
     Malformed,
 }
 
-/// Where bytes travel: the multiplexer's control connection or one pane's own stream (herdr terminals, a pty).
+/// Where bytes travel: the multiplexer's control connection or one pane's own stream (a pty).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Channel {
     Control,
@@ -60,15 +53,8 @@ pub enum Channel {
 /// What an adapter asks its caller to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Out {
-    /// Write these bytes (one line for line protocols) on the channel. A herdr API line is its own connection.
+    /// Write these bytes (one line for line protocols) on the channel.
     Write(Channel, Vec<u8>),
-    /// Start the pane's own stream (herdr: `herdr terminal session control <target> --cols C --rows R`).
-    Open {
-        pane: Id,
-        target: String,
-        cols: u16,
-        rows: u16,
-    },
     /// Stop the pane's own stream.
     Close(Id),
     /// Set the pane's terminal size (native: the pty's window size).
@@ -101,37 +87,7 @@ pub enum Command<'a> {
         pane: Id,
         bytes: &'a [u8],
     },
-    /// Receive this pane's output at this size (herdr streams one terminal per attach; tmux streams every pane).
-    Attach {
-        pane: Id,
-        cols: u16,
-        rows: u16,
-    },
     Detach(Id),
-    /// Scroll a pane whose multiplexer keeps its history and decides what a wheel or page key does there.
-    Scroll {
-        pane: Id,
-        scroll: Scroll,
-    },
-}
-
-/// Where a pane's history is, for a backend that keeps it (herdr renders the pane): `offset` rows back from the
-/// bottom, of `max` rows above the screen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct History {
-    pub offset: u64,
-    pub max: u64,
-}
-
-/// One scroll step: `lines` up (positive) or down, from a page key or the wheel at a cell, with its modifiers
-/// (shift 1, control 2, alt 4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Scroll {
-    pub lines: i32,
-    pub page: bool,
-    pub column: u16,
-    pub row: u16,
-    pub modifiers: u8,
 }
 
 /// One multiplexer's translation, the same shape for each: received data in, model edits and `Out`s out. Adapters
@@ -139,7 +95,7 @@ pub struct Scroll {
 pub trait Adapter {
     /// Begin: queries a driving adapter sends before anything arrives.
     fn start(&mut self, model: &mut Model, out: &mut Vec<Out>);
-    /// Data received on a channel: one line without its `\n` for line protocols (tmux, herdr; cut them with
+    /// Data received on a channel: one line without its `\n` for line protocols (tmux; cut them with
     /// `Lines`, one per connection), any chunk for a pty (native).
     fn receive(
         &mut self,
@@ -156,7 +112,7 @@ pub trait Adapter {
         command: Command,
         out: &mut Vec<Out>,
     ) -> Result<(), Error>;
-    /// The multiplexer's own key of a node (tmux `@2`, herdr `w1:t1`), and back.
+    /// The multiplexer's own key of a node (tmux `@2`), and back.
     fn key(&self, id: Id) -> Option<&str>;
     fn id(&self, key: &str) -> Option<Id>;
 }
@@ -206,11 +162,6 @@ impl Keys {
         node: impl FnOnce() -> (String, Body),
     ) -> Id {
         self.bounded(model, key, usize::MAX, node).expect("every node id is in use")
-    }
-    /// `node` as another program describes it (herdr's), with no count of its own: None once the model keeps only
-    /// `RESERVE` ids free, as a tmux stream's (`bounded`), never the model's last ids.
-    pub fn described(&mut self, model: &mut Model, key: &str, node: impl FnOnce() -> (String, Body)) -> Option<Id> {
-        self.bounded(model, key, usize::MAX - 1, node)
     }
     /// `node`, made only while these keys number fewer than `limit` and the model keeps `RESERVE` ids free (no limit:
     /// as `Model::create`): a stream that names ever more nodes gets None, never the model's last ids.

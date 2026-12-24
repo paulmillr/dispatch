@@ -408,7 +408,7 @@ impl Ssh {
         #[cfg_attr(not(feature = "local"), allow(unused_mut))]
         let mut found: Vec<(u64, u32)> = foreground.iter().flat_map(|(tty, pids)| pids.iter()
             .flat_map(move |process| [(*tty, process.process.pid), (*tty, process.parent)])).collect();
-        // Once each: many panes share a parent (a herdr or tmux server), whose socket is looked for once.
+        // Once each: many panes share a parent (a tmux server), whose socket is looked for once.
         let mut once = BTreeSet::new();
         found.retain(|(_, pid)| once.insert(*pid));
         self.tried.retain(|pid| connected.contains(pid) || found.iter().any(|(_, p)| p == pid));

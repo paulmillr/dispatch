@@ -71,7 +71,7 @@ enum FilesTerminalCommand {
     /// Types `line`, built by `command`, and a Return into the tab's terminal and shows the terminal, under
     /// `changeDirectory`'s rule.
     /// A shell that marks its prompt (OSC 133, Dispatch's own shell integration) is at it or not. One that never marks
-    /// it (in a tmux or herdr pane, on an SSH host) is asked about through the tab's helper, which checks the pane's own
+    /// it (in a tmux pane, on an SSH host) is asked about through the tab's helper, which checks the pane's own
     /// processes; then the line is typed once it answers, into the same terminal only.
     @MainActor
     private static func type(_ line: String, tab: UUID, files: FilesCoordinator) -> Refusal? {

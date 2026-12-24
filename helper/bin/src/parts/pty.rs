@@ -132,7 +132,7 @@ struct Object {
     value: Vec<u8>,
     /// When (ms) its newest value was sent, and the term version and top it was made from.
     sent: Option<u64>,
-    made: (u64, Option<u64>, Option<u64>, Option<u64>, Option<mux::History>),
+    made: (u64, Option<u64>, Option<u64>, Option<u64>),
     source: u64,
     pieces: State,
     resend: Resend,
@@ -549,8 +549,6 @@ pub struct Pty {
     #[cfg(feature="local")] helper:Helper,
     #[cfg(feature="local")] objects:BTreeMap<u32,Object>,
     #[cfg(feature="local")] version:u64,
-    /// Herdr confirms a typed paste before its following queued keys may be written.
-    #[cfg(feature="local")] pastes:BTreeMap<u64,(u16,u64)>,
     /// Whether a viewer helper gets prediction evidence (PtyState.prediction): not with MOSH_PREDICTION_DISPLAY=never, which a launcher passes to its host (cli.rs).
     #[cfg(feature="local")] predict:bool,
     /// Slow connection mode: the panes its views hold now (`Native::hold`), and how long a state waits before it does (ms;
@@ -560,7 +558,7 @@ pub struct Pty {
 }
 #[cfg(feature="local")]
 impl Pty {
-    pub fn new(helper:Helper,client:std::rc::Rc<crate::parts::mux::Client>)->Self{let events=helper.native().borrow().event;Self{events,receiver:Receiver::default(),helper,client,objects:BTreeMap::new(),pastes:BTreeMap::new(),version:0,predict:std::env::var(crate::host::PREDICT).as_deref()!=Ok("never"),holding:Default::default(),images:Default::default()}}
+    pub fn new(helper:Helper,client:std::rc::Rc<crate::parts::mux::Client>)->Self{let events=helper.native().borrow().event;Self{events,receiver:Receiver::default(),helper,client,objects:BTreeMap::new(),version:0,predict:std::env::var(crate::host::PREDICT).as_deref()!=Ok("never"),holding:Default::default(),images:Default::default()}}
     /// Its image views shared with the connection's files part.
     pub(crate) fn viewing(mut self,images:Images)->Self{self.images=images;self}
     fn command(&mut self,call:u64,command:u16,params:&[u8])->Result<(),String>{
@@ -572,10 +570,6 @@ impl Pty {
                 if native.detached.get(&key.pane).is_some_and(|source|*source!=self.client.source){return Err("the detached terminal belongs to another client".into())}
                 // Its login's own terminal stays its login's after the shell ended: its final state and last rows (`values`).
                 let owned=self.client.allows(&self.helper,&native,key.pane)||self.client.login.get()==Some(key.pane)&&native.login(self.client.source)==Some(key.pane);
-                // An owned view's herdr pane is attached at the grid it shows (a later mux.resize wins), through mux.resize's
-                // setter and check: a grid it refuses is the open's error, as it is mux.resize's, before the open changes anything.
-                // Its first state is at that grid already (Controller::show), not herdr's own size for it.
-                if owned&&let (Some(grid),crate::native::Native{herdr:Some(herdr),model,panes,..})=(key.grid,&mut *native)&&herdr.backend(key.pane,model).is_some(){herdr.viewport(key.pane,grid.cols,grid.rows)?;herdr.show(panes);}
                 let source=native.source();
                 let p=native.panes.get_mut(&key.pane).ok_or("the native pane is not known")?;
                 // Its view shows another terminal's rows above it (ssh typed in a local tab): it goes on below them.
@@ -585,7 +579,7 @@ impl Pty {
                 let object=key.object;let terminal=u64::from(key.pane);
                 self.version=self.version.checked_add(1).expect("pty source exhausted");
                 self.images.borrow_mut().remove(&object);
-                let previous=self.objects.insert(object,Object{owned,terminal,key,history,top:None,events,keyboard:term::Keyboard::default(),version:self.version,value,sent:None,made:(0,None,None,None,None),source,pieces:State::new(self.version,&[]),resend:Resend::screen(),changed:Vec::new(),pushed:0,listed:0,limits:view::scrollback_limits(&p.term),paused:false,ended:false,status:None,held:None});
+                let previous=self.objects.insert(object,Object{owned,terminal,key,history,top:None,events,keyboard:term::Keyboard::default(),version:self.version,value,sent:None,made:(0,None,None,None),source,pieces:State::new(self.version,&[]),resend:Resend::screen(),changed:Vec::new(),pushed:0,listed:0,limits:view::scrollback_limits(&p.term),paused:false,ended:false,status:None,held:None});
                 p.leases=p.leases.checked_add(1).expect("native view lease exhausted");
                 p.resume().map_err(|e|e.to_string())?;
                 if let Some(previous)=previous {if let Some(p)=native.panes.get_mut(&previous.key.pane){p.leases=p.leases.checked_sub(1).expect("native view owns a lease");}}
@@ -593,29 +587,15 @@ impl Pty {
             commands::PtyClose::ID=>{let object=api::PtyCloseParams::decode(params).ok_or_else(unread)?.object;self.images.borrow_mut().remove(&object);if let Some(v)=self.objects.remove(&object){if let Some(p)=native.panes.get_mut(&v.key.pane){p.leases=p.leases.checked_sub(1).expect("native view owns a lease");}}}
             _=> {
                 let (views,panes)=(&mut self.objects,&mut native.panes);
-                let open=move|object|{let (views,panes)=(views,panes);let v=views.get_mut(&object).ok_or("the pty view is not open")?;if v.history.is_some(){return Err("a history view is read-only".into())}let p=panes.get_mut(&v.key.pane).filter(|p|p.ended.is_none()).ok_or("the native pane has ended")?;Ok((&mut p.term,&mut v.keyboard,&mut v.top,p.scrolls.as_mut()))};
+                let open=move|object|{let (views,panes)=(views,panes);let v=views.get_mut(&object).ok_or("the pty view is not open")?;if v.history.is_some(){return Err("a history view is read-only".into())}let p=panes.get_mut(&v.key.pane).filter(|p|p.ended.is_none()).ok_or("the native pane has ended")?;Ok((&mut p.term,&mut v.keyboard,&mut v.top))};
                 let (object,input)=view::apply(command,params,open).ok_or("the pty command is not supported")??;
                 let view=&self.objects[&object];
                 if let Some(p)=(command==commands::PtySettings::ID).then(||api::PtySettingsParams::decode(params)).flatten(){if p.images{self.images.borrow_mut().insert(object,view.key.pane);}else{self.images.borrow_mut().remove(&object);}}
-                let paste=command==commands::PtyPaste::ID&&native.herdr.as_ref().is_some_and(|herdr|herdr.backend(view.key.pane,&native.model).is_some());
                 let pane=native.panes.get_mut(&view.key.pane).expect("view pane");
                 if pane.eof&&matches!(&input,Input::Typed(bytes)|Input::Bytes(bytes) if !bytes.is_empty()){return Err("the native terminal input has closed".into())}
-                match input {Input::Typed(bytes)=>{pane.input(view.source,call,bytes);if paste{self.pastes.insert(call,(view.key.pane,view.source));}},Input::Bytes(bytes)=>pane.queue.extend(bytes)}
+                match input {Input::Typed(bytes)=>{pane.input(view.source,call,bytes);},Input::Bytes(bytes)=>pane.queue.extend(bytes)}
             }
         }Ok(())
-    }
-    fn pasted(&mut self,out:&mut Out){
-        let owner=self.helper.native();let mut native=owner.borrow_mut();
-        let sources=self.objects.values().map(|view|view.source).chain(self.pastes.values().map(|(_,source)|*source)).collect::<std::collections::BTreeSet<_>>();
-        for source in sources{
-            let replies=native.herdr.as_mut().map_or(Vec::new(),|herdr|herdr.inputs(source));
-            for (call,result) in replies{if self.pastes.remove(&call).is_some(){out.result(0,call,result.map_or_else(|error|Outcome::Error(error.message),|()|Outcome::Ok(Vec::new())));}}
-        }
-        for (&call,&(pane,source)) in &self.pastes{
-            let active=native.herdr.as_ref().is_some_and(|herdr|herdr.pasting(source,call));
-            if !active&&native.panes.get(&pane).is_none_or(|pane|pane.eof||pane.ended.is_some()){out.error(0,call,"the Herdr terminal ended before its paste was written");}
-        }
-        self.pastes.retain(|&call,(pane,source)|native.herdr.as_ref().is_some_and(|herdr|herdr.pasting(*source,call))||native.panes.get(pane).is_some_and(|pane|!pane.eof&&pane.ended.is_none()));
     }
     fn values(&mut self,now:u64,out:&mut Out){
         let owner=self.helper.native();let native=owner.borrow();
@@ -645,17 +625,15 @@ impl Pty {
             if out.peer!=Peer::Udp&&!v.paused&&v.pushed<v.listed&&out.open(0,&api::Notify::Pty(notify::Pty::History(api::PtyHistoryUpdate{object:*id,..Default::default()})))&&out.open(0,&api::Notify::Pty(notify::Pty::State(api::PtyUpdate{object:*id,..Default::default()})))&&let Some(history)=view::unsent(&p.term,v.pushed,v.listed){v.pushed=history.range.end;v.notify(out,notify::Pty::History(api::PtyHistoryUpdate{object:*id,version:v.version,history}));}
             let written=p.written.get(&v.source).copied();
             let program=(!p.programs.is_empty()).then_some(p.generation);
-            let at=p.scrolls.as_ref().map(|s|s.at);
-            let made=(p.term.version(),v.top,written,program,at);
+            let made=(p.term.version(),v.top,written,program);
             if !ended && (v.made==made||now<v.sent.unwrap_or(0)+native.shown.wait(v.key.pane,now)){continue}
             // Its last state not taken yet: none made now; the pass its link hears it was taken makes the newest.
             if !out.open(0,&api::Notify::Pty(notify::Pty::State(api::PtyUpdate{object:*id,..Default::default()}))){continue}
             v.made=made;v.ended=ended;v.status=p.ended.flatten();
-            let mut value=p.reflow.state(&p.term,v.top,v.ended,at);
+            let mut value=p.reflow.state(&p.term,v.top,v.ended);
             if self.predict && out.peer!=Peer::App && value.top.is_none(){let snapshot=p.term.snapshot();let d=&snapshot.frame.display;value.prediction=Some(api::PtyPrediction{source:v.source,written,program,column:d.x,row:d.y,ids:snapshot.buffers[usize::from(d.alt)].iter().map(|r|r.id).collect()});}
             let bytes=value.encoded();if !v.ended && bytes==v.value{continue}
             v.value=bytes;v.version=v.version.max(self.version).checked_add(1).expect("pty version exhausted");self.version=v.version;v.sent=Some(now);
-            // A backend that keeps the history (`at`) lists none of the term's.
             v.listed=value.history_blocks.last().map_or(v.listed,|b|b.end);
             v.send(api::PtyValue{key:v.key.clone(),update:api::PtyUpdate{object:*id,version:v.version,state:(!v.ended).then(||value.clone()),final_state:v.ended.then_some(value),status:v.status},history:None},now,out);
         }
@@ -676,7 +654,7 @@ impl Pty {
     fn sync(&mut self,c:state::Command,now:u64,out:&mut Out){
         let id=c.object();let Some(v)=self.objects.get_mut(&id)else{self.version+=1;publish(out,notify::Pty::Gone(api::StateGone{object:id,version:self.version}));return};
         if matches!(c,state::Command::Cancel(_)){v.paused=true;discard(id,out);return}v.paused=false;
-        if out.peer!=Peer::Udp {v.sent=None;v.made=(0,None,None,None,None);v.pushed=0;return}
+        if out.peer!=Peer::Udp {v.sent=None;v.made=(0,None,None,None);v.pushed=0;return}
         out.timing.resend(&mut v.resend);if !v.resend.heard(&c,now){return}
         match v.pieces.repair(&c){Answer::Reply(piece)=>v.push([piece],now,out),Answer::Stream(runs)=>{discard(id,out);if !runs.is_empty(){let pieces=v.pieces.push(id,&runs);v.push(pieces,now,out);}}}
     }
@@ -714,7 +692,7 @@ impl Part for Pty {
     fn call(&mut self,call:u64,id:u16,p:&[u8],now:u64,out:&mut Out){
         if id!=commands::PtyClose::ID&&api::Command::read(PART,id,p).is_some()&&!self.owns_terminal(id,p){return out.error(0,call,"permission_denied: this pty request is outside the owned login")}
         let result=if matches!(id,commands::PtyHave::ID|commands::PtyGetHashes::ID|commands::PtyCancel::ID){match api::Command::read(PART,id,p){Some(api::Command::Pty(c))=>{self.sync(requested(c).expect("recovery command"),now,out);Ok(())},_=>Err("pty params do not read".into())}}else{self.command(call,id,p)};
-        self.values(now,out);if result.is_err()||!self.pastes.contains_key(&call){out.result(0,call,result.map_or_else(Outcome::Error,|()|Outcome::Ok(Vec::new())));}
+        self.values(now,out);{out.result(0,call,result.map_or_else(Outcome::Error,|()|Outcome::Ok(Vec::new())));}
     }
     fn relay(&mut self,e:Envelope,now:u64,out:&mut Out)->Option<Envelope>{self.receiver.silent=out.peer!=Peer::App;self.receiver.fills=out.peer==Peer::App;let e=self.receiver.relay(e,now);out.password_routes=self.receiver.password_routes();out.envelopes.extend(self.receiver.draw(now));e}
     fn heard(&mut self,route:u64,e:Envelope,now:u64,out:&mut Out)->Vec<Envelope>{let heard=self.receiver.heard(route,e,now);for (route,why) in std::mem::take(&mut self.receiver.faults){out.fault(route,why);}out.password_routes=self.receiver.password_routes();heard.into_iter().filter(|e|!matches!(e,Envelope::Result(_))).collect()}
@@ -730,8 +708,8 @@ impl Part for Pty {
     #[cfg(feature="local")] fn begin(&mut self){self.helper.native().borrow_mut().begin();}
     #[cfg(feature="local")]
     fn step(&mut self,now:u64,_ready:&[(bool,bool)],out:&mut Out)->std::io::Result<()>{
-        #[cfg(feature="local")] {self.helper.native().borrow_mut().step(now)?;self.pasted(out);self.values(now,out);}
+        #[cfg(feature="local")] {self.helper.native().borrow_mut().step(now)?;self.values(now,out);}
         out.envelopes.extend(self.receiver.draw(now));self.receiver.recover(now,|r,c,p|out.call(r,PART,c,p));self.receiver.fill(|r,c,p|out.call(r,PART,c,p));Ok(())
     }
-    fn end(&mut self,_now:u64){#[cfg(feature="local")] {let owner=self.helper.native();let mut native=owner.borrow_mut();native.hold(self.client.source,Default::default());self.holding.0.clear();for v in self.objects.values(){if let Some(p)=native.panes.get_mut(&v.key.pane){p.leases=p.leases.checked_sub(1).expect("native view owns a lease");}}let sources=self.objects.values().map(|view|view.source).chain(self.pastes.values().map(|(_,source)|*source)).collect::<std::collections::BTreeSet<_>>();for source in sources{for pane in native.panes.values_mut(){pane.forget_input(source);}if let Some(herdr)=&mut native.herdr{herdr.forget_inputs(source);}}self.objects.clear();self.images.borrow_mut().clear();self.pastes.clear();}self.receiver=Receiver::default();}
+    fn end(&mut self,_now:u64){#[cfg(feature="local")] {let owner=self.helper.native();let mut native=owner.borrow_mut();native.hold(self.client.source,Default::default());self.holding.0.clear();for v in self.objects.values(){if let Some(p)=native.panes.get_mut(&v.key.pane){p.leases=p.leases.checked_sub(1).expect("native view owns a lease");}}let sources=self.objects.values().map(|view|view.source).collect::<std::collections::BTreeSet<_>>();for source in sources{for pane in native.panes.values_mut(){pane.forget_input(source);}}self.objects.clear();self.images.borrow_mut().clear();}self.receiver=Receiver::default();}
 }

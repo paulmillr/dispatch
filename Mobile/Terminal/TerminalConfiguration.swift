@@ -38,7 +38,7 @@ struct TerminalConfiguration: Equatable, Sendable {
     var ligatures = true
     var paddingX = 14
     var paddingY = 10
-    /// Kept small on a phone: the multiplexer keeps the long history (herdr), or tmux's own history is replayed.
+    /// Kept small on a phone: tmux keeps the long history, which is replayed.
     var scrollbackBytes = 10_000_000
     /// Programs may write the phone's pasteboard (OSC 52, kitty clipboard): set by the presence from its feed
     /// (`TerminalFeed.clipboardWrite`), true only for plain SSH shells. Never a user setting.

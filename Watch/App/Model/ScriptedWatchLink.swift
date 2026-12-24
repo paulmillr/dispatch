@@ -259,7 +259,7 @@ enum WatchFixtures {
                       multiplexer: "tmux", lastConnected: now, latency: 18,
                       stats: stats(cpu: 34, memory: 11, of: 32, disk: 48, of: 512, warnings: [.disk], seed: 11, now: now)),
             WatchHost(id: lab, name: "lab", order: 1, state: .connected, tint: "#6FB7A8", system: "linux", osLabel: "Debian 13",
-                      multiplexer: "herdr", lastConnected: now, latency: 41,
+                      multiplexer: "tmux", lastConnected: now, latency: 41,
                       stats: stats(cpu: 12, memory: 6.5, of: 16, disk: 210, of: 480, seed: 5, now: now)),
             WatchHost(id: pi, name: "pi", order: 2, state: .offline, tint: nil, system: "linux", osLabel: "Debian 13",
                       problem: "Open Dispatch on your iPhone to unlock this host's key.", blocked: .faceID, live: false,
@@ -407,7 +407,7 @@ enum WatchFixtures {
         return values
     }
 
-    /// The mockups' host (mockups/Watch: "mba2", macOS, herdr) and its id.
+    /// The mockups' host (mockups/Watch: "mba2", macOS, tmux) and its id.
     static let mba2 = "5E1D1A5C-57D1-4C0A-8000-000000000011"
     static let sidebar = WatchConversationKey(host: mba2, node: "term_1")
     static let limiter = WatchConversationKey(host: mba2, node: "term_2")
@@ -421,7 +421,7 @@ enum WatchFixtures {
         let since = Calendar.current.date(bySettingHour: 14, minute: 2, second: 0, of: now) ?? ago(3600)
         let host = WatchHost(id: mba2, name: "mba2", order: 0, state: offline ? .offline : .connected, tint: "#7EA6C9", system: "macos",
                              osLabel: "macOS 26.1", problem: offline ? "mba2 isn't reachable." : nil, live: !offline,
-                             multiplexer: "herdr", lastConnected: offline ? since : now, latency: offline ? nil : 18,
+                             multiplexer: "tmux", lastConnected: offline ? since : now, latency: offline ? nil : 18,
                              offlineSince: offline ? since : nil,
                              stats: stats(cpu: 34, memory: 11, of: 24, disk: 48, of: 494, warnings: [.disk], seed: 11, now: now))
         let conversations = [

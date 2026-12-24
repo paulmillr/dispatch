@@ -190,8 +190,8 @@ struct SpaceTabsScreen: View {
     }
 
     /// P2d's drag: the rows take the new order at once (`MobileWorkspace.reorder` keeps it until the server answers),
-    /// and the tab moves before its new neighbour on the server (`memberships.move`: tmux's window order, herdr's tab
-    /// order); a refused move puts them back and says why.
+    /// and the tab moves before its new neighbour on the server (`memberships.move`: tmux's window order);
+    /// a refused move puts them back and says why.
     private func move(_ rows: [TabsEntry], from source: IndexSet, to destination: Int, in workspace: MobileWorkspace) {
         var keys = rows.map(\.id.key)
         keys.move(fromOffsets: source, toOffset: destination)

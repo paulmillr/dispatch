@@ -11,7 +11,7 @@ use contract::*;
 fn helper_channels_name_only_the_session_environment_the_login_sends() {
     use crate::ssh::{session_environment, send_environment};
     let environment = [("LANG", "en_US.UTF-8"), ("LC_CTYPE", "UTF-8"), ("SAMPLE_SENT", "a value"), ("SAMPLE_SENTX", "no"),
-        ("DISPATCH_HERDR_TOKEN", "private"), ("LCX", "no"), ("PATH", "/usr/bin"), ("BAD-NAME", "no")]
+        ("DISPATCH_OWN_TOKEN", "private"), ("LCX", "no"), ("PATH", "/usr/bin"), ("BAD-NAME", "no")]
         .map(|(name, value)| (name.into(), value.into())).into_iter().collect();
     let values = session_environment("user sam\nsendenv LANG\nsendenv LC_*\nsendenv SAMPLE_?ENT\nsendenv DISPATCH_*\nforwardagent no\n", environment);
     assert_eq!(values, [("LANG", "en_US.UTF-8"), ("LC_CTYPE", "UTF-8"), ("SAMPLE_SENT", "a value")]

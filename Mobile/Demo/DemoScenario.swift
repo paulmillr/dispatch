@@ -103,18 +103,18 @@ enum DemoScenario {
         let mba2 = Host(
             record: HostRecord(name: "mba2", address: "mba2.tail3f.ts.net", user: "alex", auth: .password, order: 0,
                                lastConnected: now, tintSeed: "demo-mba2", system: .mac, osLabel: "macOS 26.1"),
-            machine: mac("mba2", "/Users/alex"), multiplexer: "herdr", version: "0.9.5", latency: .milliseconds(18),
+            machine: mac("mba2", "/Users/alex"), multiplexer: "tmux", version: "3.7", latency: .milliseconds(18),
             sketch: TopologySketch(backend: 1, first: 10, spaces: [
-                .init(key: "herdr:web", name: "web", cwd: "/Users/alex/src/web", tabs: [
-                    .init(key: "herdr:web:1", name: "claude", panes: [
+                .init(key: "tmux:web", name: "web", cwd: "/Users/alex/src/web", tabs: [
+                    .init(key: "tmux:web:1", name: "claude", panes: [
                         .init(key: "p:web:claude", name: "claude", cwd: "/Users/alex/src/web", agent: "web-dark-mode")]),
-                    .init(key: "herdr:web:2", name: "pnpm", panes: [.init(key: "p:web:dev", name: "pnpm dev", cwd: "/Users/alex/src/web")]),
-                    .init(key: "herdr:web:3", name: "zsh", panes: [.init(key: "p:web:zsh", name: "zsh", cwd: "/Users/alex/src/web")]),
+                    .init(key: "tmux:web:2", name: "pnpm", panes: [.init(key: "p:web:dev", name: "pnpm dev", cwd: "/Users/alex/src/web")]),
+                    .init(key: "tmux:web:3", name: "zsh", panes: [.init(key: "p:web:zsh", name: "zsh", cwd: "/Users/alex/src/web")]),
                 ]),
-                .init(key: "herdr:billing", name: "billing", cwd: "/Users/alex/src/billing", tabs: [
-                    .init(key: "herdr:billing:1", name: "claude", panes: [
+                .init(key: "tmux:billing", name: "billing", cwd: "/Users/alex/src/billing", tabs: [
+                    .init(key: "tmux:billing:1", name: "claude", panes: [
                         .init(key: "p:billing:claude", name: "claude", cwd: "/Users/alex/src/billing", agent: "billing-idempotency")]),
-                    .init(key: "herdr:billing:2", name: "zsh", panes: [
+                    .init(key: "tmux:billing:2", name: "zsh", panes: [
                         .init(key: "p:billing:zsh", name: "zsh", cwd: "/Users/alex/src/billing")]),
                 ]),
             ]),

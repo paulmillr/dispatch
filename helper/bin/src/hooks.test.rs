@@ -20,30 +20,6 @@ fn a_chain_ends_at_the_first_process_of_another_account(){
     assert_eq!(chain(40,snapshot).map(|c|c.into_keys().collect::<Vec<_>>()).map_err(|e|e.kind()),Ok(vec![30,40]));
 }
 
-/// A multiplexer receives the physical hook authority in its JSON environment. Its recording must keep the raw
-/// reservation input too: replaying a public equality token changes both that environment's capability and socket.
-#[cfg(feature="capture")]
-#[test]
-fn a_shared_hook_environment_replays_its_actual_reserved_authority() {
-    let environment = |tape: crate::tape::Tape| {
-        let root = crate::native::Startup::new(tape.clone());
-        let mut hub = Hub::new(root.clone());
-        hub.taped(tape);
-        let environment = hub.shared().expect("shared endpoint");
-        assert_eq!(hub.shared().expect("same shared endpoint"), environment);
-        hub.clear();
-        root.close().unwrap();
-        environment
-    };
-    let tape = crate::tape::Tape::record();
-    let recorded = environment(tape.clone());
-    let rows = tape.take().into_iter().map(|row|(0,row)).collect();
-    let replay = crate::tape::Tape::replay(rows);
-    let actual = environment(replay.clone());
-    assert_eq!(actual, recorded, "an exact Herdr send must use the same reserved authority, not its observation token");
-    replay.finish().unwrap();
-}
-
 /// A hook endpoint below a deep root (a long HOME; a test root under macOS's /private/tmp) past sun_path's 104 bytes
 /// still binds in its own directory and is reached, as Linux's descriptor path allows (macOS: through a link folder
 /// under /tmp, removed once bound or connected, also when the connect fails).

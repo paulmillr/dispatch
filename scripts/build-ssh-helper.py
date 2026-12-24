@@ -426,8 +426,7 @@ def verify(target_dir):
         if corpus_state(corpus, migrations, version, content=False) == state:
             write_stamp(stamp, state, passed.get("summary", ""), corpus, migrations, version, files)
         return
-    # The per-capture timeout catches a hung replay, not a slow one: the large herdr session
-    # (HerdrTests/testLargeSession…) replays in 20-23 s of CPU here. 60 s is also the tool's default (REPLAY_TIMEOUT),
+    # The per-capture timeout catches a hung replay, not a slow one: 60 s is also the tool's default (REPLAY_TIMEOUT),
     # so prune, store and replace judge captures the same way.
     result = subprocess.run([str(helper), "capture", "replay", str(corpus), "--completion", "required", "--timeout", "60",
                              "--output", str(output)], stdout=subprocess.PIPE, text=True)

@@ -95,7 +95,7 @@ impl Tmux {
             match result {
                 Err(error)=>{let pending=source.pending.pop_front().expect("refused close");super::answer(&mut self.finished,(pending.owner,pending.call,pending.cancelled),api::Outcome::Error(error));},
                 Ok(Some(idle))=>{
-                    // A check closes nothing: it says whether the work is idle (herdr's check answers alike).
+                    // A check closes nothing: it says whether the work is idle.
                     let reply=if params.check{api::MuxDismissed{closed:idle,confirmation:!idle,detached:false}}
                         else{api::MuxDismissed{closed:true,confirmation:false,detached:!idle}};
                     if params.check{let pending=source.pending.pop_front().expect("checked close");super::answer(&mut self.finished,(pending.owner,pending.call,pending.cancelled),api::Outcome::Ok(reply.encoded()));}

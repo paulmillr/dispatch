@@ -11,7 +11,7 @@ final class CommitsUITests: XCTestCase {
 
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-DispatchTabsSample", "YES", "-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
+        app.launchArguments = ["-DispatchTabsSample", "YES", "-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                "-DispatchTabsFilesMode", "commits", "-appearance", "dark"]
         app.launch()
         return app

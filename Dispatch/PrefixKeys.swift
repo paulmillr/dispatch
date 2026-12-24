@@ -2,30 +2,14 @@ import AppKit
 import DispatchWire
 import Observation
 
-/// A multiplexer's prefix table: ⌃B, then a key. tmux control mode and herdr's input API deliver keys to
-/// panes raw, so neither tool's own prefix table runs in Dispatch. Off is what settings before PrefixSpaces
-/// saved for native spaces.
-enum PrefixStyle: String, Codable, CaseIterable {
-    case off, tmux, herdr
-
-    /// The tool's default table; nil when prefix keys are off.
-    var table: PrefixTable? {
-        switch self {
-        case .off: nil
-        case .tmux: PrefixTable.tmuxDefaults
-        case .herdr: PrefixTable.herdrDefaults
-        }
-    }
-}
-
-/// Which spaces answer ⌃B prefix keys (Settings › Keyboard): tmux and herdr spaces their tool's table, native
-/// spaces tmux's.
+/// Which spaces answer ⌃B prefix keys (Settings › Keyboard): tmux spaces their server's table, native spaces tmux's
+/// defaults. tmux control mode delivers keys to panes raw, so tmux's own prefix table does not run in Dispatch.
 enum PrefixSpaces: String, Codable, CaseIterable {
     case off, multiplexers, all
     var label: String {
         switch self {
         case .off: "Off"
-        case .multiplexers: "tmux & herdr spaces"
+        case .multiplexers: "tmux spaces"
         case .all: "All spaces"
         }
     }
@@ -34,19 +18,15 @@ enum PrefixSpaces: String, Codable, CaseIterable {
 /// The Dispatch action a prefix binding runs. Each keeps its menu action's safety rules:
 /// detaching never terminates server work, and closing a native pane or tab first checks it is idle.
 enum PrefixAction: Equatable {
-    case newSpace, closeSpace, renameSpace, previousSpace, nextSpace, searchSpaces
-    /// herdr's switch_workspace: the Nth space, as the Spaces number keys (⇧⌘1…9 by default).
-    case selectSpace(Int)
+    case renameSpace, previousSpace, nextSpace, searchSpaces
     case newTab, closeTab, renameTab, previousTab, nextTab
     /// tmux's window index: that window on the server, else tab N in a native space.
     case selectWindow(Int)
-    /// herdr's 1…9: the Nth tab, or pane in split layouts, as the Tabs number keys (⌘1…9 by default).
-    case selectTab(Int)
-    case splitRight, splitDown, closePane, breakPane, nextPane, previousPane
+    case splitRight, splitDown, closePane, breakPane, nextPane
     /// tmux's next-layout and even/tiled layouts: the server's in a tmux space, the presets elsewhere.
     case nextLayout, layout(LayoutPreset)
     case nextAttention, previousAttention
-    case detach, toggleSidebar, find, scrollPageUp, paste, shortcuts, settings
+    case detach, find, scrollPageUp, paste, shortcuts
     /// A tmux command for the server, run as this control client: a tmux space only.
     case tmux(String)
 }
@@ -55,43 +35,36 @@ extension PrefixAction {
     /// What the binding does, as the ⌘/ sheet lists it (the menus' words, lower case).
     var title: String {
         switch self {
-        case .newSpace: "new space"
-        case .closeSpace: "close space"
         case .renameSpace: "rename space"
         case .previousSpace: "previous space"
         case .nextSpace: "next space"
         case .searchSpaces: "search spaces"
-        case .selectSpace(let number): "space \(number)"
         case .newTab: "new tab"
         case .closeTab: "close tab"
         case .renameTab: "rename tab"
         case .previousTab: "previous tab"
         case .nextTab: "next tab"
         case .selectWindow(let index): "window \(index)"
-        case .selectTab(let number): "tab \(number)"
         case .splitRight: "split right"
         case .splitDown: "split down"
         case .closePane: "close pane"
         case .breakPane: "move pane to new space"
         case .nextPane: "next pane"
-        case .previousPane: "previous pane"
         case .nextLayout: "next layout"
         case .layout(let preset): "layout: \(preset.title)"
         case .nextAttention: "next attention"
         case .previousAttention: "previous attention"
         case .detach: "detach"
-        case .toggleSidebar: "show or hide the sidebar"
         case .find: "find"
         case .scrollPageUp: "scroll up a page"
         case .paste: "paste"
         case .shortcuts: "this sheet"
-        case .settings: "settings"
         case .tmux(let command): "tmux: \(command)"
         }
     }
 }
 
-/// A key as tmux and herdr name it: the typed character (Shift applied, as in `%` or `X`) or a
+/// A key as tmux names it: the typed character (Shift applied, as in `%` or `X`) or a
 /// named key (Shift as `S-`), plus Option and Control. Command chords are the app's.
 struct PrefixKey: Hashable {
     var name: String
@@ -152,35 +125,6 @@ struct PrefixKey: Hashable {
         else if rest.hasPrefix("F"), let n = Int(rest.dropFirst()), (1...12).contains(n) { name = (shift ? "S-" : "") + rest }
         else if rest.count == 1 { name = shift ? rest.uppercased() : String(rest) }
         else { return nil }
-        self.init(name, option: option, control: control)
-    }
-
-    /// herdr's binding syntax after any `prefix+`: `ctrl+b`, `shift+x`, `alt+1`, `minus`, `tab`.
-    init?(herdr text: String) {
-        var parts = text.split(separator: "+").map(String.init)
-        guard let last = parts.popLast() else { return nil }
-        var option = false, control = false, shift = false
-        for modifier in parts {
-            switch modifier.lowercased() {
-            case "ctrl", "control": control = true
-            case "alt", "option", "opt": option = true
-            case "shift": shift = true
-            default: return nil  // cmd/super chords stay the app's
-            }
-        }
-        let names = ["minus": "-", "comma": ",", "ampersand": "&", "plus": "+", "backtick": "`", "period": ".",
-                     "space": " ", "enter": "Enter", "esc": "Escape", "escape": "Escape",
-                     "left": "Left", "right": "Right", "up": "Up", "down": "Down",
-                     "pageup": "PageUp", "pagedown": "PageDown"]
-        let name: String
-        if last.lowercased() == "tab" { name = shift ? "BTab" : "Tab" }
-        else if let mapped = names[last.lowercased()] { name = shift && mapped.count > 1 ? "S-" + mapped : mapped }
-        else if last.lowercased().hasPrefix("f"), let n = Int(last.dropFirst()), (1...12).contains(n) { name = (shift ? "S-" : "") + "F\(n)" }
-        else if last.count == 1, let character = last.first {
-            // Shifted digits and punctuation depend on the keyboard layout.
-            guard !shift || character.isLetter else { return nil }
-            name = shift ? last.uppercased() : last
-        } else { return nil }
         self.init(name, option: option, control: control)
     }
 
@@ -390,63 +334,6 @@ extension PrefixTable {
         "-r C-Left resize-pane -L", "-r C-Right resize-pane -R",
     ] + (0...9).map { "\($0) select-window -t :=\($0)" })
         .map { "bind-key " + ($0.hasPrefix("-r ") ? "-r -T prefix " + $0.dropFirst(3) : "-T prefix " + $0) })!
-
-    /// herdr's action names that map onto Dispatch, by their config.toml [keys] name.
-    private static let herdrActions: [String: @Sendable (Int?) -> PrefixAction] = [
-        "help": { _ in .shortcuts }, "settings": { _ in .settings }, "detach": { _ in .detach },
-        "workspace_picker": { _ in .searchSpaces }, "goto": { _ in .searchSpaces },
-        "open_notification_target": { _ in .nextAttention }, "previous_agent": { _ in .previousAttention },
-        "next_agent": { _ in .nextAttention }, "new_workspace": { _ in .newSpace }, "rename_workspace": { _ in .renameSpace },
-        "close_workspace": { _ in .closeSpace }, "previous_workspace": { _ in .previousSpace }, "next_workspace": { _ in .nextSpace },
-        "switch_workspace": { .selectSpace($0 ?? 1) }, "new_tab": { _ in .newTab }, "rename_tab": { _ in .renameTab },
-        "previous_tab": { _ in .previousTab }, "next_tab": { _ in .nextTab }, "switch_tab": { .selectTab($0 ?? 1) },
-        "close_tab": { _ in .closeTab }, "cycle_pane_next": { _ in .nextPane }, "cycle_pane_previous": { _ in .previousPane },
-        "split_vertical": { _ in .splitRight }, "split_horizontal": { _ in .splitDown }, "close_pane": { _ in .closePane },
-        "toggle_sidebar": { _ in .toggleSidebar },
-    ]
-
-    /// herdr 0.9.3's default [keys] that map onto Dispatch.
-    private static let herdrDefaultKeys: [String: String] = [
-        "prefix": "ctrl+b", "help": "prefix+?", "settings": "prefix+s", "detach": "prefix+q",
-        "open_notification_target": "prefix+o", "workspace_picker": "prefix+w", "goto": "prefix+g",
-        "new_workspace": "prefix+shift+n", "rename_workspace": "prefix+shift+w", "close_workspace": "prefix+shift+d",
-        "new_tab": "prefix+c", "rename_tab": "prefix+shift+t", "previous_tab": "prefix+p", "next_tab": "prefix+n",
-        "switch_tab": "prefix+1..9", "close_tab": "prefix+shift+x", "cycle_pane_next": "prefix+tab",
-        "cycle_pane_previous": "prefix+shift+tab", "split_vertical": "prefix+v", "split_horizontal": "prefix+minus",
-        "close_pane": "prefix+x", "toggle_sidebar": "prefix+b",
-    ]
-
-    static let herdrDefaults = herdr(config: "")!
-
-    /// herdr's config.toml: its [keys] prefix and prefix+ bindings over the defaults. Direct
-    /// (non-prefix) shortcuts stay with the terminal. Nil when the prefix is one Dispatch cannot see.
-    static func herdr(config: String) -> PrefixTable? {
-        var keys = herdrDefaultKeys, section = ""
-        for raw in config.split(whereSeparator: \.isNewline) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("[") { section = line; continue }
-            guard section == "[keys]", !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { continue }
-            let name = line[..<equals].trimmingCharacters(in: .whitespaces)
-            // The value's first quoted string; a trailing comment may follow.
-            let value = line[line.index(after: equals)...]
-            guard let open = value.firstIndex(of: "\""), let close = value[value.index(after: open)...].firstIndex(of: "\"") else { continue }
-            keys[name] = String(value[value.index(after: open)..<close])
-        }
-        guard let prefixText = keys["prefix"], let prefix = PrefixKey(herdr: prefixText) else { return nil }
-        var bindings: [PrefixKey: PrefixBinding] = [:]
-        for (name, binding) in keys where binding.hasPrefix("prefix+") {
-            guard let action = herdrActions[name] else { continue }
-            let key = String(binding.dropFirst(7))
-            if key.hasSuffix("1..9") {
-                for digit in 1...9 {
-                    if let parsed = PrefixKey(herdr: key.dropLast(4) + String(digit)) { bindings[parsed] = PrefixBinding(action: action(digit)) }
-                }
-            } else if let parsed = PrefixKey(herdr: key) {
-                bindings[parsed] = PrefixBinding(action: action(nil))
-            }
-        }
-        return PrefixTable(prefix: prefix, bindings: bindings)
-    }
 }
 
 extension LayoutPreset {

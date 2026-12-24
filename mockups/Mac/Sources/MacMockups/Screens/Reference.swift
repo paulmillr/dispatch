@@ -133,7 +133,7 @@ enum Sample {
         .prompt(failed: true),
     ]
 
-    /// A tab named "server" (the herdr pair): the app's dev server and its requests, status codes coloured.
+    /// A tab named "server" (Landing's L3): the app's dev server and its requests, status codes coloured.
     static let server: [TermLine] = [
         .prompt("swift run Server"),
         "Building for debugging...",

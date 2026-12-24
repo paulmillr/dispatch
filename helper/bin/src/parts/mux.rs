@@ -91,7 +91,7 @@ impl Client {
         (self.login.get()==Some(pane)&&native.panes.get(&pane).is_some_and(|p|p.owned()&&p.ended.is_none())).then_some(pane)
     }
     pub(crate) fn permits(&self,helper:&Helper,kind:api::MuxKind)->bool{
-        let capability=match kind{api::MuxKind::TMUX=>api::permission_capability_names::TMUX_PANE,api::MuxKind::HERDR=>api::permission_capability_names::HERDR_RPC,_=>return false};
+        let capability=match kind{api::MuxKind::TMUX=>api::permission_capability_names::TMUX_PANE,_=>return false};
         crate::parts::permission::permits(&helper.policy(),capability)
     }
     pub fn allows(&self,helper:&Helper,native:&crate::native::Native,node:u16)->bool{
@@ -99,7 +99,6 @@ impl Client {
         let login=self.terminal(native);
         if login==Some(node){return true}
         if native.tmux.backend(node,&native.model).is_some(){return self.permits(helper,api::MuxKind::TMUX)||login.is_some_and(|pane|native.tmux.owns(pane,node,&native.model))}
-        if native.herdr.as_ref().is_some_and(|h|h.backend(node,&native.model).is_some()){return self.permits(helper,api::MuxKind::HERDR)}
         crate::parts::permission::permits(&helper.policy(),api::permission_capability_names::SHELL_LIFECYCLE)&&native.model.node(node).is_some()
     }
     pub fn find(&self,native:&crate::native::Native,key:&str)->Option<u16>{
@@ -123,7 +122,6 @@ struct State {
     /// Its backend is lost (a tmux backend whose control clients were cut off, or ended with nothing left): the receiver
     /// was told it is gone after the last tree it showed, until a client runs again and its tree is sent anew.
     gone: bool,
-    retired: bool,
     /// `busy.omitted` in its open: its panes' `busy` is left out (`quiet`).
     unjudged: bool,
 }
@@ -319,7 +317,7 @@ fn discard(object: u32, out: &mut Out) {
 #[cfg(feature = "local")]
 impl State {
     fn new(backend: Option<u16>, version: u64) -> State {
-        State { terminal:false,backend, pane: None, version: 0, value: None, pieces: state::State::new(version, &[]), resend: Resend::default(), paused: false, gone: false, retired:false, unjudged:false }
+        State { terminal:false,backend, pane: None, version: 0, value: None, pieces: state::State::new(version, &[]), resend: Resend::default(), paused: false, gone: false, unjudged:false }
     }
 
     fn update(&self, object: u32) -> api::MuxValue {
@@ -347,11 +345,10 @@ impl State {
         }
     }
 
-    fn observe(&mut self, object:u32, value:Value, gone:bool, retired:bool, now:u64, out:&mut Out) {
-        if gone&&self.gone&&(!retired||self.retired){return}
+    fn observe(&mut self, object:u32, value:Value, gone:bool, now:u64, out:&mut Out) {
+        if gone&&self.gone{return}
         if self.value.as_ref()!=Some(&value){self.publish(object,value,now,out);}
         if gone{self.vanish(object,now,out);}
-        self.retired=retired;
     }
 
     /// Its backend went offline: gone (StateGone), past every version sent, so its next value is newer than the gone. It
@@ -411,10 +408,10 @@ pub struct Mux {
     #[cfg(feature="local")] resolving:BTreeMap<u16,(api::SshProcess,api::SshDestination,Option<crate::ssh::Configuration>)>,
     #[cfg(feature="local")] closing:bool,
     #[cfg(feature="local")] configured:BTreeMap<u16,(api::SshProcess,Vec<String>)>,
-    /// Each tmux or herdr pane as last checked: what named it (its server's and shell's pids, herdr's pair, its tty) and
+    /// Each tmux pane as last checked: what named it (its server's and shell's pids, its tty) and
     /// the shell it verified (the shell a descendant of that server), or when the check failed. While the same names
     /// stand, a verified pane's sample reads the shell alone and a refused one is checked again only after `RECHECK`
-    /// (upstream identifies a pane once): every pane's walk to its server every sample read a herdr server hundreds of
+    /// (upstream identifies a pane once): every pane's walk to its server every sample read the server hundreds of
     /// times a second.
     #[cfg(feature="local")] verified:BTreeMap<u16,(Checked,Result<api::SshProcess,u64>)>,
     /// What the last read of the processes on the panes' terminals was read by (`discover`), and what it read.
@@ -447,7 +444,7 @@ impl Mux {
             C::Have(p)=>self.states.get(&p.object).is_some_and(|s|s.backend.is_none_or(|id|owned(id)||(id==native.backend&&self.client.terminal(&native).is_some_and(|pane|s.pane.is_none_or(|id|id==pane))))),
             C::GetHashes(p)=>self.states.get(&p.object).is_some_and(|s|s.backend.is_none_or(|id|owned(id)||(id==native.backend&&self.client.terminal(&native).is_some_and(|pane|s.pane.is_none_or(|id|id==pane))))),
             C::Cancel(p)=>self.states.get(&p.object).is_some_and(|s|s.backend.is_none_or(|id|owned(id)||(id==native.backend&&self.client.terminal(&native).is_some_and(|pane|s.pane.is_none_or(|id|id==pane))))),
-            C::Claim(p)=>!p.enabled||self.client.permits(&self.helper,p.kind),C::Find(p)=>self.client.permits(&self.helper,p.kind)||(!self.closing&&p.kind==api::MuxKind::TMUX&&self.client.find(&native,&p.key).is_some()),C::Release(p)=>self.client.permits(&self.helper,p.kind),
+            C::Claim(p)=>!p.enabled||p.kind!=api::MuxKind::TMUX||self.client.permits(&self.helper,p.kind),C::Find(p)=>self.client.permits(&self.helper,p.kind)||(!self.closing&&p.kind==api::MuxKind::TMUX&&self.client.find(&native,&p.key).is_some()),C::Release(p)=>self.client.permits(&self.helper,p.kind),
             C::Create(p)if p.login==Some(true)&&p.parent==0&&p.axis.is_none()&&!p.detached=>self.client.login.get().is_none(),
             C::Startup(_)|C::Claimed(_)=>true,
             // A node that ended meanwhile is no one's: the command is gone (below), not refused.
@@ -460,16 +457,14 @@ impl Mux {
         let bindings=self.helper.chat().borrow().bindings(&native);
         {let crate::native::Native{tmux,model,..}=&mut *native;tmux.factory(model);}
         let hidden=self.handoff.iter().filter(|(pane,gateway)|native.tmux.hiding(self.source)&&native.panes.get(pane).is_some_and(|p|(p.creator==Some(self.source)||native.login(self.source)==Some(**pane))&&p.identity.as_ref()==Some(&gateway.identity))&&gateway.targets.values().any(|target|target.seen)).map(|(pane,_)|*pane).collect::<BTreeSet<_>>();
-        let listed:Vec<_>=native.model.nodes().iter().filter_map(|(&id,n)|{let mux::Body::Backend(b)=&n.body else{return None};if !native.tmux.visible(id)||(!self.client.allows(&self.helper,&native,id)&&!(id==native.backend&&self.client.terminal(&native).is_some())){return None}Some(api::MuxBackend{id,kind:match b.kind.as_str(){"tmux"=>api::MuxKind::TMUX,"herdr"=>api::MuxKind::HERDR,_=>api::MuxKind::NATIVE},name:b.label.clone(),external:b.external,default:id==native.backend,policy:if b.external{api::MuxPolicy::DETACH}else{api::MuxPolicy::PROMPT},target:native.tmux.key(id).or_else(||native.herdr.as_ref().and_then(|h|h.key(id))),..Default::default()})}).collect();
+        let listed:Vec<_>=native.model.nodes().iter().filter_map(|(&id,n)|{let mux::Body::Backend(b)=&n.body else{return None};if !native.tmux.visible(id)||(!self.client.allows(&self.helper,&native,id)&&!(id==native.backend&&self.client.terminal(&native).is_some())){return None}Some(api::MuxBackend{id,kind:match b.kind.as_str(){"tmux"=>api::MuxKind::TMUX,_=>api::MuxKind::NATIVE},name:b.label.clone(),external:b.external,default:id==native.backend,policy:if b.external{api::MuxPolicy::DETACH}else{api::MuxPolicy::PROMPT},target:native.tmux.key(id),..Default::default()})}).collect();
         let mut multiplexers=vec![api::MuxMultiplexer{kind:api::MuxKind::NATIVE,..Default::default()}];
         multiplexers.extend(native.tmux.advertised(listed.iter().any(|b|b.kind==api::MuxKind::TMUX&&b.target.is_some())));
-        multiplexers.extend(native.herdr.iter().filter_map(|h|h.advertised()));
         let backends=api::MuxBackends{failure:native.startup_failure.clone(),multiplexers,backends:listed};
-        let catalog_ready=native.tmux.catalog_ready()&&native.herdr.as_ref().is_none_or(|h|h.catalog_ready());
+        let catalog_ready=native.tmux.catalog_ready();
         for (object,state) in &mut self.states {
             if state.backend.is_none()&&state.pane.is_none()&&!catalog_ready{continue}
             if state.backend.is_none()&&native.startup.searching(){continue}
-            if state.backend.is_some_and(|backend|native.herdr.as_ref().is_some_and(|herdr|herdr.relocating(backend))){continue}
             let mut empty=false;
             let value=if let Some(backend)=state.backend{
                 let pane=if backend==native.backend&&!self.client.permits(&self.helper,api::MuxKind::TMUX){self.client.terminal(&native)}else{state.pane};let mut value=tree(&native,backend,self.source,pane,&self.terminals,&self.links.borrow().origins,&self.scopes,&hidden);
@@ -496,7 +491,7 @@ impl Mux {
                 }
                 Value::Tree(value)
             }else{Value::Backends(backends.clone())};
-            // A tmux or herdr backend whose control clients (herdr: sources) ended is gone (after the tree it shows now) until a client runs again
+            // A tmux backend whose control clients ended is gone (after the tree it shows now) until a client runs again
             // once nothing more is known of it (a client cut off) or nothing is left (a clean end, its server has no
             // session or retained window); after a clean end with something left it stays available, its tree followed.
             // A tmux client detached on purpose (its %exit: a typed `tmux detach`) took its sessions with it, as upstream's
@@ -510,9 +505,8 @@ impl Mux {
                 },
                 value=>value,
             };
-            let gone=state.backend.and_then(|backend|native.tmux.offline(backend).or_else(||native.herdr.as_ref()?.offline(backend))).is_some_and(|clean|!clean||empty);
-            let retired=empty&&state.backend.is_some_and(|backend|native.herdr.as_ref().is_some_and(|h|h.replaced(backend)));
-            state.observe(*object,value,gone,retired,now,out);
+            let gone=state.backend.and_then(|backend|native.tmux.offline(backend)).is_some_and(|clean|!clean||empty);
+            state.observe(*object,value,gone,now,out);
             self.version=self.version.max(state.pieces.version()).max(state.version);
         }
     }
@@ -526,15 +520,13 @@ impl Mux {
         let panes=native.model.nodes().iter().filter(|(id,_)|native.detached.get(id).is_none_or(|owner|*owner==self.source)).filter_map(|(id,node)|{
             let mux::Body::Pane(pane)=&node.body else{return None};Some((*id,pane.tty.clone()))
         }).collect::<Vec<_>>();
-        let shells=panes.iter().filter_map(|(id,_)|native.herdr.as_ref()?.process(*id).map(|process|(*id,process))).collect::<BTreeMap<_,_>>();
         drop(native);
         let args=value::list(panes.iter().map(|(id,path)|value::list(vec![value::unsigned((*id).into()),value::text(path)])).collect()).encoded();
         // The panes' terminals (cheap: one metadata read each); the processes on them only when a job may have changed.
         let bytes=self.helper.tape().call(&format!("mux/{}/ssh",self.source),"terminals",args,||{
             let files=panes.iter().filter_map(|(id,path)|std::fs::metadata(path).ok().map(|meta|(*id,(path,meta)))).collect::<BTreeMap<_,_>>();
             let mut terminals=files.iter().map(|(id,(_,meta))|(*id,meta.rdev() as u32 as u64)).filter(|(_,tty)|*tty!=0).collect::<BTreeMap<_,_>>();
-            terminals.extend(shells.iter().filter(|(_,(_,shell))|shell.tty!=0).map(|(id,(_,shell))|(*id,shell.tty)));
-            terminals.retain(|id,_|shells.contains_key(id)||files.get(id).is_some_and(|(path,before)|std::fs::metadata(path).is_ok_and(|after|(before.dev(),before.ino(),before.rdev())==(after.dev(),after.ino(),after.rdev()))));
+            terminals.retain(|id,_|files.get(id).is_some_and(|(path,before)|std::fs::metadata(path).is_ok_and(|after|(before.dev(),before.ino(),before.rdev())==(after.dev(),after.ino(),after.rdev()))));
             Ok(value::list(terminals.iter().map(|(id,tty)|value::list(vec![value::unsigned((*id).into()),value::unsigned(*tty)])).collect()).encoded())
         })?;
         let owned=value::read(&bytes)?;
@@ -543,26 +535,18 @@ impl Mux {
             let id=row.next().and_then(View::unsigned).and_then(|id|u16::try_from(id).ok()).ok_or(std::io::ErrorKind::InvalidData)?;
             let tty=row.next().and_then(View::unsigned).ok_or(std::io::ErrorKind::InvalidData)?;Ok((id,tty))
         }).collect::<std::io::Result<_>>()?;
-        // Each tmux or herdr pane's foreground job as its check samples it: the group and that group's leader.
+        // Each tmux pane's foreground job as its check samples it: the group and that group's leader.
         let mut jobs=BTreeMap::new();
         // A control response's pane PID becomes local only through its physical owner and actual tty.
         // Remote and unprovable process tuples remain observations of that backend, never local child owners.
-        enum Authority { Terminal(api::SshProcess,String), Process(api::SshProcess,crate::process::Snapshot) }
         for (&id,tty) in &self.terminals{
             let owner=self.helper.native();let mut native=owner.borrow_mut();
-            let tmux=native.tmux.backend(id,&native.model).is_some();
-            let herdr=native.herdr.as_ref().is_some_and(|h|h.backend(id,&native.model).is_some());
-            if !tmux&&!herdr{continue}
-            let tuple=if tmux{
-                native.tmux.owned(id).and_then(|(server,pid)|native.panes.get(&id).map(|pane|(server.pid,pid,Some(Authority::Terminal(server,pane.tty.clone())),None)))
-                    .or_else(||native.tmux.process(id).and_then(|(origin,tuple)|native.panes.get(&origin).filter(|p|p.owned()).and_then(|p|p.pid()).map(|carrier|(tuple.server,tuple.pid,None,Some((carrier,tuple.client))))))
-            }else{
-                shells.get(&id).map(|(server,shell)|(server.pid,shell.process.pid,Some(Authority::Process(server.clone(),shell.clone())),None))
-            };
+            if native.tmux.backend(id,&native.model).is_none(){continue}
+            let tuple=native.tmux.owned(id).and_then(|(server,pid)|native.panes.get(&id).map(|pane|(server.pid,pid,Some((server,pane.tty.clone())),None)))
+                    .or_else(||native.tmux.process(id).and_then(|(origin,tuple)|native.panes.get(&origin).filter(|p|p.owned()).and_then(|p|p.pid()).map(|carrier|(tuple.server,tuple.pid,None,Some((carrier,tuple.client))))));
             let Some((server,pid,authenticated,carrier))=tuple else{if let Some(pane)=native.panes.get_mut(&id){pane.unobserve();}continue};
-            // What names the pane now (herdr's pair too), and what its check under the same names found before.
-            let named=if herdr{shells.get(&id).map(|(server,shell)|(server.clone(),shell.process.clone()))}else{None};
-            let checked=(server,pid,named.clone(),*tty);
+            // What names the pane now, and what its check under the same names found before.
+            let checked=(server,pid,*tty);
             let before=self.verified.get(&id).filter(|(names,_)|*names==checked).map(|(_,shell)|shell.clone());
             if let Some(Err(at))=before&&now<at.saturating_add(RECHECK){if let Some(pane)=native.panes.get_mut(&id){pane.unobserve();}continue}
             let known=before.and_then(Result::ok);
@@ -578,17 +562,14 @@ impl Mux {
                 }
                 let server=observed.sample(server)?;let pane=observed.sample(pid)?;
                 if server.uid!=uid||pane.uid!=uid||pane.tty!=*tty||pane.process.pid==server.process.pid{return Err(std::io::ErrorKind::PermissionDenied.into())}
-                if let Some(authority)=&authenticated{
-                    let expected=match authority{
-                        Authority::Terminal(server,path)=>{if native.panes.get(&id).is_none_or(|p|p.tty!=*path){return Err(std::io::ErrorKind::PermissionDenied.into())}server},
-                        Authority::Process(server,shell)=>{if pane.process!=shell.process||pane.uid!=shell.uid||pane.tty!=shell.tty{return Err(std::io::ErrorKind::PermissionDenied.into())}server},
-                    };
+                if let Some((expected,path))=&authenticated{
+                    if native.panes.get(&id).is_none_or(|p|p.tty!=*path){return Err(std::io::ErrorKind::PermissionDenied.into())}
                     if server.process!=*expected||!crate::process::descendant_with(&pane.process,&server.process,uid,|pid|observed.sample(pid))?{return Err(std::io::ErrorKind::PermissionDenied.into())}
                 }
                 if let Some((carrier,client))=carrier{
                     observed.controller(uid,&server,carrier,client,Some(pane.parent))?;
                 }
-                // The server is the same while its parent changes (the client that started it ended: herdr Endpoint::verify).
+                // The server is the same while its parent changes (the client that started it ended).
                 if observed.sample(server.process.pid).map(|again|(again.process,again.uid))?!=(server.process.clone(),server.uid)||observed.sample(pane.process.pid)?!=pane{return Err(std::io::ErrorKind::NotFound.into())}
                 Ok((pane,uid))
             })();
@@ -603,7 +584,7 @@ impl Mux {
         }
         self.verified.retain(|pane,_|self.terminals.contains_key(pane));
         // The processes on the panes' terminals, read again only when what could have changed them did: the terminals,
-        // a tmux or herdr pane's foreground job, an owned pane's programs, or a borrowed pane's output. A launcher
+        // a tmux pane's foreground job, an owned pane's programs, or a borrowed pane's output. A launcher
         // can start a child in its own foreground group; that child's first output must invalidate the old membership.
         let (looked,paced)={let owner=self.helper.native();let mut native=owner.borrow_mut();let paced=native.paced()?;
             let (owned,borrowed):(Vec<_>,Vec<_>)=self.terminals.keys().filter_map(|id|native.panes.get(id).map(|p|(*id,p))).partition(|(_,p)|p.owned());
@@ -715,11 +696,10 @@ fn targets(command:&api::command::Mux)->(Option<u16>,Vec<u16>){
     }
 }
 
-/// What names a tmux or herdr pane for its check (parts/mux.rs `discover`): its server's pid, its shell's, herdr's pair
-/// (server, shell), its tty.
+/// What names a tmux pane for its check (parts/mux.rs `discover`): its server's pid, its shell's, its tty.
 #[cfg(feature="local")]
-type Checked=(u32,u32,Option<(api::SshProcess,api::SshProcess)>,u64);
-/// What reads the processes on the panes' terminals again (`discover`): the terminals, each tmux or herdr pane's
+type Checked=(u32,u32,u64);
+/// What reads the processes on the panes' terminals again (`discover`): the terminals, each tmux pane's
 /// foreground job (its terminal, group and the group's leader), each owned pane's programs generation; and, at most once
 /// in native::PACE, each borrowed pane's output.
 #[cfg(feature="local")]
@@ -746,11 +726,11 @@ fn quiet(tree:&mut api::MuxTree){for pane in tree.sessions.iter_mut().flat_map(|
 fn tree(native:&crate::native::Native,backend:u16,source:u64,pane:Option<u16>,terminals:&BTreeMap<u16,u64>,origins:&BTreeMap<u64,crate::ssh::Origin>,scopes:&BTreeMap<u16,(api::SshProcess,api::SshDestination)>,hidden:&BTreeSet<u16>)->api::MuxTree {
     use mux::Body;let model=&native.model;
     let retained=native.tmux.retained(backend,model);
-    let key=native.tmux.key(backend).or_else(||native.herdr.as_ref().and_then(|h|h.key(backend)));
+    let key=native.tmux.key(backend);
     let Some(Body::Backend(backend))=model.node(backend).map(|n|&n.body) else{return Default::default()};
     let alerts=|flags|api::MuxAlerts{activity:flags&mux::ACTIVITY!=0,bell:flags&mux::BELL!=0,attention:flags&mux::ATTENTION!=0,..Default::default()};
     // A native terminal's key as upstream 2dc162c9 native mux.rs names it: native/N, its number among the terminals.
-    let target=|id|native.tmux.key(id).or_else(||native.herdr.as_ref().and_then(|h|h.key(id))).or_else(||native.panes.get(&id).and_then(|p|p.number).map(|n|format!("native/{n}")));
+    let target=|id|native.tmux.key(id).or_else(||native.panes.get(&id).and_then(|p|p.number).map(|n|format!("native/{n}")));
     let sessions=backend.sessions.iter().filter_map(|sid|{
         let Body::Session(session)=&model.node(*sid)?.body else{return None};
         let windows=session.windows.iter().filter_map(|wid|{
@@ -762,7 +742,7 @@ fn tree(native:&crate::native::Native,backend:u16,source:u64,pane:Option<u16>,te
             let panes=ids.iter().copied().filter_map(|id|{
                 let Body::Pane(value)=&model.node(id)?.body else{return None};
                 let ssh=terminals.get(&id).and_then(|tty|origins.get(tty));
-                Some(api::MuxPane{id,ssh:ssh.map(|origin|api::MuxSsh{destination:origin.destination.clone(),route:origin.route,process:origin.route.is_none().then(||origin.owner.clone()).flatten()}).or_else(||scopes.get(&id).map(|(process,destination)|api::MuxSsh{destination:destination.clone(),route:None,process:Some(process.clone())})),title:value.title.clone(),directory:(!value.directory.is_empty()&&value.directory.len()<=DIRECTORY).then(||value.directory.as_bytes().to_vec()),cols:value.cols,rows:value.rows,alerts:alerts(value.flags),chat:value.chat.and_then(|c|c.try_into().ok()),detached:value.detached,client:native.tmux.client(id).or_else(||native.herdr.as_ref().and_then(|h|h.client(id))),target:target(id),busy:native.panes.get(&id).and_then(|p|p.busy),hidden:hidden.contains(&id)||native.tmux.hidden(source,id)||ssh.is_some_and(|origin|origin.hidden),foreground:native.panes.get(&id).map_or_else(Vec::new,|p|p.programs.clone()),..Default::default()})
+                Some(api::MuxPane{id,ssh:ssh.map(|origin|api::MuxSsh{destination:origin.destination.clone(),route:origin.route,process:origin.route.is_none().then(||origin.owner.clone()).flatten()}).or_else(||scopes.get(&id).map(|(process,destination)|api::MuxSsh{destination:destination.clone(),route:None,process:Some(process.clone())})),title:value.title.clone(),directory:(!value.directory.is_empty()&&value.directory.len()<=DIRECTORY).then(||value.directory.as_bytes().to_vec()),cols:value.cols,rows:value.rows,alerts:alerts(value.flags),chat:value.chat.and_then(|c|c.try_into().ok()),detached:value.detached,client:native.tmux.client(id),target:target(id),busy:native.panes.get(&id).and_then(|p|p.busy),hidden:hidden.contains(&id)||native.tmux.hidden(source,id)||ssh.is_some_and(|origin|origin.hidden),foreground:native.panes.get(&id).map_or_else(Vec::new,|p|p.programs.clone()),..Default::default()})
             }).collect();
             let paths=window.layout.as_ref().map(mux::Layout::paths).unwrap_or_default();
             let active=window.active.filter(|id|ids.contains(id)).or_else(||ids.first().copied());
@@ -824,17 +804,6 @@ impl Part for Mux {
             if !self.client.permits(&self.helper,p.kind){if let Some(id)=self.client.find(&native,&p.key){return out.result(0,call,Outcome::Ok(api::MuxFound{id}.encoded()))}return out.error(0,call,"permission_denied: the owned tmux source ended")}
             if let Err(error)=native.tmux.find(self.source,call,&p.key){out.error(0,call,error)}else{self.finding.insert(call,p.key.clone());}return
         }
-        if let api::command::Mux::Find(p)=&command&&p.kind==api::MuxKind::HERDR{
-            let owner=self.helper.native();let mut native=owner.borrow_mut();
-            let result=native.herdr.as_mut().ok_or_else(||"the Herdr controller is not available".to_owned()).and_then(|h|h.find(self.source,call,&p.key,now));
-            if let Err(error)=result{out.error(0,call,error)}return
-        }
-        if let api::command::Mux::Release(p)=&command{
-            if p.kind!=api::MuxKind::HERDR{return out.error(0,call,"this multiplexer has no retained launcher release")}
-            let owner=self.helper.native();let mut native=owner.borrow_mut();
-            let result=native.herdr.as_mut().ok_or_else(||"the Herdr controller is not available".to_owned()).and_then(|h|h.release_launcher(self.source,call,p.origin));
-            if let Err(error)=result{out.error(0,call,error)}return
-        }
         if let api::command::Mux::Create(p)=&command{
             let owner=self.helper.native();let mut native=owner.borrow_mut();
             if native.tmux.is_factory(p.parent){
@@ -856,11 +825,6 @@ impl Part for Mux {
         if let Some(node)=checked&&self.helper.native().borrow().model.node(node).is_none(){return out.result(0,call,Outcome::Gone)}
         if let api::command::Mux::Kill(p)=&command{let owner=self.helper.native();let mut native=owner.borrow_mut();if let Some(id)=native.pane(p.node).filter(|id|native.detached.contains_key(id)||native.login(self.source)==Some(*id)){match native.hangup(id){Ok(())=>out.result(0,call,Outcome::Ok(Vec::new())),Err(error)=>out.error(0,call,error)}return}}
         if let Some(node)=node{let owner=self.helper.native();let mut native=owner.borrow_mut();if native.tmux.backend(node,&native.model).is_some(){if matches!(&command,api::command::Mux::Create(p) if p.detached){return out.error(0,call,"a detached terminal requires the native backend")}let prepared=if let api::command::Mux::Create(p)=&command{match native.prepare(p.command.as_deref(),&self.helper.integration()){Ok(command)=>Some(command),Err(error)=>return out.error(0,call,error.to_string())}}else{None};let carrier=(!self.client.permits(&self.helper,api::MuxKind::TMUX)).then(||self.client.terminal(&native)).flatten();let crate::native::Native{tmux,model,..}=&mut *native;let result=tmux.submit(self.source,call,command,node,model,prepared,carrier);if let Err(error)=result{out.error(0,call,error);}return}}
-        if let Some(node)=node{let owner=self.helper.native();let mut native=owner.borrow_mut();if native.herdr.as_ref().is_some_and(|h|h.backend(node,&native.model).is_some()){// Only a created pane names an environment (command.rs plan): no other command prepares a shell.
-let environment=if matches!(&command,api::command::Mux::Create(_)){match native.herdr(){Ok(environment)=>environment,Err(error)=>return out.error(0,call,error.to_string())}}else{Vec::new()};
-// An ordinary terminal (no command of the app's) starts the helper's login shell, as a tmux one does (command.rs plan).
-let shell=if let api::command::Mux::Create(p)=&command&&p.command.is_none(){match native.herdr_shell(&self.helper.integration()){Ok(shell)=>Some(shell),Err(error)=>return out.error(0,call,error.to_string())}}else{None};
-let mut herdr=native.herdr.take().expect("known herdr controller");let result=herdr.submit(self.source,call,&command,node,&mut native.model,&environment,shell.as_ref());native.herdr=Some(herdr);if let Err(error)=result{out.error(0,call,error)}return}}
         if let api::command::Mux::Focus(p)=&command&&let Some(node)=p.pane{
             let owner=self.helper.native();let native=owner.borrow();
             // A pane without its owned native terminal is gone; a container without panes yet is still focused.
@@ -907,9 +871,9 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
                 if let Some(features)=&p.features{self.helper.native().borrow_mut().tmux.features(features);}
                 let mut pane=None;
                 let backend=match p.key{
-                    MuxKey::Backends=>{if let Some(herdr)=self.helper.native().borrow_mut().herdr.as_mut(){herdr.request();}None},
+                    MuxKey::Backends=>None,
                     MuxKey::Backend(b)=>{if !self.helper.native().borrow().model.node(b.id).is_some_and(|n|matches!(n.body,mux::Body::Backend(_))){return Err("the backend is not known".into())}Some(b.id)},
-                    MuxKey::Pane(p)=>{let owner=self.helper.native();let native=owner.borrow();if !native.model.node(p.id).is_some_and(|n|matches!(n.body,mux::Body::Pane(_))){return Err("the pane is not known".into())}if native.detached.get(&p.id).is_some_and(|source|*source!=self.source){return Err("the detached terminal belongs to another client".into())}pane=Some(p.id);Some(native.tmux.backend(p.id,&native.model).or_else(||native.herdr.as_ref().and_then(|h|h.backend(p.id,&native.model))).unwrap_or(native.backend))},
+                    MuxKey::Pane(p)=>{let owner=self.helper.native();let native=owner.borrow();if !native.model.node(p.id).is_some_and(|n|matches!(n.body,mux::Body::Pane(_))){return Err("the pane is not known".into())}if native.detached.get(&p.id).is_some_and(|source|*source!=self.source){return Err("the detached terminal belongs to another client".into())}pane=Some(p.id);Some(native.tmux.backend(p.id,&native.model).unwrap_or(native.backend))},
                     _=>return Err("the mux key is not supported".into()),
                 };
                 discard(p.object,out);let mut state=State::new(backend,self.version);state.pane=pane;state.unjudged=p.features.iter().flatten().any(|f|f=="busy.omitted");state.terminal=pane.is_some_and(|pane|self.client.owns(&self.helper,pane))||backend.is_some_and(|id|{let owner=self.helper.native();let native=owner.borrow();self.client.allows(&self.helper,&native,id)||(id==native.backend&&self.client.terminal(&native).is_some())});self.states.insert(p.object,state);Ok(Vec::new())
@@ -919,7 +883,8 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
             api::command::Mux::GetHashes(p)=>{self.sync(state::Command::GetHashes(p),now,out);Ok(Vec::new())},
             api::command::Mux::Cancel(p)=>{self.sync(state::Command::Cancel(p),now,out);Ok(Vec::new())},
             api::command::Mux::Claim(p) if p.kind==api::MuxKind::TMUX=>{self.helper.native().borrow_mut().tmux.claim(self.source,p.enabled,p.close_launching);Ok(Vec::new())},
-            api::command::Mux::Claim(p) if p.kind==api::MuxKind::HERDR=>{if let Some(herdr)=self.helper.native().borrow_mut().herdr.as_mut(){herdr.claim(self.source,p.enabled,p.close_launching);}Ok(Vec::new())},
+            // A multiplexer this helper does not know has nothing to claim.
+            api::command::Mux::Claim(_)=>Ok(Vec::new()),
             // Not mux.show: only how soon its states go (pty part), on this helper's clock.
             api::command::Mux::Read(p)=>{let owner=self.helper.native();let mut native=owner.borrow_mut();if !native.panes.contains_key(&p.pane){return Err("the native pane is not known".into())}native.shown.follow(p.pane,now);Ok(Vec::new())},
             api::command::Mux::Create(p)=>{
@@ -1048,7 +1013,7 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
                     Some(api::Command::Mux(api::command::Mux::Claimed(p)))=>(p.capability,p.kind,None),
                     _=>return Ok(Outcome::Unsupported),
                 };
-                let key=match kind{api::MuxKind::HERDR=>"herdr",api::MuxKind::TMUX=>"tmux",_=>return Ok(Outcome::Unsupported)};
+                let key=match kind{api::MuxKind::TMUX=>"tmux",_=>return Ok(Outcome::Unsupported)};
                 if capability.len()!=request.capability.len()||capability.iter().zip(&request.capability).fold(0u8,|difference,(a,b)|difference|(a^b))!=0{return Err(std::io::ErrorKind::PermissionDenied.into())}
                 let owner=self.helper.native();let mut native=owner.borrow_mut();let context=native.startup.context()?;
                 let observed=crate::process::observed::Observed::new(self.helper.tape(),format!("mux/{}/startup/{}",self.source,request.connection));
@@ -1058,7 +1023,7 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
                 if args.get(1).map(String::as_str)!=Some("launch")||args.get(2).map(String::as_str)!=Some(key)||!observed.sample(request.source.pid)?.same(&sample){return Err(std::io::ErrorKind::PermissionDenied.into())}
                 // Upstream 2dc162c9 helper.rs launch: an unclaimed or unpermitted (login::permits) multiplexer runs as typed.
                 let Some(failure)=failure else{
-                    let enabled=if kind==api::MuxKind::HERDR{native.herdr.as_ref().is_none_or(|herdr|herdr.taking())}else{native.tmux.taking()};
+                    let enabled=native.tmux.taking();
                     return Ok(Outcome::Ok(api::MuxClaimed{enabled:enabled&&self.client.permits(&self.helper,kind)}.encoded()))
                 };
                 let position=native.startup_failure.as_ref().map_or(Some(1),|old|old.position.checked_add(1)).ok_or(std::io::ErrorKind::InvalidData)?;
@@ -1086,7 +1051,7 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
             }
         }
         for token in inspected{self.inspecting.remove(&token);}
-        self.values(now,out);let completed={let owner=self.helper.native();let mut native=owner.borrow_mut();let mut completed=native.tmux.take(self.source);if let Some(herdr)=native.herdr.as_mut(){completed.extend(herdr.take(self.source).into_iter().map(|(call,result)|(call,result.map_or_else(Outcome::Error,Outcome::Ok))));}completed};for (call,result) in completed{
+        self.values(now,out);let completed={let owner=self.helper.native();let mut native=owner.borrow_mut();native.tmux.take(self.source)};for (call,result) in completed{
             if let Some(mut params)=self.starting.remove(&call)&&let Outcome::Ok(bytes)=&result&&let Some(found)=api::MuxFound::decode(bytes){
                 let owner=self.helper.native();let mut native=owner.borrow_mut();params.parent=found.id;
                 let result=(||{let prepared=native.prepare(params.command.as_deref(),&self.helper.integration()).map_err(|e|e.to_string())?;
@@ -1097,7 +1062,7 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
     #[cfg(feature="local")]
     fn cancel(&mut self,call:u64,_now:u64,out:&mut Out)->bool{
         let owner=self.helper.native();let mut native=owner.borrow_mut();
-        if native.herdr.as_mut().is_some_and(|herdr|herdr.cancel(self.source,call))||native.tmux.cancel(self.source,call){self.finding.remove(&call);self.starting.remove(&call);out.error(0,call,"cancelled");return true}
+        if native.tmux.cancel(self.source,call){self.finding.remove(&call);self.starting.remove(&call);out.error(0,call,"cancelled");return true}
         self.finding.remove(&call).is_some()
     }
     #[cfg(feature="local")]
@@ -1106,7 +1071,7 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
         // its close is always a reset, and leaves the endpoint accepting.
         let reason=if self.client.viewer.is_some(){crate::parts::Close::Reset}else{native.hooks.pause();reason};
         // An app that leaves for good ends every tmux client; a reset keeps them for the app that comes back.
-        if reason==crate::parts::Close::End{native.tmux.leave();}Ok(self.resolving.is_empty()&&self.inspecting.is_empty()&&!native.tmux.closing(self.source)&&!native.herdr.as_ref().is_some_and(|h|h.closing(self.source)))}
+        if reason==crate::parts::Close::End{native.tmux.leave();}Ok(self.resolving.is_empty()&&self.inspecting.is_empty()&&!native.tmux.closing(self.source))}
     #[cfg(feature="local")]
     fn release(&mut self,reason:crate::parts::Close,now:u64,_out:&mut Out)->std::io::Result<bool>{
         let owner=self.helper.native();let mut native=owner.borrow_mut();
@@ -1117,7 +1082,7 @@ let mut herdr=native.herdr.take().expect("known herdr controller");let result=he
         match reason{crate::parts::Close::End if self.client.viewer.is_none()=>native.release(now),_=>Ok(true)}
     }
     #[cfg(feature="local")]
-    fn end(&mut self,_now:u64){let owner=self.helper.native();let mut native=owner.borrow_mut();native.orphan(self.source);native.tmux.release(self.source);if let Some(herdr)=native.herdr.as_mut(){herdr.release(self.source);}self.states.clear();self.receiver=Receiver::default();}
+    fn end(&mut self,_now:u64){let owner=self.helper.native();let mut native=owner.borrow_mut();native.orphan(self.source);native.tmux.release(self.source);self.states.clear();self.receiver=Receiver::default();}
 }
 
 #[cfg(all(test, feature = "local"))]

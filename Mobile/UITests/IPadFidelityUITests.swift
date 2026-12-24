@@ -22,7 +22,7 @@ final class IPadFidelityUITests: XCTestCase {
     /// draw.
     static let sample = ["-DispatchTabsSample", "YES", "-DispatchSpacesMockup", "P1", "-DispatchHardwareKeyboard", "YES"]
     static let touch = ["-DispatchTabsSample", "YES", "-DispatchSpacesMockup", "P1", "-DispatchHardwareKeyboard", "NO"]
-    static let claude = ["-DispatchTabsShow", "tab:herdr:app:1"], dev = ["-DispatchTabsShow", "tab:herdr:app:2"]
+    static let claude = ["-DispatchTabsShow", "tab:tmux:app:1"], dev = ["-DispatchTabsShow", "tab:tmux:app:2"]
     static let commits = sample + dev + ["-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "commits"]
 
     static let screens: [Screen] = [

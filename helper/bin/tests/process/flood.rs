@@ -135,15 +135,15 @@ fn a_bell_cleared_by_a_visit_is_never_sent_again() {
     app.end();
 }
 
-/// A program's terminal queries are answered to it alone. Herdr's startup asks for its colours (OSC 10, 11 and the 256
+/// A program's terminal queries are answered to it alone. A full-screen program's startup asks for its colours (OSC 10, 11 and the 256
 /// palette entries: more answers than the terminal's input queue holds) and can end before it read them; what the helper
 /// had not written by then is not written to whoever reads the terminal next (the shell's next job), so they never arrive
-/// there as typed input (SSHCompatibilityTests toggles, HerdrTests retained launcher: "zsh: no such file or directory: rgb:…").
+/// there as typed input (SSHCompatibilityTests toggles: "zsh: no such file or directory: rgb:…").
 #[test]
 fn answers_to_a_program_that_ended_never_reach_the_next_reader() {
     let mut app = App::new();
     let (asker, received) = (app.root.join("asker.py"), app.root.join("received"));
-    // Asks from a raw terminal (as herdr's client), stays the foreground job a while without reading (the helper answers
+    // Asks from a raw terminal (as a full-screen client), stays the foreground job a while without reading (the helper answers
     // into a full queue), then ends.
     std::fs::write(&asker, concat!(
         "import os,time,tty\n",

@@ -37,7 +37,6 @@ final class HostStoreTests: RecordedCase {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(host("ai"))) as? [String: Any])
         object["multiplexer"] = "zellij"
         let decoded = try JSONDecoder().decode(HostRecord.self, from: JSONSerialization.data(withJSONObject: object))
-        XCTAssertEqual(decoded.multiplexer, .automatic)
         XCTAssertEqual(decoded.name, "ai")
     }
 
@@ -85,7 +84,6 @@ final class HostStoreTests: RecordedCase {
         let store = HostStore(url: url)
         var studio = host("studio", auth: .key(UUID()))
         studio.port = 2222
-        studio.multiplexer = .tmux
         studio.lastConnected = Date(timeIntervalSince1970: 1_800_000_000)
         studio.system = HostSystem(os: "Linux", distribution: "ubuntu", name: "Ubuntu 24.04.1 LTS")
         studio.osLabel = "Ubuntu 24.04"
@@ -101,6 +99,23 @@ final class HostStoreTests: RecordedCase {
         let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
         XCTAssertEqual(permissions, 0o600)
         XCTAssertEqual(try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
+    /// The multiplexer older builds saved per host is ignored, one Dispatch no longer supports included: the record reads
+    /// as any other and stops carrying it once saved.
+    func testARecordWithASavedMultiplexerStillLoads() throws {
+        func record(_ multiplexer: String) -> String {
+            #"{"id":"6F1C0D7E-2B7A-4E1B-9C55-8A1D2E3F4A5B","name":"studio","address":"studio.local","port":2222,"#
+                + #""user":"alex","auth":{"password":{}},"multiplexer":"\#(multiplexer)","helper":true,"chat":true,"files":true,"#
+                + #""order":0,"tintSeed":"6F1C0D7E-2B7A-4E1B-9C55-8A1D2E3F4A5B"}"#
+        }
+        let automatic = try JSONDecoder().decode(HostRecord.self, from: Data(record("auto").utf8))
+        XCTAssertEqual(automatic.port, 2222)
+        for name in ["herdr", "tmux"] {
+            XCTAssertEqual(try JSONDecoder().decode(HostRecord.self, from: Data(record(name).utf8)), automatic, name)
+        }
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(automatic)) as? [String: Any])
+        XCTAssertNil(saved["multiplexer"])
     }
 
     /// A record saved before the Helper switch existed reads with the helper on and its Chat as saved; without the helper

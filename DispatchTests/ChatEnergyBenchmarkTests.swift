@@ -213,7 +213,7 @@ final class ChatEnergyBenchmarkTests: RecordedCase {
                 if index < 5 {
                     let launch = ["python3", scripts.appendingPathComponent("claude_fixture.py").path, "launch", "--state", claudeState.path,
                                   "--claude", claude, "--integration"]
-                    TerminalTestSupport.send(launch.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+                    TerminalTestSupport.send(launch.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
                     agents.append((session, "claude"))
                 } else if index == 5 {
                     TerminalTestSupport.send(CodexTestSupport.command(state: codexState, binary: codex, resume: conversation), to: terminal)

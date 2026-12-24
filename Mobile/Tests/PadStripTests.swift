@@ -25,7 +25,7 @@ final class PadStripTests: RecordedCase {
     func testTheModesFollowTheHostAndTheRepository() throws {
         let model = TabsSample.model()
         let facts = SpaceGitFacts()
-        let claude = try XCTUnwrap(model.tab(tab(mba2, "herdr:app:1")))
+        let claude = try XCTUnwrap(model.tab(tab(mba2, "tmux:app:1")))
         XCTAssertEqual(model.modes(claude, facts: facts).available, [.terminal, .chat, .files], "Not known yet")
         XCTAssertEqual(model.modes(claude, facts: facts).shown, .chat, "An agent's tab opens on Chat")
         XCTAssertEqual(PadMode.allCases, [.terminal, .chat, .files, .commits])
@@ -55,7 +55,7 @@ final class PadStripTests: RecordedCase {
     func testTheSwitchKeepsItsSlotsWhileTheRepositoryIsUnknown() throws {
         let model = TabsSample.model()
         let facts = SpaceGitFacts()
-        let claude = try XCTUnwrap(model.tab(tab(mba2, "herdr:app:1")))
+        let claude = try XCTUnwrap(model.tab(tab(mba2, "tmux:app:1")))
         model.setMode(.chat, for: claude.ref)
         var modes = model.modes(claude, facts: facts)
         XCTAssertEqual(modes.slots, PadMode.allCases, "Four places while unknown")
@@ -79,7 +79,7 @@ final class PadStripTests: RecordedCase {
         let suite = "pad-strip-restore-\(UUID().uuidString)"
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
-        let shown = tab(mba2, "herdr:app:1")
+        let shown = tab(mba2, "tmux:app:1")
         memory.set(try JSONEncoder().encode(shown), forKey: SpacesNavigator.shownTabKey)
         memory.set("commits", forKey: SpacesNavigator.shownModeKey)
         let unknown = SpacesNavigator(model: TabsSample.model(), memory: memory)
@@ -99,21 +99,21 @@ final class PadStripTests: RecordedCase {
     func testATabClosedOnTheHostHandsOnTheColumn() throws {
         let model = MobileTabs(activity: TabActivityStore(), defaults: UserDefaults(suiteName: "pad-strip-host-close")!)
         func sync(_ keys: [String]) {
-            let sketch = TopologySketch(spaces: [.init(key: "herdr:app", name: "app", tabs: keys.map { key in
+            let sketch = TopologySketch(spaces: [.init(key: "tmux:app", name: "app", tabs: keys.map { key in
                 .init(key: key, name: "zsh", panes: [.init(key: "p:" + key, cwd: "/Users/alex/src/app")])
             })])
             model.sync([TabsHostInput(host: TabsFixtures.host, topology: sketch.topology)])
         }
-        sync(["herdr:app:1", "herdr:app:2", "herdr:app:3"])
+        sync(["tmux:app:1", "tmux:app:2", "tmux:app:3"])
         let navigator = self.navigator(model)
         let host = TabsFixtures.host.id
-        navigator.path = [.tab(TabRef(host: host, key: "herdr:app:2"))]
-        model.paneRoutes[TabRef(host: host, key: "herdr:app:2")] = [.commits: FilesRoute(mode: .commits, revision: "c81a2f4")]
-        sync(["herdr:app:1", "herdr:app:3"])
-        XCTAssertEqual(navigator.splitPath.tab, TabRef(host: host, key: "herdr:app:3"), "The next")
-        XCTAssertNil(model.paneRoutes[TabRef(host: host, key: "herdr:app:2")], "Its panes go")
-        sync(["herdr:app:1"])
-        XCTAssertEqual(navigator.splitPath.tab, TabRef(host: host, key: "herdr:app:1"), "The one before, at the end")
+        navigator.path = [.tab(TabRef(host: host, key: "tmux:app:2"))]
+        model.paneRoutes[TabRef(host: host, key: "tmux:app:2")] = [.commits: FilesRoute(mode: .commits, revision: "c81a2f4")]
+        sync(["tmux:app:1", "tmux:app:3"])
+        XCTAssertEqual(navigator.splitPath.tab, TabRef(host: host, key: "tmux:app:3"), "The next")
+        XCTAssertNil(model.paneRoutes[TabRef(host: host, key: "tmux:app:2")], "Its panes go")
+        sync(["tmux:app:1"])
+        XCTAssertEqual(navigator.splitPath.tab, TabRef(host: host, key: "tmux:app:1"), "The one before, at the end")
         navigator.toggleSidebar()
         XCTAssertTrue(navigator.sidebarIsHidden)
         sync([])
@@ -125,7 +125,7 @@ final class PadStripTests: RecordedCase {
     /// A mode is the phone's segment and Files mode in one: the strip and the phone's capsule show the same view.
     func testAModeIsASegmentAndAFilesMode() throws {
         let model = TabsSample.model()
-        let dev = tab(mba2, "herdr:app:2")
+        let dev = tab(mba2, "tmux:app:2")
         let tab = try XCTUnwrap(model.tab(dev))
         XCTAssertEqual(model.chosenMode(tab), .terminal)
         model.setMode(.commits, for: dev)
@@ -147,31 +147,31 @@ final class PadStripTests: RecordedCase {
     /// conversation's, else the program), none for a shell.
     func testThePillsAreTheSpacesTabs() {
         let model = TabsSample.model()
-        XCTAssertEqual(model.strip(for: tab(mba2, "herdr:app:2")).map(\.ref.key), ["herdr:app:1", "herdr:app:2", "herdr:app:3"])
+        XCTAssertEqual(model.strip(for: tab(mba2, "tmux:app:2")).map(\.ref.key), ["tmux:app:1", "tmux:app:2", "tmux:app:3"])
         XCTAssertEqual(model.strip(for: tab(studio, "tmux:docs:@2")).map(\.ref.key), ["tmux:docs:@1", "tmux:docs:@2"])
-        XCTAssertTrue(model.strip(for: tab(mba2, "herdr:gone:1")).isEmpty)
-        let agents = model.strip(for: tab(mba2, "herdr:app:1")).map { model.agent(of: $0) }
+        XCTAssertTrue(model.strip(for: tab(mba2, "tmux:gone:1")).isEmpty)
+        let agents = model.strip(for: tab(mba2, "tmux:app:1")).map { model.agent(of: $0) }
         XCTAssertEqual(agents, ["claude", nil, nil])
-        let claude = model.tab(tab(mba2, "herdr:app:1"))?.agentPane?.id
+        let claude = model.tab(tab(mba2, "tmux:app:1"))?.agentPane?.id
         model.agentKey = { _, terminal in terminal == claude ? "pi" : nil }
-        XCTAssertEqual(model.agent(of: model.tab(tab(mba2, "herdr:app:1"))!), "pi", "The conversation's agent first")
-        XCTAssertEqual(model.agent(of: model.tab(tab(mba2, "herdr:e2e:1"))!), "codex")
+        XCTAssertEqual(model.agent(of: model.tab(tab(mba2, "tmux:app:1"))!), "pi", "The conversation's agent first")
+        XCTAssertEqual(model.agent(of: model.tab(tab(mba2, "tmux:e2e:1"))!), "codex")
     }
 
     /// A space's row in the iPad sidebar shows the tab the space showed last, else its first, beside the sidebar,
     /// which keeps its own screens; the row of the shown space is the marked one.
     func testASpaceRowShowsItsLastTab() {
         let navigator = navigator()
-        let app = space(mba2, "herdr:app"), docs = space(studio, "tmux:docs")
+        let app = space(mba2, "tmux:app"), docs = space(studio, "tmux:docs")
         navigator.selectSpace(app)
-        XCTAssertEqual(navigator.splitPath.tab, tab(mba2, "herdr:app:1"), "Its first tab")
+        XCTAssertEqual(navigator.splitPath.tab, tab(mba2, "tmux:app:1"), "Its first tab")
         XCTAssertEqual(navigator.shownSplitSpace, app)
-        navigator.select(tab(mba2, "herdr:app:3"))
+        navigator.select(tab(mba2, "tmux:app:3"))
         navigator.selectSpace(docs)
         XCTAssertEqual(navigator.splitPath.tab, tab(studio, "tmux:docs:@1"))
         XCTAssertEqual(navigator.shownSplitSpace, docs)
         navigator.selectSpace(app)
-        XCTAssertEqual(navigator.splitPath.tab, tab(mba2, "herdr:app:3"), "The tab it showed last")
+        XCTAssertEqual(navigator.splitPath.tab, tab(mba2, "tmux:app:3"), "The tab it showed last")
         XCTAssertEqual(navigator.splitPath.sidebar, [])
         XCTAssertEqual(navigator.model.recentSpace?.ref, app, "New tab goes there")
     }
@@ -181,7 +181,7 @@ final class PadStripTests: RecordedCase {
     func testSplittingKeepsTheTreeInTheSidebar() {
         let navigator = SpacesNavigator(model: TabsSample.model())
         navigator.sidebarHides = true
-        let app = space(mba2, "herdr:app"), dev = tab(mba2, "herdr:app:2")
+        let app = space(mba2, "tmux:app"), dev = tab(mba2, "tmux:app:2")
         navigator.path = [.space(app), .tab(dev)]
         navigator.split = true
         XCTAssertEqual(navigator.path, [.tab(dev)])
@@ -195,19 +195,19 @@ final class PadStripTests: RecordedCase {
     /// the Duo's split and the stack only take it off.
     func testClosingTheShownTabShowsItsNeighbour() {
         let navigator = navigator()
-        navigator.path = [.tab(tab(mba2, "herdr:app:1"))]
-        navigator.closed(.tab(tab(mba2, "herdr:app:1")))
-        XCTAssertEqual(navigator.splitPath.tab, tab(mba2, "herdr:app:2"), "The next")
-        navigator.path = [.tab(tab(mba2, "herdr:app:3"))]
-        navigator.closed(.tab(tab(mba2, "herdr:app:3")))
-        XCTAssertEqual(navigator.splitPath.tab, tab(mba2, "herdr:app:2"), "The one before, at the end")
-        navigator.closed(.tab(tab(mba2, "herdr:app:1")))
-        XCTAssertEqual(navigator.splitPath.tab, tab(mba2, "herdr:app:2"), "Another tab closing leaves the shown one")
+        navigator.path = [.tab(tab(mba2, "tmux:app:1"))]
+        navigator.closed(.tab(tab(mba2, "tmux:app:1")))
+        XCTAssertEqual(navigator.splitPath.tab, tab(mba2, "tmux:app:2"), "The next")
+        navigator.path = [.tab(tab(mba2, "tmux:app:3"))]
+        navigator.closed(.tab(tab(mba2, "tmux:app:3")))
+        XCTAssertEqual(navigator.splitPath.tab, tab(mba2, "tmux:app:2"), "The one before, at the end")
+        navigator.closed(.tab(tab(mba2, "tmux:app:1")))
+        XCTAssertEqual(navigator.splitPath.tab, tab(mba2, "tmux:app:2"), "Another tab closing leaves the shown one")
 
         let duo = SpacesNavigator(model: TabsSample.model())
         duo.split = true
-        duo.path = [.tab(tab(mba2, "herdr:app:1"))]
-        duo.closed(.tab(tab(mba2, "herdr:app:1")))
+        duo.path = [.tab(tab(mba2, "tmux:app:1"))]
+        duo.closed(.tab(tab(mba2, "tmux:app:1")))
         XCTAssertNil(duo.splitPath.tab, "The Duo's detail column empties")
     }
 
@@ -226,7 +226,7 @@ final class PadStripTests: RecordedCase {
         XCTAssertFalse(FilesRoute(mode: .commits, path: "src/a.ts", revision: "c81a2f4").opensInPane, "A commit's file")
         XCTAssertFalse(FilesRoute.preview("src/a.ts").opensInPane)
         let navigator = navigator()
-        let claude = tab(mba2, "herdr:app:1")
+        let claude = tab(mba2, "tmux:app:1")
         navigator.path = [.tab(claude)]
         navigator.model.paneRoutes[claude] = [.commits: FilesRoute(mode: .commits, revision: "c81a2f4")]
         navigator.closed(.tab(claude))
@@ -238,7 +238,7 @@ final class PadStripTests: RecordedCase {
         let suite = "pad-strip-memory-\(UUID().uuidString)"
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
-        let shown = tab(mba2, "herdr:app:1")
+        let shown = tab(mba2, "tmux:app:1")
         let first = SpacesNavigator(model: TabsSample.model(), memory: memory)
         first.restoreSplit(splits: true)
         first.path = [.tab(shown)]
@@ -274,7 +274,7 @@ final class PadStripTests: RecordedCase {
         XCTAssertLessThanOrEqual(PadPillsLayout.share(minimum: [120, 150], fixed: [nil, nil], room: 200).reduce(0, +), 200,
                                  "Under the minimums: in proportion, never wider than the room")
         // The track keeps what fits at the minimums, the selected one always; the rest go to the overflow menu.
-        let refs = (1...5).map { tab(mba2, "herdr:app:\($0)") }
+        let refs = (1...5).map { tab(mba2, "tmux:app:\($0)") }
         XCTAssertEqual(PadPills.visible(refs, selected: refs[1], room: nil).hidden, [], "Not measured yet: all")
         XCTAssertEqual(PadPills.visible(refs, selected: refs[1], room: 1000).hidden, [], "All fit")
         let split = PadPills.visible(refs, selected: refs[4], room: 450)
@@ -325,10 +325,10 @@ final class PadStripTests: RecordedCase {
                        "The pills end on the track's edge")
         XCTAssertEqual(frames.values["glyph"]?.width ?? 0, 44, accuracy: 0.5)
         XCTAssertGreaterThan(frames.values["titled"]?.width ?? 0, 80, "Commits' glyph and title")
-        XCTAssertTrue(PadPills.divider(after: tab(mba2, "herdr:app:1"), in: [1, 2, 3].map { tab(mba2, "herdr:app:\($0)") },
-                                       selected: tab(mba2, "herdr:app:3")), "A hairline between two unselected pills")
-        XCTAssertFalse(PadPills.divider(after: tab(mba2, "herdr:app:2"), in: [1, 2, 3].map { tab(mba2, "herdr:app:\($0)") },
-                                        selected: tab(mba2, "herdr:app:3")), "None beside the selected one")
+        XCTAssertTrue(PadPills.divider(after: tab(mba2, "tmux:app:1"), in: [1, 2, 3].map { tab(mba2, "tmux:app:\($0)") },
+                                       selected: tab(mba2, "tmux:app:3")), "A hairline between two unselected pills")
+        XCTAssertFalse(PadPills.divider(after: tab(mba2, "tmux:app:2"), in: [1, 2, 3].map { tab(mba2, "tmux:app:\($0)") },
+                                        selected: tab(mba2, "tmux:app:3")), "None beside the selected one")
     }
 
     /// The sidebar's filter is Spaces' query (All, Needs you, Agents); its title gives way beside window controls.

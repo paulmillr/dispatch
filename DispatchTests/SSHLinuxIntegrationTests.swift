@@ -23,8 +23,8 @@ final class SSHLinuxIntegrationTests: RecordedCase {
         @discardableResult
         func remote(_ arguments: [String]) async throws -> String {
             let result = try await SSHCommand.run(executable: "/usr/bin/ssh", arguments:
-                profile.options + [profile.destination, arguments.map(HerdrLaunch.quote).joined(separator: " ")])
-            guard result.status == 0 else { throw HerdrFailure(String(decoding: result.output, as: UTF8.self)) }
+                profile.options + [profile.destination, arguments.map(ShellQuoting.quote).joined(separator: " ")])
+            guard result.status == 0 else { throw ShownFailure(String(decoding: result.output, as: UTF8.self)) }
             return String(decoding: result.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let root = try await remote(["mktemp", "-d", "/tmp/dispatch-restore-XXXXXXXX"])
@@ -40,12 +40,12 @@ final class SSHLinuxIntegrationTests: RecordedCase {
             try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
             let terminal = try XCTUnwrap(app.runtime.views[source])
             try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: grant)
-            TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(25)) {
                 TerminalTestSupport.loggedIn(app.runtime, source)
             }
             XCTAssertEqual(app.runtime.ssh.links.values.first { $0.launch.tabID == source }?.grant, grant)
-            TerminalTestSupport.send([tmux, "-u", "-S", socket, "-f", "/dev/null", "-CC", "new-session", "-s", "restore", "/bin/bash"].map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            TerminalTestSupport.send([tmux, "-u", "-S", socket, "-f", "/dev/null", "-CC", "new-session", "-s", "restore", "/bin/bash"].map(ShellQuoting.quote).joined(separator: " "), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(20)) { app.workspace.current?.structured == true }
             let processes = try await remote([tmux, "-S", socket, "list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
             app.workspace.detachSpace(try XCTUnwrap(app.workspace.current).id)
@@ -89,7 +89,7 @@ final class SSHLinuxIntegrationTests: RecordedCase {
         try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[source])
         try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: .init(profile: .statistics))
-        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " ")
+        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(ShellQuoting.quote).joined(separator: " ")
             + "; printf 'LINUX_EXIT_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25)) {
             TerminalTestSupport.loggedIn(app.runtime, source)
@@ -105,7 +105,7 @@ final class SSHLinuxIntegrationTests: RecordedCase {
         try await app.wait { TerminalTestSupport.screen(terminal: terminal).contains("LOCAL_AFTER_LINUX_OK") }
         // Reuse the same terminal, then deliberately disconnect the host.
         // A receipt from the preceding login must not turn this into an exit.
-        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25)) {
             TerminalTestSupport.loggedIn(app.runtime, source)
         }
@@ -129,11 +129,9 @@ final class SSHLinuxIntegrationTests: RecordedCase {
 
     func testLinuxPlainChatAndRemoteFiles() async throws { try await walkthrough("plain") }
     func testLinuxTmuxChatCompatibilityAndRemoteFiles() async throws { try await walkthrough("tmux") }
-    func testLinuxHerdrChatAndRemoteFiles() async throws { try await walkthrough("herdr") }
     func testLinuxSupportedTmuxCheckedChatAndRemoteFiles() async throws { try await walkthrough("tmux", supportedTmux: true) }
     func testLinuxPlainApprovalHooksAndCustomHomeTrust() async throws { try await walkthrough("plain", hooks: true) }
     func testLinuxTmuxApprovalHooksAndCustomHomeTrust() async throws { try await walkthrough("tmux", hooks: true, supportedTmux: true) }
-    func testLinuxHerdrApprovalHooksAndCustomHomeTrust() async throws { try await walkthrough("herdr", hooks: true) }
 
     func testLinuxTwoTmuxCodexChatsShareDirectoryDuringToolCalls() async throws {
         try await walkthrough("tmux", supportedTmux: true, twoChats: true)
@@ -150,7 +148,7 @@ final class SSHLinuxIntegrationTests: RecordedCase {
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let original = try XCTUnwrap(runtime.views[origin])
         try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: .init(profile: .full, hooks: hooks))
-        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
+        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(ShellQuoting.quote).joined(separator: " "), to: original)
         try await TestSupport.eventually(timeout: .seconds(25), diagnostic: TerminalTestSupport.screen(terminal: original)) {
             TerminalTestSupport.loggedIn(runtime, origin)
         }
@@ -158,27 +156,23 @@ final class SSHLinuxIntegrationTests: RecordedCase {
         let greeting = ssh.greeting, destination = ssh.launch.shell.destination
         let root = greeting.home + "/.cache/dispatch-tests/linux-" + System.uuid().uuidString
         let state = root + "/state", script = root + "/codex_fixture.py"
-        let tmuxSocket = root + "/tmux.sock", herdrSocket = root + "/herdr.sock"
+        let tmuxSocket = root + "/tmux.sock"
         let tmuxBinary = supportedTmux ? profile.supportedTmuxPath : "/usr/bin/tmux"
-        var herdrStarted = false, fixture: SSHTestDaemon?
+        var fixture: SSHTestDaemon?
 
         @discardableResult
         func remote(_ arguments: [String], input: Data = Data()) async throws -> Data {
             let result = try await SSHTestCommand.run(destination: destination, argv: arguments, input: input)
-            guard result.status == 0 else { throw HerdrFailure("Linux test command failed: " + String(decoding: result.output, as: UTF8.self)) }
+            guard result.status == 0 else { throw ShownFailure("Linux test command failed: " + String(decoding: result.output, as: UTF8.self)) }
             return result.output
         }
         func cleanup(remove: Bool) async {
             // Ending tmux control mode closes this SSH session: stop everything
             // else first, then kill tmux and remove the fixture in one command.
             await fixture?.stop()
-            if herdrStarted {
-                do { try await SSHTestCommand.stopHerdr(destination: destination, socket: herdrSocket) }
-                catch { XCTFail("Cannot stop isolated Linux herdr fixture: " + error.localizedDescription) }
-            }
             var commands: [String] = []
-            if backend == "tmux" { commands.append(HerdrLaunch.quote(tmuxBinary) + " -S " + HerdrLaunch.quote(tmuxSocket) + " kill-server") }
-            if remove { commands.append("rm -rf -- " + HerdrLaunch.quote(root)) }
+            if backend == "tmux" { commands.append(ShellQuoting.quote(tmuxBinary) + " -S " + ShellQuoting.quote(tmuxSocket) + " kill-server") }
+            if remove { commands.append("rm -rf -- " + ShellQuoting.quote(root)) }
             else { print("Linux fixture retained at " + root) }
             if !commands.isEmpty { _ = try? await remote(["/bin/sh", "-c", commands.joined(separator: "; ")]) }
         }
@@ -189,7 +183,7 @@ final class SSHLinuxIntegrationTests: RecordedCase {
                 let store = HostStatisticsStore.shared
                 let host = HostID.authenticated(greeting.host, uid: greeting.uid)
                 let source = store.source(host: host, preferred: ssh.launch.connectionID)
-                guard case .ssh(let key) = source else { throw HerdrFailure("Missing authorized Linux statistics provider") }
+                guard case .ssh(let key) = source else { throw ShownFailure("Missing authorized Linux statistics provider") }
                 let entry = try XCTUnwrap(store.remote.series[key])
                 try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "Authorized Linux statistics must sample in the background") {
                     entry.latest != nil
@@ -231,20 +225,15 @@ final class SSHLinuxIntegrationTests: RecordedCase {
                 try await remote(["/usr/bin/python3", "-c", "import pathlib,sys; p=pathlib.Path(sys.argv[1]); p.write_text('approvals_reviewer = \"auto_review\"\\n' + p.read_text())", state + "/codex-home/config.toml"])
             }
             if backend == "tmux" {
-                TerminalTestSupport.send(HerdrLaunch.quote(tmuxBinary) + " -u -S " + HerdrLaunch.quote(tmuxSocket) + " -f /dev/null -CC new-session -s linux /bin/bash", to: original)
+                TerminalTestSupport.send(ShellQuoting.quote(tmuxBinary) + " -u -S " + ShellQuoting.quote(tmuxSocket) + " -f /dev/null -CC new-session -s linux /bin/bash", to: original)
                 try await app.wait { app.workspace.current?.structured == true }
-            } else if backend == "herdr" {
-                TerminalTestSupport.send("export PATH=" + HerdrLaunch.quote(profile.path) + "; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(root) +
-                    "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(herdrSocket) + "; herdr", to: original)
-                try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: original)) { app.workspace.current?.shows("herdr") == true }
-                herdrStarted = true
             }
             let surfaceID = try XCTUnwrap(app.workspace.activeSurfaceID)
             try await app.wait { runtime.views[surfaceID]?.surface != nil }
             let terminal = try XCTUnwrap(runtime.views[surfaceID])
             // The guardian case inspects the TUI's own FDs, as the original remote wrapper's
             // --no-daemon launch did. A private app-server owns those FDs in another process.
-            let launch = "python3 " + HerdrLaunch.quote(script) + " launch --state " + HerdrLaunch.quote(state) + " --codex " + HerdrLaunch.quote(profile.codexPath) + (twoChats ? " --no-daemon" : "")
+            let launch = "python3 " + ShellQuoting.quote(script) + " launch --state " + ShellQuoting.quote(state) + " --codex " + ShellQuoting.quote(profile.codexPath) + (twoChats ? " --no-daemon" : "")
             let session = runtime.chat.session(for: surfaceID)
             try await SSHChatTestSupport.launch(launch, session: session, terminal: terminal)
             XCTAssertNil(session.process)
@@ -373,7 +362,7 @@ final class SSHLinuxIntegrationTests: RecordedCase {
                         }
                         if finished { break }
                         guard ContinuousClock.now < deadline else {
-                            throw HerdrFailure("Two-chat tool turn timed out: \(session.status ?? "first ready") / \(second.status ?? "second ready")\n" + TerminalTestSupport.screen(terminal: terminal) + "\n" + TerminalTestSupport.screen(terminal: secondTerminal))
+                            throw ShownFailure("Two-chat tool turn timed out: \(session.status ?? "first ready") / \(second.status ?? "second ready")\n" + TerminalTestSupport.screen(terminal: terminal) + "\n" + TerminalTestSupport.screen(terminal: secondTerminal))
                         }
                         try await Task.sleep(for: .milliseconds(50))
                     }
@@ -417,7 +406,7 @@ final class SSHLinuxIntegrationTests: RecordedCase {
                         } && rollouts.contains { $0["source"] as? String == "cli" }
                     }
                     if reviewing { break }
-                    guard ContinuousClock.now < reviewDeadline else { throw HerdrFailure("Guardian rollouts did not open: " + String(decoding: captured, as: UTF8.self)) }
+                    guard ContinuousClock.now < reviewDeadline else { throw ShownFailure("Guardian rollouts did not open: " + String(decoding: captured, as: UTF8.self)) }
                     try await Task.sleep(for: .milliseconds(100))
                 }
                 print("Concurrent Linux Codex rollout metadata: " + String(decoding: captured, as: UTF8.self))

@@ -19,11 +19,11 @@ pub struct Root {
     pub backends: Vec<Id>,
 }
 
-/// A multiplexer the host runs or reaches (a tmux server, a herdr server, plain ptys). Its key is its identity as
+/// A multiplexer the host runs or reaches (a tmux server, plain ptys). Its key is its identity as
 /// the host knows it (a server's, across reconnects); the host makes it, adapters fill it with sessions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Backend {
-    /// Which multiplexer: "tmux", "herdr", "native".
+    /// Which multiplexer: "tmux", "native".
     pub kind: String,
     pub label: String,
     /// Running outside the host's own (a server the user started).
@@ -61,8 +61,7 @@ pub struct Window {
     pub flags: u8,
     /// None until the multiplexer told where the panes are.
     pub layout: Option<Layout>,
-    /// Named by someone, not by the multiplexer after its program (tmux: `automatic-rename` off; herdr: a label
-    /// other than its number).
+    /// Named by someone, not by the multiplexer after its program (tmux: `automatic-rename` off).
     pub renamed: bool,
     /// As a session's.
     pub detached: bool,

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The first-launch setup sheet, in the SSH consent sheet's style. A fresh install pages through what to type for Chat
-/// (an agent in any tab), for tabs (`tmux -CC`, `herdr`, `ssh`), then answers two questions: will agents run on this Mac,
+/// (an agent in any tab), for tabs (`tmux -CC`, `ssh`), then answers two questions: will agents run on this Mac,
 /// and should Dispatch keep itself up to date. Back, the steps (Chat · Tabs · Prefs) and Next move between the pages;
 /// Skip to Setup (Escape) on the first two goes to the questions. Yes to agents installs the integrations of the agent
 /// CLIs found here, or, with none found (or a login shell that could not be asked, which it says apart), shows how to
@@ -73,7 +73,7 @@ enum LocalAgentsConsent {
         printf 'dispatch-agent:complete\\n'
         """
         // The account's interactive login PATH (zprofile/zshrc, npm's global bin), then the portable probe in sh.
-        let login = "exec \"${SHELL:-/bin/zsh}\" -lic " + HerdrLaunch.quote("exec /bin/sh -c " + HerdrLaunch.quote(probe))
+        let login = "exec \"${SHELL:-/bin/zsh}\" -lic " + ShellQuoting.quote("exec /bin/sh -c " + ShellQuoting.quote(probe))
         guard let result = try? await SSHCommand.run(executable: "/bin/sh", arguments: ["-c", login], timeout: 30),
               result.status == 0 else { return nil }
         let lines = String(decoding: result.output, as: UTF8.self).split(whereSeparator: \.isNewline)
@@ -245,7 +245,7 @@ enum LocalAgentsConsent {
                 return Onboarding.Header(symbol: "arrow.down.circle", title: "Keep Dispatch up to date", subtitle: "New releases, downloaded for you")
             }
             return [Onboarding.Header(symbol: "text.bubble", title: "Chat with your agents", subtitle: "Welcome to Dispatch"),
-                    Onboarding.Header(symbol: "square.split.2x1", title: "tmux, herdr and SSH", subtitle: "Type the commands you already know"),
+                    Onboarding.Header(symbol: "square.split.2x1", title: "tmux and SSH", subtitle: "Type the commands you already know"),
                     Onboarding.Header(symbol: "laptopcomputer", title: "Set up this Mac", subtitle: "Two quick choices")][page]
         }
 

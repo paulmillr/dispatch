@@ -18,7 +18,7 @@ python3 scripts/benchmark.py run --suite full --environment vm --desktop --label
 |---|---|
 | quick | Chat history scrolling, code preview resizing |
 | transcript | Cold chat mount, tab switching, streamed updates, wheel scrolling and idle cost |
-| full | Space/tab switching, splits/resize, local/SSH/tmux/herdr input and scrollback, sidebar at 40/240 spaces, settings open/scroll (Extra, and Theme's color scheme gallery), terminal lifecycle, idle terminals, concurrent output while switching, dense chat paging |
+| full | Space/tab switching, splits/resize, local/SSH/tmux input and scrollback, sidebar at 40/240 spaces, settings open/scroll (Extra, and Theme's color scheme gallery), terminal lifecycle, idle terminals, concurrent output while switching, dense chat paging |
 | soak | Longer idle and mixed-output phases; `--duration` is seconds **per phase** |
 
 - Every suite needs `--desktop`, prepared offline dependencies, a current generated project, and an unlocked, idle
@@ -401,8 +401,8 @@ cache goes with the app, so `simctl uninstall` and `install` before a launch mea
 them, a later launch. A throwaway probe prints milliseconds since the process started (`sysctl` `KERN_PROC_PID`'s
 `p_starttime`) at `didFinishLaunching`, the prewarm's start and end and around the terminal session's creation, each
 followed by `fflush(stdout)` (stdout to a file is buffered); `simctl launch --stdout=<file>` collects them.
-`-DispatchTabsSample YES -DispatchTabsShow tab:herdr:app:2` shows a terminal with the first frame, and
-`DISPATCH_MOBILE_DEMO=1` with `-DispatchTabsScript "spaces,tab:herdr:billing:2"` opens one 3.5 s in. In the simulator
+`-DispatchTabsSample YES -DispatchTabsShow tab:tmux:app:2` shows a terminal with the first frame, and
+`DISPATCH_MOBILE_DEMO=1` with `-DispatchTabsScript "spaces,tab:tmux:billing:2"` opens one 3.5 s in. In the simulator
 (Debug) the prewarm at launch brings the first terminal after an install from 600 to 990 ms down to about 10 ms, or
 410 ms when it shows with the first frame; a later launch takes about 5 ms.
 

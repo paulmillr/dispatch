@@ -2,11 +2,10 @@
 """Extracts every pty stream of the given recordings into .stream files (fixtures/corpus.py's format), for the oracle
 and ghostty comparisons over the whole replay corpus.
 Helper captures: each `spawn` (any channel) starts a stream on its fd (reads, writes, resizes) until `close`; app journals:
-each `open.pty` channel (in.output, in.size, out.input). Also herdr terminal.frame JSON (base64 bytes, width, height) seen in
-any read, one stream per terminal id.
+each `open.pty` channel (in.output, in.size, out.input).
 
 Usage: python3 sweep.py CAPTURE_TOOL fixtures/corpus.py OUTDIR CAP_BYTES RECORDING...   (prints one line per stream)"""
-import base64, hashlib, importlib.util, json, re, subprocess, sys
+import hashlib, importlib.util, re, subprocess, sys
 from pathlib import Path
 
 tool, corpus_py, outdir, cap = sys.argv[1], sys.argv[2], Path(sys.argv[3]), int(sys.argv[4])
@@ -50,7 +49,7 @@ def lines(path):
 
 
 def sweep(path, tag):
-    streams, live, frames, pending = [], {}, {}, {}
+    streams, live = [], {}
     def finish(key):
         if key in live:
             streams.append((key, live.pop(key)))
@@ -83,25 +82,8 @@ def sweep(path, tag):
             live[(chan, None)].bytes('out', value(result))
         elif op == 'out.input' and (chan, None) in live:
             live[(chan, None)].bytes('in', value(result or args.strip()))
-        if op == 'read' and 'terminal.frame' in result and result.startswith('b"'):
-            # herdr's frames: JSON lines, possibly cut across reads of one connection.
-            text = pending.get(key, b'') + value(result)
-            *complete, pending[key] = text.split(b'\n')
-            for line in complete:
-                try:
-                    frame = json.loads(line)
-                except ValueError:
-                    continue
-                if frame.get('type') != 'terminal.frame':
-                    continue
-                stream = frames.setdefault(key, Stream(None))
-                if not stream.data or stream.size != (frame['width'], frame['height']):
-                    stream.size = (frame['width'], frame['height'])
-                    stream.header('size', frame['width'], frame['height'], 0, 0)
-                stream.bytes('out', base64.b64decode(frame['bytes']))
     for key in list(live):
         finish(key)
-    streams += [(('herdr-' + chan.replace('/', '-'), fd), stream) for (chan, fd), stream in frames.items()]
     for index, ((chan, fd), stream) in enumerate(streams):
         if stream.out < 512 or not stream.data.startswith(b'size'):
             continue

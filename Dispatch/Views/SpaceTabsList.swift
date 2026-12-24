@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Vertical tabs' sidebar inside a space (Preferences.verticalTabs, mockups/Mac U1–U10): the space's heading, then its
 /// tabs, a row each ("+ tab" is the bar's, SpaceTabsBar). A split lists its tabs under a heading per
-/// pane, and a tmux or herdr space whose windows are split side by side its windows under a heading per group; a
+/// pane, and a tmux space whose windows are split side by side its windows under a heading per group; a
 /// window's panes are a line each. A row's close button shows under the pointer. Rows are presentation only: they
 /// select, reorder and close what the strips did.
 struct SpaceTabsList: View {

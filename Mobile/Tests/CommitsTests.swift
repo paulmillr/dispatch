@@ -352,7 +352,7 @@ final class CommitsTests: RecordedCase {
     private func context(push: @escaping (FilesRoute) -> Void = { _ in }) throws -> FilesModeContext {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app().topology)
-        let tab = try XCTUnwrap(workspace.tab("herdr:app:1"))
+        let tab = try XCTUnwrap(workspace.tab("tmux:app:1"))
         return FilesModeContext(tab: tab, host: workspace.host, mode: .commits, directory: "/Users/alex/src/web",
                                 git: SpaceGitFacts.Facts(directory: "/Users/alex/src/web", root: "/Users/alex/src/web", branch: "dark-mode"),
                                 availability: .available, push: push)
@@ -624,7 +624,7 @@ extension CommitsTests {
         AccessibilityLabelTests.enableAccessibility()
         let log = try await log("web")
         await log.refresh()
-        let tab = TabRef(host: TabsFixtures.host.id, key: "herdr:app:1")
+        let tab = TabRef(host: TabsFixtures.host.id, key: "tmux:app:1")
         let hash = try find(log, "Sidebar theme toggle and unread rows")
         let view = NavigationStack {
             CommitDetailScreen(log: log, tab: tab, hash: hash, queries: nil)
@@ -714,7 +714,6 @@ extension CommitsTests {
     /// The real verifier blocks on this fixture's signer FIFO; ending its SSH carrier replaces the scripted loss.
     func testASignatureCheckWithoutAnAnswerCanBeAskedAgain() async throws {
         var record = ResilienceFixture.host("mba2")
-        record.multiplexer = .tmux
         record.udp = false // This check interrupts SSH itself, rather than the default independent UDP carrier.
         let hosts = try await TestSupport.fixtureSessions([record], active: true)
         let host = try XCTUnwrap(hosts.session(record.id))

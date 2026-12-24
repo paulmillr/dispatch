@@ -11,16 +11,12 @@ struct ShellCommandWrapper: Equatable, Sendable {
     /// Resolve the user's PATH, including empty entries, without re-entering
     /// current or retired Dispatch shims retained by persistent shells.
     func executable(in environment: [String: String]) -> String? {
-        let shim = environment["DISPATCH_HERDR_DIRECTORY"].map {
-            System.resolve(URL(fileURLWithPath: $0 + "/bin/" + name)).path
-        }
-        return (environment["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+        (environment["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
             .split(separator: ":", omittingEmptySubsequences: false)
             .map { URL(fileURLWithPath: ($0.isEmpty ? "." : String($0)) + "/" + name).path }
             .first { path in
-                let resolved = System.resolve(URL(fileURLWithPath: path)).path
                 var directory: ObjCBool = false
-                guard resolved != shim, FileManager.default.fileExists(atPath: path, isDirectory: &directory),
+                guard FileManager.default.fileExists(atPath: path, isDirectory: &directory),
                       !directory.boolValue, FileManager.default.isExecutableFile(atPath: path) else { return false }
                 if let file = FileHandle(forReadingAtPath: path) {
                     defer { try? file.close() }

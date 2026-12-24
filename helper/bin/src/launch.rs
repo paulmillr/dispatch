@@ -93,32 +93,6 @@ fn server(program:&Path,cwd:&Path,args:&[String],signals:&std::os::fd::OwnedFd)-
 }
 fn prepared(key:&str,args:&[String],signals:&std::os::fd::OwnedFd)->io::Result<(Command,Option<Server>)>{
     let program=program(key)?;let cwd=std::env::current_dir()?;let mut command=Command::new(&program);command.args(args).current_dir(&cwd);
-    #[cfg(feature="local")]
-    if key=="herdr"{
-        use messages::api::{self,Call,commands,EnvelopeCall,Outcome};
-        // Only a pane's helper whose claims have herdr on prepares it; otherwise (none, or turned off) the program runs
-        // itself, as upstream's launch (sender.rs: a declined or ownerless launch replaces itself with the program).
-        let endpoint=crate::hooks::endpoint();
-        let claimed=match &endpoint{None=>false,Some(endpoint)=>{
-            let params=api::MuxClaimedParams{capability:crate::hooks::capability()?,kind:api::MuxKind::HERDR};
-            match crate::hooks::exchange(Path::new(endpoint),EnvelopeCall{route:0,call:1,part:commands::MuxClaimed::PART,command:commands::MuxClaimed::ID,params:params.encoded()},Duration::from_secs(12)).map_err(|e|report("Herdr claim",e))?{
-                Outcome::Ok(bytes)=>commands::MuxClaimed::read_result(&bytes).ok_or(io::ErrorKind::InvalidData)?.enabled,
-                Outcome::Error(error)=>return Err(report("Herdr claim",io::Error::other(error))),
-                _=>return Err(report("Herdr claim",io::ErrorKind::InvalidData.into())),
-            }
-        }};
-        if claimed&&let Err(error)=crate::native::prepare_herdr(&program,args,signals){
-            let sent=(||->io::Result<()>{
-                let endpoint=endpoint.as_ref().expect("a claimed launch has its helper's endpoint");
-                let params=api::MuxStartupParams{capability:crate::hooks::capability()?,kind:api::MuxKind::HERDR,failure:error.to_string()};
-                match crate::hooks::exchange(Path::new(endpoint),EnvelopeCall{route:0,call:1,part:commands::MuxStartup::PART,command:commands::MuxStartup::ID,params:params.encoded()},Duration::from_secs(12))?{
-                    Outcome::Ok(bytes)if bytes.is_empty()=>Ok(()),Outcome::Error(error)=>Err(io::Error::other(error)),_=>Err(io::ErrorKind::InvalidData.into()),
-                }
-            })();
-            if let Err(reporting)=sent{report("Herdr startup failure publication",reporting);}
-            return Err(error)
-        }
-    }
     if key!="codex"{return Ok((command,None))}
     let mut probe=Command::new(&program);probe.arg("--help").current_dir(&cwd).stdin(Stdio::null());
     // A bound against a hung codex, not a speed budget: the first exec after an install or update runs the OS's check of
@@ -137,7 +111,7 @@ pub(crate) fn report(phase:&str,error:io::Error)->io::Error{note!("dispatch: {ph
 struct Running {child:Child,group:bool,_terminal:Option<interop::sys::Foreground>}
 impl Drop for Running{fn drop(&mut self){if matches!(self.child.try_wait(),Ok(None)){unsafe extern "C"{fn kill(pid:i32,signal:i32)->i32;}let _=unsafe{kill(if self.group{-(self.child.id() as i32)}else{self.child.id() as i32},9)};}let _=self.child.wait();}}
 pub fn run(key:&str,args:&[String])->io::Result<i32>{
-    if !["agy","claude","codex","pi","herdr"].contains(&key){return Err(io::Error::other("unknown harness key"))}
+    if !["agy","claude","codex","pi"].contains(&key){return Err(io::Error::other("unknown harness key"))}
     let signals=interop::sys::catch(&[1,2,3,15])?;let (mut command,_server)=match prepared(key,args,&signals){Ok(prepared)=>prepared,Err(error) if error.kind()==io::ErrorKind::NotFound=>{note!("dispatch: could not start {key}: {error}");return Ok(127)},Err(error)=>return Err(error)};
     if let Some(signal)=interop::sys::caught(&signals).first(){return Ok(128+signal)}
     let terminal=interop::sys::Foreground::lend(&mut command,0);let group=terminal.is_some();let child=match command.spawn(){Ok(child)=>child,Err(error)=>{note!("dispatch: could not start {key}: {error}");return Ok(if error.kind()==io::ErrorKind::NotFound{127}else{126})}};

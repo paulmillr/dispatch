@@ -4,6 +4,9 @@ import DispatchWire
 @testable import DispatchApp
 
 final class SSHIntegrationPolicyTests: RecordedCase {
+    /// What herdr's feature gave while Dispatch supported it.
+    private static let retired = ["herdr.start", "herdr.rpc", "herdr.terminal"]
+
     func testEveryConsentCombinationAndUpgrade() throws {
         let choices = HostIntegrationDraft.Choice.all
         for mask in 0..<(1 << choices.count) {
@@ -29,8 +32,9 @@ final class SSHIntegrationPolicyTests: RecordedCase {
                 var capabilities = grant.capabilities
                 if revision < 3 { capabilities.formUnion(["file.read", "file.text"]) }
                 if revision == 1 { features.remove(.udp); capabilities.remove("udp") }
-                old["features"] = features.map(\.rawValue)
-                old["capabilities"] = Array(capabilities)
+                // Every grant saved then had herdr, implied like tmux.
+                old["features"] = features.map(\.rawValue) + ["herdr"]
+                old["capabilities"] = Array(capabilities) + Self.retired
                 let upgraded = try JSONDecoder().decode(HostGrant.self, from: JSONSerialization.data(withJSONObject: old))
                 if revision == 2 && features == Set(HostIntegrationFeature.allCases) { features.remove(.udp) }
                 XCTAssertEqual(upgraded, HostGrant(helperEnabled: true, features: features))
@@ -59,7 +63,7 @@ final class SSHIntegrationPolicyTests: RecordedCase {
         let full = HostGrant(profile: .full, hooks: true)
         let selected = HostGrant(helperEnabled: true, features: Set(HostIntegrationFeature.allCases))
         let without = HostGrant(helperEnabled: true, features: selected.selectedFeatures.subtracting([.udp]))
-        let all = Set(Api.PermissionCapabilityNames.all), noUDP = all.subtracting([Api.PermissionCapabilityNames.udp])
+        let all = Set(Api.PermissionCapabilityNames.all).subtracting(Self.retired), noUDP = all.subtracting([Api.PermissionCapabilityNames.udp])
         XCTAssertEqual([full.capabilities, selected.capabilities, without.capabilities], [noUDP, all, noUDP])
         XCTAssertFalse(full.selectedFeatures.contains(.udp))
         XCTAssertFalse(HostGrant(profile: .statistics).capabilities.contains(Api.PermissionCapabilityNames.udp))
@@ -75,7 +79,8 @@ final class SSHIntegrationPolicyTests: RecordedCase {
             let grant = HostGrant(helperEnabled: true, features: features)
             var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(grant)) as? [String: Any])
             json["revision"] = 2
-            json["capabilities"] = Array(grant.capabilities) + extras
+            json["features"] = features.map(\.rawValue) + ["herdr"]
+            json["capabilities"] = Array(grant.capabilities) + Self.retired + extras
             return try JSONDecoder().decode(HostGrant.self, from: JSONSerialization.data(withJSONObject: json))
         }
         XCTAssertEqual(try upgrade(Set(HostIntegrationFeature.allCases)), SSHCoordinator.fullFeatures.grant)
@@ -242,7 +247,7 @@ final class SSHIntegrationPolicyTests: RecordedCase {
             XCTAssertEqual(try JSONDecoder().decode(HostGrant.self, from: JSONEncoder().encode(grant)), grant)
             XCTAssertEqual(grant.capabilities.contains("stats.sample"), selected.contains(.statistics))
             XCTAssertEqual(grant.capabilities.contains("tmux.pane"), selected.contains(.tmux))
-            XCTAssertEqual(grant.capabilities.contains("herdr.start"), selected.contains(.herdr))
+            XCTAssertFalse(grant.capabilities.contains { $0.hasPrefix("herdr.") }, "No grant gives the retired capabilities")
             XCTAssertEqual(grant.capabilities.contains("agent.inspect"), selected.contains(.chat))
             XCTAssertEqual(grant.capabilities.contains("agent.side"), selected.contains(.chat))
             let reads = selected.contains(.files) || selected.contains(.filesWrite)

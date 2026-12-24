@@ -34,8 +34,8 @@ final class TmuxOutputPerformanceTests: RecordedCase {
 
         var report: [String] = []
         for (name, command) in [
-            ("find", "cd \(HerdrLaunch.quote(tree.path)) && /usr/bin/find . -print"),
-            ("burst", "/bin/cat \(HerdrLaunch.quote(fixture.path))")
+            ("find", "cd \(ShellQuoting.quote(tree.path)) && /usr/bin/find . -print"),
+            ("burst", "/bin/cat \(ShellQuoting.quote(fixture.path))")
         ] {
             var gaps: [Double] = []
             let heartbeat = Task { @MainActor in
@@ -80,7 +80,7 @@ final class TmuxOutputPerformanceTests: RecordedCase {
         sampler.standardOutput = FileHandle.nullDevice; sampler.standardError = FileHandle.nullDevice
         if profiling { try TestSupport.start(sampler) }
         defer { AppReplay.retire { if profiling, sampler.isRunning { sampler.terminate() } } }
-        TerminalTestSupport.send("/bin/cat \(HerdrLaunch.quote(fixture.path)); printf '\\nTMUX_PROFILE_%s\\n' DONE", to: terminal)
+        TerminalTestSupport.send("/bin/cat \(ShellQuoting.quote(fixture.path)); printf '\\nTMUX_PROFILE_%s\\n' DONE", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(60), interval: .milliseconds(100)) {
             TerminalTestSupport.viewport(terminal: terminal).contains("TMUX_PROFILE_DONE")
         }

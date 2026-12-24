@@ -12,14 +12,14 @@ final class NewSpacePresentationTests: RecordedCase {
         var detected: Set<SpaceBackend> = [.native, .tmux]
         let cache = HostBackendCache(probe: { _ in calls += 1; return detected })
         for host in hosts { _ = await cache.installed(for: host, on: .local) }
-        detected = [.native, .herdr]
+        detected = [.native]
         for host in hosts { _ = await cache.installed(for: host, on: .local) }
         XCTAssertEqual(hosts.map { cache.cached(for: $0) }, [[.native, .tmux], [.native, .tmux]])
         XCTAssertEqual(calls, 2)
         TestSupport.reset(cache)
         XCTAssertEqual(hosts.map { cache.cached(for: $0) }, [nil, nil])
         for host in hosts { _ = await cache.installed(for: host, on: .local) }
-        XCTAssertEqual(hosts.map { cache.cached(for: $0) }, [[.native, .herdr], [.native, .herdr]])
+        XCTAssertEqual(hosts.map { cache.cached(for: $0) }, [[.native], [.native]])
         XCTAssertEqual(calls, 4)
     }
 
@@ -34,7 +34,7 @@ final class NewSpacePresentationTests: RecordedCase {
         let pending = Task { await cache.installed(for: host, on: .ssh(.init(destination: "fixture"))) }
         try await TestSupport.eventually { finish != nil }
         cache.reset(host)
-        finish?.resume(returning: [.native, .herdr]); finish = nil
+        finish?.resume(returning: [.native]); finish = nil
         _ = await pending.value
         XCTAssertNil(cache.cached(for: host))
         XCTAssertEqual(cache.cached(for: other), [.native, .tmux])
@@ -51,7 +51,7 @@ final class NewSpacePresentationTests: RecordedCase {
         let pending = Task { await cache.installed(for: host, on: .ssh(.init(destination: "fixture"))) }
         try await TestSupport.eventually { finish != nil }
         cache.resetRemote()
-        finish?.resume(returning: [.native, .herdr]); finish = nil
+        finish?.resume(returning: [.native]); finish = nil
         _ = await pending.value
         XCTAssertNil(cache.cached(for: host))
         XCTAssertFalse(cache.probeFailed(for: host))
@@ -68,7 +68,7 @@ final class NewSpacePresentationTests: RecordedCase {
         XCTAssertEqual(first, [.native, .tmux])
         XCTAssertEqual(cache.refreshDelay(for: host), .seconds(60))
         now = now.advanced(by: .seconds(59))
-        detected = [.native, .herdr]
+        detected = [.native]
         let alias = await cache.installed(for: host, on: .ssh(SSHShell(destination: "host-alias")))
         XCTAssertEqual(alias, first)
         XCTAssertEqual(calls, 1)
@@ -79,9 +79,9 @@ final class NewSpacePresentationTests: RecordedCase {
         now = now.advanced(by: .seconds(1))
         XCTAssertNil(cache.cached(for: host))
         let refreshed = await cache.installed(for: host, on: .ssh(SSHShell(destination: "host-alias")))
-        XCTAssertEqual(refreshed, [.native, .herdr])
+        XCTAssertEqual(refreshed, [.native])
         XCTAssertEqual(calls, 3)
-        XCTAssertEqual(cache.cached(for: other), [.native, .herdr])
+        XCTAssertEqual(cache.cached(for: other), [.native])
     }
 
     func testBackendCacheSharesPendingProbeAndSurvivesClosingAView() async throws {
@@ -153,13 +153,12 @@ final class NewSpacePresentationTests: RecordedCase {
         let withMultiplexers: [Api.MuxMultiplexer] = [
             .init(kind: .native, version: nil, external: false, program: nil),
             .init(kind: .tmux, version: "3.7", external: true, program: "/opt/homebrew/bin/tmux"),
-            .init(kind: .herdr, version: nil, external: true, program: nil),
         ]
         XCTAssertEqual(SpaceBackend.installed(from: withMultiplexers), [.native, .tmux])
-        XCTAssertEqual(
-            SpaceBackend.installed(from: withMultiplexers,
-                                   backends: [.init(id: 2, kind: .herdr, name: "herdr", external: true)]),
-            [.native, .tmux, .herdr])
+        // A running server counts as installed though the helper found no program.
+        let unfound = [Api.MuxMultiplexer(kind: .tmux, version: nil, external: true, program: nil)]
+        XCTAssertEqual(SpaceBackend.installed(from: unfound), [.native])
+        XCTAssertEqual(SpaceBackend.installed(from: unfound, backends: [.init(id: 2, kind: .tmux, name: "tmux", external: true)]), [.native, .tmux])
     }
 
     func testRemoteBackendProbeLoadsZshInteractiveLoginPath() async throws {
@@ -167,12 +166,10 @@ final class NewSpacePresentationTests: RecordedCase {
         let bin = directory.appendingPathComponent("bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
-        for name in ["tmux", "herdr"] {
-            let executable = bin.appendingPathComponent(name)
-            try "#!/bin/sh\nexit 0\n".write(to: executable, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        }
-        try "test \"$DISPATCH_PROBE_LOGIN\" = yes || exit 1\nexport PATH=".appending(HerdrLaunch.quote(bin.path)).appending("\n")
+        let executable = bin.appendingPathComponent("tmux")
+        try "#!/bin/sh\nexit 0\n".write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        try "test \"$DISPATCH_PROBE_LOGIN\" = yes || exit 1\nexport PATH=".appending(ShellQuoting.quote(bin.path)).appending("\n")
             .write(to: directory.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
         try "export DISPATCH_PROBE_LOGIN=yes\n".write(to: directory.appendingPathComponent(".zprofile"), atomically: true, encoding: .utf8)
         // Exercise the complete SSH command quoting and remote shell startup,
@@ -181,7 +178,7 @@ final class NewSpacePresentationTests: RecordedCase {
         let script = """
         #!/bin/sh
         for argument in "$@"; do remote_command=$argument; done
-        export ZDOTDIR=\(HerdrLaunch.quote(directory.path))
+        export ZDOTDIR=\(ShellQuoting.quote(directory.path))
         export SHELL=/bin/zsh
         export PATH=/usr/bin:/bin
         exec /bin/sh -c "$remote_command"
@@ -189,7 +186,7 @@ final class NewSpacePresentationTests: RecordedCase {
         try script.write(to: ssh, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
         let found = await SpaceBackend.installed(on: .ssh(SSHShell(destination: "fixture", executable: ssh.path)))
-        XCTAssertEqual(found, [.native, .tmux, .herdr])
+        XCTAssertEqual(found, [.native, .tmux])
     }
 
     private func addRemote(_ name: String, to workspace: Workspace) -> HostID {
@@ -219,14 +216,13 @@ final class NewSpacePresentationTests: RecordedCase {
         let probe: @Sendable (TerminalMachine) async -> Set<SpaceBackend> = { machine in
             switch machine {
             case .local: [.native, .tmux]
-            case .ssh(let shell): shell.destination == "build" ? [.native, .herdr] : [.native, .tmux, .herdr]
+            case .ssh(let shell): shell.destination == "build" ? [.native] : [.native, .tmux]
             }
         }
         let choices = await NewSpaceMenu.choices(workspace: workspace, probe: probe)
         XCTAssertEqual(choices.map(\.title), ["New space", "New tmux space",
-            "New space on 127.0.0.1", "New tmux space on 127.0.0.1", "New herdr space on 127.0.0.1",
-            "New space on build", "New herdr space on build"])
-        XCTAssertEqual(choices.map(\.host), [.local, .local, first, first, first, second, second])
+            "New space on 127.0.0.1", "New tmux space on 127.0.0.1", "New space on build"])
+        XCTAssertEqual(choices.map(\.host), [.local, .local, first, first, second])
         for choice in choices {
             workspace.newSpace(on: choice.host, backend: choice.backend)
             XCTAssertEqual(workspace.current?.hostID, choice.host)
@@ -235,9 +231,9 @@ final class NewSpacePresentationTests: RecordedCase {
                 XCTAssertEqual(shell.destination, workspace.hosts.record(choice.host).name)
             } else { XCTAssertEqual(choice.host, .local) }
         }
-        let scoped = await NewSpaceMenu.choices(workspace: workspace, host: second, probe: probe)
-        XCTAssertEqual(scoped.map(\.title), ["New space", "New herdr space"])
-        XCTAssertTrue(scoped.allSatisfy { $0.host == second })
+        let scoped = await NewSpaceMenu.choices(workspace: workspace, host: first, probe: probe)
+        XCTAssertEqual(scoped.map(\.title), ["New space", "New tmux space"])
+        XCTAssertTrue(scoped.allSatisfy { $0.host == first })
     }
 
     func testHostScopedMenuShowsOnlyDirectBackendChoices() async throws {
@@ -247,31 +243,28 @@ final class NewSpacePresentationTests: RecordedCase {
         _ = addRemote("other-host", to: workspace)
         for host in [HostID.local, remote] {
             let groups = await NewSpaceMenu.groups(workspace: workspace, host: host,
-                probe: { _ in [.native, .tmux, .herdr] }, helperAvailable: { _ in false })
+                probe: { _ in [.native, .tmux] })
             XCTAssertEqual(groups.map(\.host.id), [host])
             XCTAssertTrue(groups.flatMap(\.options).allSatisfy { $0.choice.host == host })
             let button = NewSpaceNativeButton()
             button.host = host
             let menu = button.makeMenu(groups: groups)
-            XCTAssertEqual(menu.items.map(\.title), host == .local
-                ? ["New plain space", "New tmux space", "New herdr space"]
-                : ["New plain space", "New tmux space", "New herdr space    no helper"])
-            XCTAssertTrue(menu.items.allSatisfy { $0.submenu == nil })
-            XCTAssertEqual(menu.items.last?.isEnabled, host == .local)
+            XCTAssertEqual(menu.items.map(\.title), ["New plain space", "New tmux space"])
+            XCTAssertTrue(menu.items.allSatisfy { $0.submenu == nil && $0.isEnabled })
             menu.performActionForItem(at: 1)
             XCTAssertEqual(workspace.current?.hostID, host)
             XCTAssertTrue(runs(.tmux, in: workspace))
         }
     }
 
-    func testHostSubmenusPreserveContextAndDisableHerdrWithoutItsHelper() async throws {
+    func testHostSubmenusPreserveContext() async throws {
         AppFont.register()
         let workspace = Workspace()
         workspace.newLocalSpace()
         let remote = addRemote("homelab", to: workspace)
         workspace.selectSpace(try XCTUnwrap(workspace.spaces.last).id)
-        let probe: @Sendable (TerminalMachine) async -> Set<SpaceBackend> = { _ in [.native, .tmux, .herdr] }
-        let groups = await NewSpaceMenu.groups(workspace: workspace, probe: probe, helperAvailable: { _ in false })
+        let probe: @Sendable (TerminalMachine) async -> Set<SpaceBackend> = { _ in [.native, .tmux] }
+        let groups = await NewSpaceMenu.groups(workspace: workspace, probe: probe)
         let button = NewSpaceNativeButton()
         button.create = { workspace.newSpace(on: workspace.current?.hostID ?? .local) }
         let menu = button.makeMenu(groups: groups)
@@ -283,12 +276,10 @@ final class NewSpacePresentationTests: RecordedCase {
         let remoteMenu = try XCTUnwrap(menu.items[4].submenu)
         XCTAssertNotNil(menu.items[3].image)
         XCTAssertNotNil(menu.items[4].image)
-        XCTAssertEqual(localMenu.items.map(\.title), ["New plain space", "New tmux space", "New herdr space"])
-        XCTAssertEqual(remoteMenu.items.map(\.title), ["New plain space", "New tmux space", "New herdr space    no helper"])
-        XCTAssertTrue(localMenu.items.allSatisfy(\.isEnabled))
-        XCTAssertFalse(remoteMenu.items[2].isEnabled)
-        XCTAssertTrue(remoteMenu.items[2].attributedTitle?.string.contains("no helper") == true)
-        XCTAssertNil(groups.last?.options.last?.action)
+        for submenu in [localMenu, remoteMenu] {
+            XCTAssertEqual(submenu.items.map(\.title), ["New plain space", "New tmux space"])
+            XCTAssertTrue(submenu.items.allSatisfy(\.isEnabled))
+        }
         menu.performActionForItem(at: 0)
         XCTAssertEqual(workspace.current?.hostID, remote)
         remoteMenu.performActionForItem(at: 1)
@@ -298,9 +289,6 @@ final class NewSpacePresentationTests: RecordedCase {
         XCTAssertEqual(workspace.current?.hostID, .local)
         XCTAssertTrue(runs(.native, in: workspace))
 
-        let authorized = await NewSpaceMenu.groups(workspace: workspace, probe: probe, helperAvailable: { _ in true })
-        XCTAssertNotNil(authorized.last?.options.last?.action)
-        XCTAssertNil(authorized.last?.options.last?.unavailableReason)
         let limited = await NewSpaceMenu.groups(workspace: workspace, probe: { _ in [.native] })
         XCTAssertTrue(limited.allSatisfy { $0.options.map(\.choice.backend) == [.native] })
     }
@@ -313,8 +301,6 @@ final class NewSpacePresentationTests: RecordedCase {
         let machine = TerminalMachine.ssh(SSHShell(destination: "fixture", executable: executable.path))
         for (output, status, expected): (String, Int, Set<SpaceBackend>?) in [
             ("dispatch-backend:tmux\\ndispatch-backend:complete", 0, [.native, .tmux]),
-            ("dispatch-backend:herdr\\ndispatch-backend:complete", 0, [.native, .herdr]),
-            ("dispatch-backend:tmux\\ndispatch-backend:herdr\\ndispatch-backend:complete", 0, [.native, .tmux, .herdr]),
             ("login banner\\ndispatch-backend:complete", 0, [.native]),
             ("login banner", 0, nil),
             ("dispatch-backend:tmux", 0, nil),
@@ -524,10 +510,10 @@ final class NewSpacePresentationTests: RecordedCase {
         XCTAssertEqual(options.first?.choice.title, "New space")
         XCTAssertEqual(options.last?.choice.title, "New space on 127.0.0.1")
         XCTAssertTrue(options.dropLast().allSatisfy { SpaceBackend.allCases.map(\.title).contains($0.choice.title) })
-        try XCTUnwrap(try XCTUnwrap(options.first).action)()
+        try XCTUnwrap(options.first).action()
         XCTAssertEqual(workspace.spaces.count, 4)
-        XCTAssertNotEqual(workspace.current?.shows("tmux"), true); XCTAssertNotEqual(workspace.current?.shows("herdr"), true)
-        try XCTUnwrap(try XCTUnwrap(options.last).action)()
+        XCTAssertNotEqual(workspace.current?.shows("tmux"), true)
+        try XCTUnwrap(options.last).action()
         XCTAssertEqual(workspace.spaces.count, 5)
         XCTAssertEqual(workspace.current?.hostID, remote)
     }
@@ -584,7 +570,7 @@ final class NewSpacePresentationTests: RecordedCase {
         defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let choice = NewSpaceMenu.Choice(label: SpaceBackend.native.title, title: SpaceBackend.native.title, host: .local, backend: .native)
         let group = NewSpaceMenu.HostGroup(host: workspace.hosts.record(.local),
-            options: [.init(choice: choice, unavailableReason: nil, action: {})])
+            options: [.init(choice: choice, action: {})])
         var finish: CheckedContinuation<[NewSpaceMenu.HostGroup], Never>?
         button.options = { await withCheckedContinuation { finish = $0 } }
         button.immediateOptions = { [group] }

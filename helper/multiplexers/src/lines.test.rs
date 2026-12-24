@@ -5,7 +5,7 @@ use crate::testing::{Random, fixture};
 #[test]
 fn random_cuts_give_the_recorded_lines() {
     let mut random = Random::new(4);
-    for name in ["tmux-control", "tmux-tui", "herdr-moves", "herdr-frames"] {
+    for name in ["tmux-control", "tmux-tui", "tmux-session", "tmux-find"] {
         let lines: Vec<Vec<u8>> = fixture(name)
             .into_iter()
             .filter(|r| r.0)

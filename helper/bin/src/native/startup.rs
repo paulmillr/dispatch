@@ -5,7 +5,7 @@ use std::{cell::{Cell,OnceCell,RefCell},fs::File,io,os::{fd::AsRawFd,unix::{ffi:
 pub struct Startup {tape:Tape,context:OnceCell<Context>,owner:OnceCell<Owner>,inputs:Inputs,search_path:OnceCell<std::ffi::OsString>,search_home:OnceCell<Option<PathBuf>>,searching:Cell<bool>}
 /// `environment`: the INTEGRATION names this process was started with.
 pub struct Context {pub root:Option<PathBuf>,pub os:Option<String>,pub shell:Option<PathBuf>,pub cwd:PathBuf,pub home:Option<PathBuf>,pub image:PathBuf,pub uid:u32,pub pid:u32,pub environment:Vec<(String,String)>,pub mode:Option<String>}
-/// What the app sets on its local helper for every shell that helper starts (upstream HerdrLaunch.nativeEnvironment's
+/// What the app sets on its local helper for every shell that helper starts (upstream nativeEnvironment's
 /// executables, which its wrappers and codex-chat-hook.sh run; the transport its panes' logins take, relay.rs `Mode`):
 /// Native::environment passes on those set, to a multiplexer's pane too whatever its server was started with (one
 /// unset is not passed: the shell keeps its own environment's).

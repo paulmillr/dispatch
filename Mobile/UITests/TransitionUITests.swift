@@ -79,7 +79,7 @@ final class TransitionUITests: XCTestCase {
     }
 
     /// M2b: a host's whole row (not only its disclosure) hides and shows its spaces; a host without spaces offers New
-    /// space, which opens the form for it, and held, the quick menu of its multiplexers.
+    /// space, which opens the form for it, and held, the quick menu.
     func testHostRowsAndNewSpaceLine() {
         let app = launch(arguments: Self.sample + ["-DispatchTabsEmptyHost", "YES"])
         rest()
@@ -91,7 +91,7 @@ final class TransitionUITests: XCTestCase {
             host.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
             rest()
             XCTAssertFalse(app.buttons["e2e"].exists, "collapsed")
-            XCTAssertEqual(host.value as? String, "herdr, Collapsed, 1 unread")
+            XCTAssertEqual(host.value as? String, "tmux, Collapsed, 1 unread")
             host.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
             rest()
             XCTAssertTrue(app.buttons["e2e"].exists, "expanded")
@@ -112,8 +112,8 @@ final class TransitionUITests: XCTestCase {
         rest()
     }
 
-    /// New chat's Space pull-down: "New space…" and the "New space on" submenu, the quick menu's hosts and
-    /// multiplexers (a pull-down's items cannot be held); the form opens over New chat.
+    /// New chat's Space pull-down: "New space…" and the "New space on" submenu, the quick menu's hosts
+    /// (a pull-down's items cannot be held); the form opens over New chat.
     func testNewChatNewSpace() {
         let app = launch(arguments: Self.sample)
         rest()
@@ -123,7 +123,6 @@ final class TransitionUITests: XCTestCase {
         tap(app.buttons["New space on"])
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'studio'")).firstMatch.waitForExistence(timeout: 3),
                       "the quick menu's hosts")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Switches mba2 to tmux'")).firstMatch.exists)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
         rest()
         tap(app.buttons["Space"])
@@ -134,23 +133,10 @@ final class TransitionUITests: XCTestCase {
         tap(app.buttons["Close"])
     }
 
-    /// New space's Multiplexer: the host's installed ones, the one it shows picked; the other one says Create switches.
-    func testNewSpaceMultiplexer() {
-        let app = launch(arguments: Self.sample + ["-DispatchTabsShow", "new-space"])
-        rest()
-        XCTAssertTrue(app.staticTexts["MULTIPLEXER"].exists || app.staticTexts["Multiplexer"].exists)
-        XCTAssertTrue(app.buttons["herdr"].isSelected, "the one ai shows")
-        tap(app.buttons["tmux"])
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'ai shows one multiplexer'")).firstMatch.exists)
-        tap(app.buttons["herdr"])
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'ai shows one multiplexer'")).firstMatch.exists)
-        tap(app.buttons["Cancel"])
-    }
-
     /// A tab's mode button opens its menu on every segment, as the Mac's click does: Terminal and Chat, back and forth,
     /// picked from it.
     func testSegmentSwitch() {
-        let app = launch(arguments: Self.sample + ["-DispatchTabsShow", "tab:herdr:app:1"])
+        let app = launch(arguments: Self.sample + ["-DispatchTabsShow", "tab:tmux:app:1"])
         rest()
         let mode = app.buttons["tab-mode-button"]
         for _ in 0..<2 {
@@ -172,7 +158,7 @@ final class TransitionUITests: XCTestCase {
 
     /// Files (H1, F2): the segment, a folder opened and left by its crumb, a file pushed, Find, and back.
     func testFilesListingAndPreview() {
-        let app = launch(arguments: Self.sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files"])
+        let app = launch(arguments: Self.sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files"])
         rest()
         let row = { (name: String) in app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch }
         tap(row("src"))

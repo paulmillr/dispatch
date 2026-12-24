@@ -37,17 +37,6 @@ final class SSHConnectionStateTests: RecordedCase {
 
 @MainActor
 final class SSHConnectionLifetimeTests: RecordedCase {
-    func testRemoteHerdrSurvivesOriginShellExitUntilLastDetach() async throws {
-        try await retainedHerdr(closeOrigin: false)
-    }
-
-    func testRemoteHerdrSurvivesOriginTabCloseUntilLastDetach() async throws {
-        try await retainedHerdr(closeOrigin: true)
-    }
-
-    func testRetainedHerdrDoesNotOwnReusedOriginSSHOrTmux() async throws {
-        try await retainedHerdr(closeOrigin: false, reuseOrigin: true)
-    }
 
     func testOriginShellExitWithoutNativeConsumersReleasesMaster() async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
@@ -62,108 +51,63 @@ final class SSHConnectionLifetimeTests: RecordedCase {
         try await assertReleased(connection, app: app)
     }
 
-    private func retainedHerdr(closeOrigin: Bool, reuseOrigin: Bool = false) async throws {
-        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
-        // The origin shell is exited, closed or reused below (tmux keeps auto-close); only herdr keeps it.
-        app.workspace.closeLaunching["herdr"] = false
+    func testRuntimeRetryClearsErrorAndRealSSHUsesEachRestartedMailbox() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { AppReplay.retire { restoreRuntime() } }
+        try DesktopTestSupport.requireUnlocked()
+        let runtime = TerminalRuntime.shared
+        runtime.stop(); defer { AppReplay.retire { runtime.stop() } }
+        var invalid = Preferences(); invalid.fontSize = 0
+        runtime.start(preferences: invalid)
+        XCTAssertNotNil(runtime.error)
+        XCTAssertNil(runtime.engine)
+        var previous: URL?
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
-        let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
-        let source = try XCTUnwrap(app.workspace.activeTab?.id)
-        let connection = try await connect(app, server: server, source: source)
-        let original = try XCTUnwrap(app.runtime.views[source])
-        let launch = "export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path) +
-            "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr"
-        TerminalTestSupport.send(launch, to: original)
-        try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
-        let space = try XCTUnwrap(app.workspace.current), endpoint = try XCTUnwrap(space.remote)
-        let nativeID = try XCTUnwrap(app.workspace.activeSurfaceID)
-        try await app.wait { app.runtime.views[nativeID]?.surface != nil }
-        let native = try XCTUnwrap(app.runtime.views[nativeID])
-        let surface = try XCTUnwrap(native.surface)
-        let processFile = server.root.appendingPathComponent("native-pid")
-        TerminalTestSupport.send("printf '%s\\n' $$ > " + HerdrLaunch.quote(processFile.path) + "; printf 'NATIVE_%s\\n' BEFORE", to: native)
-        try await app.wait { TerminalTestSupport.screen(terminal: native).contains("NATIVE_BEFORE") }
-        let got = try await System.read(processFile)
-        let pid = try XCTUnwrap(Int32(try String(decoding: got, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
-        let process = try XCTUnwrap(AgentProcess.capture(pid))
-
-        if closeOrigin {
-            app.workspace.closeTab(source)
-            try await app.wait { !app.workspace.allTabIDs.contains(source) }
-        } else {
-            app.workspace.selectTab(source)
-            TerminalTestSupport.send("exit 17", to: original)
-            try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: original)) {
-                app.runtime.ssh.machine(for: source) == nil && TerminalTestSupport.screen(terminal: original).contains("LIFETIME_STATUS_17")
+        for index in 0..<2 {
+            let app = try await TmuxWalkthrough(); defer { await app.close() }
+            XCTAssertNil(runtime.error); XCTAssertNotNil(runtime.engine)
+            let source = try XCTUnwrap(app.workspace.activeTab?.id)
+            try await app.wait { runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
+            let terminal = try XCTUnwrap(runtime.views[source])
+            TerminalTestSupport.send("printf 'RESTART_MAILBOX_'; printf '%s' \"$DISPATCH_SSH_STARTUP\" | /usr/bin/base64; printf '_END\\n'", to: terminal)
+            var observed: URL?
+            try await app.wait {
+                let text = TerminalTestSupport.screen(terminal: terminal).components(separatedBy: .whitespacesAndNewlines).joined()
+                observed = text.components(separatedBy: "RESTART_MAILBOX_").dropFirst().compactMap { output -> URL? in
+                    guard let end = output.range(of: "_END"), let data = Data(base64Encoded: String(output[..<end.lowerBound])),
+                          let path = String(data: data, encoding: .utf8), path.hasPrefix("/") else { return nil }
+                    return URL(fileURLWithPath: path)
+                }.first
+                return observed != nil
             }
-            XCTAssertTrue(app.workspace.allTabIDs.contains(source))
-            if !reuseOrigin {
-                app.workspace.closeTab(source)
-                try await app.wait { !app.workspace.allTabIDs.contains(source) }
+            let directory = try XCTUnwrap(observed)
+            XCTAssertNotEqual(directory, previous); previous = directory
+            let exists = await System.exists(directory)
+            XCTAssertTrue(exists)
+            let command = "printf 'RESTART_INTEGRATION_%s_\(index)\\n' \"${DISPATCH_SSH_HELPER:+yes}\"; exit 23"
+            TerminalTestSupport.send("ssh " + (["-tt"] + server.options + [server.destination, command]).map(ShellQuoting.quote).joined(separator: " ") +
+                "; printf 'RESTART_STATUS_%s_\(index)\\n' \"$?\"", to: terminal)
+            try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
+                let screen = TerminalTestSupport.screen(terminal: terminal)
+                return screen.contains("RESTART_INTEGRATION_yes_\(index)") && screen.contains("RESTART_STATUS_23_\(index)")
             }
-        }
-        app.workspace.selectSurface(nativeID)
-        XCTAssertTrue(app.runtime.views[nativeID]?.surface === surface,
-                      "Origin exit and reuse must preserve the retained connection's exact renderer surface")
-        XCTAssertEqual(app.runtime.link(of: nativeID)?.launch.connectionID, connection.launch.connectionID)
-        XCTAssertNotNil(app.runtime.ssh.links[connection.launch.connectionID])
-        let got2: Bool
-        if let path = connection.launch.controlPath { got2 = await System.exists(URL(fileURLWithPath: path)) }
-        else { got2 = (try? await AppHelper.call(Api.Commands.SshHost.self, Api.SshHostParams(), route: connection.control.route, epoch: connection.control.epoch)) != nil }
-        XCTAssertTrue(got2)
-        XCTAssertEqual(app.workspace.current?.remote, endpoint)
-        TerminalTestSupport.send("printf 'NATIVE_%s\\n' AFTER", to: native)
-        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: TerminalTestSupport.screen(terminal: native)) {
-            TerminalTestSupport.screen(terminal: native).contains("NATIVE_AFTER")
-        }
-        XCTAssertTrue(process.alive)
-        var reused: SSHCoordinator.Link?
-        var tmuxID: UUID?
-        if reuseOrigin {
-            app.workspace.selectTab(source)
-            let next = try await connect(app, server: server, source: source)
-            reused = next
-            XCTAssertNotEqual(next.launch.connectionID, connection.launch.connectionID)
-            XCTAssertEqual(app.runtime.link(of: source)?.launch.connectionID, next.launch.connectionID,
-                           "The closed origin must not claim a new SSH shell in the same tab")
-            try await app.attach()
-            tmuxID = try XCTUnwrap(app.workspace.activeSurfaceID)
-            XCTAssertEqual(app.runtime.link(of: try XCTUnwrap(tmuxID))?.launch.connectionID, next.launch.connectionID)
-        }
-        app.workspace.detachSpace(space.id)
-        try await app.wait { !app.workspace.spaces.contains { $0.remote == endpoint && $0.shows("herdr") } }
-        XCTAssertNil(app.runtime.views[nativeID], "Last-consumer detach releases the remote terminal")
-        try await assertReleased(connection, app: app)
-        XCTAssertTrue(process.alive, "Releasing the final client must retain native server jobs")
-        struct Snapshot: Decodable { let snapshot: HerdrSnapshot }
-        let remaining = try await JSONDecoder().decode(Snapshot.self, from: HerdrSocket(path: socket).request("session.snapshot"))
-        XCTAssertFalse(remaining.snapshot.workspaces.isEmpty, "Detach must not close the remote workspace")
-        if let reused, let tmuxID {
-            // Late notices from the retired generation cannot close the new login that reuses this terminal UUID.
-            app.runtime.ssh.closed(connection.launch.connectionID)
-            XCTAssertEqual(app.workspace.current?.shows("tmux"), true)
-            XCTAssertEqual(app.runtime.link(of: tmuxID)?.launch.connectionID, reused.launch.connectionID,
-                           "Releasing the old herdr master must not disconnect the new tmux gateway")
-            try await app.wait { app.runtime.views[tmuxID]?.surface != nil }
-            let tmux = try XCTUnwrap(app.runtime.views[tmuxID])
-            TerminalTestSupport.send("printf 'TMUX_%s\\n' SURVIVED", to: tmux)
-            try await app.wait { TerminalTestSupport.screen(terminal: tmux).contains("TMUX_SURVIVED") }
-            app.workspace.detachSpace(try XCTUnwrap(app.workspace.current?.id))
-            try await assertReleased(reused, app: app)
+            // The connection's helper turns the case's disabled integrations off on its host, one key after another
+            // (installHelperIntegrations): closing meanwhile raced that loop's next call, either order live.
+            await runtime.chat.integrationChanges?.value
+            await app.close()
+            try await TestSupport.eventually { !(await System.exists(directory)) }
         }
     }
 
     private func connect(_ app: TmuxWalkthrough, server: SSHTestServer, source: UUID) async throws -> SSHCoordinator.Link {
         try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[source])
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ") +
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " ") +
             "; printf 'LIFETIME_STATUS_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             app.runtime.link(of: source) != nil
         }
-        // A retained herdr connection may share the source tab ID. Resolve the
-        // new shell through its active context instead of dictionary ordering.
+        // Resolve the shell through its active context instead of dictionary ordering.
         return try XCTUnwrap(app.runtime.link(of: source))
     }
 

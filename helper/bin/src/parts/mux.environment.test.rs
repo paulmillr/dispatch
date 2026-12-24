@@ -53,7 +53,7 @@ fn ordinary_tmux_creates_follow_server_defaults_and_explicit_commands_keep_their
 }
 
 /// A shell the app creates in a tmux window names the app's executables as a native pane's does (upstream
-/// HerdrLaunch.nativeEnvironment, merged into each create), though the tmux server was started outside Dispatch with
+/// nativeEnvironment, merged into each create), though the tmux server was started outside Dispatch with
 /// none of them: what the app started its helper with (Dispatch/Helper/Helper.swift). A helper started without them
 /// gives none; the helper's own startup (DISPATCH_SSH_HELPER) is beside them either way.
 /// Needs tmux.

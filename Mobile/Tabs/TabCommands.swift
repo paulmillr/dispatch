@@ -1,48 +1,39 @@
 import DispatchWire
 import Foundation
 
-/// The multiplexer a host's new spaces go to (plan 3.2): herdr when the host has it (its workspaces and tabs map one to
-/// one onto spaces and tabs), else tmux, unless the host's record overrides it by name. Only server-owned multiplexers
-/// count (`external`), installed and with a backend: the helper's native one dies with the SSH connection.
+/// Where a host's new spaces go: its tmux, installed and with a backend. The helper's native one never counts: its
+/// sessions die with the SSH connection.
 struct MultiplexerChoice: Equatable, Sendable {
-    /// "herdr" or "tmux", as the mux part names it (Host detail's line, the per-host override).
+    /// "tmux", as the mux part names it (Host detail's line).
     let name: String
     /// The backend new spaces are made in (its node id).
     let backend: UInt16
-    /// "0.9.3", "3.7" (Host detail's "herdr 0.9.3" line).
+    /// "3.7" (Host detail's "tmux 3.7" line).
     var version: String? = nil
     /// The Mac's warning for a tmux older than 3.7, else nil.
     var warning: String? = nil
 
-    static let preference = ["herdr", "tmux"]
-
     /// The text the helper gives (and the Mac's Chat shows) when a tmux server cannot report bracketed-paste state.
     static let tmuxWarning = "This tmux server cannot report bracketed-paste state. Use the terminal to send input."
 
-    static func ranked(_ multiplexers: [Api.MuxMultiplexer]) -> [Api.MuxMultiplexer] {
-        multiplexers.filter { $0.external && $0.kind.name != nil }.sorted { rank($0.name) < rank($1.name) }
+    /// The host's tmux: found on the host, or a server of its own that already runs there.
+    static func installed(_ value: Api.MuxBackends) -> Api.MuxMultiplexer? {
+        value.multiplexers.first { kind in
+            kind.kind == .tmux && kind.external
+                && (kind.program != nil || kind.version != nil || value.backends.contains { $0.kind == kind.kind })
+        }
     }
 
-    static func choose(_ value: Api.MuxBackends, override: String? = nil) -> MultiplexerChoice? {
-        let ranked = available(value)
-        return override.flatMap { name in ranked.first { $0.name == name } } ?? ranked.first
+    /// The host's tmux and its default backend; nil without one. The helper's native multiplexer is never offered: its
+    /// sessions belong to the helper, which ends with the phone's connection (every trip to the background), and Spaces
+    /// never lists them.
+    static func choose(_ value: Api.MuxBackends) -> MultiplexerChoice? {
+        guard let kind = installed(value) else { return nil }
+        let candidates = value.backends.filter { $0.kind == kind.kind }
+        guard let backend = candidates.first(where: \.default) ?? candidates.first else { return nil }
+        return MultiplexerChoice(name: kind.name, backend: backend.id, version: kind.version,
+                                 warning: kind.version.map(tmuxSupported) == false ? tmuxWarning : nil)
     }
-
-    /// Every multiplexer a new space can go to (New space's Multiplexer), herdr first. The helper's native one is never
-    /// offered: its sessions belong to the helper, which ends with the phone's connection (every trip to the
-    /// background), and Spaces never lists them.
-    static func available(_ value: Api.MuxBackends) -> [MultiplexerChoice] {
-        value.multiplexers.filter { $0.external }
-            .sorted { rank($0.name) < rank($1.name) }
-            .compactMap { kind in
-                let candidates = value.backends.filter { $0.kind == kind.kind }
-                guard let backend = candidates.first(where: \.default) ?? candidates.first else { return nil }
-                let warning = kind.kind == .tmux && kind.version.map(tmuxSupported) == false ? tmuxWarning : nil
-                return MultiplexerChoice(name: kind.name, backend: backend.id, version: kind.version, warning: warning)
-            }
-    }
-
-    private static func rank(_ name: String) -> Int { preference.firstIndex(of: name) ?? preference.count }
 
     /// tmux 3.7 and later report bracketed-paste state ("3.7", "3.7a", "next-3.8"; an unreadable version counts as able).
     static func tmuxSupported(_ version: String) -> Bool {
@@ -119,7 +110,7 @@ enum TabsCloseCopy {
 struct TabCommands: Sendable {
     let route: UInt64
 
-    /// A new pane under `parent`: a backend id makes a new space (herdr workspace, tmux session), a space node a new tab
+    /// A new pane under `parent`: a backend id makes a new space (a tmux session), a space node a new tab
     /// in it. The phone never creates splits.
     func createTerminal(parent: UInt64, cwd: String?) async throws -> UInt64 {
         let directory = cwd.map { Array($0.utf8) }
@@ -188,7 +179,7 @@ struct TabsFailure: Error, Equatable, LocalizedError {
     static let disconnected = TabsFailure(message: "The host is not connected.")
     /// Connected, but its spaces are still the last-known ones (their ids are not this connection's).
     static let loading = TabsFailure(message: "The host's spaces are still loading. Try again in a moment.")
-    static let noMultiplexer = TabsFailure(message: "This host has neither herdr nor tmux. Install one to keep spaces running.")
+    static let noMultiplexer = TabsFailure(message: "This host has no tmux. Install it to keep spaces running.")
 }
 
 extension MobileWorkspace {
@@ -212,47 +203,31 @@ extension MobileWorkspace {
         return found
     }
 
-    /// The host's multiplexers and where new spaces go (`override` is the host's own choice, by name).
+    /// Where the host's new spaces go (`MultiplexerChoice.choose`).
     @discardableResult
-    func detect(override: String? = nil) async throws -> MultiplexerChoice? {
+    func detect() async throws -> MultiplexerChoice? {
         guard let route else { throw TabsFailure.disconnected }
         var value = try await Mux.backends(route: route)
-        // An installed server-owned multiplexer the host does not follow has no backend until asked for: find its running
-        // server (a blank key never starts one), so it is offered too (a herdr workspace another client made).
-        let unfound = value.multiplexers.filter { kind in
-            kind.external && kind.kind != .native && (kind.program != nil || kind.version != nil)
-                && !value.backends.contains { $0.kind == kind.kind }
-        }
-        if !unfound.isEmpty {
-            for kind in unfound { _ = try? await AppHelper.call(Api.Commands.MuxFind.self, .init(kind: kind.kind, key: ""), route: route) }
+        // An installed tmux has no backend until asked for: find its running server (a blank key never starts one).
+        if let kind = MultiplexerChoice.installed(value), !value.backends.contains(where: { $0.kind == kind.kind }) {
+            _ = try? await AppHelper.call(Api.Commands.MuxFind.self, .init(kind: kind.kind, key: ""), route: route)
             value = try await Mux.backends(route: route)
         }
-        let available = MultiplexerChoice.available(value)
-        if multiplexers != available { multiplexers = available }
-        let chosen = override.flatMap { name in available.first { $0.name == name } } ?? available.first
+        let chosen = MultiplexerChoice.choose(value)
         if choice != chosen { choice = chosen }
         return chosen
     }
 
-    /// M7a: a new space in `directory` (absolute or `~/…`) on `multiplexer` (nil: `choice`, the followed one): a first
-    /// terminal under that backend as the new herdr workspace or tmux space, then, when `name` is not empty, mux.rename
-    /// once the tree shows it.
-    /// Without a name the server names it after its folder, following
-    /// it until renamed. Returns its first tab, which Create opens. The host shows one multiplexer's spaces at a time: on
-    /// another one, `follow` switches the host to it (its saved preference) once its server runs, so the new space shows
-    /// up.
-    func createSpace(name: String, directory: String?, on multiplexer: MultiplexerChoice? = nil,
-                     follow: @MainActor (String) -> Void = { _ in }, timeout: Duration = .seconds(10)) async throws -> MobileTab {
+    /// M7a: a new space in `directory` (absolute or `~/…`) on the host's multiplexer (`choice`): a first terminal under
+    /// its backend as the new tmux space, then, when `name` is not empty, mux.rename once the tree shows it.
+    /// Without a name the server names it after its folder, following it until renamed. Returns its first tab, which
+    /// Create opens.
+    func createSpace(name: String, directory: String?, timeout: Duration = .seconds(10)) async throws -> MobileTab {
         let commands = try commands(nodes: false)
         let before = Set(spaces.map(\.ref.key))
-        guard let target = multiplexer ?? choice else { throw TabsFailure.noMultiplexer }
+        guard let choice else { throw TabsFailure.noMultiplexer }
         // The host session's open of the same backend brings the new space's tree.
-        let backend = UInt64(target.backend)
-        let switching = target.name != choice?.name
-        if switching {
-            follow(target.name)
-            choice = target
-        }
+        let backend = UInt64(choice.backend)
         let cwd = directory.map(host.expand).flatMap { $0.isEmpty ? nil : $0 }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let terminal = try await commands.createTerminal(parent: backend, cwd: cwd)
@@ -277,7 +252,7 @@ extension MobileWorkspace {
         }
     }
 
-    /// New tab in a space: a new window (tmux) or tab (herdr) in the directory the space's active tab is in. No `cwd`,
+    /// New tab in a space: a new tmux window in the directory the space's active tab is in. No `cwd`,
     /// as the Mac sends none to a multiplexer: the server knows its focused pane's live directory (tmux
     /// `#{pane_current_path}`), which a folder the topology last reported may no longer be. An iPad's Split Right and
     /// Split Down pass the focused pane's tab's folder (`cwd`), as the Mac's splits open in the focused tab's: the

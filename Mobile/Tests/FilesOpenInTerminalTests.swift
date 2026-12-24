@@ -7,41 +7,25 @@ import XCTest
 /// Open in Terminal on the real host: the pending attach is held by pausing only the fixture's own helper.
 @MainActor
 final class FilesOpenInTerminalTests: RecordedCase {
-    private func shellTab(herdr: Bool = false) async throws -> (MobileComposition, MobileTab, UInt64) {
-        if herdr {
-            try await TestSupport.ask("herdr-fixture", text: "start")
-            addTeardownBlock { try await TestSupport.ask("herdr-fixture", text: "stop") }
-        }
+    private func shellTab() async throws -> (MobileComposition, MobileTab, UInt64) {
         var record = ResilienceFixture.host("studio")
-        record.multiplexer = herdr ? .herdr : .tmux
         // `pause` holds the host's UDP helper: UDP is the user's choice per host, off until chosen.
         record.udp = true
         let hosts = try await TestSupport.fixtureSessions([record], active: true)
         let app = ResilienceFixture.composition(hosts)
         let session = try XCTUnwrap(hosts.session(record.id))
-        try await TestSupport.eventually { session.link.isConnected && session.topologyIsLive && session.following == (herdr ? "herdr" : "tmux") }
+        try await TestSupport.eventually { session.link.isConnected && session.topologyIsLive && session.following == "tmux" }
         let route = try XCTUnwrap(session.route)
         let workspace = try XCTUnwrap(app.tabs.workspace(record.id))
-        try await workspace.detect(override: herdr ? "herdr" : "tmux")
-        let tab: MobileTab
-        if herdr {
-            let directory = try await TestSupport.work()
-            tab = try await workspace.createSpace(name: "files", directory: directory)
-        } else {
-            tab = try await workspace.newTab(in: XCTUnwrap(workspace.spaces.first))
-        }
+        try await workspace.detect()
+        let tab = try await workspace.newTab(in: XCTUnwrap(workspace.spaces.first))
         let pane = try XCTUnwrap(tab.activePane)
         addTeardownBlock { @MainActor in
             try await TestSupport.ask("fixture-helper", text: "resume")
             _ = try await AppHelper.call(Api.Commands.MuxKill.self, .init(node: try XCTUnwrap(UInt16(exactly: pane.id))), route: route)
             try await TestSupport.eventually { app.tabs.tab(tab.ref) == nil }
         }
-        // Real Herdr numbers windows, also excluded by upstream atShell (MobileWorkspace.swift:174-176); the Herdr guard is not isolated.
-        try await TestSupport.eventually {
-            if !herdr { return tab.atShell }
-            guard let observed = session.topology?.panes[pane.id] else { return false }
-            return observed.foreground.count == 1 && observed.foreground.contains { MobileTab.isShell($0.name) }
-        }
+        try await TestSupport.eventually { tab.atShell }
         return (app, tab, route)
     }
 
@@ -57,11 +41,6 @@ final class FilesOpenInTerminalTests: RecordedCase {
             return (calls.filter { if case .pty(.open) = $0.command { true } else { false } }.count,
                     calls.filter { if case .pty(.send) = $0.command { true } else { false } }.count)
         }
-    }
-
-    func testNotOfferedOnHerdr() async throws {
-        let (app, tab, _) = try await shellTab(herdr: true)
-        XCTAssertNil(app.filesOpenInTerminal(tab, folder: "/Users/alex/src/docs"))
     }
 
     func testNothingIsTypedOnceThePreviewIsGone() async throws {

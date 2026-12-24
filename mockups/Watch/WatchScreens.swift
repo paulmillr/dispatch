@@ -217,7 +217,7 @@ struct HostScreen: View {
                             .foregroundStyle(offline ? Color.secondary : Color.hostTint)
                             .frame(width: 24, height: 24)
                             .background((offline ? Color.secondary : Color.hostTint).opacity(0.2), in: Circle())
-                        Text("herdr").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                        Text("tmux").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                             .padding(.horizontal, 5).padding(.vertical, 1).background(.quaternary, in: Capsule())
                         Spacer(minLength: 0)
                         Circle().fill(offline ? Color.secondary.opacity(0.5) : Color.stateConnected).frame(width: 6, height: 6)

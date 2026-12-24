@@ -454,6 +454,6 @@ final class HostValueTests: RecordedCase {
         XCTAssertTrue(HelperWorkspace.savedByOlderHelper(.init(mux: tmux, key: "control:123:456")))
         XCTAssertFalse(HelperWorkspace.savedByOlderHelper(.init(mux: tmux, key: "tmux/0a0b")))
         XCTAssertFalse(HelperWorkspace.savedByOlderHelper(.init(mux: tmux, key: "7")))
-        XCTAssertFalse(HelperWorkspace.savedByOlderHelper(.init(mux: UInt64(Api.MuxKind.herdr.rawValue), key: "control:123:456")))
+        XCTAssertFalse(HelperWorkspace.savedByOlderHelper(.init(mux: UInt64(Api.MuxKind.native.rawValue), key: "control:123:456")))
     }
 }

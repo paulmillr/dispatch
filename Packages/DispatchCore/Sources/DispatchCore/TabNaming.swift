@@ -24,8 +24,8 @@ public enum TabNaming {
     }
 
     /// Whether a window's name is the user's: renamed, but not to its agent's own name (`agent`), which a launch from
-    /// the phone gives its new window (`launch.names`: tmux's `new-window -n claude`, herdr's `tab.rename`) and which
-    /// tmux and herdr report as a rename like any other. Such a tab still follows its conversation's title.
+    /// the phone gives its new window (`launch.names`: tmux's `new-window -n claude`) and which
+    /// tmux reports as a rename like any other. Such a tab still follows its conversation's title.
     public static func named(_ name: String, renamed: Bool, agent: String?) -> Bool {
         renamed && name != agent
     }

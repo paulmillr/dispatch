@@ -56,7 +56,7 @@ struct UpdateNotes: Equatable, Sendable {
     /// Areas written in lower case ("ssh: …") as they are spelled; any other word with its first letter raised.
     static func display(_ area: String) -> String {
         let known = ["ssh": "SSH", "ux": "UX", "ui": "UI", "ios": "iOS", "iphone": "iPhone", "ipad": "iPad", "macos": "macOS",
-                     "mac": "Mac", "tmux": "tmux", "herdr": "herdr", "git": "Git", "pi": "Pi", "ai": "AI", "api": "API"]
+                     "mac": "Mac", "tmux": "tmux", "git": "Git", "pi": "Pi", "ai": "AI", "api": "API"]
         if let spelled = known[area.lowercased()] { return spelled }
         return area.prefix(1).uppercased() + area.dropFirst()
     }

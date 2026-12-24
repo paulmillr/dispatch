@@ -256,7 +256,7 @@ final class UncommittedChangesTests: RecordedCase {
     // MARK: The detail
 
     private func context(_ store: MobileWorkingTree, offline: Bool = false) -> UncommittedContext {
-        UncommittedContext(store: store, place: Self.place, tab: TabRef(host: Self.place.host, key: "herdr:app:1"), host: "mba2",
+        UncommittedContext(store: store, place: Self.place, tab: TabRef(host: Self.place.host, key: "tmux:app:1"), host: "mba2",
                            branch: "dark-mode", offline: offline)
     }
 

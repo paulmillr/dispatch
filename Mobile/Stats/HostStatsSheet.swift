@@ -66,7 +66,7 @@ struct HostStatsPresentation {
         let host = session.host
         return "\(host.user)@\(host.address)" + (host.port == 22 ? "" : ":\(host.port)")
     }
-    var multiplexer: String { session.multiplexerLine ?? (session.host.helper ? session.host.multiplexer.title : "—") }
+    var multiplexer: String { session.multiplexerLine ?? "—" }
 
     /// The plain card's text (W6).
     var plainText: String {

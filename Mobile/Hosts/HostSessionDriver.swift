@@ -30,10 +30,10 @@ enum HostSessionEvent: Sendable {
     case plain(reason: String?, shells: any ShellOpener)
     /// The followed backend's tree, whole, each time it changes.
     case topology(Mux.Tree)
-    /// The followed multiplexer has no server on this connection (none chosen, herdr not running, or tmux's open
-    /// failed): the host has no spaces now, so a snapshot kept from the cache or an earlier connection goes.
+    /// The followed multiplexer has no server on this connection (none installed, or tmux's open failed): the host
+    /// has no spaces now, so a snapshot kept from the cache or an earlier connection goes.
     case noBackend
-    /// The multiplexer whose topology the session follows ("tmux", "herdr"): where the host's spaces are, and where
+    /// The multiplexer whose topology the session follows ("tmux"): where the host's spaces are, and where
     /// New space makes one.
     case following(String?)
     /// A `ssh.rtt` round trip (`nil` when the helper clears its estimate).
@@ -75,9 +75,6 @@ struct HostSessionContext: Sendable {
     /// Whether the host's key is still on the phone: a driver that keeps the key it read for its reconnects asks before
     /// each one, so a deleted key is never used again.
     var keyAvailable: @Sendable () async -> Bool = { true }
-    /// The host's multiplexer preference each time it changes while the run lasts (Edit host, Settings): the driver
-    /// follows the new choice on the live connection, without reconnecting.
-    var preferences: AsyncStream<HostRecord.MultiplexerPreference> = AsyncStream { $0.finish() }
     /// One driver run, shared only by its automatic reconnects.
     var client: UUID? = nil
 }

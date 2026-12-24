@@ -48,11 +48,6 @@ struct AppDelegate {
     var workspace: AuditWorkspace
     var settings = AuditSettings()
 }
-struct HerdrKeyConfig {
-    static let shared = HerdrKeyConfig()
-    var table: PrefixTable? { nil }
-}
-
 @main
 struct Audit {
     @MainActor static func main() throws {

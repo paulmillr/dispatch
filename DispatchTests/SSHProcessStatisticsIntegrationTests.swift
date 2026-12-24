@@ -26,7 +26,7 @@ import XCTest
         try await app.wait { app.settled && app.runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[origin])
         try await SSHTestServer.authorize(arguments: options + [destination], grant: .init(profile: profile))
-        TerminalTestSupport.send("ssh " + (options + [destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (options + [destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(30), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.loggedIn(app.runtime, origin)
         }
@@ -34,7 +34,7 @@ import XCTest
         // The visible facts below (process rows, latency) cover these; capability names differ by route.
         // Keep the real CPU/process-name probe, but bound it even if the SSH transport disappears.
         let launch = "import os, signal; signal.alarm(60); os.execv('/usr/bin/yes', ['yes'])"
-        TerminalTestSupport.send("/usr/bin/python3 -c " + HerdrLaunch.quote(launch)
+        TerminalTestSupport.send("/usr/bin/python3 -c " + ShellQuoting.quote(launch)
             + " >/dev/null & dispatch_stats_pid=$!; printf 'STATS_PID=%s\\n' \"$dispatch_stats_pid\"", to: terminal)
         func cleanup() async throws {
             TerminalTestSupport.send("kill \"$dispatch_stats_pid\" 2>/dev/null; wait \"$dispatch_stats_pid\" 2>/dev/null; printf 'STATS_CLEANED_%s\\n' READY", to: terminal)

@@ -6,19 +6,13 @@
 //!   `%output` decoding). Crate: `Lines`, an observing `Tmux` and its model (which also applies notifications).
 //! - tmux snapshots: the reference's own snapshot queries and their reply blocks to windows, layouts and panes. Reference:
 //!   `control::Decoder` and `snapshot::Snapshot::parse`. Crate: `Tmux` reading the same blocks into its model.
-//! - herdr frames: `terminal.frame` lines to bytes. Reference: independent JSON and `native::Decoder::frame`. Crate: `Herdr`.
-//! - herdr snapshots: `session_snapshot` replies to workspaces, tabs, panes and layouts. Reference: independent JSON,
-//!   `native::Snapshot::read` and `native::Graph::topology`. Crate: `Herdr` into its model.
 //!
 //! Run on one core: `cargo build --release --manifest-path oracle/Cargo.toml` (or `--profile ship` for native
 //! deployment optimization), then `taskset -c <core> <binary> [runs]`.
 mod native;
-use codegen::json::Json;
-use native::herdr as reference;
 use native::tmux::{control,snapshot::Snapshot};
-use dispatch_protocol_mux::herdr::Herdr;
 use dispatch_protocol_mux::tmux::Tmux;
-use dispatch_protocol_mux::{Adapter, Backend, Body, Channel, Event, Id, Lines, Model, Pane};
+use dispatch_protocol_mux::{Adapter, Backend, Body, Channel, Event, Id, Lines, Model};
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -245,109 +239,6 @@ fn tmux_snapshots(name: &str, runs: usize, repeat: usize) {
     bench(&format!("tmux snapshots, {name}"), bytes * repeat, runs, reference, ours);
 }
 
-fn herdr_frames(runs: usize, repeat: usize) {
-    let frames: Vec<Vec<u8>> = fixture("herdr-frames")
-        .into_iter()
-        .filter(|r| r.0 == "in" && r.2.windows(16).any(|w| w == b"\"terminal.frame\""))
-        .map(|r| r.2)
-        .collect();
-    let bytes: usize = frames.iter().map(Vec::len).sum();
-    let reference = || {
-        let mut out = Vec::new();
-        for _ in 0..repeat {
-            out.clear();
-            let mut decoder = reference::Decoder::default();
-            for line in &frames {
-                let json = Json::parse(std::str::from_utf8(line).unwrap()).unwrap();
-                if let Some(bytes) = decoder.frame(&json).unwrap() {
-                    out.extend_from_slice(&bytes);
-                }
-            }
-        }
-        out
-    };
-    let ours = || {
-        let mut out = Vec::new();
-        for _ in 0..repeat {
-            out.clear();
-            let (mut model, backend) = model();
-            let (mut herdr, mut sends) = (Herdr::new(false, backend), Vec::new());
-            let pane = model.create("pane", Body::Pane(Pane::default()));
-            for line in &frames {
-                herdr.receive(&mut model, Channel::Pane(pane), line, &mut sends).unwrap();
-                for event in model.events() {
-                    if let Event::Output(_, bytes) = event {
-                        out.extend_from_slice(&bytes);
-                    }
-                }
-            }
-        }
-        out
-    };
-    bench("herdr frames", bytes * repeat, runs, reference, ours);
-}
-
-fn herdr_snapshots(runs: usize, repeat: usize) {
-    let snapshots: Vec<Vec<u8>> = fixture("herdr-moves")
-        .into_iter()
-        .filter(|r| r.0 == "in" && r.1 == "control" && r.2.windows(18).any(|w| w == b"\"session_snapshot\""))
-        .map(|r| r.2)
-        .collect();
-    let bytes: usize = snapshots.iter().map(Vec::len).sum();
-    let reference = || {
-        let mut keys = Vec::new();
-        for _ in 0..repeat {
-            let mut graph = reference::Graph::default();
-            for line in &snapshots {
-                let json = Json::parse(std::str::from_utf8(line).unwrap()).unwrap();
-                let snapshot = json.get("result").and_then(|result| result.get("snapshot")).unwrap();
-                let snapshot = reference::Snapshot::read(snapshot).unwrap();
-                let (nodes, _layouts) = graph.topology(0, &snapshot).unwrap();
-                keys = nodes.into_iter().map(|node| node.key).collect();
-            }
-        }
-        keys.sort();
-        keys
-    };
-    let ours = || {
-        let mut keys = Vec::new();
-        for _ in 0..repeat {
-            let (mut model, backend) = model();
-            let (mut herdr, mut sends) = (Herdr::new(false, backend), Vec::new());
-            for line in &snapshots {
-                herdr.receive(&mut model, Channel::Control, line, &mut sends).unwrap();
-                model.commit();
-            }
-            keys = model.nodes().keys().filter_map(|id| herdr.key(*id).map(str::to_owned)).collect();
-        }
-        keys.sort();
-        keys
-    };
-    bench("herdr snapshots", bytes * repeat, runs, reference, ours);
-    // The JSON reading alone, both sides: the count of string values seen.
-    let reference = || {
-        let mut count = 0;
-        for _ in 0..repeat {
-            for line in &snapshots {
-                let json = Json::parse(std::str::from_utf8(line).unwrap()).unwrap();
-                count = json.get("result").and_then(|r| r.get("snapshot")).and_then(|s| s.get("panes")).and_then(|p| p.list()).map_or(0, |a| a.len());
-            }
-        }
-        count
-    };
-    let ours = || {
-        let mut count = 0;
-        for _ in 0..repeat {
-            for line in &snapshots {
-                let json = dispatch_protocol_mux::json::parse(line).unwrap();
-                count = json.root().get("result").and_then(|r| r.get("snapshot")).and_then(|s| s.get("panes")).map_or(0, |p| p.array().count());
-            }
-        }
-        count
-    };
-    bench("herdr snapshots, JSON only", bytes * repeat, runs, reference, ours);
-}
-
 fn main() {
     let runs: usize = std::env::args().nth(1).and_then(|n| n.parse().ok()).unwrap_or(21);
     // Usage: [runs] [benchmark name part] [crate|reference]
@@ -355,6 +246,4 @@ fn main() {
         tmux_stream(name, runs, 40);
     }
     tmux_snapshots("tmux-layouts", runs, 40);
-    herdr_frames(runs, 40);
-    herdr_snapshots(runs, 100);
 }

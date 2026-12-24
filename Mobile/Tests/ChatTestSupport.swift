@@ -332,7 +332,7 @@ final class ScriptedHelper {
         }
     }
 
-    nonisolated static func kind(_ name: String) -> Api.MuxKind { name == "tmux" ? .tmux : name == "herdr" ? .herdr : .native }
+    nonisolated static func kind(_ name: String) -> Api.MuxKind { name == "tmux" ? .tmux : .native }
     private static func sent(_ raw: [String: Any]) -> Api.ChatSent {
         .init(written: raw["written"] as? Bool ?? false, uncertain: raw["may_have_sent"] as? Bool ?? false, reason: raw["reason"] as? String)
     }

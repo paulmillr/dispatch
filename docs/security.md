@@ -79,15 +79,15 @@ reached.
   containment of terminal children would have to treat those sockets as network routes.
 - **On SSH hosts** the helper itself sends only the UDP transport's traffic and the loopback Codex WebSocket. Otherwise
   it reaches the network only through programs it runs as you (`git` without fetches, `gpg` or `ssh-keygen` for
-  `verify-commit`, tmux, herdr, agents, `mosh-server`).
-- **Stopping it:** quit the program or close its tab (detached tmux and herdr sessions keep running on their server),
+  `verify-commit`, tmux, agents, `mosh-server`).
+- **Stopping it:** quit the program or close its tab (detached tmux sessions keep running on their server),
   stop an agent's turn from Chat, end a side conversation, turn Chat off for an SSH host, disconnect the host, or quit
   Dispatch (local shells end, server-side sessions do not). Revoking a credential or blocking a destination is done
   outside Dispatch.
 
 ## Local shells
 
-**Wrappers.** In every local terminal, `ssh`, `mosh`, `tmux`, `codex`, `pi`, `agy` and `herdr` go through Dispatch's
+**Wrappers.** In every local terminal, `ssh`, `mosh`, `tmux`, `codex`, `pi` and `agy` go through Dispatch's
 helper first. `claude` is wrapped only on SSH hosts.
 
 - The wrappers are shell functions, defined only when you have no function or alias with that name. In bash they are
@@ -110,7 +110,7 @@ What each wrapper does:
   background server and its saved feature settings. Remote connections and service commands run unchanged.
 - `codex`, `agy` (and `claude` on a host): an interactive start first asks the terminal's helper to check that agent's
   hooks. When no helper answers, the program runs without Dispatch.
-- `tmux` and `herdr` hand sessions to the native integration, and pass the wrappers on to the shells of a server started
+- `tmux` hands sessions to the native integration, and passes the wrappers on to the shells of a server started
   this way.
 
 **Environment.** Programs started from a local terminal inherit these variables:
@@ -122,8 +122,7 @@ What each wrapper does:
 - `DISPATCH_HELPER_ENDPOINT` and `DISPATCH_HELPER_CAPABILITY`: the terminal's hook socket and its random token.
 
 Any process running as you can read these values, but the token is not enough to impersonate an agent
-([Hook receiver](#hook-receiver)). A herdr server Dispatch starts gets your environment without the `DISPATCH_*`,
-`GHOSTTY_*` and `HERDR_*` variables it would inherit, plus the variables above for its own shells.
+([Hook receiver](#hook-receiver)).
 
 **Run folders and temporary files.** Folders under `~/.dispatch/run/` are 0700 and yours. They go when the helper or
 login that made them ends; a crash's leftovers are removed when a later helper starts.
@@ -193,7 +192,7 @@ bell never notifies or bounces the Dock.
 **Screen reading.**
 
 - The helper that runs or follows a terminal keeps its screen and scrollback in memory, on the machine the terminal runs
-  on. For a tmux pane it reads them from tmux (`capture-pane`, control mode), for a herdr pane from herdr.
+  on. For a tmux pane it reads them from tmux (`capture-pane`, control mode).
 - To detect agents' prompts, menus and state, Chat reads the visible screen of panes that run an agent (at most 64 KB)
   from that copy. It is not written to disk. The app sends no screen text to a helper.
 - An app receives the screens of the terminals it opened. One it does not show still sends changes, less often: at most
@@ -325,8 +324,8 @@ A launch installs the extension again when it is out of date or writable by othe
 Pi is on in Settings, you said Yes (or used Install), and your login shell runs `pi`. Turning Pi off in Settings keeps
 launches from installing it. **Remove** deletes both files.
 
-The extension does nothing unless that Pi runs in a terminal Dispatch can show: one of Dispatch's own, or any tmux or
-herdr pane (it looks for variables such as `DISPATCH_HELPER_ENDPOINT`, `TMUX` and `HERDR_ENV`). There, while Pi runs, it
+The extension does nothing unless that Pi runs in a terminal Dispatch can show: one of Dispatch's own, or any tmux
+pane (it looks for variables such as `DISPATCH_HELPER_ENDPOINT` and `TMUX`). There, while Pi runs, it
 writes `~/.pi/agent/dispatch/sessions/<pid>.json` and listens on `/tmp/dispatch-pi-<uid>/<pid>-<uuid>.sock` (0600, token
 required), through which it serves Pi's state (including the current editor text), model list, prompt, steer and abort.
 Elsewhere it opens no socket, writes nothing and leaves Pi's UI alone.
@@ -524,7 +523,7 @@ Plain SSH always works:
   `/bin/sh -c` or another program wrapping ssh included, is refused before any of it runs. The helper's own wrappers are
   told apart by a mark inside the helper process, never by anything the app sends.
 - **New space** on a host without the helper opens a separate connection (`BatchMode=yes`, `StrictHostKeyChecking=yes`)
-  and runs a login shell to look for tmux and herdr.
+  and runs a login shell to look for tmux.
 
 ### Typed mosh
 
@@ -555,7 +554,7 @@ option, or no terminal, runs your own `mosh` unchanged.
   without one.
 - The sheet, headed with the account and host the grant is for (`Connect to deploy@web`), offers Stats, Files (which
   also covers Git and [copying files in](#files-you-copy-in)), Agents (one box for Chat and the Codex, Claude, Pi and
-  Antigravity hooks), and UDP transport. On a new host every box is checked but UDP transport. tmux and herdr come with
+  Antigravity hooks), and UDP transport. On a new host every box is checked but UDP transport. tmux comes with
   the helper. Return answers the sheet only once it has shown for 0.3 s, so a Return typed after `ssh host` never
   accepts the grant. The sheet and Settings › Hosts both say that Stats goes on recording after you disconnect
   ([Stats recorder](#what-the-helper-reads)).
@@ -603,7 +602,7 @@ option, or no terminal, runs your own `mosh` unchanged.
   exceptions: the server of the [UDP transport](#udp-transport), and the [stats recorder](#what-the-helper-reads), which
   runs on after you disconnect.
 - **Finding your programs.** Started without a typed login (as the iPhone app does), it first runs your login shell once
-  (`$SHELL -lc`, no input, at most 3 s) to learn its `PATH`, so tmux, herdr and agents are found where your shell finds
+  (`$SHELL -lc`, no input, at most 3 s) to learn its `PATH`, so tmux and agents are found where your shell finds
   them. Your profile runs; nothing is written. To that `PATH` it appends the package folders it knows (Homebrew's,
   `~/.local/bin`, `~/.cargo/bin`, Nix's and the like), but only those no other account can put a program in: each, and
   every folder above it, yours or root's and not writable by group or others (a root-owned sticky folder passes; on
@@ -765,14 +764,14 @@ This side does not trust a host's helper with the Mac or the phone.
 - **Pi:** [Pi's extension](#pis-extension) is installed when the host's Pi hooks are on and Pi is on in Chat mode,
   whether or not your Mac has Pi. It is removed again when Pi hooks are turned off.
 - **Shell startup:** the login's shell starts through the same private startup files as a [local one](#local-shells).
-  They define `ssh`, `mosh` and `tmux`, with the hooks grant also `claude`, `codex`, `pi` and `agy`, and with the herdr
-  grant `herdr`, unless you already have a function or alias with that name. Your rc files are sourced, never edited.
-- **Agent control:** with Chat, the helper can type prompts into a verified agent's terminal, tmux pane or herdr pane,
-  start agents for side conversations, and create tmux windows and herdr tabs.
+  They define `ssh`, `mosh` and `tmux`, with the hooks grant also `claude`, `codex`, `pi` and `agy`, unless
+  you already have a function or alias with that name. Your rc files are sourced, never edited.
+- **Agent control:** with Chat, the helper can type prompts into a verified agent's terminal or tmux pane,
+  start agents for side conversations, and create tmux windows.
 - **Commands:** the helper is a terminal server. Any grant lets the app open terminals on the host that run any command
-  and type into them; tmux also lets it send tmux commands. The helper also connects to agents' and herdr's own sockets.
+  and type into them; tmux also lets it send tmux commands. The helper also connects to agents' own sockets.
 - **Left behind after disconnect**, until you [remove Dispatch](#removing-dispatch) from the host:
-  - in `~/.dispatch/`: helper builds in `bin/`, herdr recovery records and queued messages in `state/`, and chat
+  - in `~/.dispatch/`: helper builds in `bin/`, queued messages in `state/`, and chat
     attachments in `attachments/` for a day, or while a queued message names them (with their index in
     `state/attachments/`);
   - with the [UDP transport](#udp-transport): its server, with the terminals it runs, until it goes idle, and its
@@ -782,7 +781,7 @@ This side does not trust a host's helper with the Mac or the phone.
   - on a host whose home folder cannot run programs: the helper in `$XDG_RUNTIME_DIR/dispatch/bin/versions/`, until you
     log out of the host;
   - the hook entries above, and Pi's extension unless you turned its hooks off;
-  - tmux and herdr servers, with what runs in them.
+  - tmux servers, with what runs in them.
 
 ### Removing Dispatch
 
@@ -804,7 +803,7 @@ remaining hooks still run a helper that does nothing.
 
 ### Reconnect
 
-- A reconnect checks the machine ID, user, boot ID and grant again, and only reattaches to existing tmux and herdr
+- A reconnect checks the machine ID, user, boot ID and grant again, and only reattaches to existing tmux
   sessions. A host restarted since the connection was made fails it.
 - Before it logs in it resolves (`ssh -G`, connecting nowhere) both the connection's configuration and its own `-f -N`
   login, from the local folder `ssh` was typed in. A login that resolves to anything else, apart from what that login
@@ -838,9 +837,7 @@ tab when none is open.
   the app's memory. It shows only when you open it, and goes once the host's connections recover or the app quits.
 - An older OpenSSH ignores `SSH_ASKPASS_REQUIRE` and asks on the private terminal itself, whose text the log shows.
 
-## tmux and herdr
-
-**tmux.**
+## tmux
 
 - Dispatch switches to native tmux mode when tmux control-mode output appears in a terminal, but only while that
   terminal's foreground job is a tmux client, or ssh, mosh's client or Dispatch's own `ssh` viewer carrying one from
@@ -871,13 +868,7 @@ tab when none is open.
   its sessions, those started later outside Dispatch too. It only attaches: it never starts a session, and never
   attaches again to one the app detached. A typed `tmux -CC` shows only its own session.
 
-**herdr.**
-
-- Dispatch talks to herdr's own socket. It checks that the peer is your user, but herdr has no token of its own.
-- If no herdr server is running, Dispatch starts `herdr server`, and that server keeps running after Dispatch quits.
-- Remote herdr goes through the helper, with a fixed list of allowed operations.
-
-Quitting doesn't ask for confirmation when only tmux and herdr tabs are open.
+Quitting doesn't ask for confirmation when only tmux tabs are open.
 
 ## UDP transport
 
@@ -913,7 +904,7 @@ views survive a network change, a dropped ssh connection or a sleep.
   - An epoch another ssh login's request started begins with no grant, so a reconnect sets the grant you gave again
     before anything else. One the connection asked for itself keeps no more than it already had.
   - Any process of your remote user can ask that socket for the key, as it can use the helper itself.
-- **How long it lasts.** The terminals it runs (native shells; tmux and herdr have servers of their own) keep running
+- **How long it lasts.** The terminals it runs (native shells; tmux has a server of its own) keep running
   after ssh ends, the network goes or this Mac sleeps. It ends when its viewer says goodbye, 60 s after it started if no
   viewer ever reached it, on SIGTERM or SIGHUP, and after 24 hours without authenticated traffic from its viewer. Until
   then it runs unattended with its port open, also when this Mac's helper crashed. On the Mac, Idle UDP session
@@ -964,19 +955,19 @@ The app's folder, `~/Library/Application Support/Dispatch/`, is owner-only (0700
 | What | Where | Contents | When | Protection |
 | --- | --- | --- | --- | --- |
 | Settings | `…/Dispatch/Local/settings.json` | Preferences, including the starting folder and the startup command, which is typed into each new local shell | On change | 0600, atomic. Never replaced by defaults: an invalid field falls back alone, and a file that can't be read is moved aside by the next save, which Settings names |
-| Spaces | `…/Dispatch/host-session.json` | Spaces, tabs, titles, folders and the agent running in a tab; host records; SSH executables, options, destinations, and the local folder each `ssh` was typed in; remote uid and boot ID; herdr recovery tokens; tmux sessions; what each tab showed (for Files: paths, filters and hashes, no file contents). No credentials or launch commands | On window close and quit, unless Start fresh. Deleted when Start fresh is chosen | 0600, atomic |
+| Spaces | `…/Dispatch/host-session.json` | Spaces, tabs, titles, folders and the agent running in a tab; host records; SSH executables, options, destinations, and the local folder each `ssh` was typed in; remote uid and boot ID; tmux sessions; what each tab showed (for Files: paths, filters and hashes, no file contents). No credentials or launch commands | On window close and quit, unless Start fresh. Deleted when Start fresh is chosen | 0600, atomic |
 | Saved chats | `…/Dispatch/saved-chats.json` | Each tab's chat as far as it was loaded: messages, tool steps with their commands and output, patches, attachment names and thumbnails, the conversation's id, title and model | Only on a normal quit with Reopen spaces and history. Deleted early in the next launch, ignored after 7 days, and deleted when another choice is made | 0600, atomic, excluded from backups. Capped at one scrollback's size per chat and 1/32 of RAM in total |
-| Terminal output | `…/Dispatch/terminal-history.json` | The raw text of plain local and SSH tabs: commands, output, and anything else visible, possibly secrets. Not tmux or herdr tabs | As saved chats | As saved chats. Replayed without control sequences |
+| Terminal output | `…/Dispatch/terminal-history.json` | The raw text of plain local and SSH tabs: commands, output, and anything else visible, possibly secrets. Not tmux tabs | As saved chats | As saved chats. Replayed without control sequences |
 | Chat drafts | `…/Dispatch/durable.sqlite` (with its `-wal` and `-shm`) | Each conversation's draft (and one an iPhone queue edit set aside), plus a copy of each prompt from before it is sent until delivery is confirmed; attachments' names, sizes, host paths and small thumbnails (the files stay on the host) | 300 ms after typing stops, and at most every 2 s | 0600, excluded from backups; a draft not edited for 30 days is deleted. A database that can't be read is moved aside (`durable.sqlite.unreadable-…`, kept) and drafts aren't saved until the next launch |
 | Launch cache | `…/Dispatch/cache.sqlite` | Opened with `durable.sqlite`; the Mac stores nothing in it (the iPhone does) | At launch | 0600, excluded from backups |
 | Decision history | `…/Dispatch/Safety/decisions.tsv` | [Decision history](#decision-history) | On each decision | 0600, excluded from backups |
-| Helper files | `~/.dispatch/` | `bin/` helper builds and the stable link hook entries run; `run/` folders of running helpers and logins ([Local shells](#local-shells)); `state/` herdr recovery records, `state/queue/` queued chat messages in full, `state/attachments/` which copies each message sent; `attachments/` copies of files you attached in Chat; `cache/` plain-text copies of host files a read is using | Run folders last as long as their process; a queued message until it is sent or removed; attachment folders a day after they last changed, unless a queued message names them; a `cache/` copy until no read uses it, one never finished a day | Folders 0700, sockets 0600 |
+| Helper files | `~/.dispatch/` | `bin/` helper builds and the stable link hook entries run; `run/` folders of running helpers and logins ([Local shells](#local-shells)); `state/queue/` queued chat messages in full, `state/attachments/` which copies each message sent; `attachments/` copies of files you attached in Chat; `cache/` plain-text copies of host files a read is using | Run folders last as long as their process; a queued message until it is sent or removed; attachment folders a day after they last changed, unless a queued message names them; a `cache/` copy until no read uses it, one never finished a day | Folders 0700, sockets 0600 |
 | Color schemes | `~/.config/dispatch/themes/` | Your own color schemes, as Ghostty theme files: colors only | When you make, add or import one; deleted (to the Trash) in Settings; kept by Reset and Remove Dispatch | Default file mode, atomic |
 | Dictation models | `…/Dispatch/Whisper/`, `…/Dispatch/Parakeet/` | The model files you downloaded | When you download one in Settings; deleted there | Default file mode |
 | Diagnostics | `~/Library/Logs/Dispatch/Diagnostics/` | Chat scroll and viewport events and geometry. Row IDs are replaced with keyed hashes; no conversation text, hosts or paths | Only while **Diagnostics** is on (off). Turning it off doesn't delete existing files | 0600, rotated at 4 MiB |
-| UserDefaults (`yachts.dispatch.pilot.app`) | `~/Library/Preferences` | Chat and hook switches, SSH grants (`SSHIntegrationPermissions.v2`), host records (`HostRegistry.v1`), herdr presentation, window frame, the sidebar's width and state | On change | Default |
+| UserDefaults (`yachts.dispatch.pilot.app`) | `~/Library/Preferences` | Chat and hook switches, SSH grants (`SSHIntegrationPermissions.v2`), host records (`HostRegistry.v1`), window frame, the sidebar's width and state | On change | Default |
 
-Full approval cards, statistics and model lists stay in memory. Agent histories and tmux and herdr sessions belong to
+Full approval cards, statistics and model lists stay in memory. Agent histories and tmux sessions belong to
 those tools. The system log gets little and no terminal or chat content; why a host's integration fell back to a plain
 shell is logged as a reason only, never a host or an account.
 
@@ -1246,7 +1237,7 @@ can use them. The saved chat history is class B.
 | Activity | `cache.sqlite` | When each pane last changed (seen live), at most 400 panes per host and 60 days |
 | Chat history | `chat-history/<host>/<sha256 of the pane>.chat` | With Keep history on this iPhone: what each chat showed, compressed; class B, at most 32 MiB per chat and 512 MiB in all |
 | Decision history | `Safety/decisions.tsv` | [Decision history](#decision-history) |
-| Spaces | `spaces.json` | Per host: the space New tab goes to, collapsed sections, the phone's order of its spaces (keys hold tmux session and herdr workspace names) |
+| Spaces | `spaces.json` | Per host: the space New tab goes to, collapsed sections, the phone's order of its spaces (keys hold tmux session names) |
 | Settings | UserDefaults | Appearance, fonts, filters, notification and dictation choices, Background refresh; nothing that names a host |
 | Notification sound | `Library/Sounds/ships-bell-<fingerprint>.wav` | Synthesized by the app, nothing personal |
 | Dictation models | `Whisper/`, `Parakeet/` | The model files you downloaded; deleted in Settings › Dictation |
@@ -1336,7 +1327,7 @@ The helper, its upload, its checks, its limits and what it reads and changes are
 - **The grant** has everything the Mac's full features have, with hooks and without `file.write` (hooks, attachments and
   shell commands can still write): `agent.events`, `agent.inspect`, `agent.pi`, `agent.pi.configure`, `agent.queue`,
   `agent.side`, `agent.submit`, `agent.version`, `backend.register`, `cancel`, `events`, `file.read`, `file.text`,
-  `git.read`, `herdr.rpc`, `herdr.start`, `herdr.terminal`, `hooks.configure`, `host.identity`, `input.window`,
+  `git.read`, `hooks.configure`, `host.identity`, `input.window`,
   `shell.lifecycle`, `stats.ping`, `stats.processes`, `stats.sample`, `tmux.pane`. The Chat and Files & git switches
   take capabilities out of it; only the **UDP transport** switch (off) adds `udp`. The New host sheet says so in words
   before the first connection, and a test fails if a capability has no words there.
@@ -1344,7 +1335,7 @@ The helper, its upload, its checks, its limits and what it reads and changes are
   goes into a command. To check that a plain host still answers, the phone runs `:` (the shell's no-op).
 - **A helper that cannot start or be used** leaves the connection up as plain SSH, with the reason shown; nothing is
   uploaded or started again until the next connection. What was already placed stays.
-- **Servers.** Connecting never starts tmux or herdr; **New space** does, and that server keeps running after the phone
+- **Servers.** Connecting never starts tmux; **New space** does, and that server keeps running after the phone
   disconnects. Close Space detaches. Close Tab ends at once only verified-idle work or agents whose turn is over;
   anything else only after you confirm.
 - **Side conversations** ([above](#side-conversations)) run on the host. A fork can outlive a dropped connection, until

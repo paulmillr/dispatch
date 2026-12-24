@@ -1,23 +1,23 @@
 import SwiftUI
 
 // The first-launch setup sheet as it ships (LocalAgentsConsent.Sheet, its pages in Dispatch/Views/OnboardingPages.swift):
-// what to type for Chat; for tmux, herdr and SSH hosts; then the two choices for this Mac. One sheet in the SSH consent
+// what to type for Chat; for tmux and SSH hosts; then the two choices for this Mac. One sheet in the SSH consent
 // sheet's style, in the accent only, 500 wide. The footer: Back, the steps (Chat · Tabs · Prefs) centred, Skip, Next
 // (Let's roll! on the last page).
 
 enum Onboarding {
     static let screens: [Screen] = [
         Screen("O1-chat", group: "onboarding", "Page 1 of 3: start an agent in a tab and it becomes Chat") { over(Strip(page: 0) { ChatPage() }) },
-        Screen("O2-tabs", group: "onboarding", "Page 2 of 3: tmux -CC, herdr and ssh, as typed") { over(Strip(page: 1) { NativePage() }) },
+        Screen("O2-tabs", group: "onboarding", "Page 2 of 3: tmux -CC and ssh, as typed") { over(Strip(page: 1) { NativePage() }) },
         Screen("O3-prefs", group: "onboarding", "Page 3 of 3: the two choices for this Mac") { over(Strip(page: 2) { Choices() }) },
     ]
 
     static var headers: [(symbol: String, title: String, subtitle: String)] {
         [("text.bubble", "Chat with your agents", "Welcome to Dispatch"),
-         ("square.split.2x1", "tmux, herdr and SSH", "Type the commands you already know"),
+         ("square.split.2x1", "tmux and SSH", "Type the commands you already know"),
          ("laptopcomputer", "Set up this Mac", "Two quick choices")]
     }
-    static let steps = [("Chat", "start an agent"), ("Tabs", "tmux -CC, herdr, ssh"), ("Prefs", "agents and updates")]
+    static let steps = [("Chat", "start an agent"), ("Tabs", "tmux -CC, ssh"), ("Prefs", "agents and updates")]
 
     /// The sheet over a fresh install's main window: one Local space, its shell.
     @MainActor private static func over(_ sheet: some View) -> some View {
@@ -190,19 +190,19 @@ enum Onboarding {
             .padding(6)
     }
 
-    /// Page 2: the commands that bring tmux, herdr and SSH hosts into the window.
+    /// Page 2: the commands that bring tmux and SSH hosts into the window.
     struct NativePage: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Start tmux or herdr in any tab:").font(sheetFont(12)).foregroundStyle(Chrome.ink)
-                HStack(spacing: 8) { command("tmux -CC"); command("tmux -CC attach"); command("herdr") }
+                Text("Start tmux in any tab:").font(sheetFont(12)).foregroundStyle(Chrome.ink)
+                HStack(spacing: 8) { command("tmux -CC"); command("tmux -CC attach") }
                 // Before and after: the session started in a tab, then its windows as Dispatch's tabs.
                 HStack(spacing: 10) {
                     MultiplexerBefore().frame(maxWidth: .infinity).frame(height: 104)
                     Image(systemName: "arrow.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Chrome.accent)
                     TabsAfter().frame(maxWidth: .infinity).frame(height: 104)
                 }
-                Text("tmux windows open as tabs, herdr workspaces as spaces.")
+                Text("tmux windows open as tabs, sessions as spaces.")
                     .font(sheetFont(11.5)).foregroundStyle(Chrome.ink.opacity(0.85))
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(Chrome.accent)

@@ -1167,7 +1167,7 @@ fn a_pane_login_without_a_local_is_upgraded_when_one_finds_it() {
     }
 }
 
-/// A login pane a multiplexer took over (its client: tmux -CC here; herdr's hand-off then retires the pane) hands the
+/// A login pane a multiplexer took over (its client: tmux -CC) hands the
 /// session to that backend: the pane ssh was typed in gives its place in its local's tree as the login pane does in the
 /// host's (both hidden). When the pane then ends, the launcher keeps its route for its local, where the app shows the
 /// backend, instead of ending the host as an ordinary exit does. Local's end ends it.
@@ -1221,7 +1221,7 @@ fn a_login_pane_a_multiplexer_took_over_keeps_its_route() {
         tree(&mut app, 1, 2, terminal, |p| p.hidden == close);
         tree(&mut app, 0, 2, typed, |p| p.hidden == close);
     }
-    // The pane ends (as herdr's hand-off retires it): the route stays, the host still answers on it.
+    // The pane ends: the route stays, the host still answers on it.
     app.call::<commands::MuxKill>(1, 11, MuxKillParams { node: terminal }.encoded());
     assert_eq!(app.result(1, 11), Outcome::Ok(Vec::new()));
     std::thread::sleep(Duration::from_secs(2));

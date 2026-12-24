@@ -172,11 +172,6 @@ struct NewHostSheet: View {
                             PublicKeyActions(key: key)
                         }
                         Section {
-                            if features.showsHelperRows {
-                                Picker("Multiplexer", selection: $features.multiplexer) {
-                                    ForEach(HostRecord.MultiplexerPreference.allCases, id: \.self) { Text($0.title).tag($0) }
-                                }
-                            }
                             Button("Restricted · SSH only") { features.useRestricted() }
                                 .accessibilityHint("Clear all helper permissions. Commands still run as your SSH account.")
                             Toggle("Helper", isOn: $features.helper)
@@ -292,7 +287,7 @@ struct NewHostSheet: View {
 
     /// With Helper off (docs/ios.md, Plain SSH): a shell over SSH, nothing installed.
     static var plainStatement: String {
-        "Without the helper, this \(MobileDevice.name) only opens shells on the host over SSH and installs nothing there. Chat, agents and tmux or herdr spaces need the helper."
+        "Without the helper, this \(MobileDevice.name) only opens shells on the host over SSH and installs nothing there. Chat, agents and tmux spaces need the helper."
     }
 
     /// VoiceOver's hint on the Helper switch (New host, host detail).
@@ -374,11 +369,10 @@ struct NewHostSheet: View {
     }
 }
 
-/// New host's multiplexer, Helper, Chat and Files & git rows (M8a): the sheet's own copy of them. Chat and Files are
+/// New host's Helper, Chat and Files & git rows (M8a): the sheet's own copy of them. Chat and Files are
 /// kept apart from the record, which forces them off without the helper (`HostRecord.helper`): turning Helper off only
 /// hides them, and turning it on again shows them as they were (on, for a host saved without the helper: their default).
 struct HostFeatureDraft: Equatable {
-    var multiplexer: HostRecord.MultiplexerPreference = .automatic
     var helper = true
     /// What Chat is with the helper; kept while Helper is off.
     var chat = true
@@ -389,14 +383,13 @@ struct HostFeatureDraft: Equatable {
 
     init(_ record: HostRecord? = nil) {
         guard let record else { return }
-        multiplexer = record.multiplexer
         helper = record.helper
         chat = record.helper ? record.chat : true
         files = record.helper ? record.files : true
         udp = record.udp
     }
 
-    /// The multiplexer, Chat and Files & git rows show with the helper only.
+    /// The Chat and Files & git rows show with the helper only.
     var showsHelperRows: Bool { helper }
 
     mutating func useRestricted() {
@@ -407,7 +400,6 @@ struct HostFeatureDraft: Equatable {
     }
 
     func apply(to record: inout HostRecord) {
-        record.multiplexer = multiplexer
         record.helper = helper
         record.chat = helper && chat
         record.files = helper && files

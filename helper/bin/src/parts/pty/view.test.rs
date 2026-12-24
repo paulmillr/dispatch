@@ -17,7 +17,7 @@ fn a_host_clipboard_reply_leaves_in_the_same_turn_after_prior_terminal_replies()
             _ => None,
         }).last().expect("the host received the clipboard request");
         let denied = api::PtyClipboardParams { object: 1, event, contents: None };
-        let (_, reply) = apply(api::commands::PtyClipboard::ID, &denied.encoded(), |_| Ok((&mut term, &mut keyboard, &mut top, None)))
+        let (_, reply) = apply(api::commands::PtyClipboard::ID, &denied.encoded(), |_| Ok((&mut term, &mut keyboard, &mut top)))
             .unwrap().unwrap();
         let Input::Bytes(reply) = reply else { panic!("a clipboard answer writes the program immediately") };
         output.extend(reply);
@@ -66,53 +66,11 @@ fn typed_settings_change_history_limits_but_absent_fields_keep_them() {
     let mut keyboard = term::Keyboard::default();
     let mut top = None;
     let settings = api::PtySettingsParams { object: 1, scrollback_limits: Some(api::PtyScrollbackLimits { bytes: Some(5000), lines: Some(7) }), ..Default::default() };
-    apply(api::commands::PtySettings::ID, &settings.encoded(), |_| Ok((&mut term, &mut keyboard, &mut top, None))).unwrap().unwrap();
+    apply(api::commands::PtySettings::ID, &settings.encoded(), |_| Ok((&mut term, &mut keyboard, &mut top))).unwrap().unwrap();
     assert_eq!(term.scrollback_limits(), (5000, Some(7)));
     let old_client = api::PtySettingsParams { scrollback_limits: None, ..settings };
-    apply(api::commands::PtySettings::ID, &old_client.encoded(), |_| Ok((&mut term, &mut keyboard, &mut top, None))).unwrap().unwrap();
+    apply(api::commands::PtySettings::ID, &old_client.encoded(), |_| Ok((&mut term, &mut keyboard, &mut top))).unwrap().unwrap();
     assert_eq!(term.scrollback_limits(), (5000, Some(7)));
-}
-
-/// A pane whose backend keeps its history (herdr) shows that history in its state, not the helper's: its extent
-/// [0, max) and its top `max - offset` rows down it, none at the bottom; the drawing stays what the backend drew.
-#[test]
-fn a_backend_s_history_is_the_state_s_history() {
-    let mut term = term::Term::new(term::Config { cols: 8, rows: 2, ..Default::default() });
-    term.feed(b"a\r\nb\r\nc\r\nd");
-    let reflow = Reflow::default();
-    let own = reflow.state(&term, None, false, None);
-    let at = |offset, max| reflow.state(&term, Some(1), false, Some(mux::History { offset, max }));
-    let expected = |top, end| api::PtyState { top, history_start: 0, history_end: end, history_blocks: Vec::new(), history_reflow: Vec::new(), ..own.clone() };
-    assert_eq!([at(0, 0), at(0, 300), at(7, 300)], [expected(None, 0), expected(None, 300), expected(Some(293), 300)]);
-}
-
-/// One rule for every scroll of a pane whose backend keeps its history: the wheel, page keys and the scrollbar's place
-/// (pty.scroll's top, in the history the state gave: [0, max)) all wait as that pane's steps; a place decides the
-/// position, so the steps waiting before it go (last one wins); its rows back from the bottom are `max - top`, the
-/// bottom 0. A pane that scrolls here keeps its top itself.
-#[test]
-fn every_scroll_of_a_backend_s_pane_is_its_step() {
-    use crate::native::{Scrolls, Step};
-    use api::Call;
-    let mut term = term::Term::new(term::Config { cols: 8, rows: 2, ..Default::default() });
-    let mut keyboard = term::Keyboard::default();
-    let mut top = None;
-    let mut scrolls = Scrolls { steps: Default::default(), at: mux::History { offset: 0, max: 300 } };
-    let wheel = api::PtyWheelParams { object: 1, vertical: 3, column: 4, row: 1, ..Default::default() };
-    let by = Step::By(mux::Scroll { lines: 3, page: false, column: 4, row: 1, modifiers: 0 });
-    let commands = [
-        (api::commands::PtyWheel::ID, wheel.encoded()),
-        (api::commands::PtyScroll::ID, api::PtyScrollParams { object: 1, top: Some(100) }.encoded()),
-        (api::commands::PtyWheel::ID, wheel.encoded()),
-        (api::commands::PtyScroll::ID, api::PtyScrollParams { object: 1, top: None }.encoded()),
-    ];
-    let mut seen = Vec::new();
-    for (command, params) in &commands {
-        apply(*command, params, |_| Ok((&mut term, &mut keyboard, &mut top, Some(&mut scrolls)))).unwrap().unwrap();
-        seen.push(scrolls.steps.iter().cloned().collect::<Vec<_>>());
-    }
-    apply(commands[1].0, &commands[1].1, |_| Ok((&mut term, &mut keyboard, &mut top, None))).unwrap().unwrap();
-    assert_eq!((seen, top), (vec![vec![by.clone()], vec![Step::To(200)], vec![Step::To(200), by], vec![Step::To(0)]], Some(100)));
 }
 
 /// A view's history goes in batches the receiver can read: one batch is a pty.history notification, and a terminal that
@@ -190,7 +148,7 @@ fn pty_settings_change_checksum_permission_without_resetting_the_program() {
     assert!(term.feed(query).is_empty());
     let set = |term: &mut term::Term, keyboard: &mut term::Keyboard, top: &mut Option<u64>, checksum_enabled| {
         let settings = api::PtySettingsParams { object: 1, checksum_enabled, ..Default::default() };
-        apply(api::commands::PtySettings::ID, &settings.encoded(), |_| Ok((term, keyboard, top, None))).unwrap().unwrap();
+        apply(api::commands::PtySettings::ID, &settings.encoded(), |_| Ok((term, keyboard, top))).unwrap().unwrap();
     };
     set(&mut term, &mut keyboard, &mut top, Some(true));
     assert_eq!(term.feed(query), b"\x1bP3!~FDEC\x1b\\");
@@ -217,7 +175,7 @@ fn pty_settings_apply_image_budget_and_opt_out_without_restarting() {
     let image = b"\x1b_Ga=T,f=24,s=1,v=1,i=1;AAAA\x1b\\";
     let set = |term: &mut term::Term, keyboard: &mut term::Keyboard, top: &mut Option<u64>, images, image_storage_limit| {
         let settings = api::PtySettingsParams { object: 1, images, image_storage_limit, ..Default::default() };
-        apply(api::commands::PtySettings::ID, &settings.encoded(), |_| Ok((term, keyboard, top, None))).unwrap().unwrap();
+        apply(api::commands::PtySettings::ID, &settings.encoded(), |_| Ok((term, keyboard, top))).unwrap().unwrap();
     };
     set(&mut term, &mut keyboard, &mut top, true, Some(0));
     assert!(term.feed(image).is_empty(), "A zero budget disables graphics");
@@ -249,7 +207,7 @@ fn resizes_stay_within_the_grid_and_keep_few_rewrapped_ranges() {
         term.feed(format!("row {n}\r\n").as_bytes());
         reflow.resize(&mut term, 80 + (n % 2) as u16, 24);
     }
-    let state = reflow.state(&term, None, false, None);
+    let state = reflow.state(&term, None, false);
     assert!(state.history_reflow.len() <= REFLOWS, "{} rewrapped ranges", state.history_reflow.len());
     let update = api::PtyUpdate { object: 1, version: 1, state: Some(state), ..Default::default() };
     assert_eq!(super::super::hosted_update(&update), Ok(()));

@@ -59,9 +59,6 @@ struct TerminalTab: Identifiable, Equatable, Codable {
     static func shown(_ name: String, agent: String?) -> String { TabNaming.shown(name, agent: agent) }
     static func isLauncher(_ name: String) -> Bool { TabNaming.isLauncher(name) }
     static func named(_ name: String, renamed: Bool, agent: String?) -> Bool { TabNaming.named(name, renamed: renamed, agent: agent) }
-    static func paneLabel(_ title: String, folder: String?, directory: String, tab name: String, agent: String?) -> String {
-        TabNaming.paneLabel(title, folder: folder, directory: directory, tab: name, agent: agent)
-    }
     static func agent(named names: [String?]) -> String { TabNaming.agent(named: names) }
     static func conversationLabel(_ title: String?) -> String? { TabNaming.conversationLabel(title) }
 
@@ -645,24 +642,20 @@ struct ContainerTab: Identifiable, Equatable, Codable {
     var name: String
     /// Native explicit names outrank conversation titles; absent in older saved presentations.
     var renamed: Bool? = nil
-    /// herdr numbers unnamed tabs by position; those show their focused pane's name instead.
-    var numbered: Bool? = nil
     var arrangement: PaneArrangement
     var terminals: [TerminalTab] { arrangement.panes.flatMap(\.tabs) }
     var focusedTerminal: TerminalTab? { arrangement.panes.first { $0.id == arrangement.focusedPane }?.activeTab }
 
     /// `agent`: the focused pane's agent (its helper key). A window named after it is not one the user named
     /// (`TerminalTab.named`): it still follows the conversation. The phone's `MobileTab.label` follows the same rules.
-    func displayLabel(automatic: Bool, conversation: String?, focused: TerminalTab? = nil, agent: String? = nil) -> String {
+    func displayLabel(automatic: Bool, conversation: String?, agent: String? = nil) -> String {
         guard automatic, !TerminalTab.named(name, renamed: renamed == true, agent: agent) else { return name }
         if let conversation = TerminalTab.conversationLabel(conversation) { return conversation }
-        guard numbered == true, let pane = focused ?? focusedTerminal else { return TerminalTab.shown(name, agent: agent) }
-        if let custom = pane.customTitle { return custom }
-        return TerminalTab.paneLabel(pane.title, folder: pane.folder, directory: pane.directory, tab: name, agent: agent)
+        return TerminalTab.shown(name, agent: agent)
     }
 
-    /// The node that moves this window: its only terminal (every multiplexer moves a lone pane with its
-    /// window; herdr places panes only), else the window itself.
+    /// The node that moves this window: its only terminal (tmux moves a lone pane with its window), else the
+    /// window itself.
     var placeable: UInt64 { terminals.count == 1 ? terminals[0].terminal ?? node : node }
     /// The node a window of gone tabs has (`TerminalTab.gone`): none on any server. A window still being made has it
     /// too, with tabs that are not gone.

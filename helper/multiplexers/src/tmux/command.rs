@@ -83,10 +83,9 @@ pub fn lines(keys: &Keys, model: &Model, command: Command) -> Result<Vec<String>
                 .collect()
         }
         // tmux streams every pane of the session already.
-        Command::Attach { pane, .. } | Command::Detach(pane) => {
+        Command::Detach(pane) => {
             key(pane)?;
             Vec::new()
         }
-        Command::Scroll { .. } => return Err(Error::Unsupported),
     })
 }

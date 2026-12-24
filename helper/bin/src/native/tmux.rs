@@ -11,6 +11,7 @@ mod prefix;
 mod find;
 mod default;
 mod stream;
+mod version;
 #[cfg(test)]
 #[path="tmux/end.test.rs"]
 mod end_test;
@@ -61,7 +62,7 @@ pub(crate) struct Tmux {
     /// Terminals whose control stream was refused in this step (`input`): another header there is plain output without
     /// asking again until the next step, so a flood of headers costs one process inspection a step.
     refusing:BTreeSet<u16>,
-    pub revision:u64,pub events:VecDeque<(u64,api::PtyHappened)>,carriers:BTreeMap<u16,u64>,sources:BTreeMap<u64,Source>,partial:BTreeMap<u16,Vec<u8>>,claims:BTreeMap<u64,(bool,bool)>,program:Option<String>,native_window_labels:bool,availability:Option<super::herdr::availability::Availability>,version_program:Option<String>,initialized:bool,finished:Vec<(u64,u64,api::Outcome)>,tape:Option<crate::tape::Tape>,finding:VecDeque<Finding>,next:u64,closed:BTreeSet<u64>,factory:Option<u16>,defaults:VecDeque<default::Opening>,path:Option<std::ffi::OsString>}
+    pub revision:u64,pub events:VecDeque<(u64,api::PtyHappened)>,carriers:BTreeMap<u16,u64>,sources:BTreeMap<u64,Source>,partial:BTreeMap<u16,Vec<u8>>,claims:BTreeMap<u64,(bool,bool)>,program:Option<String>,native_window_labels:bool,availability:Option<version::Version>,version_program:Option<String>,initialized:bool,finished:Vec<(u64,u64,api::Outcome)>,tape:Option<crate::tape::Tape>,finding:VecDeque<Finding>,next:u64,closed:BTreeSet<u64>,factory:Option<u16>,defaults:VecDeque<default::Opening>,path:Option<std::ffi::OsString>}
 impl Source {
     /// An SSH login may find tmux even when the helper cannot. Keep the executable scoped to this server.
     fn program(&self,found:Option<&str>)->Result<String,String>{
@@ -138,14 +139,14 @@ impl Tmux {
         let mut bytes=bytes.to_vec();bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
         let mut text=String::new();for (at,byte) in bytes.iter().enumerate(){use std::fmt::Write;if matches!(at,4|6|8|10){text.push('-')}write!(text,"{byte:02X}").expect("String write");}Ok(text)
     }
-    /// The same bounded native version query Herdr uses; never block the helper's carrier while a program answers.
+    /// A bounded version query; never block the helper's carrier while a program answers.
     pub fn versions(&mut self,startup:std::rc::Rc<super::Startup>,now:u64)->std::io::Result<()> {
         if self.version_program!=self.program {
             if let Some(query)=&mut self.availability{query.close()?;query.step(now)?;if !query.finished(){return Ok(())}}
             self.availability=None;self.version_program=self.program.clone();
         }
         if self.availability.is_none()&&let (Some(program),Some(tape))=(&self.program,&self.tape){
-            self.availability=Some(super::herdr::availability::Availability::tmux(startup,tape.clone(),program.into()));
+            self.availability=Some(version::Version::new(startup,tape.clone(),program.into()));
         }
         if let Some(query)=&mut self.availability{query.start(now)?;query.step(now)?;}
         Ok(())

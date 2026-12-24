@@ -355,7 +355,7 @@ final class TerminalPresence {
             session.refresh()
         case .history(let position): scroll.history(position)
         // A program's clipboard write: only a feed that may (a plain shell's) reaches the pasteboard; a helper pane's
-        // (tmux's, herdr's) is denied on iPhone, where only explicit user copy actions touch it.
+        // (tmux's) is denied on iPhone, where only explicit user copy actions touch it.
         case .clipboard(let data): if feed.clipboardWrite { pasteboard(String(decoding: data, as: UTF8.self)) }
         case .exited, .failed:
             ended = event
@@ -467,7 +467,7 @@ final class TerminalInbox: Sendable {
 final class TerminalPresences {
     struct Key: Hashable, Sendable {
         var host: UUID
-        /// The node's topology key (tmux `…:%<pane>`, herdr `term_…`): stable across helpers, unlike its id.
+        /// The node's topology key (tmux `…:%<pane>`): stable across helpers, unlike its id.
         var node: String
     }
 

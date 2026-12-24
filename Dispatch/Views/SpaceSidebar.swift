@@ -701,7 +701,7 @@ struct SpaceSidebar: View {
                                     label: local ? "New local space" : "New space on \(host.name)")
                 }
                 .glassHover(AnyShape(Circle()))
-                .help((local ? "New local space (⇧⌘N)" : "New space on \(host.name)") + " · Right-click for tmux or herdr")
+                .help((local ? "New local space (⇧⌘N)" : "New space on \(host.name)") + " · Right-click for tmux")
         }
     }
 

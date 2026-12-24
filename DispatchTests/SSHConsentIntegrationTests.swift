@@ -69,7 +69,7 @@ final class SSHConsentIntegrationTests: RecordedCase {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { dismiss(app.window); await app.close() } }
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let spy = server.root.appendingPathComponent("ssh-spy"), invocations = server.root.appendingPathComponent("ssh-started")
-        try await System.write(Data(("#!/bin/sh\nif [ \"$1\" != -G ]; then printf '%s\\n' started >> " + HerdrLaunch.quote(invocations.path) +
+        try await System.write(Data(("#!/bin/sh\nif [ \"$1\" != -G ]; then printf '%s\\n' started >> " + ShellQuoting.quote(invocations.path) +
              "; fi\nexec /usr/bin/ssh \"$@\"\n").utf8), to: spy, permissions: 0o700)
         let previous = app.runtime.ssh.presentIntegrationConsent
         var scopes: [HostIntegrationScope] = []
@@ -89,8 +89,8 @@ final class SSHConsentIntegrationTests: RecordedCase {
         let hooks = System.machine.home.appendingPathComponent(".codex/hooks.json")
         let hooksBefore = try? await System.read(hooks)
         let cacheBefore = try cacheSnapshot()
-        let command = "DISPATCH_SSH_EXECUTABLE=" + HerdrLaunch.quote(spy.path) + " ssh -tt " +
-            (server.options + [server.destination, "printf 'CONSENT_%s\\n' ORDINARY; exit 23"]).map(HerdrLaunch.quote).joined(separator: " ")
+        let command = "DISPATCH_SSH_EXECUTABLE=" + ShellQuoting.quote(spy.path) + " ssh -tt " +
+            (server.options + [server.destination, "printf 'CONSENT_%s\\n' ORDINARY; exit 23"]).map(ShellQuoting.quote).joined(separator: " ")
         let trackedCommand = command + "; printf 'LOCAL_%s:%s\\n' DONE \"$?\""
         TerminalTestSupport.send(trackedCommand, to: first)
         TerminalTestSupport.send(trackedCommand, to: second)

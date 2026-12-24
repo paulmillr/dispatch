@@ -230,7 +230,7 @@ struct HostStatsRailScreen: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
             ForEach([("Address", "alex@mba2.tail3f.ts.net"), ("System", "macOS 26.1"), ("Latency", "18 ms"),
-                     ("Sampling", "every 5 s"), ("Multiplexer", "herdr 0.9.5"), ("Helper", "Full features")], id: \.0) { label, value in
+                     ("Sampling", "every 5 s"), ("Multiplexer", "tmux 3.7"), ("Helper", "Full features")], id: \.0) { label, value in
                 Hairline()
                 HStack {
                     Text(label).font(.subheadline)

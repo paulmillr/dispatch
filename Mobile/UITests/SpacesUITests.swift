@@ -111,7 +111,7 @@ final class SpacesUITests: XCTestCase {
     /// Files' sort is its own button beside "…": Name, Date or Size, then which way; "…" keeps the rest. A file's "…"
     /// has no Attach to chat.
     func testFilesSortMenu() {
-        let app = launch(Self.sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files"])
+        let app = launch(Self.sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files"])
         let sort = app.descendants(matching: .any)["files-sort"].firstMatch
         wait(sort, "the sort button")
         XCTAssertLessThan(sort.frame.maxX, app.buttons["More"].frame.minX, "beside More")
@@ -258,7 +258,7 @@ final class SpacesUITests: XCTestCase {
     /// P2: the space's menu behind its title capsule (P2c), the sort menu, a row's swipe (P2b) and Move to, New tab held
     /// (P2e), New chat, and Edit (P2d) with its name fields.
     func testSpaceScreen() {
-        let app = launch(Self.sample + ["-DispatchTabsShow", "space:herdr:app"])
+        let app = launch(Self.sample + ["-DispatchTabsShow", "space:tmux:app"])
         let zsh = Self.row(app, "space-tab", "zsh")
         wait(zsh)
         XCTAssertTrue(app.buttons["space-new-chat"].exists, "New chat beside New tab")
@@ -313,7 +313,7 @@ final class SpacesUITests: XCTestCase {
     /// B7: a tab's title capsule is its menu: the conversation's items on Chat, the tab's (Rename… opens the rename
     /// dialog), the host's Stats. No space switcher on the phone: Back returns to the space.
     func testTabMenu() {
-        let app = launch(Self.sample + ["-DispatchTabsShow", "tab:herdr:app:1"])
+        let app = launch(Self.sample + ["-DispatchTabsShow", "tab:tmux:app:1"])
         let disc = app.descendants(matching: .any).matching(identifier: "tab-title-capsule").firstMatch
         wait(disc)
         XCTAssertFalse(app.buttons["space-switcher"].exists, "no switcher on a phone's tab")
@@ -353,19 +353,19 @@ final class SpacesUITests: XCTestCase {
                                       "-DispatchTabsOfflineFolded", "YES"]),
         Screen(id: "W0c", arguments: ["-DispatchTabsSample", "YES", "-DispatchSpacesMockup", "W0", "-DispatchTabsCollapse", "studio"],
                then: { app in app.descendants(matching: .any)["spaces-offline"].press(forDuration: 1.2) }),
-        Screen(id: "P2", arguments: sample + ["-DispatchTabsShow", "space:herdr:app"]),
-        Screen(id: "P2b", arguments: sample + ["-DispatchTabsShow", "space:herdr:app"], then: { app in
+        Screen(id: "P2", arguments: sample + ["-DispatchTabsShow", "space:tmux:app"]),
+        Screen(id: "P2b", arguments: sample + ["-DispatchTabsShow", "space:tmux:app"], then: { app in
             revealSwipe(row(app, "space-tab", "zsh"))
         }),
-        Screen(id: "P2c", arguments: sample + ["-DispatchTabsShow", "space:herdr:app"], then: { app in
+        Screen(id: "P2c", arguments: sample + ["-DispatchTabsShow", "space:tmux:app"], then: { app in
             app.descendants(matching: .any)["space-menu"].firstMatch.tap()
         }),
-        Screen(id: "P2d", arguments: sample + ["-DispatchTabsShow", "space-edit:herdr:app"]),
-        Screen(id: "P2e", arguments: sample + ["-DispatchTabsShow", "space:herdr:app"], then: { app in
+        Screen(id: "P2d", arguments: sample + ["-DispatchTabsShow", "space-edit:tmux:app"]),
+        Screen(id: "P2e", arguments: sample + ["-DispatchTabsShow", "space:tmux:app"], then: { app in
             app.buttons["space-new-tab"].press(forDuration: 1.2)
         }),
-        Screen(id: "X9b", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1"]),
-        Screen(id: "X9b-menu", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1"], then: { app in
+        Screen(id: "X9b", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1"]),
+        Screen(id: "X9b-menu", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1"], then: { app in
             app.descendants(matching: .any).matching(identifier: "tab-title-capsule").firstMatch.tap()
         }),
     ]

@@ -283,46 +283,36 @@ final class UIBenchmarkTests: RecordedCase {
         }
     }
 
-    /// Alternates an SSH herdr space and an SSH tmux space, two tabs each, over the loopback sshd.
-    func testRemoteTmuxAndHerdrSpaceSwitching() async throws {
+    /// Alternates two SSH tmux spaces, two tabs each, over the loopback sshd.
+    func testRemoteTmuxSpaceSwitching() async throws {
         let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
-        // The SSH shell that started herdr then starts tmux; only herdr keeps it.
-        app.workspace.closeLaunching["herdr"] = false
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
-        let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let source = try await terminal(app, "local shell")
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: source)
-        try await TestSupport.eventually(timeout: .seconds(20)) {
-            TerminalTestSupport.loggedIn(app.runtime, source.id)
-        }
-        TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path)
-            + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: source)
-        try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
-        let herdr = try XCTUnwrap(app.workspace.selectedSpace)
-        _ = try await terminal(app, "first herdr tab")
-        app.workspace.newTab()
-        try await TestSupport.eventually(timeout: .seconds(15)) {
-            app.workspace.currentTabs.count == 2 && app.workspace.activeTab?.isConnecting == false
-        }
-        _ = try await terminal(app, "second herdr tab")
-        app.workspace.selectTab(source.id)
+        _ = try await app.login(server, surface: source.id)
         try await app.attach(); try await app.ready()
-        let tmux = try XCTUnwrap(app.workspace.selectedSpace)
+        let first = try XCTUnwrap(app.workspace.selectedSpace)
         app.workspace.newTab()
         try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.windows.count == 2 }
         try await app.ready()
-        XCTAssertNotEqual(herdr, tmux)
-        XCTAssertNotEqual(app.workspace.hosts.record(app.workspace.spaces.first { $0.id == tmux }!.hostID).id, .local)
-        XCTAssertNotEqual(app.workspace.hosts.record(app.workspace.spaces.first { $0.id == herdr }!.hostID).id, .local)
-        // Visit both once so measurements cover retained, already attached views.
-        for space in [herdr, tmux] { app.workspace.selectSpace(space); _ = try await terminal(app, space == herdr ? "herdr revisit" : "tmux revisit") }
-        // Submission: selection through layout/display. Ready: the destination terminal drew in the window.
-        try await measure("remote-tmux-herdr-space-switch", count: 24, window: app.window, pauseSeconds: 0.35) { index in
-            app.workspace.selectSpace(index.isMultiple(of: 2) ? herdr : tmux)
+        app.workspace.newSpace()
+        try await TestSupport.eventually(timeout: .seconds(15)) {
+            app.workspace.selectedSpace != first && app.workspace.current?.shows("tmux") == true && app.workspace.activeTab?.isConnecting == false
         }
-        try await measure("remote-tmux-herdr-space-switch-ready", count: 24, window: app.window, pauseSeconds: 0.35) { index in
-            app.workspace.selectSpace(index.isMultiple(of: 2) ? herdr : tmux)
+        let second = try XCTUnwrap(app.workspace.selectedSpace)
+        app.workspace.newTab()
+        try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.windows.count == 2 }
+        try await app.ready()
+        for space in [first, second] {
+            XCTAssertNotEqual(app.workspace.hosts.record(app.workspace.spaces.first { $0.id == space }!.hostID).id, .local)
+        }
+        // Visit both once so measurements cover retained, already attached views.
+        for space in [first, second] { app.workspace.selectSpace(space); _ = try await terminal(app, space == first ? "first revisit" : "second revisit") }
+        // Submission: selection through layout/display. Ready: the destination terminal drew in the window.
+        try await measure("remote-tmux-space-switch", count: 24, window: app.window, pauseSeconds: 0.35) { index in
+            app.workspace.selectSpace(index.isMultiple(of: 2) ? first : second)
+        }
+        try await measure("remote-tmux-space-switch-ready", count: 24, window: app.window, pauseSeconds: 0.35) { index in
+            app.workspace.selectSpace(index.isMultiple(of: 2) ? first : second)
             let id = try XCTUnwrap(app.workspace.activeSurfaceID)
             try await TestSupport.eventually(timeout: .seconds(5), interval: .milliseconds(1)) {
                 app.runtime.views[id].map { $0.window === app.window && $0.surface != nil && !TerminalTestSupport.viewport(terminal: $0).isEmpty } == true
@@ -362,20 +352,16 @@ final class UIBenchmarkTests: RecordedCase {
         // loopback fixture (a Release helper needs it behind root sshd), or none.
         let environment = System.inherited
         let sshMode = environment["DISPATCH_BENCHMARK_SSH"] ?? "loopback"
-        for backend in ["local", "ssh", "tmux", "herdr"] where backend != "ssh" || sshMode != "skipped" {
+        for backend in ["local", "ssh", "tmux"] where backend != "ssh" || sshMode != "skipped" {
             let app = try await TmuxWalkthrough()
             let server = backend == "ssh" && sshMode == "loopback" ? try await SSHTestServer() : nil
             let lima = try (backend == "ssh" && sshMode == "lima") ? environment["DISPATCH_BENCHMARK_SSH_PROFILE"].map {
                 try JSONDecoder().decode(SSHLinuxTestProfile.self, from: Data(contentsOf: URL(fileURLWithPath: $0)))
             } : nil
             var limaScope: HostIntegrationScope?
-            let directory = URL(fileURLWithPath: "/tmp/ui-herdr-\(System.uuid().uuidString.prefix(8))")
-            let socket = directory.appendingPathComponent("herdr.sock").path
             defer {
                 if let limaScope { app.runtime.ssh.permissions.reset(limaScope) }
                 await app.close(); await server?.stop()
-                if backend == "herdr" { _ = try? await HerdrSocket(path: socket).request("server.stop") }
-                try? FileManager.default.removeItem(at: directory)
             }
             let origin = try await terminal(app)
             if backend == "ssh" {
@@ -386,14 +372,9 @@ final class UIBenchmarkTests: RecordedCase {
                     arguments = profile.options + [profile.destination]
                     limaScope = try await SSHTestServer.authorize(arguments: arguments, grant: .init(profile: .full, hooks: false))
                 }
-                TerminalTestSupport.send("ssh " + arguments.map(HerdrLaunch.quote).joined(separator: " "), to: origin)
+                TerminalTestSupport.send("ssh " + arguments.map(ShellQuoting.quote).joined(separator: " "), to: origin)
                 try await TestSupport.eventually(timeout: .seconds(20)) { app.runtime.ssh.links.values.contains { $0.shellPID != nil } }
             } else if backend == "tmux" { try await app.attach(); try await app.ready() }
-            else if backend == "herdr" {
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(directory.path) + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: origin)
-                try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
-            }
             let view = try await terminal(app)
             // Warm transport, prompt, and font caches before timed requests.
             TerminalTestSupport.send("printf 'UI_WARM_%s\\n' READY", to: view)

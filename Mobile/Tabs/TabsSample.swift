@@ -97,11 +97,6 @@ enum TabsSample {
                               tint: Color(red: 0x8f / 255, green: 0xc9 / 255, blue: 0x9b / 255),
                               system: HostSystem(os: "Linux", distribution: "debian", name: "Debian GNU/Linux 13 (trixie)"), home: "/root", order: 3)
 
-    /// The sample's multiplexers: herdr shown where its keys say so, tmux beside it on mba2 and ai.
-    static func multiplexers(_ names: [String]) -> [MultiplexerChoice] {
-        names.map { name in MultiplexerChoice(name: name, backend: 1, version: name == "herdr" ? "0.9.5" : "3.7") }
-    }
-
     static func model(now: Date = Date(), emptyHost: Bool = UserDefaults.standard.bool(forKey: "DispatchTabsEmptyHost")) -> MobileTabs {
         let defaults = UserDefaults(suiteName: "tabs-sample")!
         defaults.removePersistentDomain(forName: "tabs-sample")
@@ -113,14 +108,14 @@ enum TabsSample {
             return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
         }
         let mbaSketch = TopologySketch(backend: 1, first: 10, spaces: [
-            .init(key: "herdr:e2e", name: "e2e", tabs: [
-                .init(key: "herdr:e2e:1", name: "codex", panes: [.init(key: "p:e2e:codex", cwd: "/Users/alex/src/e2e", agent: "s1")]),
-                .init(key: "herdr:e2e:2", name: "zsh", panes: [.init(key: "p:e2e:zsh", cwd: "/Users/alex/src/e2e")]),
+            .init(key: "tmux:e2e", name: "e2e", tabs: [
+                .init(key: "tmux:e2e:1", name: "codex", panes: [.init(key: "p:e2e:codex", cwd: "/Users/alex/src/e2e", agent: "s1")]),
+                .init(key: "tmux:e2e:2", name: "zsh", panes: [.init(key: "p:e2e:zsh", cwd: "/Users/alex/src/e2e")]),
             ]),
-            .init(key: "herdr:app", name: "app", tabs: [
-                .init(key: "herdr:app:1", name: "claude", panes: [.init(key: "p:app:claude", cwd: "/Users/alex/src/app", agent: "s2")]),
-                .init(key: "herdr:app:2", name: "dev", panes: [.init(key: "p:app:dev", cwd: "/Users/alex/src/app")]),
-                .init(key: "herdr:app:3", name: "zsh", panes: [
+            .init(key: "tmux:app", name: "app", tabs: [
+                .init(key: "tmux:app:1", name: "claude", panes: [.init(key: "p:app:claude", cwd: "/Users/alex/src/app", agent: "s2")]),
+                .init(key: "tmux:app:2", name: "dev", panes: [.init(key: "p:app:dev", cwd: "/Users/alex/src/app")]),
+                .init(key: "tmux:app:3", name: "zsh", panes: [
                     .init(key: "p:app:zsh", cwd: "/Users/alex/src/app"), .init(key: "p:app:zsh2", cwd: "/Users/alex/src/app/web")]),
             ]),
         ])
@@ -135,9 +130,9 @@ enum TabsSample {
             ]),
         ])
         let aiSketch = TopologySketch(backend: 1, first: 200, spaces: [
-            .init(key: "herdr:curves", name: "curves", tabs: [
-                .init(key: "herdr:curves:1", name: "claude", panes: [.init(key: "p:curves:claude", cwd: "/home/alex/curves", agent: "s5")]),
-                .init(key: "herdr:curves:2", name: "zsh", panes: [.init(key: "p:curves:zsh", cwd: "/home/alex/curves")]),
+            .init(key: "tmux:curves", name: "curves", tabs: [
+                .init(key: "tmux:curves:1", name: "claude", panes: [.init(key: "p:curves:claude", cwd: "/home/alex/curves", agent: "s5")]),
+                .init(key: "tmux:curves:2", name: "zsh", panes: [.init(key: "p:curves:zsh", cwd: "/home/alex/curves")]),
             ]),
         ])
         // Minutes before now, in the mockup's order (M2a: now, 9:31, 9:02, 8:48, 8:40, 8:12, Yesterday, …).
@@ -157,13 +152,11 @@ enum TabsSample {
         urgency["p:curves:claude"] = .unseen; status["p:curves:claude"] = "fable 5.1 · finished"
         status["p:billing:codex"] = "astra 6 · idle"
         var keys: [UInt64: String] = [:]
-        let installed = [mba2.id: ["herdr", "tmux"], studio.id: ["tmux"], ai.id: ["herdr", "tmux"], vps.id: ["tmux"]]
         var hosts = [(mba2, mbaSketch), (studio, studioSketch), (ai, aiSketch)]
         if emptyHost { hosts.append((vps, TopologySketch(backend: 1, first: 300, spaces: []))) }
         // `-DispatchTabsFiles plain|denied|offline`: mba2 as Files' S1, S2 and S3 see it.
         let files = UserDefaults.standard.string(forKey: "DispatchTabsFiles")
         for (sample, sketch) in hosts {
-            // The multiplexer each host shows: tmux on studio and vps, herdr on the others.
             var host = sample
             if sample.id == mba2.id {
                 switch files {
@@ -173,10 +166,9 @@ enum TabsSample {
                 default: break
                 }
             }
-            host.multiplexer = sample.id == studio.id || sample.id == vps.id ? "tmux" : "herdr"
+            host.multiplexer = "tmux"
             let workspace = MobileWorkspace(host: host, route: route, activity: store, now: { now })
-            workspace.multiplexers = multiplexers(installed[host.id] ?? [])
-            workspace.choice = workspace.multiplexers.first { $0.name == host.multiplexer }
+            workspace.choice = MultiplexerChoice(name: "tmux", backend: 1, version: "3.7")
             workspace.apply(sketch.topology)
             model.insert(workspace)
             for (key, id) in sketch.ids { keys[id] = key }

@@ -65,8 +65,8 @@ final class TabsHeaderTests: RecordedCase {
     /// with one agent offers no pick on Chat and both panes on Terminal; with two agents the pick follows Chat.
     func testThePanePickerOffersThePanesTheSegmentShows() throws {
         let model = MobileTabs(activity: TabActivityStore(), defaults: TestSupport.defaults(), deviceState: SpacesDeviceState(url: nil))
-        let sketch = TopologySketch(spaces: [.init(key: "herdr:ciphers", name: "ciphers", tabs: [
-            .init(key: "herdr:ciphers:1", name: "split", renamed: true, panes: [
+        let sketch = TopologySketch(spaces: [.init(key: "tmux:ciphers", name: "ciphers", tabs: [
+            .init(key: "tmux:ciphers:1", name: "split", renamed: true, panes: [
                 .init(key: "p:shell", cwd: "/Users/alex/src/ciphers"),
                 .init(key: "p:claude", cwd: "/Users/alex/src/ciphers", agent: "s1"),
             ]),
@@ -102,13 +102,13 @@ final class TabsHeaderTests: RecordedCase {
 
     private func headerModel(tab: String) -> (MobileTabs, TabRef, SpaceRef) {
         let model = MobileTabs(activity: TabActivityStore(), defaults: TestSupport.defaults(), deviceState: SpacesDeviceState(url: nil))
-        let sketch = TopologySketch(spaces: [.init(key: "herdr:ciphers", name: "ciphers", tabs: [
-            .init(key: "herdr:ciphers:1", name: tab, renamed: true,
+        let sketch = TopologySketch(spaces: [.init(key: "tmux:ciphers", name: "ciphers", tabs: [
+            .init(key: "tmux:ciphers:1", name: tab, renamed: true,
                   panes: [.init(key: "p:ciphers", cwd: "/Users/alex/src/ciphers", agent: "s1")]),
         ])])
         model.sync([TabsHostInput(host: TabsFixtures.host, route: nil, topology: sketch.topology)])
         let ref = model.workspace(TabsFixtures.host.id)!.tabs[0].ref
-        return (model, ref, SpaceRef(host: TabsFixtures.host.id, key: "herdr:ciphers"))
+        return (model, ref, SpaceRef(host: TabsFixtures.host.id, key: "tmux:ciphers"))
     }
 
     /// `DISPATCH_TABS_PNG` (`TEST_RUNNER_DISPATCH_TABS_PNG` through xcodebuild) names a folder for the renders.

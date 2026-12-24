@@ -10,29 +10,25 @@ import XCTest
 final class TabsCommandTests: RecordedCase {
 
     func testAvailableMultiplexersLeaveOutNativeAndTheUninstalled() async throws {
-        var kinds: [Api.MuxMultiplexer] = [.init(kind: .native, external: false),
-                                           .init(kind: .tmux, version: "3.7", external: true, program: "tmux"),
-                                           .init(kind: .herdr, external: true, program: "herdr")]
+        let kinds: [Api.MuxMultiplexer] = [.init(kind: .native, external: false),
+                                           .init(kind: .tmux, version: "3.7", external: true, program: "tmux")]
         let backends: [Api.MuxBackend] = [.init(id: 0, kind: .native, name: "native", default: true),
-                                          .init(id: 1, kind: .tmux, name: "tmux", default: true),
-                                          .init(id: 2, kind: .herdr, name: "herdr", default: true)]
-        XCTAssertEqual(MultiplexerChoice.available(.init(multiplexers: kinds, backends: backends)).map(\.name), ["herdr", "tmux"])
-        kinds.removeLast()
-        XCTAssertEqual(MultiplexerChoice.available(.init(multiplexers: kinds, backends: backends)).map(\.name), ["tmux"])
-        XCTAssertEqual(MultiplexerChoice.available(.init(multiplexers: kinds, backends: Array(backends.prefix(1)))), [])
+                                          .init(id: 1, kind: .tmux, name: "tmux", default: true)]
+        XCTAssertEqual(MultiplexerChoice.choose(.init(multiplexers: kinds, backends: backends))?.name, "tmux")
+        XCTAssertNil(MultiplexerChoice.choose(.init(multiplexers: kinds, backends: Array(backends.prefix(1)))))
+        XCTAssertNil(MultiplexerChoice.choose(.init(multiplexers: Array(kinds.prefix(1)), backends: Array(backends.prefix(1)))))
 
         let helper = ScriptedHelper.scripted { request in
             switch request.method {
-            case "multiplexers.list": Self.multiplexers([(0, "native", false), (1, "tmux", true), (2, "herdr", true)])
-            case "backends.list": Self.backends([(0, "native", true), (1, "tmux", true), (2, "herdr", true)])
+            case "multiplexers.list": Self.multiplexers([(0, "native", false), (1, "tmux", true)])
+            case "backends.list": Self.backends([(0, "native", true), (1, "tmux", true)])
             default: nil
             }
         }
         defer { helper.close() }
         let workspace = TabsFixtures.workspace(client: helper.client)
-        try await workspace.detect(override: "tmux")
+        try await workspace.detect()
         XCTAssertEqual(workspace.choice?.name, "tmux")
-        XCTAssertEqual(workspace.multiplexers.map(\.name), ["herdr", "tmux"])
     }
 
     /// The command policy is the same for every backend: a real native tree supplies the node ids, and its actual
@@ -244,31 +240,15 @@ final class TabsCommandTests: RecordedCase {
 
     func testChoiceNeedsAServerOwnedMultiplexerWithABackend() {
         let kinds: [Api.MuxMultiplexer] = [.init(kind: .native, version: "", external: false),
-                                         .init(kind: .tmux, version: "", external: true),
-                                         .init(kind: .herdr, version: "", external: true)]
+                                         .init(kind: .tmux, version: "", external: true)]
         let native: [Api.MuxBackend] = [.init(id: 0, kind: .native, name: "native", default: true)]
         XCTAssertNil(MultiplexerChoice.choose(.init(multiplexers: kinds, backends: native)), "native sessions die with the connection")
         let tmuxOnly = native + [Api.MuxBackend(id: 1, kind: .tmux, name: "a", target: "a.sock", default: false),
                                 Api.MuxBackend(id: 2, kind: .tmux, name: "tmux", target: "tmux", default: true)]
-        let choice = MultiplexerChoice.choose(.init(multiplexers: kinds, backends: tmuxOnly), override: "herdr")
-        XCTAssertEqual(choice?.name, "tmux", "an override the host cannot serve falls back")
+        let choice = MultiplexerChoice.choose(.init(multiplexers: kinds, backends: tmuxOnly))
+        XCTAssertEqual(choice?.name, "tmux")
         XCTAssertEqual(choice?.backend, 2, "the default backend")
         XCTAssertNil(choice?.warning)
-    }
-
-    /// New space's Multiplexer lists the server-owned multiplexers with a backend, herdr first; never the helper's native
-    /// one (its sessions end with the connection). (Upstream testAvailableMultiplexersLeaveOutNativeAndTheUninstalled: a
-    /// multiplexer this helper finds no program for is not listed at all, so "uninstalled" has no row to leave out.)
-    func testAvailableMultiplexersLeaveOutNativeAndThoseWithoutABackend() {
-        let kinds: [Api.MuxMultiplexer] = [.init(kind: .native, version: "", external: false),
-                                         .init(kind: .tmux, version: "3.7", external: true),
-                                         .init(kind: .herdr, version: "", external: true)]
-        let backends: [Api.MuxBackend] = [.init(id: 0, kind: .native, name: "native", default: true),
-                                          .init(id: 1, kind: .tmux, name: "tmux", default: true),
-                                          .init(id: 2, kind: .herdr, name: "herdr", default: true)]
-        XCTAssertEqual(MultiplexerChoice.available(.init(multiplexers: kinds, backends: backends)).map(\.name), ["herdr", "tmux"])
-        XCTAssertEqual(MultiplexerChoice.available(.init(multiplexers: kinds, backends: Array(backends.prefix(2)))).map(\.name), ["tmux"])
-        XCTAssertEqual(MultiplexerChoice.available(.init(multiplexers: kinds, backends: Array(backends.prefix(1)))), [])
     }
 
     func testOldTmuxGetsTheMacWarning() {
@@ -356,10 +336,10 @@ final class TabsCommandTests: RecordedCase {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app().topology)
         do {
-            try await workspace.close(tab: workspace.tab("herdr:app:2")!, .close)
+            try await workspace.close(tab: workspace.tab("tmux:app:2")!, .close)
             XCTFail("closed while disconnected")
         } catch { XCTAssertEqual(error as? TabsFailure, .disconnected) }
-        XCTAssertNotNil(workspace.tab("herdr:app:2"))
+        XCTAssertNotNil(workspace.tab("tmux:app:2"))
     }
 
     /// The Mac's words for Terminate, verbatim.
@@ -432,7 +412,7 @@ extension TabsCommandTests {
 }
 
 extension TabsCommandTests {
-    /// No herdr or tmux: no space, and nothing is sent.
+    /// No tmux: no space, and nothing is sent.
     func testCreateSpaceWithoutMultiplexerFails() async {
         let workspace = TabsFixtures.workspace(route: 1)
         let start = AppHelper.asked.withLock { $0.count }
@@ -793,11 +773,10 @@ extension TabsCreateFallbackTests {
             if let tree = latest.value.withLock({ $0 }) { workspace.apply(Mux.Tree(tree, backend: choice.backend)) }
         }
 
-        func create(name: String = "", directory: String, on multiplexer: MultiplexerChoice? = nil,
-                    follow: @escaping @MainActor (String) -> Void = { _ in }) async throws -> MobileTab {
+        func create(name: String = "", directory: String) async throws -> MobileTab {
             var answer: Result<MobileTab, any Error>?
             let creation = Task { @MainActor in
-                do { answer = .success(try await workspace.createSpace(name: name, directory: directory, on: multiplexer, follow: follow)) }
+                do { answer = .success(try await workspace.createSpace(name: name, directory: directory)) }
                 catch { answer = .failure(error) }
             }
             defer { creation.cancel() }
@@ -1023,7 +1002,7 @@ extension TabsCreateFallbackTests {
 
 
 extension TabsCreateFallbackTests {
-    func testASwitchToAmbiguousTmuxRenamesTheNewSpaceNotTheAnchor() async throws {
+    func testANamedSpaceOnAmbiguousTmuxRenamesItNotTheAnchor() async throws {
         let folder = try await TestSupport.work() + "/" + System.uuid().uuidString + "/billing"
         try await TestSupport.keep(try await TestSupport.work())
         _ = try await AppReplay.call("test.tabs.folder", folder) {
@@ -1033,14 +1012,9 @@ extension TabsCreateFallbackTests {
         let f = try await Self.realSpaces(in: self)
         _ = try await f.create(directory: folder)
         let anchors = Dictionary(uniqueKeysWithValues: f.workspace.spaces.map { ($0.ref, $0.name) })
-        let backends = try await Mux.backends(route: f.route)
-        let previous = try XCTUnwrap(backends.backends.first { $0.kind == .native })
-        f.workspace.choice = MultiplexerChoice(name: "native", backend: previous.id)
-        var followed: [String] = []
         let asked = AppHelper.asked.withLock { $0.count }
-        let tab = try await f.create(name: "billing", directory: folder, on: f.choice) { followed.append($0) }
+        let tab = try await f.create(name: "billing", directory: folder)
         let space = try XCTUnwrap(f.workspace.space(of: tab))
-        XCTAssertEqual(followed, ["tmux"])
         XCTAssertFalse(anchors.keys.contains(space.ref), "the new space, never the anchor")
         let renamed = AppHelper.asked.withLock { asks in asks.dropFirst(asked).compactMap { ask -> UInt16? in
             guard ask.route == f.route, case .mux(.rename(let params)) = ask.command else { return nil }
@@ -1112,14 +1086,11 @@ extension TabsCommandTests {
         ], "The server owns the automatic name; no rename is sent")
     }
 
-    func testCreateSpaceOnTheShownMultiplexerFollowsNothing() async throws {
+    func testCreateSpaceIsMadeOnTheHostsMultiplexer() async throws {
         let folder = try await spaceFolder("space")
         let fixture = try await TabsCreateFallbackTests.realSpaces(in: self)
-        var followed: [String] = []
         let start = AppHelper.asked.withLock { $0.count }
-        let tab = try await fixture.create(name: "space", directory: folder.directory, on: fixture.choice,
-                                           follow: { followed.append($0) })
-        XCTAssertEqual(followed, [])
+        let tab = try await fixture.create(name: "space", directory: folder.directory)
         XCTAssertEqual(fixture.workspace.choice, fixture.choice)
         let space = try XCTUnwrap(fixture.workspace.space(of: tab))
         // A typed name stops following the folder, even when the helper already displays that name.
@@ -1162,26 +1133,16 @@ extension TabsCreateFallbackTests {
 
 
 extension TabsCommandTests {
-    func testDetectPrefersHerdrOverTmux() async throws {
-        try await TestSupport.ask("herdr-fixture", text: "start")
-        addTeardownBlock { try await TestSupport.ask("herdr-fixture", text: "stop") }
-        let route = try await TestSupport.open().route
-        // Upstream supplies an opened Herdr backend; attach this real existing server before detection.
-        _ = try await AppHelper.call(Api.Commands.MuxFind.self, .init(kind: .herdr, key: ""), route: route)
-        let workspace = TabsFixtures.workspace(route: route)
-        try await TestSupport.eventually {
-            try await workspace.detect()?.name == "herdr"
-        }
-        let choice = try XCTUnwrap(workspace.choice)
-        let backends = try await Mux.backends(route: route)
-        XCTAssertEqual(choice.name, "herdr")
-        XCTAssertTrue(backends.backends.contains { $0.kind == .herdr && $0.id == choice.backend })
-        XCTAssertEqual(workspace.choice, choice)
+    /// Detection finds the host's tmux through the helper's catalog, and starts nothing.
+    func testDetectFindsTheRunningTmux() async throws {
+        let fixture = try await TabsCreateFallbackTests.realSpaces(in: self)
+        let workspace = TabsFixtures.workspace(route: fixture.route)
         let start = AppHelper.asked.withLock { $0.count }
-        let tmux = try await workspace.detect(override: "tmux")
-        XCTAssertEqual(tmux?.name, "tmux")
-        XCTAssertEqual(workspace.choice, tmux)
-        let calls = AppHelper.asked.withLock { Array($0.dropFirst(start)) }.filter { $0.route == route }
+        let found = try await workspace.detect()
+        let choice = try XCTUnwrap(found)
+        XCTAssertEqual(choice.name, "tmux")
+        XCTAssertEqual(workspace.choice, choice)
+        let calls = AppHelper.asked.withLock { Array($0.dropFirst(start)) }.filter { $0.route == fixture.route }
         let opened = calls.compactMap { call -> Api.MuxKey? in
             guard case .mux(.open(let params)) = call.command else { return nil }
             return params.key
@@ -1217,65 +1178,14 @@ extension TabsCommandTests {
 
 extension TabsCommandTests {
     /// Which tmux reports bracketed-paste state decides the warning; the row carries its version (upstream
-    /// testVersionedRowsDecideInstallVersionAndWarning: the helper's catalog as `MultiplexerChoice.available` reads it).
+    /// testVersionedRowsDecideInstallVersionAndWarning: the helper's catalog as `MultiplexerChoice.choose` reads it).
     func testVersionedRowsDecideInstallVersionAndWarning() {
-        let kinds: [Api.MuxMultiplexer] = [.init(kind: .tmux, version: "3.6a", external: true), .init(kind: .herdr, version: "", external: true)]
+        let kinds: [Api.MuxMultiplexer] = [.init(kind: .tmux, version: "3.6a", external: true)]
         let backends: [Api.MuxBackend] = [.init(id: 3, kind: .tmux, name: "tmux", default: true)]
-        XCTAssertEqual(MultiplexerChoice.available(.init(multiplexers: kinds, backends: backends)),
-                       [MultiplexerChoice(name: "tmux", backend: 3, version: "3.6a", warning: MultiplexerChoice.tmuxWarning)],
-                       "herdr has no server here: no row")
+        XCTAssertEqual(MultiplexerChoice.choose(.init(multiplexers: kinds, backends: backends)),
+                       MultiplexerChoice(name: "tmux", backend: 3, version: "3.6a", warning: MultiplexerChoice.tmuxWarning))
         let current: [Api.MuxMultiplexer] = [.init(kind: .tmux, version: "3.7", external: true)]
-        XCTAssertNil(MultiplexerChoice.available(.init(multiplexers: current, backends: backends)).first?.warning)
-    }
-
-    /// New space on another multiplexer than the host follows: the host follows that one (its saved preference) once its
-    /// server runs, then the space is made there and named (upstream testCreateSpaceOnAnotherMultiplexerSwitchesTheHost,
-    /// from the fixture's real tmux to its real herdr through the app's composition).
-    func testCreateSpaceOnAnotherMultiplexerSwitchesTheHost() async throws {
-        try await TestSupport.ask("herdr-fixture", text: "start")
-        addTeardownBlock { try await TestSupport.ask("herdr-fixture", text: "stop") }
-        var studio = ResilienceFixture.host("studio")
-        studio.multiplexer = .tmux
-        let hosts = try await TestSupport.fixtureSessions([studio], active: true)
-        let app = ResilienceFixture.composition(hosts)
-        let session = try XCTUnwrap(hosts.session(studio.id))
-        try await TestSupport.eventually(timeout: .seconds(30)) { session.link == .connected && session.following == "tmux" && session.topologyIsLive }
-        let workspace = try XCTUnwrap(app.tabs.workspace(studio.id))
-        // herdr's server runs and the helper serves it (a backend), though the host follows tmux.
-        let route = try XCTUnwrap(session.route)
-        _ = try await AppHelper.call(Api.Commands.MuxFind.self, .init(kind: .herdr, key: ""), route: route)
-        var herdr: MultiplexerChoice?
-        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "\(workspace.multiplexers.map(\.name))") {
-            _ = try await workspace.detect(override: "tmux")
-            herdr = workspace.multiplexers.first { $0.name == "herdr" }
-            return herdr != nil
-        }
-        XCTAssertEqual(workspace.choice?.name, "tmux")
-        let tab = try await app.tabs.createSpace(on: studio.id, name: "notes", directory: "~", multiplexer: try XCTUnwrap(herdr))
-        let space = try XCTUnwrap(workspace.space(of: tab))
-        addTeardownBlock { @MainActor in _ = try? await AppHelper.call(Api.Commands.MuxKill.self, .init(node: try Mux.node(space.node)), route: route) }
-        XCTAssertEqual(hosts.store.record(studio.id)?.multiplexer, .herdr, "the host follows herdr now")
-        XCTAssertEqual(workspace.choice?.name, "herdr")
-        try await TestSupport.eventually(timeout: .seconds(10)) { session.following == "herdr" && workspace.space(of: tab)?.name == "notes" }
-    }
-
-    /// A host that follows tmux also offers its running herdr (New space's Multiplexer, Host detail), found by the app
-    /// itself: else a herdr workspace the Mac made on the same host never reached the phone (herdr not offered, only
-    /// "tmux").
-    func testAHostFollowingTmuxOffersItsRunningHerdr() async throws {
-        try await TestSupport.ask("herdr-fixture", text: "start")
-        addTeardownBlock { try await TestSupport.ask("herdr-fixture", text: "stop") }
-        var studio = ResilienceFixture.host("studio")
-        studio.multiplexer = .tmux
-        let hosts = try await TestSupport.fixtureSessions([studio], active: true)
-        let app = ResilienceFixture.composition(hosts)
-        let session = try XCTUnwrap(hosts.session(studio.id))
-        try await TestSupport.eventually(timeout: .seconds(30)) { session.link == .connected && session.following == "tmux" && session.topologyIsLive }
-        let workspace = try XCTUnwrap(app.tabs.workspace(studio.id))
-        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "\(workspace.multiplexers.map(\.name))") {
-            workspace.multiplexers.contains { $0.name == "herdr" }
-        }
-        XCTAssertEqual(workspace.choice?.name, "tmux", "offering herdr does not switch the host")
+        XCTAssertNil(MultiplexerChoice.choose(.init(multiplexers: current, backends: backends))?.warning)
     }
 
     /// The host's tmux server ends and a new one runs on the same socket: the host shows the running server's spaces, and
@@ -1284,8 +1194,7 @@ extension TabsCommandTests {
     /// created, but the host has not shown it yet".
     func testANewSpaceShowsAfterTheTmuxServerWasReplaced() async throws {
         let work = try await TestSupport.work()
-        var studio = ResilienceFixture.host("studio")
-        studio.multiplexer = .tmux
+        let studio = ResilienceFixture.host("studio")
         let hosts = try await TestSupport.fixtureSessions([studio], active: true)
         let app = ResilienceFixture.composition(hosts)
         let session = try XCTUnwrap(hosts.session(studio.id))
@@ -1309,9 +1218,9 @@ extension TabsCommandTests {
             session.topologyIsLive && session.topology.map { $0.backend != ended } == true
         }
         let workspace = try XCTUnwrap(app.tabs.workspace(studio.id))
-        let chosen = try await workspace.detect(override: "tmux")
-        let tmux = try XCTUnwrap(chosen)
-        let tab = try await app.tabs.createSpace(on: studio.id, name: "", directory: "~", multiplexer: tmux)
+        let chosen = try await workspace.detect()
+        XCTAssertEqual(chosen?.name, "tmux")
+        let tab = try await app.tabs.createSpace(on: studio.id, name: "", directory: "~")
         let space = try XCTUnwrap(workspace.space(of: tab))
         addTeardownBlock { @MainActor in _ = try? await AppHelper.call(Api.Commands.MuxKill.self, .init(node: try Mux.node(space.node)), route: route) }
     }

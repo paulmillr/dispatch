@@ -292,12 +292,12 @@ final class ChatCoordinator {
                 // changes the binding's session but not its agent (as `receiveHelper` tells a new agent apart).
                 guard session.helper === helper, session.binding?.pid == binding?.pid,
                       session.binding?.start == binding?.start else {
-                    throw HerdrFailure("The agent changed while quitting. Check the restored tab before closing it again.")
+                    throw ShownFailure("The agent changed while quitting. Check the restored tab before closing it again.")
                 }
                 if session.agentExited { return }
                 guard session.active, session.submissionFailure == nil, session.terminalAttention == nil,
                       ContinuousClock.now < deadline else {
-                    throw HerdrFailure(session.submissionFailure ?? session.terminalAttention
+                    throw ShownFailure(session.submissionFailure ?? session.terminalAttention
                         ?? "The agent has not confirmed its exit. Check the restored tab before closing it again.")
                 }
                 try await Task.sleep(for: .milliseconds(40))

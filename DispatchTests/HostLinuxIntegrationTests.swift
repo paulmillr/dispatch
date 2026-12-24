@@ -7,7 +7,7 @@ final class HostLinuxIntegrationTests: RecordedCase {
     func testLinuxIdentityAndCreationInPlainSSH() async throws { try await walkthrough("plain") }
     func testLinuxIdentityAndCreationInRemoteTmux() async throws { try await walkthrough("tmux") }
     /// test/suites.json runs this case with UDP required (`transports`): its host is granted UDP, as a user turns it on.
-    func testLinuxIdentityAndCreationInRemoteHerdr() async throws { try await walkthrough("herdr", udp: true) }
+    func testLinuxIdentityAndCreationInRemoteTmuxOverUDP() async throws { try await walkthrough("tmux", udp: true) }
 
     private func walkthrough(_ backend: String, udp: Bool = false) async throws {
         // UDP is no profile's: without it a helper asked for UDP only refuses the login ("UDP required: pipe was requested").
@@ -21,7 +21,7 @@ final class HostLinuxIntegrationTests: RecordedCase {
         try await app.wait { app.runtime.views[source]?.surface != nil }
         let view = app.runtime.views[source]!
         try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: grant)
-        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: view)
+        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(ShellQuoting.quote).joined(separator: " "), to: view)
         try await TestSupport.eventually(timeout: .seconds(25), diagnostic: "Linux SSH helper greeting: " + TerminalTestSupport.loginState(app.runtime, source)) {
             TerminalTestSupport.loggedIn(app.runtime, source)
         }
@@ -35,7 +35,6 @@ final class HostLinuxIntegrationTests: RecordedCase {
         XCTAssertNotNil(record.hostname)
         XCTAssertEqual(app.workspace.current?.hostID, host)
         let path = "/tmp/dispatch-host-" + System.uuid().uuidString.prefix(8)
-        var herdr = false
         func cleanup() async {
             if backend == "tmux" {
                 // The login shell started its tmux; ssh's plain shell may find another tmux that cannot talk
@@ -50,24 +49,15 @@ final class HostLinuxIntegrationTests: RecordedCase {
                     if ![0, 1].contains(killed?.status) { XCTFail("Cannot stop the remote tmux server at \(path) (pkill status \(killed?.status ?? -1))") }
                 }
             }
-            if herdr {
-                do { try await SSHTestCommand.stopHerdr(destination: session.launch.shell.destination, socket: path) }
-                catch { XCTFail("Cannot stop the Linux herdr fixture: " + error.localizedDescription) }
-            }
-            _ = try? await SSHTestCommand.run(destination: session.launch.shell.destination, argv: ["/bin/rm", "-rf", "--", path + "-config"])
         }
         do {
         if backend == "tmux" {
             TerminalTestSupport.send("tmux -u -S \(path) -f /dev/null -CC new-session -s host-test /bin/bash", to: view)
             try await TestSupport.eventually(timeout: .seconds(10)) { app.workspace.current?.structured == true }
-        } else if backend == "herdr" {
-            TerminalTestSupport.send("export PATH=\(HerdrLaunch.quote(profile.path)); export HERDR_SOCKET_PATH=\(path); export XDG_CONFIG_HOME=\(path)-config; herdr", to: view)
-            try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
-            herdr = true
         }
         try await TestSupport.eventually { app.workspace.current?.hostID == host && app.workspace.activeTab?.isConnecting == false }
         if backend != "plain" {
-            try await TestSupport.eventually { app.workspace.retiringLaunchers.isEmpty && app.workspace.current?.shows(backend) == true }
+            try await TestSupport.eventually { app.workspace.current?.shows(backend) == true }
         }
         // A fresh window's one space stays one through the login and any multiplexer's handoff.
         XCTAssertEqual(app.workspace.spaces.count, 1)
@@ -90,16 +80,15 @@ final class HostLinuxIntegrationTests: RecordedCase {
             try await TestSupport.eventually(timeout: .seconds(20)) { app.workspace.hosts.terminals[created]?.authenticated == true }
             XCTAssertEqual(app.workspace.liveHosts.filter { $0.id != .local }.count, 1)
         } else {
-            XCTAssertEqual(app.workspace.current?.shows("tmux") == true, backend == "tmux")
-            XCTAssertEqual(app.workspace.current?.shows("herdr") == true, backend == "herdr")
+            XCTAssertEqual(app.workspace.current?.shows(backend), true)
         }
-        // The host menu creates a fresh plain SSH shell even from a tmux/herdr
+        // The host menu creates a fresh plain SSH shell even from a tmux
         // space, so authorize its normalized configuration in every backend.
         try await SSHTestServer.authorize(arguments: session.launch.shell.arguments,
             executable: session.launch.shell.executable, grant: grant)
         try await PresentationTestSupport.chooseNewSpace(in: app.workspace, host: host)
         try await TestSupport.eventually { app.workspace.current?.hostID == host && app.workspace.currentMachine != .local }
-        XCTAssertNotEqual(app.workspace.current?.shows("tmux"), true); XCTAssertNotEqual(app.workspace.current?.shows("herdr"), true)
+        XCTAssertNotEqual(app.workspace.current?.shows("tmux"), true)
         } catch { await cleanup(); throw error }
         await cleanup()
     }

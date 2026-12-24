@@ -1,7 +1,7 @@
 //! Slow connection mode (`local.output`) end to end: `dispatch-helper local` whose app link stops saying what it took
 //! (a stalled slow link: every state flies, so each view's state waits untaken), with a program flooding its terminal.
-//! An interrupt typed meanwhile reaches the program on every backend (native, tmux and herdr), and once the link moves
-//! again the terminal shows the shell it went back to. Runs the pinned tmux and herdr (isolation::tool).
+//! An interrupt typed meanwhile reaches the program on every backend (native and tmux), and once the link moves
+//! again the terminal shows the shell it went back to. Runs the pinned tmux (isolation::tool).
 use super::*;
 
 /// Says the app took everything read so far (its heartbeat; the first one opts the link into pacing), as the app's
@@ -73,55 +73,4 @@ fn an_interrupt_reaches_a_tmux_flood_while_the_link_stalls() {
     t.pty(30, commands::PtyOpen::ID, api::PtyOpenParams { object: 6, pane, grid: None, above: None }.encoded());
     t.until(&|t| t.results.contains_key(&30) && !text(t, 6).trim().is_empty());
     interrupted(&mut t, 40, 6);
-}
-
-/// herdr panes are left alone by the mode (herdr cannot pause a program; it keeps one frame per slow client): the
-/// interrupt goes through herdr's own input path while its frames wait.
-#[test]
-fn an_interrupt_reaches_a_herdr_flood_while_the_link_stalls() {
-    if isolation::isolated() { return; }
-    let found = std::env::var("PATH").unwrap_or_default();
-    let source = isolation::tool("herdr");
-    // Unix socket paths must fit sun_path: the server's socket below the run's short folder for them.
-    let short = isolation::sockets();
-    let runtime = short.join(format!("dispatch-window-{}", std::process::id()));
-    std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
-    let socket = runtime.join("herdr.sock");
-    let socket_text = socket.to_str().unwrap().to_owned();
-    // As a normal install has it (and `started` in mux.local.test.rs): an executable named herdr, not a symlink to a
-    // versioned file. The server's executable is what the helper checks the server against (native/herdr/endpoint.rs:
-    // named herdr, or the binary it found); a versioned name is a different program to it, the endpoint refused.
-    let bin = runtime.join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    std::fs::copy(&source, bin.join("herdr")).unwrap();
-    let path = std::env::join_paths([bin].into_iter().chain(std::env::split_paths(&found))).unwrap().into_string().unwrap();
-    let mut t = Tmux::launch(&[("HERDR_SOCKET_PATH", &socket_text), ("SHELL", "/bin/bash"), ("PATH", &path)]);
-    t.child.server = Some((path.clone(), socket.clone()));
-    let home = t.child.root.join("h");
-    std::fs::write(home.join(".bash_profile"), format!("export PATH='{}'\n", path.replace('\'', "'\\''"))).unwrap();
-    std::fs::create_dir_all(home.join(".config/herdr")).unwrap();
-    std::fs::write(home.join(".config/herdr/config.toml"), "onboarding = false\n[update]\nversion_check = false\nmanifest_check = false\n").unwrap();
-    // The harness claims tmux; herdr is claimed too, so the herdr typed below is the helper's client (mux.launch.test.rs).
-    t.send(5, commands::MuxClaim::ID, api::MuxClaimParams { kind: api::MuxKind::HERDR, enabled: true, close_launching: false }.encoded());
-    t.until(&|t| t.results.contains_key(&5));
-    assert_eq!(t.results.get(&5), Some(&Outcome::Ok(Vec::new())));
-    ack(&mut t);
-    let session = t.trees[&2].sessions[0].id;
-    t.send(6, commands::MuxCreate::ID, api::MuxCreateParams { parent: session, axis: None, directory: None, command: None, wait: false, login: None, detached: false, environment: None }.encoded());
-    t.until(&|t| matches!(t.results.get(&6), Some(Outcome::Ok(_))));
-    let Some(Outcome::Ok(bytes)) = t.results.get(&6) else { panic!("the shell pane: {:?}", t.results.get(&6)) };
-    let shell = commands::MuxCreate::read_result(bytes).unwrap().pane;
-    t.pty(7, commands::PtyOpen::ID, api::PtyOpenParams { object: 4, pane: shell, grid: None, above: None }.encoded());
-    t.until(&|t| t.results.contains_key(&7) && !text(t, 4).trim().is_empty());
-    t.pty(8, commands::PtySend::ID, api::PtySendParams { object: 4, bytes: b"herdr\n".to_vec() }.encoded());
-    t.until(&|t| t.client(shell).is_some());
-    let backend = t.client(shell).unwrap_or_else(|| panic!("the pane's herdr client: {}", text(&t, 4)));
-    t.send(9, commands::MuxOpen::ID, api::MuxOpenParams { features: None, object: 3, key: MuxKey::Backend(api::MuxKeyBackend { id: backend }) }.encoded());
-    t.until(&|t| t.trees.get(&3).is_some_and(|t| t.sessions.iter().flat_map(|s| &s.windows).any(|w| !w.panes.is_empty())));
-    let pane = t.trees[&3].sessions[0].windows[0].panes[0].id;
-    t.pty(30, commands::PtyOpen::ID, api::PtyOpenParams { object: 6, pane, grid: None, above: None }.encoded());
-    t.until(&|t| t.results.contains_key(&30) && !text(t, 6).trim().is_empty());
-    assert_eq!(t.results.get(&30), Some(&Outcome::Ok(Vec::new())));
-    interrupted(&mut t, 40, 6);
-    let _ = std::fs::remove_dir_all(&runtime);
 }

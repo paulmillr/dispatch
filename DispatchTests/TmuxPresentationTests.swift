@@ -26,6 +26,109 @@ final class TmuxPresentationTests: RecordedCase {
         XCTAssertEqual(replaced.orderedWindows, [])
     }
 
+    func testSavedLayoutsUseServerIDsAndPruneClosedTabs() async throws {
+        // A multiplexer session's windows as the helper projects them: window ids follow the server's ids,
+        // so a refresh with the same windows keeps the client layout and closed windows leave it.
+        let workspace = Workspace()
+        var space = Space(name: "tmux", tab: TerminalTab(directory: "/tmp"))
+        await space.structure((0..<4).map { _ in TerminalTab(directory: "/tmp") }, selected: 0)
+        workspace.spaces = [space]; workspace.selectSpace(space.id)
+        XCTAssertTrue(workspace.applyLayout(.grid))
+        let divider = try XCTUnwrap(workspace.current?.layout.splitIDs.first)
+        workspace.resizeSplit(divider, in: space.id, fraction: 0.65)
+        let windows = space.containers.map(\.id), before = try XCTUnwrap(workspace.current?.presentation)
+        var refreshed = before
+        refreshed.reconcile(windows, near: windows[0])
+        XCTAssertEqual(refreshed, before)
+        XCTAssertEqual(workspace.current?.splitRatios, [divider: 0.65])
+        refreshed.reconcile(Array(windows.prefix(2)), near: windows[0])
+        XCTAssertEqual(refreshed.layout.paneIDs.count, 2)
+        XCTAssertEqual(refreshed.groups.count, 2)
+        XCTAssertEqual(Set(refreshed.orderedWindows), Set(windows.prefix(2)))
+        XCTAssertTrue(workspace.applyLayout(.single))
+        workspace.resizeSplit(divider, in: space.id, fraction: 0.75)
+        XCTAssertTrue(workspace.current!.splitRatios.isEmpty, "Queued divider callbacks must not revive a removed split")
+    }
+
+    /// The server's own splits show as the preset they form: only splitting the upper row is 2 above.
+    func testTwoAboveLayoutRecognition() async throws {
+        for shape in 0..<3 {
+            let app = try await TmuxWalkthrough(); defer { await app.close() }
+            try await app.attach(); try await app.ready()
+            if shape == 2 {
+                _ = try await app.server(["split-window", "-h", "-l", "34%", "-t", "%0", "/bin/sh"])
+            } else {
+                _ = try await app.server(["split-window", "-v", "-l", "50%", "-t", "%0", "/bin/sh"])
+                _ = try await app.server(["split-window", "-h", "-l", "50%", "-t", shape == 0 ? "%0" : "%1", "/bin/sh"])
+            }
+            let count = shape == 2 ? 2 : 3
+            try await TestSupport.eventually { app.workspace.current?.activeWindow?.arrangement.panes.count == count }
+            XCTAssertEqual(app.workspace.current?.activeWindow?.arrangement.preset, shape == 0 ? .twoAbove : nil,
+                "Only splitting the upper row is 2 above; lower-row and two-pane splits remain custom")
+        }
+    }
+
+    func testDividerEscapeCancelsAndDoubleClickBalances() async throws {
+        for cancel in [true, false] {
+            let app = try await TmuxWalkthrough(); defer { await app.close() }
+            try await app.attach(); try await app.ready()
+            _ = try await app.server(["split-window", "-v", "-l", "30%", "-t", "%0", "/bin/sh"])
+            let workspace = app.workspace, window = app.window
+            try await TestSupport.eventually { workspace.current?.activeWindow?.arrangement.panes.count == 2 }
+            // The share the server gave the upper pane, in whole rows, as the split draws it.
+            var split: TerminalSplitView?, share: CGFloat = 0
+            try await TestSupport.eventually {
+                split = PresentationTestSupport.views(of: TerminalSplitView.self,
+                    in: window.contentView!, includingNestedMatches: true).first { !$0.sidebar && !$0.isVertical && $0.arrangedSubviews.count == 2 }
+                guard let split else { return false }
+                let length = split.bounds.height - split.dividerThickness
+                guard length > 0, let given = workspace.current?.activeWindow?.arrangement.splitFractions.values.first else { return false }
+                share = split.arrangedSubviews[0].frame.height / length
+                return abs(share - given) < 0.01 && share > 0.6
+            }
+            let view = try XCTUnwrap(split)
+            var commits: [CGFloat] = [], previews: [Double] = []
+            let commit = view.onDividerChange
+            view.onDividerChange = { commits.append($0); commit?($0) }
+            let watch = NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: view, queue: nil) { _ in MainActor.assumeIsolated { previews.append(view.arrangedSubviews[0].frame.height / (view.bounds.height - view.dividerThickness)) } }; defer { NotificationCenter.default.removeObserver(watch) }
+            let first = view.arrangedSubviews[0].frame, second = view.arrangedSubviews[1].frame
+            let length = view.bounds.height - view.dividerThickness
+            let direction: CGFloat = first.minY < second.minY ? 1 : -1
+            let y = direction > 0 ? first.maxY + view.dividerThickness / 2 : first.minY - view.dividerThickness / 2
+            let start = view.convert(NSPoint(x: view.bounds.midX, y: y), to: nil)
+            let end = view.convert(NSPoint(x: view.bounds.midX, y: y + direction * (length * 0.5 - first.height)), to: nil)
+            let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: start,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: cancel ? 1 : 2, pressure: 1))
+            if cancel {
+                let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: end, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+                let events = [try PresentationTestSupport.mouseEvent(.leftMouseDragged, in: window, at: end),
+                    escape, try PresentationTestSupport.mouseEvent(.leftMouseUp, in: window, at: end)]
+                for event in events.reversed() { NSApp.postEvent(event, atStart: true) }
+            } else {
+                NSApp.postEvent(try PresentationTestSupport.mouseEvent(.leftMouseUp, in: window, at: start), atStart: true)
+            }
+            window.sendEvent(down)
+            if cancel {
+                try await TestSupport.eventually(diagnostic: "previews \(previews), from \(first) \(second)") { !previews.isEmpty }
+                XCTAssertTrue(previews.contains { abs($0 - 0.5) < 0.01 }, "A downward divider uses flipped window coordinates")
+                XCTAssertTrue(commits.isEmpty, "Escape cancels without sending a server resize")
+                // tmux can still settle the layout meanwhile: the divider goes back to the share the server gives now.
+                try await TestSupport.eventually {
+                    guard let given = workspace.current?.activeWindow?.arrangement.splitFractions.values.first else { return false }
+                    let drawn = view.arrangedSubviews[0].frame.height / (view.bounds.height - view.dividerThickness)
+                    return abs(drawn - given) < 0.01 && drawn > 0.6
+                }
+            } else {
+                XCTAssertEqual(commits.count, 1)
+                XCTAssertEqual(try XCTUnwrap(commits.last), 0.5, accuracy: 0.01)
+                XCTAssertEqual(view.arrangedSubviews[0].frame.height / (view.bounds.height - view.dividerThickness), 0.5, accuracy: 0.01)
+            }
+        }
+    }
+
     func testChatSwitchMovesBetweenTmuxTabBarPaneHeadersAndHiddenBar() async throws {
         let app = try await TmuxWalkthrough()
         defer { await AppReplay.retire { await app.close() } }
@@ -146,9 +249,9 @@ final class TmuxPresentationTests: RecordedCase {
         app.window.delegate = app.controller
         let server = try await SSHTestServer(transportOnly: true)
         defer { await AppReplay.retire { await server.stop() } }
-        let remote = "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge"
+        let remote = "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge"
         let command = "TERM=xterm-256color /usr/bin/ssh " + (["-tt"] + server.options + [server.destination, remote])
-            .map(HerdrLaunch.quote).joined(separator: " ")
+            .map(ShellQuoting.quote).joined(separator: " ")
         try await app.attach(command: command); try await app.ready()
         let first = try XCTUnwrap(app.workspace.current?.activeWindow)
         app.workspace.newTab()
@@ -289,12 +392,12 @@ final class TmuxPresentationTests: RecordedCase {
         try await app.wait { app.runtime.views[gateway].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let origin = try XCTUnwrap(app.runtime.views[gateway])
         if let server {
-            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: origin)
+            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: origin)
             try await TestSupport.eventually(timeout: .seconds(20)) {
                 TerminalTestSupport.loggedIn(app.runtime, gateway)
             }
         }
-        TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: origin)
+        TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: origin)
         try await app.wait { app.workspace.activeTab.flatMap { app.target($0) } != nil && app.runtime.views[app.workspace.activeTab!.id]?.surface != nil }
         try await app.ready()
         let attached = try XCTUnwrap(app.workspace.current)
@@ -329,12 +432,12 @@ final class TmuxPresentationTests: RecordedCase {
         try await app.wait { app.runtime.views[gateway].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let origin = try XCTUnwrap(app.runtime.views[gateway])
         if let server {
-            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: origin)
+            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: origin)
             try await TestSupport.eventually(timeout: .seconds(20)) {
                 TerminalTestSupport.loggedIn(app.runtime, gateway)
             }
         }
-        TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: origin)
+        TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: origin)
         // Each new screen (attach, new space, new window tab) gets the available size: tmux's own pane size
         // matches the renderer's grid for the view it shows in.
         var firstScreens: Set<String> = []

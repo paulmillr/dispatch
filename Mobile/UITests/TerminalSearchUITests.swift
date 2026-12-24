@@ -11,7 +11,7 @@ final class TerminalSearchUITests: XCTestCase {
     }
 
     static func arguments(hardwareKeyboard: Bool, scheme: String = "dark") -> [String] {
-        ["-DispatchTabsSample", "YES", "-DispatchTabsShow", "tab:herdr:app:2", "-DispatchTerminalSample", "theme",
+        ["-DispatchTabsSample", "YES", "-DispatchTabsShow", "tab:tmux:app:2", "-DispatchTerminalSample", "theme",
          "-DispatchHardwareKeyboard", hardwareKeyboard ? "YES" : "NO", "-terminal.keysShown", "NO", "-appearance", scheme]
     }
 

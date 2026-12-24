@@ -85,7 +85,7 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
 
 #if canImport(AppKit)
 /// Contains presentation metadata and terminal associations, never connection
-/// credentials, SSH control paths, or ownership of tmux/herdr sessions.
+/// credentials, SSH control paths, or ownership of tmux sessions.
 @MainActor @Observable
 final class HostRegistry {
     private(set) var records: [HostID: HostRecord] = [.local: .local]

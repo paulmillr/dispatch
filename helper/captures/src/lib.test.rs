@@ -181,15 +181,16 @@ fn capture_file_is_locked_until_its_writer_finishes() {
 /// random bytes, helper/bin/src/parts/chat/claude.rs, `session`), and the facts read about a process (an SshProcess):
 /// its arguments wherever they are observed (process/observed.rs `arguments`, a Codex side's spawn among them), a Codex
 /// spawn's directory and declared names, its restarts' as well (codex/connection.rs `directory`, `declared`), a
-/// reconnect launcher's directory and session environment (ssh/replace.rs `directory`, `environment`), a Herdr launcher
-/// release's client and a Pi transcript's head.
+/// reconnect launcher's directory and session environment (ssh/replace.rs `directory`, `environment`), a Pi transcript's
+/// head, and the stats recorder's history.
 #[test]
 fn records_as_the_helper_writes_them_read_back() {
     let owner = messages::api::SshProcess { pid: 7, executable: "/usr/bin/ssh".into(), seconds: 1, microseconds: 2 }.encoded();
     let list = messages::value::list(vec![messages::value::text("a")]).encoded();
     let path = messages::value::bytes(b"/work").encoded();
     let environment = messages::value::map(vec![("LANG", messages::value::text("C"))]).encoded();
-    for (section, op, args, output) in [("ssh/pane.7", "connect", owner.clone(), Vec::new()), ("ssh/pane.7", "connect", Vec::new(), Vec::new()),
+    let history = messages::api::StatsHistory::default().encoded();
+    for (section, op, args, output) in [("ssh/pane.7", "connect", owner.clone(), Vec::new()), ("stats/history/33", "read", Vec::new(), history), ("ssh/pane.7", "connect", Vec::new(), Vec::new()),
         ("chat/claude/5/side", "session", Vec::new(), vec![7; 16]),
         ("chat/codex/6/owned/spawn", "arguments", owner.clone(), list.clone()), ("chat/codex/2/catalog/owned/spawn", "arguments", owner.clone(), list.clone()),
         ("native/pty/3/identity", "arguments", owner.clone(), list.clone()), ("chat/codex/6/owned/spawn", "declared", owner.clone(), list.clone()),
@@ -197,9 +198,7 @@ fn records_as_the_helper_writes_them_read_back() {
         ("chat/codex/5/owned/spawn", "directory", owner.clone(), path.clone()), ("chat/codex/5/owned/spawn.1", "directory", owner.clone(), path.clone()),
         ("chat/codex/5/owned/spawn.12", "declared", owner.clone(), list.clone()),
         ("ssh/reconnect.4/configuration", "directory", owner.clone(), path.clone()), ("ssh/reconnect.4/configuration/master", "environment", owner.clone(), environment.clone()),
-        // A Herdr launcher release names its client (native/herdr/controller.rs `release_launcher`); an unnamed Pi
-        // session's transcript head is raw file bytes, not UTF-8 or a value (chat/pi.rs `first`).
-        ("native/herdr/release/2/reply-ownership", "suppress", owner.clone(), Vec::new()),
+        // An unnamed Pi session's transcript head is raw file bytes, not UTF-8 or a value (chat/pi.rs `first`).
         // A Codex TUI on a shared app server: when its process started (codex/connection.rs `shown`).
         ("chat/codex/1", "started", owner.clone(), environment.clone()),
         ("chat/pi/first", "read", path, b"{\"type\":\"session\"\n\xff".to_vec())] {

@@ -48,7 +48,7 @@ struct SpacesRootScreen: View {
                     if compactFilters {
                         if barFilter == 0 { FilterDiscs(selected: filter) }
                     } else { FilterRow(selected: filter) }
-                    hostSection("mba2", glyph: "apple.logo", tint: hostTint, mux: "herdr",
+                    hostSection("mba2", glyph: "apple.logo", tint: hostTint, mux: "tmux",
                                 spaces: [("app", "dark-mode", "1", true), ("e2e", nil, "", false)], detached: 2)
                     hostSection("studio", glyph: "apple.logo", tint: .primary, mux: "tmux",
                                 spaces: [("docs", "main", "1", false), ("billing", "fix/invoices", "", false)])
@@ -60,7 +60,7 @@ struct SpacesRootScreen: View {
                             Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
                         }
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16)
-                        hostHeader("ai", glyph: "point.3.connected.trianglepath.dotted", tint: Color.codeType, mux: "herdr", note: "as of 2h ago", offline: true)
+                        hostHeader("ai", glyph: "point.3.connected.trianglepath.dotted", tint: Color.codeType, mux: "tmux", note: "as of 2h ago", offline: true)
                     }
                     .padding(.top, 6)
                 }

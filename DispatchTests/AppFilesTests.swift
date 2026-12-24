@@ -14,8 +14,8 @@ final class AppFilesTests: RecordedCase {
         defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let output = directory.appendingPathComponent("home.json")
         let probe = #"import json, os, sys; seen = {k: v for k, v in os.environ.items() if k in ['HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'ZDOTDIR', 'GHOSTTY_ZSH_ZDOTDIR']}; seen['argv0'] = sys.argv[2]; f = open(sys.argv[1] + '.part', 'w'); json.dump(seen, f); f.close(); os.rename(sys.argv[1] + '.part', sys.argv[1])"#
-        let script = ["/usr/bin/python3", "-c", probe, output.path].map(HerdrLaunch.quote).joined(separator: " ") + " \"$0\""
-        let command = "/bin/zsh -c " + HerdrLaunch.quote(script)
+        let script = ["/usr/bin/python3", "-c", probe, output.path].map(ShellQuoting.quote).joined(separator: " ") + " \"$0\""
+        let command = "/bin/zsh -c " + ShellQuoting.quote(script)
         let runtime = TerminalRuntime.shared
         let restore = TestSupport.preserveRuntime(), chat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: false)
@@ -66,7 +66,7 @@ final class AppFilesTests: RecordedCase {
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
                 !TerminalTestSupport.screen(terminal: terminal).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
-            TerminalTestSupport.send(["/usr/bin/python3", "-c", probe, output.path].map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            TerminalTestSupport.send(["/usr/bin/python3", "-c", probe, output.path].map(ShellQuoting.quote).joined(separator: " "), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: terminal)) { await System.exists(output) }
             let seen = try JSONDecoder().decode([String: String].self, from: await System.read(output))
             let home = System.home.path, account = System.resolve(System.machine.home).path

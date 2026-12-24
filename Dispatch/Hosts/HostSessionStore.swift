@@ -91,6 +91,27 @@ struct HostSessionStore {
             return retired
         }
 
+        /// Drops the spaces of a multiplexer Dispatch no longer supports (herdr), with their tabs' saved views. Each
+        /// connection keeps its host, its shell tabs and its tmux spaces; the sessions themselves are left alone.
+        mutating func dropUnsupported() {
+            func supported(_ entry: HelperWorkspace.Detached) -> Bool {
+                UInt16(exactly: entry.route.mux).map { HelperWorkspace.supported.contains(.init(rawValue: $0)) } == true
+            }
+            for index in connections.indices {
+                let connection = connections[index], entries = connection.backends ?? []
+                guard !entries.allSatisfy(supported) else { continue }
+                let dropped = Set(entries.filter { !supported($0) }.flatMap(\.presentation).map(\.id))
+                let leaving = spaces.filter { $0.remote == connection.id && dropped.contains($0.id) }
+                spaces.removeAll { space in leaving.contains { $0.id == space.id } }
+                connections[index].backends = entries.filter(supported)
+                for surface in leaving.flatMap(\.tabs).flatMap(\.surfaceIDs) {
+                    connections[index].surfaces.remove(surface)
+                    contexts[surface] = nil
+                    views?[surface] = nil
+                }
+            }
+        }
+
         /// The account each remote host's saved connections log in as (ssh's resolved `User`, else the destination's
         /// user), where they agree on one.
         func accounts() -> [HostID: String] {
@@ -230,6 +251,7 @@ struct HostSessionStore {
               let data = try? Data(contentsOf: url), data.count <= 16 * 1024 * 1024,
               var snapshot = try? JSONDecoder().decode(Snapshot.self, from: data), (1 ... 2).contains(snapshot.version) else { return false }
         let splitMachines = snapshot.version == 1 ? snapshot.splitLogins() : []
+        snapshot.dropUnsupported()
         // Remote backend references stay parked until their authenticated helper reopens them.
         let spaces = snapshot.spaces.filter { !$0.tabs.isEmpty && !$0.panes.isEmpty }
         runtime.files.retainLaunched(snapshot.views ?? [:])

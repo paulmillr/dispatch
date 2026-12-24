@@ -127,7 +127,7 @@ enum HostFixture {
             })
     }
 
-    static func kind(_ name: String) -> Api.MuxKind { name == "herdr" ? .herdr : name == "tmux" ? .tmux : .native }
+    static func kind(_ name: String) -> Api.MuxKind { name == "tmux" ? .tmux : .native }
 
     /// The fixture tree's backend.
     static let backend: UInt16 = 1

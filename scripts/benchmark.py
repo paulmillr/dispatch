@@ -34,7 +34,7 @@ EXPECTED = {
                                            'chat-transcript-stream', 'chat-transcript-scroll', 'chat-transcript-idle'],
     'testChatHistoryAndCodePreviews': ['chat-mixed-history-scroll-450', 'code-block-resize-350-lines', 'code-document-resize-350-lines'],
     'testDesktopNavigationAndResize': ['desktop-space-switch-6', 'desktop-tab-switch-12', 'desktop-sidebar-toggle', 'desktop-split-window-resize'],
-    'testLiveTerminalInputAndScroll': [backend + '-' + action for backend in ('local', 'ssh', 'tmux', 'herdr')
+    'testLiveTerminalInputAndScroll': [backend + '-' + action for backend in ('local', 'ssh', 'tmux')
                                        for action in ('input-reply', 'terminal-scroll')],
     'testSidebarScrollingAndFiltering': [f'sidebar-{action}-{size}' for size in (40, 240) for action in ('scroll', 'filter')],
     'testSettings': ['settings-scroll', 'settings-theme-scroll'],
@@ -142,7 +142,7 @@ def desktop_environment():
               'spdisplays_main', 'spdisplays_online', 'spdisplays_refresh_rate', 'spdisplays_retina')}
             for display in gpu.get('spdisplays_ndrvs', [])]})
     tools = {}
-    for name, flag in [('tmux', '-V'), ('herdr', '--version')]:
+    for name, flag in [('tmux', '-V')]:
         path = Path('/opt/homebrew/bin') / name
         tools[name] = capture(str(path), flag) if path.exists() else 'unavailable'
     return {'displays': configuration, 'tools': tools}

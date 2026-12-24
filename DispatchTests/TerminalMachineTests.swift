@@ -14,7 +14,7 @@ final class TerminalMachineTests: RecordedCase {
         // Execute only printf locally: confirm shell metacharacters stay data.
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "printf '%s\\n' " + shell.arguments.map(HerdrLaunch.quote).joined(separator: " ")]
+        process.arguments = ["-c", "printf '%s\\n' " + shell.arguments.map(ShellQuoting.quote).joined(separator: " ")]
         process.standardOutput = output
         let bytes = try TestSupport.live(process).output
         XCTAssertEqual(String(decoding: bytes, as: UTF8.self).split(separator: "\n").map(String.init), shell.arguments)
@@ -51,16 +51,18 @@ final class TerminalMachineTests: RecordedCase {
 
     func testIntegrationPreferencesRoundTrip() throws {
         let defaults = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
-        XCTAssertTrue(defaults.spaces[on: "herdr"])
         XCTAssertTrue(defaults.spaces[on: "tmux"])
         XCTAssertFalse(defaults.enableKittyGraphics)
         XCTAssertFalse(defaults.autoReconnectSSH)
         XCTAssertEqual(defaults.spaces, [:])
         var changed = defaults
-        changed.spaces[on: "herdr"] = false; changed.spaces[on: "tmux"] = false
+        changed.spaces[on: "tmux"] = false
         changed.enableKittyGraphics = true
         changed.autoReconnectSSH = true
         XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(changed)), changed)
+        // A choice saved for a multiplexer Dispatch no longer supports is dropped, the others kept.
+        let older = Data(#"{"spaces":{"herdr":false,"tmux":false}}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: older).spaces, ["tmux": false])
     }
 
     /// A connection the app launched carries the options `arguments` puts first; a clone of it parses back to the same

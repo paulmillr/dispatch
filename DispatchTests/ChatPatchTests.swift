@@ -194,7 +194,7 @@ final class ChatPatchTests: RecordedCase {
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         // The fixture owns this server independently of either terminal. Its resumed TUIs learn their
         // conversation through the shipping /status command, rather than private-server discovery.
-        let launch = CodexTestSupport.command(state: state, binary: binary, resume: thread) + " --dispatch --remote " + HerdrLaunch.quote("unix://" + socket)
+        let launch = CodexTestSupport.command(state: state, binary: binary, resume: thread) + " --dispatch --remote " + ShellQuoting.quote("unix://" + socket)
         let local = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { runtime.views[local].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         TerminalTestSupport.send(launch, to: try XCTUnwrap(runtime.views[local]))
@@ -203,7 +203,7 @@ final class ChatPatchTests: RecordedCase {
         XCTAssertNotEqual(remote, local)
         try await app.wait { runtime.views[remote].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let remoteView = try XCTUnwrap(runtime.views[remote])
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: remoteView)
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: remoteView)
         try await TestSupport.eventually(timeout: .seconds(20)) { TerminalTestSupport.loggedIn(runtime, remote) }
         TerminalTestSupport.send(launch, to: remoteView)
         let sessions = [runtime.chat.session(for: local), runtime.chat.session(for: remote)]

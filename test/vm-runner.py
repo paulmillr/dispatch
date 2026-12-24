@@ -331,22 +331,6 @@ class LinuxSuiteTests(unittest.TestCase):
         self.assertEqual({shards.TARGET + '/' + name for name in vm.LINUX_SUITES} - shards.PRIMARY_ONLY, set())
 
 
-class PtyLimitTests(unittest.TestCase):
-    def testTheGuestAllowsTheLargeHerdrTestsPtys(self):
-        for current, fails, raised in (('511', False, True), ('999', False, False), ('511', True, True)):
-            calls = []
-            def guest(vm, *args, **kwargs):
-                calls.append(args)
-                if args[0] == '/usr/bin/sudo' and fails:
-                    raise subprocess.CalledProcessError(1, args, stderr='sudo: a password is required')
-                return subprocess.CompletedProcess(args, 0, stdout=current + '\n', stderr='')
-            with patch.object(vm, 'guest', side_effect=guest), patch('sys.stderr'):
-                vm.raise_pty_limit('desktop')
-            self.assertEqual([args[0] == '/usr/bin/sudo' for args in calls][1:], [True] if raised else [])
-            if raised:
-                self.assertEqual(calls[1], ('/usr/bin/sudo', '-n', '/usr/sbin/sysctl', '-w', 'kern.tty.ptmx_max=999'))
-
-
 class LimaStartTests(unittest.TestCase):
     def testShardsStartingTheStoppedLinuxVMAtOnceStartItOnce(self):
         # Seen: both shards ran ssh-vm.py for the stopped instance in the same second; the second
@@ -374,7 +358,7 @@ class LimaStartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cache, patch.dict(os.environ, {'XDG_CACHE_HOME': cache}), \
                 patch.object(ssh_vm, 'instances', side_effect=lambda: {'linux': dict(state)}), \
                 patch.object(ssh_vm.subprocess, 'run', side_effect=run), \
-                patch.object(ssh_vm, 'ensure_herdr'), patch.object(ssh_vm, 'ensure_udp_bind'), patch('builtins.print'):
+                patch.object(ssh_vm, 'ensure_udp_bind'), patch('builtins.print'):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 for future in [pool.submit(prepare) for _ in range(2)]:
                     future.result()
@@ -398,7 +382,7 @@ class LimaStartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cache, patch.dict(os.environ, {'XDG_CACHE_HOME': cache}), \
                 patch.object(ssh_vm, 'instances', side_effect=lambda: {'linux': dict(state)}), \
                 patch.object(ssh_vm.subprocess, 'run', side_effect=run), \
-                patch.object(ssh_vm, 'ensure_herdr'), patch.object(ssh_vm, 'ensure_udp_bind'), patch('builtins.print'):
+                patch.object(ssh_vm, 'ensure_udp_bind'), patch('builtins.print'):
             for _ in range(2):
                 with ssh_vm.lock('linux'):
                     ssh_vm.prepare(parser, args)

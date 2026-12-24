@@ -3,9 +3,9 @@
 on plain pipes or on a non-PTY `ssh` exec channel, with no login shell, no TERM, no `login`
 wrapper and no `connect` bridge. Frames flow over the channel's stdin and stdout.
 
-Live cases start private tmux and herdr servers, a user-owned sshd on a free loopback port and
+Live cases start a private tmux server, a user-owned sshd on a free loopback port and
 the scripted agent fixtures, all under a short root (/tmp/hs-<pid>); nothing touches the real
-account's ~/.dispatch, tmux or herdr. They run only with --live (or DISPATCH_HELPER_STDIO_LIVE=1):
+account's ~/.dispatch or tmux. They run only with --live (or DISPATCH_HELPER_STDIO_LIVE=1):
 
     python3 test/helper-stdio.py --live [--helper PATH] [-k pattern] [--keep]
 
@@ -34,8 +34,8 @@ TOOLS = ROOT / 'build/test-tools/bin'
 # What the phone grants: Dispatch/SSH/SSHIntegrationPolicy.swift capabilities(.full, hooks: true).
 FULL = sorted({'host.identity', 'stats.sample', 'stats.ping', 'stats.processes', 'shell.lifecycle', 'cancel',
                'events', 'input.window', 'agent.inspect', 'agent.version', 'agent.submit', 'agent.events',
-               'agent.queue', 'agent.side', 'backend.register', 'tmux.pane', 'herdr.start', 'herdr.rpc',
-               'herdr.terminal', 'file.read', 'file.text', 'hooks.configure', 'agent.pi', 'agent.pi.configure'})
+               'agent.queue', 'agent.side', 'backend.register', 'tmux.pane',
+               'file.read', 'file.text', 'hooks.configure', 'agent.pi', 'agent.pi.configure'})
 CAPABILITIES = ','.join(FULL)
 # The opt-in features the phone named in the old JSON hello (upstream's helper/core, which this tree's typed helper
 # replaced: its opt-ins are MuxOpenParams.features, helper/protocol/messages). A client that
@@ -368,7 +368,7 @@ class Session:
 # The client's screen. Chat input is verified against the screen the client publishes
 # (terminals.publish, like the Mac's TerminalBackend.publishScreen): the phone must keep a Term
 # surface per agent terminal and publish its visible text, cursor and faint tail. This minimal
-# VT model stands in for Term: enough for herdr's frame renderer and tmux capture-pane output.
+# VT model stands in for Term: enough for tmux capture-pane output.
 
 class Screen:
     def __init__(self, rows=24, columns=80):
@@ -487,12 +487,11 @@ class Screen:
 
 
 # ---------------------------------------------------------------------------------------------
-# Fixture: a short private root with its own HOME, tmux socket, herdr socket, sshd and agents.
+# Fixture: a short private root with its own HOME, tmux socket, sshd and agents.
 #
 # Safety: shells here may run inside the user's tmux, where `$TMUX` names
 # the user's server and tmux ignores TMUX_TMPDIR. Every tmux command this script runs carries
-# an explicit `-S <root>/…` socket and runs without TMUX; herdr is reached only through
-# HERDR_SOCKET_PATH under the root; teardown kills only pids this script recorded, after
+# an explicit `-S <root>/…` socket and runs without TMUX; teardown kills only pids this script recorded, after
 # checking their command line.
 
 def metric(name, value, unit):
@@ -501,7 +500,7 @@ def metric(name, value, unit):
 
 
 class Host:
-    """Where the helper, tmux, herdr and the agents run: this Mac, or an SSH destination (`--remote`).
+    """Where the helper, tmux and the agents run: this Mac, or an SSH destination (`--remote`).
     Everything the cases do on that machine goes through `run`, so both behave the same."""
     remote = False
 
@@ -639,15 +638,13 @@ class Fixture:
         bin = self.home / '.local/bin'
         host.mkdir(bin)
         if not host.remote:
-            for tool in ('tmux', 'herdr', 'claude', 'codex', 'pi'):
+            for tool in ('tmux', 'claude', 'codex', 'pi'):
                 if (TOOLS / tool).exists():
                     (bin / tool).symlink_to(TOOLS / tool)
         host.write(self.home / '.bash_profile',
                    f'export PATH="{prepend + ":" if prepend else ""}$HOME/.local/bin:$PATH"\n', 0o644)
         host.mkdir(self.root / 't')
         self.tmux_socket = self.root / 't' / f'tmux-{host.uid}' / 'default'
-        # herdr's default under XDG_CONFIG_HOME: the phone's exec channel names no socket.
-        self.herdr_socket = self.root / 'x/herdr/herdr.sock'
         host.mkdir(self.root / 'x')
         if host.remote:
             # The fixture scripts the cases run, next to the root (they import each other).
@@ -689,19 +686,6 @@ class Fixture:
 
     def tmux(self, *arguments):
         return self.host.run([self.host.tmux_executable, '-S', self.tmux_socket, *arguments], timeout=10)
-
-    def herdr(self, method, **params):
-        return self.host.python(f"""
-import socket
-client = socket.socket(socket.AF_UNIX); client.settimeout(5); client.connect({str(self.herdr_socket)!r})
-client.sendall(json.dumps({{'id': 'hs', 'method': {method!r}, 'params': {params!r}}}).encode() + b'\\n')
-data = b''
-while b'\\n' not in data:
-    chunk = client.recv(65536)
-    if not chunk: break
-    data += chunk
-print(json.dumps(json.loads(data or b'{{}}')))
-""")
 
     def real(self, path):
         """The resolved path on the host (/tmp is /private/tmp on macOS)."""
@@ -808,19 +792,10 @@ LogLevel ERROR
             # Everything stays for inspection; this prints how to stop it safely later.
             print(f'kept {self.root}{" on the remote host" if host.remote else ""}: stop with '
                   f'`env -u TMUX {host.tmux_executable} -S {self.tmux_socket} kill-server`, '
-                  f'herdr server.stop on {self.herdr_socket}, kill pids {[pid for pid, _ in self.children]}', flush=True)
+                  f'kill pids {[pid for pid, _ in self.children]}', flush=True)
             return
         if host.exists(self.tmux_socket):
             self.tmux('kill-server')
-        if host.exists(self.herdr_socket):
-            try:
-                self.herdr('server.stop')
-            except (OSError, RuntimeError, ValueError):
-                pass
-            # herdr writes a last session snapshot while it stops.
-            deadline = time.monotonic() + 5
-            while host.exists(self.herdr_socket) and time.monotonic() < deadline:
-                time.sleep(0.1)
         for pid, expected in reversed(self.children):
             command = host.command(pid)
             if command and expected in command:
@@ -854,7 +829,7 @@ LogLevel ERROR
 # Cases
 
 GRID = {'rows': 24, 'columns': 80, 'cell_width': 0, 'cell_height': 0}
-TMUX, NATIVE, HERDR = 0, 1, 2  # registration order in helper/bin/src/main.rs
+TMUX, NATIVE = 0, 1  # registration order in helper/bin/src/main.rs
 
 
 def run(coroutine, timeout=300):
@@ -931,7 +906,7 @@ class Live(unittest.TestCase):
         return backend, ident
 
     async def window(self, session, mux, backend, cwd, **extra):
-        """A new tmux window or herdr tab in the first space, attached and observed."""
+        """A new tmux window in the first space, attached and observed."""
         space = next(n['id'] for n in session.nodes(backend) if n['kind'] == 'workspace')
         terminal = await session.request('terminals.create', dict({'mux': mux, 'parent': space, 'cwd': str(cwd)}, **extra),
                                          timeout=30)
@@ -1034,18 +1009,14 @@ class Live(unittest.TestCase):
             await self.hello(session)
             kinds = {k['name']: k for k in await session.request('multiplexers.list')}
             self.assertEqual(kinds['tmux']['mux'], TMUX)
-            self.assertEqual(kinds['herdr']['mux'], HERDR)
             backends = {(b['mux'], b['key']) for b in await session.request('backends.list')}
             # Found through the login shell's PATH (~/.bash_profile), not sshd's.
             self.assertIn((TMUX, 'tmux'), backends)
-            self.assertIn((HERDR, 'herdr'), backends)
             self.assertFalse(fixture.host.exists(fixture.tmux_socket), 'no tmux server yet')
             before = {row['name']: row for row in await session.request('multiplexers.list')}
             self.assertIs(before['tmux']['running'], False, 'probing never starts a server')
-            self.assertIs(before['herdr']['running'], False)
             self.assertIsNone(before['native']['running'])
             self.assertFalse(fixture.host.exists(fixture.tmux_socket))
-            self.assertFalse(fixture.host.exists(fixture.herdr_socket))
             with self.assertRaises(HelperError):
                 await session.request('backends.open', {'mux': TMUX, 'key': 'tmux'}, timeout=10)
             started = time.monotonic()
@@ -1075,15 +1046,13 @@ class Live(unittest.TestCase):
             print(f'tmux server {version}: bracket_paste_flag={flag!r}', flush=True)
             Live.state['tmux_version'] = version
             numbers = tuple(int(part) for part in re.findall(r'\d+', version)[:2])
-            # multiplexers.versions: the phone's "herdr 0.9.3 / tmux 3.7 / none" line and the
+            # multiplexers.versions: the phone's "tmux 3.7 / none" line and the
             # older-tmux warning come from multiplexers.list.
             listed = {row['name']: row for row in await session.request('multiplexers.list')}
             print('multiplexers.list (versions):', json.dumps(listed), flush=True)
             self.assertIs(listed['tmux']['installed'], True)
             self.assertEqual(listed['tmux']['version'], version)
             self.assertEqual(listed['tmux']['paste_state'], numbers >= (3, 7))
-            self.assertIs(listed['herdr']['installed'], True)
-            self.assertRegex(listed['herdr']['version'], r'^\d+\.\d+')
             self.assertIs(listed['tmux']['running'], True)
             self.assertIsNone(listed['native']['installed'])
             if numbers < (3, 7):
@@ -1113,52 +1082,13 @@ class Live(unittest.TestCase):
                           'the first window stays')
         run(self.closing(case()))
 
-    # -- 3. herdr ---------------------------------------------------------------------------------
-    def test_3_herdr_from_a_plain_exec_channel(self):
-        async def case():
-            fixture = self.fixture
-            session = await fixture.connect('ssh', 'herdr')
-            await self.hello(session)
-            started = time.monotonic()
-            backend, _ = await self.opened(session, HERDR, 'herdr', create=True)
-            metric('herdr.create_and_open', (time.monotonic() - started) * 1000, 'ms')
-            self.assertTrue(fixture.host.exists(fixture.herdr_socket))
-            listed = {row['name']: row for row in await session.request('multiplexers.list')}
-            self.assertIs(listed['herdr']['running'], True)
-            work = fixture.root / 'work'
-            fixture.host.mkdir(work)
-            terminal, attach = await self.window(session, HERDR, backend, work)
-            await self.typed(session, HERDR, terminal, "printf 'HS_%s_OK\\n' herdr\r")
-            await session.until(lambda: b'HS_herdr_OK' in session.output.get(terminal, b''), what='printf output')
-            await session.request('terminals.resize', {'mux': HERDR, 'terminal': terminal,
-                                                       'size': dict(GRID, rows=30, columns=100)})
-            await self.typed(session, HERDR, terminal, "seq 1 200\r")
-            await session.until(lambda: b'200' in session.output.get(terminal, b''), what='seq output')
-            await session.request('terminals.scroll', {'mux': HERDR, 'terminal': terminal, 'lines': 10, 'page': False,
-                                                       'modifiers': 0})
-            _, scroll = await session.notification(attach, lambda m, p: m == 'terminal.scroll' and p['offset'] > 0)
-            print('herdr scroll', scroll, flush=True)
-            tab = self.node(session, backend, terminal)['parent']
-            for node, name in ((terminal, 'terminal'), (tab, 'tab')):
-                closed = await session.request('close.request', {'mux': HERDR, 'node': node, 'policy': 'prompt', 'check': True})
-                print('herdr idle check', name, closed, flush=True)
-                self.assertFalse(closed['confirmation'], 'an idle shell needs no confirmation')
-                self.assertFalse(closed['closed'])
-            closed = await session.request('close.request', {'mux': HERDR, 'node': tab, 'policy': 'prompt'})
-            self.assertEqual(closed, {'closed': True, 'confirmation': False})
-            await session.until(lambda: self.node(session, backend, terminal) is None, what='closed tab')
-            await session.close()
-            self.assertIn('result', fixture.herdr('workspace.list'), 'herdr survives the helper')
-        run(self.closing(case()))
-
     # -- 4. observe throughput ------------------------------------------------------------------
     def test_4_observe_throughput(self):
         """`yes | head -c 50M` in a window; bytes reach the client through the attach stream."""
         async def case():
             fixture = self.fixture
             size = 50 * 1024 * 1024
-            for transport, mux, key, coalesce in (('ssh', TMUX, 'tmux', False), ('ssh', TMUX, 'tmux', True),
-                                                  ('ssh', HERDR, 'herdr', True)):
+            for transport, mux, key, coalesce in (('ssh', TMUX, 'tmux', False), ('ssh', TMUX, 'tmux', True)):
                 session = await fixture.connect(transport, f'throughput-{key}')
                 await self.hello(session, FEATURES if coalesce else [f for f in FEATURES if f != 'terminals.coalesce'])
                 transport = transport + ('.coalesced' if coalesce else '')
@@ -1183,7 +1113,7 @@ class Live(unittest.TestCase):
                 await session.close()
         run(self.closing(case()), timeout=1300)
 
-    # -- 5, 6. a scripted Claude in a tmux window and a herdr tab ---------------------------------
+    # -- 5. a scripted Claude in a tmux window --------------------------------------------------
     def claude_fixture(self, name):
         """scripts/claude_fixture.py serving a private state on the host; the agent's launch environment."""
         fixture, host = self.fixture, self.fixture.host
@@ -1364,19 +1294,15 @@ print(json.dumps(claude_fixture.environment(state, {port}, config)))
     def test_5_claude_in_tmux_hooks_answers_and_queue(self):
         run(self.closing(self.claude(TMUX, 'tmux')))
 
-    def test_6_claude_in_herdr_hooks_answers_and_queue(self):
-        run(self.closing(self.claude(HERDR, 'herdr')))
-
     # -- 7. the connection dies; a new helper reattaches ------------------------------------------
     def test_7_survival_and_reattach(self):
-        for name, mux, key in (('claude-tmux', TMUX, 'tmux'), ('claude-herdr', HERDR, 'herdr')):
-            if name not in Live.state:
-                run(self.closing(self.claude(mux, key)))
+        if 'claude-tmux' not in Live.state:
+            run(self.closing(self.claude(TMUX, 'tmux')))
 
         async def attach(session):
-            """Open both backends and Chat on both agents, as the phone does after connecting."""
+            """Open the backend and Chat on the agent, as the phone does after connecting."""
             chats = {}
-            for name in ('claude-tmux', 'claude-herdr'):
+            for name in ('claude-tmux',):
                 agent = Live.state[name]
                 backend, _ = await self.opened(session, agent['mux'], agent['backend_key'])
                 node = await session.until(lambda: next((n for n in session.nodes(backend)
@@ -1409,8 +1335,8 @@ print(json.dumps(claude_fixture.environment(state, {port}, config)))
                     self.assertLess(time.monotonic() - started, 15, 'the helper outlived its connection')
                     await asyncio.sleep(0.02)
                 metric(f'survival.{mode}.helper_gone', (time.monotonic() - started) * 1000, 'ms')
-                for agent in (Live.state['claude-tmux'], Live.state['claude-herdr']):
-                    self.assertTrue(fixture.host.alive(agent['pid']), 'still running in its tmux window / herdr tab')
+                for agent in (Live.state['claude-tmux'],):
+                    self.assertTrue(fixture.host.alive(agent['pid']), 'still running in its tmux window')
                 await session.close()
                 started = time.monotonic()
                 session = await fixture.connect('ssh', f'survival-{mode}')
@@ -1428,7 +1354,7 @@ print(json.dumps(claude_fixture.environment(state, {port}, config)))
                 rows = await session.request('chat.list', {})
                 metric(f'survival.{mode}.chat_list', (time.monotonic() - listed) * 1000, 'ms')
                 by_session = {row['session']: row for row in rows}
-                for agent in (Live.state['claude-tmux'], Live.state['claude-herdr']):
+                for agent in (Live.state['claude-tmux'],):
                     row = by_session[agent['session']]
                     self.assertEqual(row['key'], 'claude')
                     self.assertEqual(row['binding']['pid'], agent['pid'])
@@ -1483,7 +1409,7 @@ print(json.dumps(claude_fixture.environment(state, {port}, config)))
             await asyncio.gather(*publishers)
             await session.close()
             # Small hosts (the 1 GB test VM) run the later agents only once these have ended.
-            for agent in (Live.state['claude-tmux'], Live.state['claude-herdr']):
+            for agent in (Live.state['claude-tmux'],):
                 fixture.host.kill(agent['pid'])
         run(self.closing(case()))
 
@@ -1874,7 +1800,7 @@ print(json.dumps(pi_fixture.environment(state, {port}, home)))
             before = native()
             rows = await times()
             print('terminals.activity', json.dumps(rows)[:400], flush=True)
-            self.assertTrue(all(row['key'].startswith('tmux:') for row in rows), 'herdr and native report no times')
+            self.assertTrue(all(row['key'].startswith('tmux:') for row in rows), 'native reports no times')
             row = next(row for row in rows if row['node'] == tab)
             self.assertEqual((row['key'], row['kind']), (tab_key, 'tab'))
             self.assertTrue(before <= row['time_ms'] <= native(), (before, row['time_ms']))
@@ -2102,7 +2028,7 @@ print(json.dumps(pi_fixture.environment(state, {port}, home)))
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--live', action='store_true', default=os.environ.get('DISPATCH_HELPER_STDIO_LIVE') == '1',
-                        help='Run the live cases (sshd, tmux, herdr, agent fixtures)')
+                        help='Run the live cases (sshd, tmux, agent fixtures)')
     parser.add_argument('--helper', type=Path, help='dispatch-helper for this Mac (default: the newest local build)')
     parser.add_argument('--keep', action='store_true', help='Keep the fixture root for inspection')
     parser.add_argument('--remote', metavar='USER@HOST[:PORT]', help='Run everything on this SSH destination '

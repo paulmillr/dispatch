@@ -9,11 +9,9 @@ import XCTest
 final class SSHLinuxPiIntegrationTests: RecordedCase {
     func testLinuxPlainPiChat() async throws { try await walkthrough("plain") }
     func testLinuxTmuxPiChat() async throws { try await walkthrough("tmux") }
-    func testLinuxHerdrPiChat() async throws { try await walkthrough("herdr") }
 
     func testLinuxPlainTransportAndSessionLifecycle() async throws { try await walkthrough("plain", transportOnly: true) }
     func testLinuxTmuxTransportAndSessionLifecycle() async throws { try await walkthrough("tmux", transportOnly: true) }
-    func testLinuxHerdrTransportAndSessionLifecycle() async throws { try await walkthrough("herdr", transportOnly: true) }
 
     private func walkthrough(_ backend: String, transportOnly: Bool = false) async throws {
         let phaseTimings = WalkthroughTimings(test: name, agent: "pi", transport: "linux-" + backend)
@@ -30,7 +28,7 @@ final class SSHLinuxPiIntegrationTests: RecordedCase {
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(runtime.views[origin])
         try await SSHTestServer.authorize(arguments: profile.options + [profile.destination], grant: .init(profile: .full, hooks: true))
-        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(25)) {
             TerminalTestSupport.loggedIn(runtime, origin)
         }
@@ -40,7 +38,7 @@ final class SSHLinuxPiIntegrationTests: RecordedCase {
         @discardableResult
         func remote(_ argv: [String], input: Data = Data()) async throws -> Data {
             let result = try await SSHTestCommand.run(destination: ssh.launch.shell.destination, argv: argv, input: input)
-            guard result.status == 0 else { throw HerdrFailure("Linux Pi fixture command failed: " + String(decoding: result.output, as: UTF8.self)) }
+            guard result.status == 0 else { throw ShownFailure("Linux Pi fixture command failed: " + String(decoding: result.output, as: UTF8.self)) }
             return result.output
         }
         phaseTimings.begin("endpoint_startup")
@@ -55,25 +53,17 @@ final class SSHLinuxPiIntegrationTests: RecordedCase {
         func cleanup() async {
             // Ending tmux control mode closes this SSH session: stop the fixture first.
             await fixture.stop()
-            if backend == "herdr" {
-                do { try await SSHTestCommand.stopHerdr(destination: ssh.launch.shell.destination, socket: socket) }
-                catch { XCTFail("Cannot stop isolated Linux Pi herdr fixture: " + error.localizedDescription) }
-            }
             if backend == "tmux" { _ = try? await remote([profile.supportedTmuxPath, "-S", socket, "kill-server"]) }
             print("Linux Pi \(backend) fixture retained at " + root)
         }
         do {
             try await fixture.waitUntilReady(marker: "Local Claude endpoint:")
             if backend == "tmux" {
-                TerminalTestSupport.send(HerdrLaunch.quote(profile.supportedTmuxPath) + " -u -S " + HerdrLaunch.quote(socket) + " -f /dev/null -CC new-session -s pi /bin/bash", to: terminal)
+                TerminalTestSupport.send(ShellQuoting.quote(profile.supportedTmuxPath) + " -u -S " + ShellQuoting.quote(socket) + " -f /dev/null -CC new-session -s pi /bin/bash", to: terminal)
                 try await app.wait { app.workspace.current?.structured == true }
-            } else if backend == "herdr" {
-                TerminalTestSupport.send("export PATH=" + HerdrLaunch.quote(profile.path) + "; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(root)
-                    + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: terminal)
-                try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: terminal)) { app.workspace.current?.shows("herdr") == true }
             }
             let launch = ["/usr/bin/env", "TZ=Asia/Kathmandu", "python3", root + "/pi_fixture.py", "--state", state, "--pi", pi,
-                          "--extension", root + "/pi-chat.js", "--extension", root + "/pi-navigation.js"].map(HerdrLaunch.quote).joined(separator: " ")
+                          "--extension", root + "/pi-chat.js", "--extension", root + "/pi-navigation.js"].map(ShellQuoting.quote).joined(separator: " ")
             phaseTimings.begin("agent_readiness")
             let exercised = try await SSHPiIntegrationTests.exercise("Linux " + backend, app: app, launch: launch, transportOnly: transportOnly, timings: phaseTimings)
             let session = exercised.session, conversation = try XCTUnwrap(session.sessionID)

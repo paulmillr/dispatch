@@ -4,8 +4,8 @@ import Synchronization
 /// A `TerminalFeed` that plays a script, for tests, previews and benchmarks. Each attachment plays the script
 /// from the start (output in chunks of `chunk` bytes, as a helper's notifications arrive); what the host sends is
 /// recorded. With `echo`, typed input comes back the way a shell's line editor shows it, so previews are
-/// interactive. Scroll steps answer `scroll` (tmux: `appOwned`; herdr: `server`, which also reports a history
-/// position of up to `history` lines).
+/// interactive. Scroll steps answer `scroll` (tmux: `appOwned`; `server` also reports a history position
+/// of up to `history` lines).
 final class ScriptedTerminalFeed: TerminalFeed {
     enum Step: Sendable {
         case output(Data)

@@ -755,8 +755,7 @@ fn denied_statistics_do_not_block_the_carriers_heartbeat() {
 
 
 /// A server whose viewer goes quiet (its heartbeat every 3 s stops: the app quit, its phone slept) is unattended after
-/// UNATTENDED, and attended again once the viewer is heard (Timing::attended: an unviewed helper samples nothing and lets
-/// go of the herdr terminals its views held).
+/// UNATTENDED, and attended again once the viewer is heard (Timing::attended: an unviewed helper samples nothing).
 #[test]
 fn a_server_is_unattended_once_its_viewer_is_quiet_and_attended_again_when_heard() {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();

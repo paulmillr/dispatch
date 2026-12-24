@@ -69,9 +69,6 @@ final class HostSession: Identifiable {
     /// new helper reports its first snapshots before its agent discovery has looked at the panes (some 75 ms on the
     /// fixture), and the tab, its Agents row and an open thread would turn into a plain terminal and back.
     var bindingGrace: Duration = .seconds(2)
-    /// The followed multiplexer changed on this connection and has not answered yet (a snapshot, or no server): the host's
-    /// spaces are not known, though no snapshot is kept (Spaces offers no New space row meanwhile).
-    private(set) var switchingMultiplexer = false
     private(set) var latency: Duration?
     /// When the host's helper last answered (a ready, a snapshot, a ping), on this connection or an earlier one; at
     /// launch the cache's (`restore`). What Spaces and Agents show as each host's last update; nil: never heard from.
@@ -111,8 +108,6 @@ final class HostSession: Identifiable {
     @ObservationIgnored private var producer: Task<Void, Never>?
     @ObservationIgnored private var closing: Task<Void, Never>?
     @ObservationIgnored private var retry: AsyncStream<Void>.Continuation?
-    /// The running driver's multiplexer preference (`HostSessionContext.preferences`).
-    @ObservationIgnored private var preference: AsyncStream<HostRecord.MultiplexerPreference>.Continuation?
     /// Called on the main actor with each opened connection's host (HostSessions saves the OS and the connection time).
     @ObservationIgnored var opened: ((HostSession, Api.SshHost?) -> Void)?
     /// Called on the main actor when a connection comes up plain (no helper): HostSessions saves the connection time.
@@ -174,14 +169,12 @@ final class HostSession: Identifiable {
         defer { changed?(self) }
         let (retries, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         retry = continuation
-        let (preferences, preferring) = AsyncStream<HostRecord.MultiplexerPreference>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        preference = preferring
         let base = context(self)
         loginCapabilities = Set(base.capabilities)
         routeCapabilities = loginCapabilities
         var context = HostSessionContext(capabilities: base.capabilities, verifyHostKey: base.verifyHostKey, key: base.key,
                                          password: base.password, retries: retries, keyboardInteractive: base.keyboardInteractive,
-                                         keyAvailable: base.keyAvailable, preferences: preferences)
+                                         keyAvailable: base.keyAvailable)
         context.currentCapabilities = { [weak self] in
             guard let self else { return [] }
             let selected = self.context(self).capabilities
@@ -216,8 +209,6 @@ final class HostSession: Identifiable {
         self.producer = nil
         retry?.finish()
         retry = nil
-        preference?.finish()
-        preference = nil
         if link != .disconnected { link = .disconnected }
         drop()
         changed?(self)
@@ -280,10 +271,12 @@ final class HostSession: Identifiable {
         guard route == nil, mode == nil, self.machine == nil, self.topology == nil else { return }
         if self.updated == nil { self.updated = updated }
         self.machine = machine
-        self.multiplexers = multiplexers.filter { $0.kind != .native }
+        self.multiplexers = multiplexers.filter { $0.kind == .tmux }
         // Without the helper (the switch is off) the host has no spaces from a server: the cache's are an earlier helper's.
-        self.following = host.helper ? following : nil
-        self.topology = host.helper ? topology : nil
+        // Nor are those of a multiplexer an older build followed.
+        let served = host.helper && (following == nil || following == Api.MuxKind.tmux.name)
+        self.following = served ? following : nil
+        self.topology = served ? topology : nil
         changed?(self)
     }
 
@@ -291,10 +284,8 @@ final class HostSession: Identifiable {
     func reportMismatch(_ offer: HostKeyOffer) { hostKeyMismatch = offer }
 
     /// A saved edit that kept the connection (`HostRecord.sameConnection`).
-    /// A new multiplexer preference goes to the running driver, which follows it on the same connection.
     func update(_ record: HostRecord) {
         guard record.id == hostID, record != host else { return }
-        let preferenceChanged = record.multiplexer != host.multiplexer
         let helperOff = host.helper && !record.helper
         host = record
         if helperOff {
@@ -302,9 +293,7 @@ final class HostSession: Identifiable {
             if topology != nil { topology = nil }
             reported = nil
             if topologyIsLive { topologyIsLive = false }
-            if switchingMultiplexer { switchingMultiplexer = false }
         }
-        if preferenceChanged { preference?.yield(record.multiplexer) }
         changed?(self)
     }
 
@@ -330,12 +319,11 @@ final class HostSession: Identifiable {
             stats.attach(route)
             updated = System.date()
             self.machine = machine
-            multiplexers = backends.multiplexers.filter { $0.kind != .native }
+            multiplexers = backends.multiplexers.filter { $0.kind == .tmux }
             startBindingGrace()
             if let topology { take(topology) }
             // Without a first snapshot the one kept is the cache's or the last helper's: stale until a live one comes.
             if topologyIsLive != (topology != nil) { topologyIsLive = topology != nil }
-            if switchingMultiplexer { switchingMultiplexer = false }
             // A new helper starts unpaced.
             paceTask = nil
             if notificationPace != nil { applyPace() }
@@ -358,7 +346,6 @@ final class HostSession: Identifiable {
             if topology != nil { topology = nil }
             reported = nil
             if topologyIsLive { topologyIsLive = false }
-            if switchingMultiplexer { switchingMultiplexer = false }
             if latency != nil { latency = nil }
             link = .connected
             plainConnected?(self)
@@ -366,14 +353,13 @@ final class HostSession: Identifiable {
             // A snapshot still in flight when the link dropped is not this (absent) connection's.
             guard route != nil else { return }
             // When the live snapshot is repeated, neither `updated` nor the areas hear of it.
-            if topologyIsLive, !switchingMultiplexer, snapshot == (reported ?? topology) {
+            if topologyIsLive, snapshot == (reported ?? topology) {
                 quiet = true
                 return
             }
             updated = System.date()
             take(snapshot)
             if !topologyIsLive { topologyIsLive = true }
-            if switchingMultiplexer { switchingMultiplexer = false }
         case .noBackend:
             guard route != nil else { return }
             updated = System.date()
@@ -381,16 +367,8 @@ final class HostSession: Identifiable {
             if topology != nil { topology = nil }
             reported = nil
             if !topologyIsLive { topologyIsLive = true }
-            if switchingMultiplexer { switchingMultiplexer = false }
         case .following(let name):
             guard following != name else { return }
-            // Another multiplexer's spaces (the preference changed): the old one's snapshot is not this host's spaces any
-            // more. A first choice (nil before) keeps the snapshot it had, cached or from the last connection.
-            if following != nil, name != nil {
-                topology = nil
-                reported = nil
-                if route != nil { switchingMultiplexer = true }
-            }
             following = name
         case .latency(let value):
             guard link == .connected, mode == .helper else { return }
@@ -408,8 +386,6 @@ final class HostSession: Identifiable {
         task = nil
         retry?.finish()
         retry = nil
-        preference?.finish()
-        preference = nil
         if case .failed = link {} else { link = .disconnected }
         drop()
         changed?(self)
@@ -536,7 +512,6 @@ final class HostSession: Identifiable {
         }
         if latency != nil { latency = nil }
         if topologyIsLive { topologyIsLive = false }
-        if switchingMultiplexer { switchingMultiplexer = false }
         if mode != nil { mode = nil }
         if shellOpener != nil { shellOpener = nil }
         stats.attach(nil)
@@ -551,28 +526,16 @@ extension HostSession {
         if case .plain = mode { true } else { false }
     }
 
-    /// The multiplexer whose sessions are this host's spaces: the one the driver follows, else the host's preference
-    /// when installed, else herdr, else tmux (plan 3.2).
-    var activeMultiplexer: Api.MuxMultiplexer? {
-        let installed = multiplexers
-        if let following, let chosen = installed.first(where: { $0.name == following }) { return chosen }
-        if host.multiplexer != .automatic, let chosen = installed.first(where: { $0.name == host.multiplexer.rawValue }) {
-            return chosen
-        }
-        return installed.first { $0.name == "herdr" } ?? installed.first { $0.name == "tmux" }
-    }
+    /// The multiplexer the host's spaces come from (Spaces' mark): the followed one, whose snapshot the spaces are (live,
+    /// cached or kept over a reconnect). Nil before one is followed, and for a plain SSH host (`plainSSH`: by choice or on
+    /// this connection), connected or not.
+    var spacesMultiplexer: String? { plainSSH ? nil : following }
 
-    /// The multiplexer the host's spaces come from (Spaces' tmux or herdr mark): the followed one, whose snapshot the
-    /// spaces are (live, cached or kept over a reconnect). Nil before one is followed, and while a switch has not
-    /// answered: the spaces are unknown then, and the mark never names the one they are leaving.
-    /// Nil for a plain SSH host (`plainSSH`: by choice or on this connection), connected or not.
-    var spacesMultiplexer: String? { switchingMultiplexer || plainSSH ? nil : following }
-
-    /// "herdr 0.9.3", "tmux 3.7", "tmux", or "none" (M1f); nil before the host has been reached.
+    /// "tmux 3.7", "tmux", or "none" (M1f); nil before the host has been reached.
     /// Nil in plain mode too: no helper reports the multiplexers.
     var multiplexerLine: String? {
         guard machine != nil, !plainSSH else { return nil }
-        guard let active = activeMultiplexer else { return "none" }
+        guard let active = multiplexers.first else { return "none" }
         return [active.name, active.version].compactMap { $0 }.joined(separator: " ")
     }
 }

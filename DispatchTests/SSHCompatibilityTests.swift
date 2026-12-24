@@ -27,14 +27,14 @@ final class SSHCompatibilityTests: RecordedCase {
             """
         }
         let proxy = "printf reached > \"$1\"; exec /usr/bin/nc \"$2\" \"$3\""
-        try await System.write(Data((host("dispatch-test-jump", jump) + "  ProxyCommand /bin/sh -c " + HerdrLaunch.quote(proxy) +
+        try await System.write(Data((host("dispatch-test-jump", jump) + "  ProxyCommand /bin/sh -c " + ShellQuoting.quote(proxy) +
              " jump-proxy " + marker.path + " %h %p\n" + host("dispatch-test-target", target) +
              "  ProxyJump dispatch-test-jump\n").utf8), to: configuration)
         let source = try XCTUnwrap(app.workspace.activeTab?.id)
         let terminal = try await origin(app, id: source)
         let arguments = ["-F", configuration.path, "dispatch-test-target"]
         try await target.authorize(arguments: arguments)
-        TerminalTestSupport.send("ssh " + arguments.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + arguments.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await connected(app, source: source)
         let got = try await System.read(marker)
         XCTAssertEqual(String(decoding: got, as: UTF8.self), "reached", "The authenticated connection must actually traverse its configured jump host")
@@ -45,14 +45,13 @@ final class SSHCompatibilityTests: RecordedCase {
             app.runtime.ssh.machine(for: source) == nil
         }
         let command = "printf 'JUMP_COMMAND_%s\\n' OK; exit 23"
-        TerminalTestSupport.send("ssh -tt " + (arguments + [command]).map(HerdrLaunch.quote).joined(separator: " ") +
+        TerminalTestSupport.send("ssh -tt " + (arguments + [command]).map(ShellQuoting.quote).joined(separator: " ") +
             "; printf 'JUMP_STATUS_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             let screen = TerminalTestSupport.screen(terminal: terminal)
             return screen.contains("JUMP_COMMAND_OK") && screen.contains("JUMP_STATUS_23")
         }
         XCTAssertNotEqual(app.workspace.current?.shows("tmux"), true)
-        XCTAssertNotEqual(app.workspace.current?.shows("herdr"), true)
     }
 
     func testNestedSSHDoesNotAdoptTheInnerAgentAsAnOuterHostAgent() async throws {
@@ -72,7 +71,7 @@ final class SSHCompatibilityTests: RecordedCase {
         try await connected(app, source: source)
         let link = try XCTUnwrap(runtime.link(of: source))
         let command = CodexTestSupport.command(state: fixture.state, binary: fixture.binary)
-        TerminalTestSupport.send("ssh " + (["-tt"] + inner.options + [inner.destination, command]).map(HerdrLaunch.quote).joined(separator: " ") +
+        TerminalTestSupport.send("ssh " + (["-tt"] + inner.options + [inner.destination, command]).map(ShellQuoting.quote).joined(separator: " ") +
             "; printf 'NESTED_%s\\n' RETURNED", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.screen(terminal: terminal).contains("dispatch-fixture default")
@@ -190,7 +189,7 @@ final class SSHCompatibilityTests: RecordedCase {
         // The fixture defaults to ERROR; normal interactive OpenSSH reports its close at INFO.
         let arguments = ["-o", "LogLevel=INFO"] + server.options + [server.destination]
         try await server.authorize(arguments: arguments)
-        TerminalTestSupport.send("ssh " + arguments.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + arguments.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await connected(app, source: source)
         TerminalTestSupport.send("printf 'REMOTE_%s\\n' ROW", to: terminal)
         try await app.wait { TerminalTestSupport.viewport(terminal: terminal).contains("REMOTE_ROW") }
@@ -216,7 +215,7 @@ final class SSHCompatibilityTests: RecordedCase {
             let terminal = try await origin(app, id: source)
             let arguments = ["-o", "LogLevel=INFO"] + server.options + [server.destination]
             try await server.authorize(arguments: arguments)
-            TerminalTestSupport.send("printf 'LOCAL_ROW\\n'; ssh " + arguments.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            TerminalTestSupport.send("printf 'LOCAL_ROW\\n'; ssh " + arguments.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
             try await connected(app, source: source)
             TerminalTestSupport.send("printf 'REMOTE_ROW\\n'; exit", to: terminal)
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
@@ -237,54 +236,37 @@ final class SSHCompatibilityTests: RecordedCase {
     func testIntegrationTogglesApplyInsideAnAlreadyOpenSSHShell() async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
-        let stub = server.root.appendingPathComponent("herdr"), socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
-        try await System.write(Data("#!/bin/sh\nprintf 'REMOTE_HERDR_%s\\n' PASSTHROUGH\nexit 17\n".utf8), to: stub, permissions: 0o700)
         let source = try XCTUnwrap(app.workspace.activeTab?.id)
         let terminal = try await origin(app, id: source)
         TerminalTestSupport.send(ssh(server), to: terminal)
         try await connected(app, source: source)
         let identity = try XCTUnwrap(app.runtime.ssh.links.values.first { $0.launch.tabID == source }?.launch.connectionID)
         var preferences = app.runtime.preferences
-        preferences.spaces[on: "herdr"] = false
-        try app.runtime.apply(preferences)
-        TerminalTestSupport.send("export PATH=" + HerdrLaunch.quote(server.root.path) +
-            ":\(TestSupport.path):/usr/bin:/bin; herdr; printf 'REMOTE_HERDR_STATUS_%s\\n' \"$?\"", to: terminal)
-        try await app.wait { TerminalTestSupport.screen(terminal: terminal).contains("REMOTE_HERDR_STATUS_17") }
-        XCTAssertTrue(TerminalTestSupport.screen(terminal: terminal).contains("REMOTE_HERDR_PASSTHROUGH"))
-        XCTAssertNotEqual(app.workspace.current?.shows("herdr"), true)
         try await app.attach()
         let tmuxSpace = try XCTUnwrap(app.workspace.current?.id)
         app.workspace.detachSpace(tmuxSpace)
         try await app.wait { app.workspace.spaces.allSatisfy { !$0.shows("tmux") } }
         app.workspace.selectTab(source)
-        preferences.spaces[on: "tmux"] = false; preferences.spaces[on: "herdr"] = true
+        preferences.spaces[on: "tmux"] = false
         try app.runtime.apply(preferences)
-        TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L " + app.socket +
+        TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L " + app.socket +
             " -CC attach -t edge; printf 'REMOTE_TMUX_%s\\n' RETURNED", to: terminal)
         try await TestSupport.eventually { await !(try app.server(["list-clients", "-F", "#{client_pid}"])).isEmpty }
         XCTAssertTrue(app.workspace.spaces.allSatisfy { !$0.shows("tmux") }, "Disabled tmux integration keeps control-mode output in its terminal")
         _ = try await app.server(["detach-client", "-s", "edge"])
         try await app.wait { TerminalTestSupport.screen(terminal: terminal).contains("REMOTE_TMUX_RETURNED") }
-        TerminalTestSupport.send("export PATH=\(TestSupport.path):/usr/bin:/bin; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path) +
-            "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr; printf 'REMOTE_HERDR_%s\\n' RETURNED", to: terminal)
-        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: terminal)) { app.workspace.current?.shows("herdr") == true }
-        XCTAssertNotNil(app.runtime.ssh.links[identity], "Toggling either backend must retain the original SSH connection")
+        XCTAssertNotNil(app.runtime.ssh.links[identity], "Toggling the integration must retain the original SSH connection")
         // What the source terminal shows, and whether the test still holds the view the runtime shows for it.
         func shown() -> String {
             "same view: \(app.runtime.views[source] === terminal); active: \(app.workspace.activeTab?.id == source); screen:\n" + TerminalTestSupport.screen(terminal: terminal)
         }
-        app.workspace.detachSpace(try XCTUnwrap(app.workspace.current?.id))
-        app.workspace.selectTab(source)
-        // The detach reaches herdr through the helper: the shell is back once herdr printed its return.
-        try await TestSupport.eventually(interval: .milliseconds(25), diagnostic: shown()) { TerminalTestSupport.screen(terminal: terminal).contains("REMOTE_HERDR_RETURNED") }
         try await TerminalTestSupport.settle(terminal)
         TerminalTestSupport.send("printf 'REMOTE_SHELL_%s\\n' ALIVE", to: terminal)
         try await TestSupport.eventually(interval: .milliseconds(25), diagnostic: shown()) { TerminalTestSupport.screen(terminal: terminal).contains("REMOTE_SHELL_ALIVE") }
     }
 
     private func ssh(_ server: SSHTestServer) -> String {
-        "ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ")
+        "ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " ")
     }
     private func origin(_ app: TmuxWalkthrough, id: UUID) async throws -> TerminalView {
         try await app.wait { app.runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }

@@ -7,12 +7,10 @@ import XCTest
 final class ClaudeTransportTests: RecordedCase {
     func testLocalStopAndRecovery() async throws { try await walkthrough("local") }
     func testTmuxChatStopAndPicker() async throws { try await walkthrough("tmux") }
-    func testHerdrChatStopAndPicker() async throws { try await walkthrough("herdr") }
 
     private func walkthrough(_ backend: String) async throws {
         let fm = FileManager.default
         let claude = try XCTUnwrap([TestSupport.tool("claude")].first { fm.isExecutableFile(atPath: $0) })
-        // herdr's Unix socket must fit sockaddr_un even on macOS's long TMPDIR.
         let state = URL(fileURLWithPath: "/tmp/dispatch-claude-transport-" + System.uuid().uuidString)
         let script = CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py").path
         let server = Process(); server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -28,25 +26,15 @@ final class ClaudeTransportTests: RecordedCase {
         runtime.chat = ChatCoordinator(enabled: true)
         defer { AppReplay.retire { runtime.chat = previous } }
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
-        let socket = state.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire { if backend == "herdr" { _ = try? await HerdrSocket(path: socket).request("server.stop") } } }
         if backend == "tmux" {
             try await app.attach(); try await app.ready()
-        } else if backend == "herdr" {
-            let id = try XCTUnwrap(app.workspace.activeSurfaceID)
-            try await app.wait { runtime.views[id]?.surface != nil }
-            let terminal = try XCTUnwrap(runtime.views[id])
-            defer { if app.workspace.current?.shows("herdr") != true { print("herdr launch: " + terminal.agentMenuScreen) } }
-            TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(state.path)
-                + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: terminal)
-            try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
         }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
         defer { AppReplay.retire { print("Claude \(backend) final: \(session.status ?? "none") / \(session.submissionFailure ?? "none") / \(session.modelPicker?.error ?? "none")\n\(terminal.agentMenuScreen)") } }
         session.manualViewChoice = true
-        TerminalTestSupport.send(["python3", script, "launch", "--state", state.path, "--claude", claude, "--integration"].map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send(["python3", script, "launch", "--state", state.path, "--claude", claude, "--integration"].map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) {
             session.active && session.agentID == "claude" && !session.loadingHistory && !session.busy
                 && terminal.agentMenuScreen.contains("for shortcuts")
@@ -166,7 +154,7 @@ final class ClaudeTransportTests: RecordedCase {
 
         var selectedModel = false
         if backend != "local" {
-            // Selection travels through tmux or herdr menu keys; it must apply to
+            // Selection travels through tmux menu keys; it must apply to
             // this conversation only and leave Claude's saved settings untouched.
             let settingsPath = state.appendingPathComponent("claude-home/settings.json")
             let settings = try? await System.read(settingsPath)

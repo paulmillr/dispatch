@@ -6,7 +6,7 @@
   stop ROOT    stop that sshd (its pid file, checked against the command line) and remove ROOT
 
 Same configuration as Mobile/Transport/Tests/MobileTransportTests/SSHFixture.swift: a private HOME, helper
-test root and tmux/herdr socket paths under ROOT, so nothing touches the account's own."""
+test root and tmux socket path under ROOT, so nothing touches the account's own."""
 import json
 import os
 from pathlib import Path
@@ -54,7 +54,7 @@ def start(root):
         "PasswordAuthentication no", "KbdInteractiveAuthentication no", "PubkeyAuthentication yes",
         # As the Mac's test sshd (DispatchTests/SSHTestServer.swift): a capturing helper on this host names it neutrally
         # (DISPATCH_TESTING: "hostname" and fixed ids in its ssh.host), and shells show no host name in their prompts.
-        f"SetEnv HOME={home} DISPATCH_TEST_ROOT={root}/dt TMUX_TMPDIR={root} HERDR_SOCKET_PATH={root}/herdr.sock "
+        f"SetEnv HOME={home} DISPATCH_TEST_ROOT={root}/dt TMUX_TMPDIR={root} "
         f"{private_tmp}PATH=/usr/bin:/bin:/usr/sbin:/sbin TZ=UTC LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 DISPATCH_TESTING=1 ZDOTDIR={home} "
         f'ENV={home}/.shrc HOST=hostname "PS1=fixture%#"',
         "LogLevel ERROR", ""]))

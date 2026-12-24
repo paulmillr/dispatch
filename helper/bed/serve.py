@@ -7,7 +7,7 @@ Start in the foreground under taskset and a supervisor with memory and elapsed-t
     --identity CLIENT_PRIVATE_KEY_PATH --known-hosts CLIENT_KNOWN_HOSTS_PATH --tool codex=EXECUTABLE
 Copy STATE/known_hosts to CLIENT_KNOWN_HOSTS_PATH and STATE/linux-ssh.json to the app's profile location.
 The identity path belongs to the client; this server never reads the private key. Tools are optional:
-codex, claude, pi, herdr and tmux (the supported version; /usr/bin/tmux remains the system version).
+codex, claude, pi and tmux (the supported version; /usr/bin/tmux remains the system version).
   python3 -B serve.py status --out STATE
   python3 -B serve.py stop --out STATE
 --dry-run prints the action without changing files. A second start fails while STATE is locked.
@@ -39,7 +39,7 @@ import datagram
 from bed import pairs
 from net import Bed, ROOT, SERVER, START, poll, sh, world
 
-TOOLS = {'codex': 'codex', 'claude': 'claude', 'pi': 'pi', 'tmux': 'supportedTmux', 'herdr': 'herdr'}
+TOOLS = {'codex': 'codex', 'claude': 'claude', 'pi': 'pi', 'tmux': 'supportedTmux'}
 
 
 def profile(address, port, identity, known_hosts, tools):

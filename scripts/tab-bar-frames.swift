@@ -1,6 +1,6 @@
 // Per-frame check of a simulator recording of pushes and pops (docs/ios.md, Testing): is the tab bar where it
 // should be? usage:
-//   xcrun simctl launch <device> yachts.dispatch.mobile -DispatchTabsSample YES -DispatchTabsScript "tab:herdr:app:2,pop"
+//   xcrun simctl launch <device> yachts.dispatch.mobile -DispatchTabsSample YES -DispatchTabsScript "tab:tmux:app:2,pop"
 //   xcrun simctl io <device> recordVideo --codec h264 spaces.mov   (Ctrl-C after the script)
 //   swiftc -O scripts/tab-bar-frames.swift -o build/tab-bar-frames
 //   START=<s> build/tab-bar-frames spaces.mov ROOT_TIME PUSHED_TIME [x0 y0 x1 y1: the bar's rectangle, fractions]

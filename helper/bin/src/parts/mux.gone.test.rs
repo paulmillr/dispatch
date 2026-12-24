@@ -87,24 +87,3 @@ fn a_gone_goes_again_until_the_receiver_acknowledges_it() {
     ));
     assert_eq!(recovered, vec![gone_piece]);
 }
-
-/// A stopped Herdr server stays visible offline, but a verified new owner of its socket retires its old view.
-#[test]
-fn a_lost_herdr_backend_publishes_its_empty_tree_once_on_clean_replacement() {
-    let mut state=State::new(Some(5),0);
-    let tree=Value::Tree(api::MuxTree{sessions:vec![api::MuxSession{id:6,..Default::default()}],..Default::default()});
-    let empty=Value::Tree(api::MuxTree::default());
-    let mut out=Out::default();
-    state.observe(5,tree.clone(),false,false,0,&mut out);
-    out.envelopes.clear();
-    state.observe(5,tree,true,false,1,&mut out);
-    out.envelopes.clear();
-    state.observe(5,empty.clone(),true,false,2,&mut out);
-    assert!(out.envelopes.is_empty(),"Unverified loss keeps the last view");
-    state.observe(5,empty.clone(),true,true,3,&mut out);
-    let notices=out.envelopes.iter().filter_map(|e|match e{Envelope::Notify(n)=>api::Notify::read(n.part,n.notify,&n.data),_=>None}).collect::<Vec<_>>();
-    assert!(matches!(notices.as_slice(),[api::Notify::Mux(notify::Mux::Tree(t)),api::Notify::Mux(notify::Mux::Gone(_))] if t.tree.sessions.is_empty()),"The replaced server's view must empty before its gone: {notices:?}");
-    out.envelopes.clear();
-    state.observe(5,empty,true,true,4,&mut out);
-    assert!(out.envelopes.is_empty(),"Clean retirement publishes once");
-}

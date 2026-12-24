@@ -70,7 +70,7 @@ final class HostScalingBenchmarkTests: RecordedCase {
                         app.runtime.views[id].map { $0.surface != nil && !TerminalTestSupport.viewport(terminal: $0).isEmpty } == true
                     }
                     let profile = config.profiles[host]
-                    TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(HerdrLaunch.quote).joined(separator: " "),
+                    TerminalTestSupport.send("ssh " + (profile.options + [profile.destination]).map(ShellQuoting.quote).joined(separator: " "),
                         to: try XCTUnwrap(app.runtime.views[id]))
                     try await TestSupport.eventually(timeout: .seconds(40), diagnostic: "SSH host \(host) failed to authenticate") {
                         TerminalTestSupport.loggedIn(app.runtime, id)
@@ -78,8 +78,8 @@ final class HostScalingBenchmarkTests: RecordedCase {
                     }
                     if config.backend == "tmux" {
                         let serverRoot = "/tmp/dispatch-host-scaling-" + System.uuid().uuidString
-                        let command = "mkdir -m 700 " + HerdrLaunch.quote(serverRoot) + "; touch " + HerdrLaunch.quote(serverRoot + "/.fixture")
-                            + "; /usr/bin/tmux -u -S " + HerdrLaunch.quote(serverRoot + "/tmux.sock")
+                        let command = "mkdir -m 700 " + ShellQuoting.quote(serverRoot) + "; touch " + ShellQuoting.quote(serverRoot + "/.fixture")
+                            + "; /usr/bin/tmux -u -S " + ShellQuoting.quote(serverRoot + "/tmux.sock")
                             + " -f /dev/null -CC new-session -s benchmark /bin/bash"
                         TerminalTestSupport.send(command, to: try XCTUnwrap(app.runtime.views[id]))
                         try await TestSupport.eventually(timeout: .seconds(20)) {
@@ -105,7 +105,7 @@ final class HostScalingBenchmarkTests: RecordedCase {
                 for record in records { transcript.append(try JSONSerialization.data(withJSONObject: record)); transcript.append(10) }
                 func remote(_ argv: [String], input: Data = Data()) async throws {
                     let result = try await SSHTestCommand.run(destination: ssh.launch.shell.destination, argv: argv, input: input)
-                    guard result.status == 0 else { throw HerdrFailure(String(decoding: result.output, as: UTF8.self)) }
+                    guard result.status == 0 else { throw ShownFailure(String(decoding: result.output, as: UTF8.self)) }
                 }
                 try await remote(["/bin/mkdir", "-m", "700", root])
                 try await remote(["/bin/cp", "/bin/bash", root + "/codex"])
@@ -113,15 +113,15 @@ final class HostScalingBenchmarkTests: RecordedCase {
                 try await remote(["/usr/bin/tee", root + "/rollout.jsonl"], input: transcript)
                 // A waiting-shell protocol fixture keeps a real foreground process and
                 // open rollout. It is not a Codex CLI or a model service.
-                let launch = HerdrLaunch.quote(root + "/codex") + " -c " + HerdrLaunch.quote("read -r -t 900 dispatch_fixture_wait") + " 3<" + HerdrLaunch.quote(root + "/rollout.jsonl")
-                TerminalTestSupport.send("/bin/sh -c " + HerdrLaunch.quote(launch), to: try XCTUnwrap(app.runtime.views[id]))
+                let launch = ShellQuoting.quote(root + "/codex") + " -c " + ShellQuoting.quote("read -r -t 900 dispatch_fixture_wait") + " 3<" + ShellQuoting.quote(root + "/rollout.jsonl")
+                TerminalTestSupport.send("/bin/sh -c " + ShellQuoting.quote(launch), to: try XCTUnwrap(app.runtime.views[id]))
                 let chat = app.runtime.chat.session(for: id)
                 try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Protocol fixture did not attach") {
                     chat.active && chat.remoteAgent != nil && chat.sessionID == conversation && chat.transcriptAvailable && !chat.loadingHistory && chat.busy == config.thinking
                 }
                 if config.backend == "tmux" {
                     guard app.workspace.spaces.first(where: { $0.tabs.contains { $0.id == id } })?.shows("tmux") == true else {
-                        throw HerdrFailure("Benchmark chat must use a remote tmux pane")
+                        throw ShownFailure("Benchmark chat must use a remote tmux pane")
                     }
                 }
                 surfaces.append(id)

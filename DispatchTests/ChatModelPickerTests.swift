@@ -212,25 +212,19 @@ final class ChatModelPickerTests: RecordedCase {
 
     func testRealLocalModelAndEffortPicker() async throws { try await walkthrough("local") }
     func testRealLocalTmuxModelAndEffortPicker() async throws { try await walkthrough("local-tmux") }
-    func testRealLocalHerdrModelAndEffortPicker() async throws { try await walkthrough("local-herdr") }
     func testRealSSHModelAndEffortPicker() async throws { try await walkthrough("ssh") }
     func testRealSSHTmuxModelAndEffortPicker() async throws { try await walkthrough("ssh-tmux") }
-    func testRealSSHHerdrModelAndEffortPicker() async throws { try await walkthrough("ssh-herdr") }
     func testLocalTransportModelQueueAndExit() async throws { try await walkthrough("local", transportOnly: true) }
     func testLocalTmuxTransportModelQueueAndExit() async throws { try await walkthrough("local-tmux", transportOnly: true) }
-    func testLocalHerdrTransportModelQueueAndExit() async throws { try await walkthrough("local-herdr", transportOnly: true) }
     func testSSHTransportModelQueueAndExit() async throws { try await walkthrough("ssh", transportOnly: true) }
     func testSSHTmuxTransportModelQueueAndExit() async throws { try await walkthrough("ssh-tmux", transportOnly: true) }
-    func testSSHHerdrTransportModelQueueAndExit() async throws { try await walkthrough("ssh-herdr", transportOnly: true) }
     func testRealLocalChatCommands() async throws { try await walkthrough("local", commandsOnly: true) }
-    func testRealHerdrChatCommands() async throws { try await walkthrough("local-herdr", commandsOnly: true) }
     func testRealSSHChatCommands() async throws { try await walkthrough("ssh", commandsOnly: true) }
     func testRealLocalTmuxChatCommands() async throws { try await walkthrough("local-tmux", commandsOnly: true) }
     func testRealSSHTmuxChatCommands() async throws { try await walkthrough("ssh-tmux", commandsOnly: true) }
-    func testRealSSHHerdrChatCommands() async throws { try await walkthrough("ssh-herdr", commandsOnly: true) }
 
     func testRealQueuedMessagesCancelledByPermissionRevocation() async throws {
-        let backends = ["ssh", "ssh-tmux", "ssh-herdr"]
+        let backends = ["ssh", "ssh-tmux"]
         for backend in backends {
             try await AppReplay.lifetime(backend == backends.last) {
                 try await walkthrough(backend, revokeQueued: true)
@@ -239,7 +233,7 @@ final class ChatModelPickerTests: RecordedCase {
     }
 
     func testRealQueuedMessagesStayPausedAfterAcceptedTurnIsRevoked() async throws {
-        let backends = ["ssh", "ssh-tmux", "ssh-herdr"]
+        let backends = ["ssh", "ssh-tmux"]
         for backend in backends {
             try await AppReplay.lifetime(backend == backends.last) {
                 try await walkthrough(backend, revokeQueued: true, afterAccepted: true)
@@ -272,30 +266,19 @@ final class ChatModelPickerTests: RecordedCase {
             let server: SSHTestServer?
             if backend.hasPrefix("ssh") { server = try await SSHTestServer() } else { server = nil }
             defer { await server?.stop() }
-            // Keep Unix-domain socket paths below sockaddr_un's path limit.
-            let backendRoot = server?.root ?? System.temporary
-                .appendingPathComponent("dmp-" + String(System.uuid().uuidString.prefix(8)))
-            try FileManager.default.createDirectory(at: backendRoot, withIntermediateDirectories: true)
-            defer { if server == nil { CodexTestSupport.removeFixture(backendRoot) } }
-            let socket = backendRoot.appendingPathComponent("herdr.sock").path
-            defer { _ = try? await HerdrSocket(path: socket).request("server.stop") }
             let origin = try XCTUnwrap(app.workspace.activeTab?.id)
             try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
             let original = try XCTUnwrap(runtime.views[origin])
             if backend.hasPrefix("ssh") {
                 let server = try XCTUnwrap(server)
-                TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
+                TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: original)
                 try await TestSupport.eventually(timeout: .seconds(20)) {
                     TerminalTestSupport.loggedIn(runtime, origin)
                 }
             }
             if backend.hasSuffix("tmux") {
-                TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: original)
+                TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: original)
                 try await app.wait { app.workspace.current?.structured == true }
-            } else if backend.hasSuffix("herdr") {
-                TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(backendRoot.path)
-                    + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: original)
-                try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
             }
             let id = try XCTUnwrap(app.workspace.activeSurfaceID)
             try await app.wait { runtime.views[id]?.surface != nil }
@@ -303,7 +286,7 @@ final class ChatModelPickerTests: RecordedCase {
             phaseTimings.begin("agent_readiness")
             // Over SSH to this Mac the login shell's TMPDIR is the account's /var/folders path: codex lists it in its
             // instructions, which the compaction record's id hashes (a scrub cannot follow a hash). The fixture's own.
-            let command = (commandsOnly && backend.hasPrefix("ssh") ? "TMPDIR=" + HerdrLaunch.quote(fixture.state.path) + " " : "")
+            let command = (commandsOnly && backend.hasPrefix("ssh") ? "TMPDIR=" + ShellQuoting.quote(fixture.state.path) + " " : "")
                 + CodexTestSupport.command(state: fixture.state, binary: fixture.binary)
             TerminalTestSupport.send(command, to: terminal)
             let session = runtime.chat.session(for: id)
@@ -399,7 +382,7 @@ final class ChatModelPickerTests: RecordedCase {
                     XCTAssertEqual(session.queuedMessages.map(\.text), [messages[1]])
                 }
                 let turn = session.activeTurnID, transcript = session.transcriptPath
-                let feature: HostIntegrationFeature = backend == "ssh" ? .chat : (backend == "ssh-tmux" ? .tmux : .herdr)
+                let feature: HostIntegrationFeature = backend == "ssh" ? .chat : .tmux
                 runtime.ssh.permissions.save(.init(helperEnabled: true,
                     features: Set(HostIntegrationFeature.allCases).subtracting([feature])), for: login.scope)
                 XCTAssertFalse(session.active)

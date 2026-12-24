@@ -23,7 +23,7 @@ from net import Bed, ROOT, START, links, suffix, wan, world
 from steps import run, summary
 
 BED = {"user", "hostname", "root", "localhost"}  # the bed's own words: never a finding
-AGENTS = ["codex", "claude", "pi", "herdr", "ssp", "helper"]  # binaries a run may bind into the bed (ssp: helper/interop's, helper: helper/bin's dispatch-helper)
+AGENTS = ["codex", "claude", "pi", "ssp", "helper"]  # binaries a run may bind into the bed (ssp: helper/interop's, helper: helper/bin's dispatch-helper)
 
 
 def check(directory, identity, reader=None):

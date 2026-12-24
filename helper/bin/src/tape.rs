@@ -28,10 +28,9 @@ enum Mode {
     /// `elidable`: rows a replay may leave (legacy.rs: a repeated read the helper now keeps); `unasked`: facts
     /// (section, op) its helper asked only at some of the places the helper asks them now: where its next row is
     /// another, a replay answers them as not known (legacy.rs `unasked`); `resampled`: sections whose helper asked an
-    /// inspection the helper now leaves (legacy.rs `resampled`); `unstreamed`: section prefixes its helper never opened, which a replay answers
-    /// as not known (legacy.rs `unstreamed`). `answered`: each idle owner's last served completion; `again`: the
+    /// inspection the helper now leaves (legacy.rs `resampled`); `answered`: each idle owner's last served completion; `again`: the
     /// completion a re-ask its capture's helper never made repeats (`reask`).
-    Replay { records: Vec<Record>, passes: Vec<usize>, sections: Sections, pass: usize, streams: std::collections::BTreeMap<(String,i32,String),std::collections::VecDeque<u8>>, fault:Option<ReplayFault>, elidable: std::collections::BTreeSet<usize>, unasked: std::collections::BTreeSet<(String,String)>, resampled: std::collections::BTreeSet<String>, unstreamed: std::collections::BTreeSet<String>, answered: std::collections::BTreeMap<Vec<u8>,usize>, again: Option<usize> },
+    Replay { records: Vec<Record>, passes: Vec<usize>, sections: Sections, pass: usize, streams: std::collections::BTreeMap<(String,i32,String),std::collections::VecDeque<u8>>, fault:Option<ReplayFault>, elidable: std::collections::BTreeSet<usize>, unasked: std::collections::BTreeSet<(String,String)>, resampled: std::collections::BTreeSet<String>, answered: std::collections::BTreeMap<Vec<u8>,usize>, again: Option<usize> },
 }
 
 
@@ -113,11 +112,6 @@ impl Mode {
         sections.front(section).filter(|&index|records[index].op==op&&records[index].args==args&&passes[index]<=*pass).is_none()
             .then(||io::Error::new(io::ErrorKind::Unsupported,format!("capture's helper never asked {section}:{op}")))
     }
-    /// A section under a prefix the capture's helper never opened (legacy.rs `unstreamed`): not known, nothing consumed.
-    fn unstreamed(&self,section:&str)->Option<io::Error>{
-        let Self::Replay{unstreamed,..}=self else{return None};
-        unstreamed.iter().any(|prefix|section.starts_with(prefix.as_str())).then(||io::Error::new(io::ErrorKind::Unsupported,format!("capture's helper never opened {section}")))
-    }
     fn reject(&mut self,error:io::Error)->io::Error{match self{Self::Replay{fault,..}=>ReplayFault::keep(fault,error),_=>error}}
     fn front(&mut self,section:&str,op:&str,missing:io::ErrorKind,check:&dyn Fn(usize,&Record)->io::Result<()>)->io::Result<usize>{
         let Self::Replay{records,sections,fault,elidable,..}=self else{unreachable!("only replay asks for a recorded effect")};
@@ -163,7 +157,7 @@ impl Tape {
 
     #[cfg(feature="capture")]
     fn fact_bytes(&self, section:&str, op:&str, args:Vec<u8>, live:&mut dyn FnMut()->std::io::Result<Vec<u8>>)->std::io::Result<Vec<u8>> {
-        if let Some(mode)=&self.0 {let mut mode=mode.lock().unwrap();if let Some(error)=mode.unstreamed(section){return Err(error)}if let Some(error)=mode.never_asked(section,op).or_else(||mode.unreread(section,op,&args)){return Err(error)}
+        if let Some(mode)=&self.0 {let mut mode=mode.lock().unwrap();if let Some(error)=mode.never_asked(section,op).or_else(||mode.unreread(section,op,&args)){return Err(error)}
         if matches!(*mode,Mode::Replay{..}){mode.verified(section,op,&args);mode.front(section,op,std::io::ErrorKind::Unsupported,&|index,record|sections::check(index,record,section,op,&args))?;}}
         self.call_dyn(section,op,args,live)
     }
@@ -398,12 +392,10 @@ impl Tape {
         })();
         let fault=platform.err().map(|error|ReplayFault{kind:error.kind(),message:format!("invalid native producer metadata: {error}")});
         let mut elidable = legacy::split(&mut records, &mut passes);
-        elidable.extend(legacy::authenticated(&records));
         let unasked = legacy::unasked(&records, &passes);
         let resampled = legacy::resampled(&unasked);
-        let unstreamed = legacy::unstreamed(&records);
         let sections = Sections::new(&records);
-        Tape(Some(Arc::new(Mutex::new(Mode::Replay { records, passes, sections, pass: 0, streams: Default::default(), fault, elidable, unasked, resampled, unstreamed, answered: Default::default(), again: None }))))
+        Tape(Some(Arc::new(Mutex::new(Mode::Replay { records, passes, sections, pass: 0, streams: Default::default(), fault, elidable, unasked, resampled, answered: Default::default(), again: None }))))
     }
 
     /// The pass a replay is in: an asynchronous row (`ready`) is there from the pass it was recorded in.
@@ -459,7 +451,7 @@ impl Tape {
         self.checked()?;
         let Some(mode) = &self.0 else { return live() };
         {let mut mode=mode.lock().unwrap();if matches!(*mode,Mode::Replay{..}){
-            if let Some(error)=mode.unstreamed(section).or_else(||mode.never_asked(section,op)){return Err(error)}
+            if let Some(error)=mode.never_asked(section,op){return Err(error)}
             mode.resample(section,op,Some(&args));
             if mode.reask(section,op,&args){return Ok(Vec::new())}
             let index=mode.front(section,op,io::ErrorKind::InvalidData,&|index,record|sections::check(index,record,section,op,&args))?;

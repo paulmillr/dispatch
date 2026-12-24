@@ -25,7 +25,7 @@ final class MobileLiveTests: XCTestCase {
         let port: Int
         let user: String
         let key: String
-        /// The private root on the host: HOME, tmux and herdr sockets for the helper (nothing in the real home).
+        /// The private root on the host: HOME and tmux's socket for the helper (nothing in the real home).
         let root: String
     }
 
@@ -119,7 +119,6 @@ final class MobileLiveTests: XCTestCase {
         if let linux = linux() {
             app.launchEnvironment["DISPATCH_MOBILE_HOST_ENV"] = String(decoding: try JSONEncoder().encode(
                 ["\(linux.host):\(linux.port)": ["HOME": linux.root + "/h", "TMUX_TMPDIR": linux.root,
-                                                  "HERDR_SOCKET_PATH": linux.root + "/herdr.sock",
                                                   "XDG_CONFIG_HOME": linux.root + "/x"]]), as: UTF8.self)
         }
         app.launch()

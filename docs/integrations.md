@@ -7,15 +7,13 @@ Reconnect and retry never create replacement jobs, replay commands, or resend in
 What runs, is read and is written on each machine is in [security](security.md). `mux.*`, `chat.*`, `pty.*`, `ssh.*`
 and `local.*` name helper commands ([protocol](../helper/protocol/messages/README.md)).
 
-## tmux and herdr
+## tmux
 
-Launch with `tmux -CC new-session -A -s work`, or `herdr` (`--session NAME`, `session attach NAME`), from a plain
-terminal tab. A control stream is followed only while the tab's foreground program is tmux itself, or ssh, mosh or
+Launch with `tmux -CC new-session -A -s work` from a plain terminal tab. A control stream is followed only while the tab's foreground program is tmux itself, or ssh, mosh or
 Dispatch's `ssh` viewer carrying it. Any other stream stays the terminal's plain output: one printed by another
 program, one under a program such as `et` or `docker exec -it`, one in the background, and one the helper cannot
-verify (it only notes why in its log). tmux windows become tabs that keep their server splits; herdr workspaces and
-tabs become spaces and tabs. A tab moved to another space keeps its splits on both: herdr has no tab move between
-workspaces, so the helper moves its panes one by one as one move, and puts them back if a step fails.
+verify (it only notes why in its log). tmux windows become tabs that keep their server splits, and a tab
+moved to another space keeps them.
 
 - **Close tab** (⌘W, a tab's ×, its menu), as the phone's. A tab whose every pane runs an agent with its turn over
   ends at once (`AppDelegate.agentsFinished`). Otherwise the tab goes at once and the helper checks it without closing
@@ -38,7 +36,7 @@ workspaces, so the helper moves its panes one by one as one move, and puts them 
   work before any still running is killed. Killed at once, zsh leaves `~/.zhistory.LOCK` behind, and the next zsh
   waits 10 s for it.
 - **Handoff.** A successful handoff closes the launching tab, over SSH too. The tmux gateway lives while native panes
-  need it, and remote herdr keeps its SSH connection until the last native view detaches. A failed attach leaves the
+  need it. A failed attach leaves the
   terminal usable. A typed `tmux -CC attach` opens just the attached session, even when only the interactive shell can
   find tmux on `PATH`; reconnecting uses the verified server's own tmux executable when available.
 - **Starting a server.** Only making a space does (`mux.create`): with no tmux server running it starts one with one
@@ -55,8 +53,7 @@ workspaces, so the helper moves its panes one by one as one move, and puts them 
   - A typed `tmux -CC` hands over its own session only.
 - **Detached** sidebar items reattach to the original client or session, never a replacement. The list lasts only for
   the current run. Tabs move only between spaces on the same backend connection.
-- **Installing.** Dispatch never installs either: tmux comes from the system's packages, herdr as a [release
-  binary](https://github.com/herdrdev/herdr/releases). Dispatch for iPhone shows the commands
+- **Installing.** Dispatch never installs tmux: it comes from the system's packages. Dispatch for iPhone shows the commands
   (`Mobile/Hosts/MultiplexerHint.swift`).
 - **New tmux windows and panes** (New tab, splits, a new space on the server) with nothing to run of their own start
   what `tmux new-window` would: the server's `default-command`, else a login `default-shell`.
@@ -68,7 +65,7 @@ workspaces, so the helper moves its panes one by one as one move, and puts them 
   - Only when the server would start the very shell the helper prepared does the pane start the helper's prepared
     command, with all of its integration.
   - So under a `default-command` or a different `default-shell`, a bash or fish pane on an SSH host has no typed
-    `claude`, `codex`, `pi`, `agy` and `herdr` functions, and a Mac bash pane no Ghostty prompt integration.
+    `claude`, `codex`, `pi` and `agy` functions, and a Mac bash pane no Ghostty prompt integration.
   - A launch (an agent, a program) runs as given whatever the server's defaults. Settings › General › Tabs & spaces ›
     Shell applies to plain local tabs only.
 - **Prefix keys** (Settings › Keyboard): a tmux tab answers its server's own prefix table for the tab's session:
@@ -94,7 +91,7 @@ workspaces, so the helper moves its panes one by one as one move, and puts them 
   3.7 keeps a pane per control client (`refresh-client -f active-pane`). tmux 3.8 removed that flag and shares each
   window's active pane, so the helper remembers the pane Dispatch focused and keeps it when a read caused by others
   shows another (`Client::chosen`). A window Dispatch never focused follows the window's active pane.
-- **Versions:** the tests run the tmux and herdr pinned in
+- **Versions:** the tests run the tmux pinned in
   [`scripts/test-tools.lock.json`](../scripts/test-tools.lock.json). tmux ≥ 3.7 reports bracketed-paste state. Older
   servers fall back to paste markers, with a Chat warning that readiness can't be verified; ownership, copy-mode,
   disabled-input and synchronized-pane checks still apply.
@@ -181,11 +178,11 @@ and drafts across transport loss.
   conversation, sending paused, until its agent binds again. A read of the same conversation merges into it; another
   conversation replaces it.
 - A plain tab's agent ended with the app, so its tab shows its terminal and the chat stays in the mode switch's menu.
-  A tmux or herdr tab whose chat showed shows it again: a local one once its server's spaces are back, a remote one
+  A tmux tab whose chat showed shows it again: a local one once its server's spaces are back, a remote one
   once its host reconnected.
 
 **What recovery checks.** It verifies the SSH configuration, grant, account, machine and boot again over a fresh
-connection, so a host restarted since fails it. tmux and herdr reattach to existing servers and panes only; a missing
+connection, so a host restarted since fails it. tmux reattaches to existing servers and panes only; a missing
 server stays an error. Chat rejects reads and input from the old connection, and queues stay paused. Direct
 `/usr/bin/ssh` and plain-SSH connections get no managed recovery.
 
@@ -242,15 +239,14 @@ while Dispatch was running:
   start, or retained spaces that did not restore (30 s plus 30 of the host's last measured round trips, at most 120 s;
   60 s without a reading).
 - Retries for that drop end, leaving the Reconnect bar, when OpenSSH refuses the login (a password, passphrase, or
-  changed host key), a later recovery step fails for another reason, the login tab is closed (herdr's after handoff: a
-  recovery without a launcher runs only when you reconnect), or you choose Reconnect, Cancel, or Disconnect.
+  changed host key), a later recovery step fails for another reason, the login tab is closed, or you choose Reconnect, Cancel, or Disconnect.
 - While a tab shows the Reconnect bar it is the one notice: Chat's status line waits
   (`SSHReconnectController.showsBar`), and the window's error bar (`HelperErrorBar`) drops a request that failed as
   the connection went down once that helper is kept for the reconnect. Any other error stays there.
 
 ## Chat
 
-Codex, Claude Code, Pi and Antigravity (`agy`) attach to the agent already running in a local terminal, tmux/herdr
+Codex, Claude Code, Pi and Antigravity (`agy`) attach to the agent already running in a local terminal, tmux
 pane, or SSH session (remote discovery needs that connection's Chat grant, the Agents box of the consent sheet).
 Terminal and Chat share that process. A verified conversation opens Chat in its tab unless the user chose a
 view there or Settings › Features › Chat mode › Open agents in is Terminal; the tab's Chat switch shows it. An agent
@@ -434,7 +430,7 @@ Observed CLI behaviour names the version it was seen in; the pinned versions are
 
 - **Extension.** Chat needs Dispatch's Pi chat extension where Pi runs, then `/reload`. It installs like the other
   agents' hooks, when the helper connects, whether or not the Mac has Pi, and acts only in a Pi started in a terminal
-  Dispatch can show: its own, and any tmux or herdr pane (`helper/bin/src/parts/chat/pi.js` `terminals`). Chat
+  Dispatch can show: its own, and any tmux pane (`helper/bin/src/parts/chat/pi.js` `terminals`). Chat
   requires the bundled `extension-v2` event channel; an older extension can be discovered, but chat operations fail
   with an instruction to update it and run `/reload`. There is no polling fallback.
 - **Streaming.** The extension tells text and thinking 33 ms at a time (`pi.js` `broadcast`): told alone, each token

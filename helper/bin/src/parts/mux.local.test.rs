@@ -9,10 +9,6 @@ use std::os::unix::fs::DirBuilderExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// herdr's own `api snapshot`, read by the mux oracle's independent reader (what that reader's module gives it).
-#[path = "../../../multiplexers/oracle/src/native/herdr/snapshot.rs"]
-#[allow(dead_code)]
-mod snapshot;
 /// Ordering on a pane a control client reads (kept apart: this file is over the size limit).
 #[path = "mux.order.test.rs"]
 mod order;
@@ -45,9 +41,6 @@ mod killed;
 /// The app's integration under the shells the helper creates (kept apart: this file is over the size limit).
 #[path = "mux.environment.test.rs"]
 mod environment;
-/// A typed herdr against the helper's claims (kept apart: this file is over the size limit).
-#[path = "mux.launch.test.rs"]
-mod launch;
 /// Slow connection mode under a stalled link (kept apart: this file is over the size limit).
 #[path = "mux.window.test.rs"]
 mod window;
@@ -55,14 +48,11 @@ mod window;
 struct Error { _message: String }
 fn error(message: impl Into<String>) -> Error { Error { _message: message.into() } }
 type Grid = (u16, u16);
-fn boolean(value: &Json) -> Option<bool> { if let Json::Bool(value) = value { Some(*value) } else { None } }
-fn number(value: &Json) -> Option<f64> { match value { Json::Number(value) => Some(*value as f64), Json::Decimal(value) => value.parse().ok(), _ => None } }
 
 struct Running {
     process: std::process::Child,
     root: std::path::PathBuf,
     runtime: std::path::PathBuf,
-    server: Option<(String, std::path::PathBuf)>,
 }
 impl std::ops::Deref for Running {
     type Target = std::process::Child;
@@ -75,10 +65,6 @@ impl Drop for Running {
     fn drop(&mut self) {
         let _ = self.process.kill();
         let _ = self.process.wait();
-        if let Some((path, socket)) = &self.server {
-            let _ = Command::new("herdr").args(["server", "stop"]).env_clear().env("HOME", self.root.join("h"))
-                .env("PATH", path).env("HERDR_SOCKET_PATH", socket).output();
-        }
         let _ = std::fs::remove_dir_all(&self.root);
         let _ = std::fs::remove_dir_all(&self.runtime);
     }
@@ -89,30 +75,19 @@ impl Drop for Running {
 #[test]
 fn codex_started_in_a_pane_binds_to_it() {
     if isolation::isolated() { return; }
-    started("codex", false, "/bin/bash", false, None);
+    started("codex", "/bin/bash", false);
 }
 
 #[test]
 fn plain_shells_bind_typed_programs() {
     if isolation::isolated() { return; }
     for shell in ["/bin/bash", "/bin/zsh", "/usr/bin/fish", "/opt/homebrew/bin/fish"].into_iter().filter(|shell| std::path::Path::new(shell).exists()) {
-        started("codex", false, shell, true, None);
+        started("codex", shell, true);
     }
 }
 
-/// A multiplexer typed in a native pane is listed and named by that pane's client. The app opens that backend's
-/// tree and gets its sessions; it needs no knowledge of which program made it.
-#[test]
-fn multiplexer_started_in_a_pane_is_its_client() {
-    if isolation::isolated() { return; }
-    for shell in ["/bin/bash", "/bin/zsh", "/usr/bin/fish", "/opt/homebrew/bin/fish"].into_iter().filter(|shell| std::path::Path::new(shell).exists()) {
-        // Claimed: a herdr the claims leave off runs itself, never the pane's client (mux.launch.test.rs).
-        for close in [Some(false), Some(true)] { started("herdr", true, shell, true, close); }
-    }
-}
-
-fn started(program: &str, client: bool, shell: &str, typed: bool, close: Option<bool>) {
-    // Parallel tests and successive shells each own their home, startup files and server socket.
+fn started(program: &str, shell: &str, typed: bool) {
+    // Parallel tests and successive shells each own their home and startup files.
     static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // Unix socket paths must fit sun_path even when the caller's TMPDIR is deep: the server socket, and the helper's
@@ -123,28 +98,16 @@ fn started(program: &str, client: bool, shell: &str, typed: bool, close: Option<
     std::fs::create_dir(root.join("h")).unwrap();
     let runtime = short.join(format!("dispatch-mux-{}-{n}", std::process::id()));
     std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
-    let socket = runtime.join("herdr.sock");
-    // The program typed: the pinned herdr or codex (isolation::tool), first on PATH, never whichever the host has. Without
+    // The program typed: the pinned one (isolation::tool), first on PATH, never whichever the host has. Without
     // it no pane binds, which only shows as a wait run out.
     let source = isolation::tool(program);
-    let mut path = std::env::join_paths(std::iter::once(source.parent().unwrap().to_owned()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())))
+    let path = std::env::join_paths(std::iter::once(source.parent().unwrap().to_owned()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())))
         .unwrap().into_string().unwrap();
-    if client {
-        // Match a normal install: the server's executable is named herdr, not a versioned symlink target.
-        let bin = runtime.join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        std::fs::copy(source, bin.join(program)).unwrap();
-        path = std::env::join_paths([bin].into_iter().chain(std::env::split_paths(&path))).unwrap().into_string().unwrap();
-    }
     // A login shell may replace its inherited PATH. This test home's login profile makes its test programs available.
     // An initialized zsh home skips its new-user wizard, so terminal input goes to a command-ready shell.
     for profile in [".bash_profile", ".zshrc"] {
         std::fs::write(root.join("h").join(profile), format!("export PATH='{}'\n", path.replace('\'', "'\\''"))).unwrap();
     }
-    // A live local fixture must not check for updates over the network.
-    let config = root.join("h/.config/herdr");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("config.toml"), "onboarding = false\n[update]\nversion_check = false\nmanifest_check = false\n").unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_dispatch-helper"));
     command.arg("local")
         .current_dir(&root)
@@ -154,7 +117,6 @@ fn started(program: &str, client: bool, shell: &str, typed: bool, close: Option<
         .env("SHELL", shell)
         .env("TERM", "xterm-256color")
         .env("TMPDIR", &root)
-        .env("HERDR_SOCKET_PATH", &socket)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     #[cfg(feature = "capture")]
@@ -163,7 +125,7 @@ fn started(program: &str, client: bool, shell: &str, typed: bool, close: Option<
         std::fs::create_dir_all(&directory).unwrap();
         command.env("DISPATCH_CAPTURE", directory.join(format!("{program}-{}-{n}.rpl.zst", std::process::id())));
     }
-    let mut child = Running { process: command.spawn().unwrap(), root: root.clone(), runtime: runtime.clone(), server: client.then(|| (path.clone(), socket.clone())) };
+    let mut child = Running { process: command.spawn().unwrap(), root: root.clone(), runtime: runtime.clone() };
     // Startup files an earlier helper with this pid left in the shared account folder (pid-named folders are reused):
     // a new helper's panes start in its own run folder, never in another run's files.
     let stale = root.join("h/.dispatch/run").join(child.id().to_string()).join("startup/0");
@@ -216,11 +178,6 @@ fn started(program: &str, client: bool, shell: &str, typed: bool, close: Option<
     send(1, mux, commands::MuxOpen::ID, api::MuxOpenParams { features: None, object: 1, key: MuxKey::Backends }.encoded());
     let native = |b: &Option<api::MuxBackends>| b.as_ref().and_then(|b| b.backends.iter().find(|b| b.default).map(|b| b.id));
     let (_, got, _, _) = until(&|_, b, _, _| native(b).is_some());
-    if let Some(close) = close {
-        send(11, mux, commands::MuxClaim::ID, api::MuxClaimParams { kind: if client { api::MuxKind::HERDR } else { api::MuxKind::NATIVE }, enabled: true, close_launching: close }.encoded());
-        let (_, _, claim, _) = until(&|_, _, r, _| r.contains_key(&11));
-        assert_eq!(claim.get(&11), Some(&Outcome::Ok(Vec::new())));
-    }
     send(2, mux, commands::MuxOpen::ID, api::MuxOpenParams { features: None, object: 2, key: MuxKey::Backend(api::MuxKeyBackend { id: native(&got).expect("the native backend") }) }.encoded());
     let (trees, _, _, _) = until(&|t, _, _, _| t.get(&2).is_some_and(|t| !t.sessions.is_empty()));
     let session = trees[&2].sessions[0].id;
@@ -248,142 +205,9 @@ fn started(program: &str, client: bool, shell: &str, typed: bool, close: Option<
         until(&|_, _, r, states| r.contains_key(&6) && states.get(&4).is_some_and(|s| s.lines.iter().any(|l| !l.text.is_empty())));
         send(7, pty, commands::PtySend::ID, api::PtySendParams { object: 4, bytes: format!("{program}\n").into_bytes() }.encoded());
     }
-    let (trees, backends, results, _) = until(&|t, _, r, _| pane(t, r).is_some_and(|p| if client { p.client.is_some() } else { p.chat.is_some() }));
-    let bound = pane(&trees, &results).map(|p| if client { p.client.is_some() } else { p.chat.is_some() });
-    let mut released = None;
-    let nested = if client {
-        if let Some((id, source)) = pane(&trees, &results).and_then(|p| p.client.map(|c| (c.backend, p.id))) {
-            assert!(backends.unwrap().backends.iter().any(|b| b.id == id), "the pane names a listed backend");
-            send(5, mux, commands::MuxOpen::ID, api::MuxOpenParams { features: None, object: 3, key: MuxKey::Backend(api::MuxKeyBackend { id }) }.encoded());
-            let (trees, _, _, _) = until(&|t, _, _, _| t.get(&3).is_some_and(|t| !t.sessions.is_empty()));
-            let result = trees.get(&3).map(|t| !t.sessions.is_empty());
-            let snapshot = || {
-                let output = Command::new("herdr").args(["api", "snapshot"]).env_clear()
-                    .env("HOME", root.join("h")).env("PATH", &path).env("HERDR_SOCKET_PATH", &socket).output().unwrap();
-                assert!(output.status.success());
-                let json = Json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
-                snapshot::Snapshot::read(json.get("result").unwrap().get("snapshot").unwrap()).unwrap()
-            };
-            let native = snapshot();
-            let split = Command::new("herdr").args(["pane", "split", "--direction", "right", "--ratio", "0.5", "--no-focus", "--pane", &native.panes[0].key])
-                .env_clear().env("HOME", root.join("h")).env("PATH", &path).env("HERDR_SOCKET_PATH", &socket).output().unwrap();
-            assert!(split.status.success(), "{}", String::from_utf8_lossy(&split.stderr));
-            let (trees, _, _, _) = until(&|t, _, _, _| t.get(&3).is_some_and(|t| t.sessions[0].windows[0].panes.len() == 2));
-            let native = snapshot();
-            let mut expected = native.layouts[0].clone();
-            let geometry = |view: &snapshot::View, window: &api::MuxWindow| {
-                let rect = |rect: &snapshot::Rect, cell, divider| api::MuxLayout {
-                    x: rect.x as u16, y: rect.y as u16, cols: rect.width as u16, rows: rect.height as u16, cell, divider,
-                };
-                let children = view.panes.iter().map(|(key, bounds)| {
-                    let terminal = &native.panes.iter().find(|pane| &pane.key == key).unwrap().terminal;
-                    let pane = window.panes.iter().find(|pane| pane.target.as_ref().is_some_and(|target| target == key || target == terminal)).unwrap();
-                    rect(bounds, api::MuxCell::Pane(api::MuxCellPane { id: pane.id }), None)
-                }).collect();
-                rect(&view.area, api::MuxCell::Split(api::MuxCellSplit { axis: api::MuxAxis::COLUMNS, children }), window.layout.as_ref().unwrap().divider)
-            };
-            let window = &trees[&3].sessions[0].windows[0];
-            assert_eq!((&window.layout, &window.visible), (&Some(geometry(&expected, window)), &Some(geometry(&expected, window))));
-            let first = (expected.area.width * 0.25).round();
-            expected.panes[0].1.width = first;
-            expected.panes[1].1.x = expected.area.x + first;
-            expected.panes[1].1.width = expected.area.width - first;
-            expected.splits.as_mut().unwrap()[0].ratio = 0.25;
-            send(14, mux, commands::MuxResizeSplit::ID, api::MuxResizeSplitParams { window: window.id, divider: window.layout.as_ref().unwrap().divider.unwrap(), ratio: 0.25 }.encoded());
-            let (_, _, results, _) = until(&|_, _, r, _| r.contains_key(&14));
-            assert_eq!(results.get(&14), Some(&Outcome::Ok(Vec::new())), "a native divider needs no terminal attachment");
-            assert_eq!(snapshot().layouts[0], expected);
-            let (trees, _, _, _) = until(&|t, _, _, _| t.get(&3).is_some_and(|t| t.sessions[0].windows[0].layout.as_ref() == Some(&geometry(&expected, &t.sessions[0].windows[0]))));
-            let window = &trees[&3].sessions[0].windows[0];
-            assert_eq!((&window.layout, &window.visible), (&Some(geometry(&expected, window)), &Some(geometry(&expected, window))));
-            let terminal = window.panes[0].id;
-            send(15, pty, commands::PtyOpen::ID, api::PtyOpenParams { object: 6, pane: terminal, grid: None, above: None }.encoded());
-            let (_, _, results, _) = until(&|_, _, r, states| r.contains_key(&15) && states.get(&6).is_some_and(|s| s.lines.iter().any(|l| !l.text.is_empty())));
-            assert_eq!(results.get(&15), Some(&Outcome::Ok(Vec::new())));
-            send(16, mux, commands::MuxResize::ID, api::MuxResizeParams { node: terminal, cols: 146, rows: 44 }.encoded());
-            let (trees, _, results, _) = until(&|t, _, r, _| r.contains_key(&16) && t.get(&3).is_some_and(|t|
-                t.sessions[0].windows[0].panes.iter().any(|p| p.id == terminal && (p.cols, p.rows) == (146, 44))));
-            assert_eq!(results.get(&16), Some(&Outcome::Ok(Vec::new())));
-            let window = &trees[&3].sessions[0].windows[0];
-            assert_eq!((&window.layout, &window.visible), (&Some(geometry(&expected, window)), &Some(geometry(&expected, window))), "controller sizes leave saved geometry unchanged");
-            assert_eq!(snapshot().layouts[0], expected);
-            // Identified once, a herdr pane is still observed every sample: a program started in it now is its
-            // foreground, and gone again once it ends (the agent observation a later agent needs).
-            let foreground = |t: &BTreeMap<u32, api::MuxTree>| t.get(&3).and_then(|t| t.sessions[0].windows[0].panes.iter().find(|p| p.id == terminal))
-                .map(|p| p.foreground.iter().map(|program| program.name.clone()).collect::<Vec<_>>());
-            send(18, pty, commands::PtySend::ID, api::PtySendParams { object: 6, bytes: b"sleep 30\n".to_vec() }.encoded());
-            let (trees, _, _, _) = until(&|t, _, _, _| foreground(t).is_some_and(|names| names.iter().any(|name| name == "sleep")));
-            assert!(foreground(&trees).is_some_and(|names| names.iter().any(|name| name == "sleep")), "the program started after identification: {:?}", foreground(&trees));
-            send(19, pty, commands::PtySend::ID, api::PtySendParams { object: 6, bytes: vec![3] }.encoded());
-            let (trees, _, _, _) = until(&|t, _, _, _| foreground(t).is_some_and(|names| !names.iter().any(|name| name == "sleep")));
-            assert!(foreground(&trees).is_some_and(|names| !names.iter().any(|name| name == "sleep")), "ended: {:?}", foreground(&trees));
-            send(17, pty, commands::PtyClose::ID, api::PtyCloseParams { object: 6 }.encoded());
-            until(&|_, _, r, _| r.contains_key(&17));
-            // A detached workspace or tab is reopened as upstream's backend observation did: its native layout and
-            // server selection stay intact, and the retained node becomes visible again without new terminals.
-            let retained = trees[&3].clone();
-            for (at, node) in [retained.sessions[0].windows[0].id, retained.sessions[0].id].into_iter().enumerate() {
-                let before = snapshot();
-                let call = 20 + at as u64 * 5;
-                send(call, mux, commands::MuxDetach::ID, api::MuxDetachParams { node, detached: true }.encoded());
-                let (_, _, results, _) = until(&|_, _, r, _| r.contains_key(&call));
-                assert_eq!(results.get(&call), Some(&Outcome::Ok(Vec::new())));
-                send(call + 1, mux, commands::MuxDetach::ID, api::MuxDetachParams { node, detached: false }.encoded());
-                let (trees, _, results, _) = until(&|_, _, r, _| r.contains_key(&(call + 1)));
-                assert_eq!(results.get(&(call + 1)), Some(&Outcome::Ok(Vec::new())));
-                let restored = &trees[&3].sessions[0];
-                assert_eq!((restored.id, restored.detached, restored.windows[0].id, restored.windows[0].detached),
-                    (retained.sessions[0].id, false, retained.sessions[0].windows[0].id, false));
-                assert_eq!(snapshot(), before);
-                send(call + 2, pty, commands::PtyOpen::ID, api::PtyOpenParams { object: 6, pane: terminal, grid: None, above: None }.encoded());
-                let (_, _, results, _) = until(&|_, _, r, _| r.contains_key(&(call + 2)));
-                assert_eq!(results.get(&(call + 2)), Some(&Outcome::Ok(Vec::new())), "the restored terminal's view opens again");
-                let marker = format!("RESTORED_{at}");
-                send(call + 3, pty, commands::PtySend::ID, api::PtySendParams { object: 6, bytes: format!("printf '%s\\n' {marker}\n").into_bytes() }.encoded());
-                let shown = |s: &BTreeMap<u32, api::PtyState>| s.get(&6).is_some_and(|s| s.lines.iter().any(|line| line.text.trim_ascii_end() == marker.as_bytes()));
-                let (_, _, results, states) = until(&|_, _, r, s| r.contains_key(&(call + 3)) && shown(s));
-                assert_eq!((results.get(&(call + 3)), shown(&states)), (Some(&Outcome::Ok(Vec::new())), true), "typing reaches the restored terminal");
-                send(call + 4, pty, commands::PtyClose::ID, api::PtyCloseParams { object: 6 }.encoded());
-                until(&|_, _, r, _| r.contains_key(&(call + 4)));
-            }
-            // As the app does once it has the backend's topology (HelperWorkspace release): it releases the launcher,
-            // whose herdr client ends; the pane is no client any more, its backend goes on.
-            let client_of = |t: &BTreeMap<u32, api::MuxTree>, r: &BTreeMap<u64, Outcome>| pane(t, r).and_then(|p| p.client.map(|c| c.backend));
-            let kept = |t: &BTreeMap<u32, api::MuxTree>, b: &Option<api::MuxBackends>| t.get(&3).is_some_and(|t| !t.sessions.is_empty())
-                && b.as_ref().is_some_and(|b| b.backends.iter().any(|b| b.id == id));
-            send(40, mux, commands::MuxRelease::ID, api::MuxReleaseParams { kind: api::MuxKind::HERDR, origin: source }.encoded());
-            let (trees, _, results, _) = until(&|t, _, r, _| r.contains_key(&40) && client_of(t, r).is_none());
-            assert_eq!((results.get(&40), client_of(&trees, &results)), (Some(&Outcome::Ok(Vec::new())), None), "a released launcher is no client");
-            let gone = |t: &BTreeMap<u32, api::MuxTree>| t.get(&2).is_some_and(|t| t.sessions.iter().flat_map(|s| &s.windows).flat_map(|w| &w.panes).all(|p| p.id != source));
-            if close == Some(true) {
-                // Closing launchers on: the app then ends the launching pane (HelperWorkspace close, policy terminate).
-                send(41, mux, commands::MuxKill::ID, api::MuxKillParams { node: source }.encoded());
-                let (trees, backends, results, _) = until(&|t, b, r, _| r.contains_key(&41) && gone(t) && kept(t, b));
-                assert_eq!(results.get(&41), Some(&Outcome::Ok(Vec::new())));
-                assert!(gone(&trees), "the app's kill retires the launching pane after release");
-                assert!(kept(&trees, &backends), "the independent backend survives its launcher");
-            } else {
-                // The retained pane is its shell again; command echo is not a whole marker line. Typed again, herdr is
-                // the pane's client of the same backend until the app releases it again.
-                for (call, again, marker) in [(12, false, "RELEASED"), (13, true, "RELEASED_AGAIN")] {
-                    if again {
-                        send(call + 30, pty, commands::PtySend::ID, api::PtySendParams { object: 4, bytes: format!("{program}\n").into_bytes() }.encoded());
-                        let (trees, _, results, _) = until(&|t, _, r, _| client_of(t, r) == Some(id));
-                        assert_eq!(client_of(&trees, &results), Some(id), "a herdr typed again is the pane's client of the same backend");
-                        send(call + 40, mux, commands::MuxRelease::ID, api::MuxReleaseParams { kind: api::MuxKind::HERDR, origin: source }.encoded());
-                        let (trees, _, results, _) = until(&|t, _, r, _| r.contains_key(&(call + 40)) && client_of(t, r).is_none());
-                        assert_eq!((results.get(&(call + 40)), client_of(&trees, &results)), (Some(&Outcome::Ok(Vec::new())), None));
-                    }
-                    send(call, pty, commands::PtySend::ID, api::PtySendParams { object: 4, bytes: format!("printf '%s\\n' {marker}\n").into_bytes() }.encoded());
-                    let shown = |s: &BTreeMap<u32, api::PtyState>| s.get(&4).is_some_and(|s| s.lines.iter().any(|l| l.text.trim_ascii_end() == marker.as_bytes()));
-                    let (trees, backends, results, state) = until(&|t, b, r, s| shown(s) && client_of(t, r).is_none() && kept(t, b));
-                    released = Some(released.unwrap_or(true) && shown(&state) && client_of(&trees, &results).is_none() && kept(&trees, &backends));
-                }
-            }
-            result
-        } else { Some(false) }
-    } else { None };
-    if !client && let Some(p) = pane(&trees, &results) {
+    let (trees, _, results, _) = until(&|t, _, r, _| pane(t, r).is_some_and(|p| p.chat.is_some()));
+    let bound = pane(&trees, &results).map(|p| p.chat.is_some());
+    if let Some(p) = pane(&trees, &results) {
         send(9, mux, commands::MuxDismiss::ID, api::MuxDismissParams { node: p.id, force: false, check: true }.encoded());
         let (_, _, checked, _) = until(&|_, _, r, _| r.contains_key(&9));
         let checked = checked.get(&9).and_then(|o| match o { Outcome::Ok(b) => commands::MuxDismiss::read_result(b), _ => None });
@@ -393,11 +217,6 @@ fn started(program: &str, client: bool, shell: &str, typed: bool, close: Option<
         let closed = closed.get(&10).and_then(|o| match o { Outcome::Ok(b) => commands::MuxDismiss::read_result(b), _ => None });
         assert_eq!(closed, Some(api::MuxDismissed { closed: true, confirmation: false, detached: false }));
     }
-    // A persistent server outlives the helper; end only the one on this test's private socket.
-    let stopped = client.then(|| Command::new("herdr").args(["server", "stop"]).env_clear()
-        .env("HOME", root.join("h")).env("PATH", &path)
-        .env("HERDR_SOCKET_PATH", &socket).output().unwrap());
-    child.server = None;
     // EOF lets a successful helper finish its captures. The guard still kills it on panic or a stalled teardown.
     drop(send);
     drop(until);
@@ -414,9 +233,6 @@ fn started(program: &str, client: bool, shell: &str, typed: bool, close: Option<
     let _ = std::fs::remove_dir_all(&root);
     std::fs::remove_dir_all(runtime).unwrap();
     assert_eq!(bound, Some(true), "results {results:?}");
-    assert_eq!(nested, client.then_some(true));
-    assert_eq!(released, (client && close != Some(true)).then_some(true), "the retained launcher returns to its shell on every launch");
-    assert!(stopped.is_none_or(|s| s.status.success()), "the test's herdr server stopped");
     assert_eq!(initial, typed.then(|| api::MuxPane {
         id: 0, title: shell.into(), directory: None, cols: 80, rows: 24,
         alerts: api::MuxAlerts { activity: false, bell: false, attention: false, unknown: 0 },
@@ -508,7 +324,7 @@ impl Tmux {
         if grant.is_some() { command.env(dispatch_helper::surface::HEARTBEAT, "1"); }
         let runtime = root.join("r");
         std::fs::create_dir(&runtime).unwrap();
-        let mut child = Running { process: command.spawn().unwrap(), root, runtime, server: None };
+        let mut child = Running { process: command.spawn().unwrap(), root, runtime };
         let (to, from) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
         let mut tmux = Self { child, to, from, buffer: Vec::new(), trees: BTreeMap::new(), trees_seen: BTreeMap::new(), backends: None, results: BTreeMap::new(), gone: BTreeMap::new(), views: BTreeMap::new(), histories: BTreeMap::new(), backend: 0, chats: None, listings: BTreeMap::new(), records: BTreeMap::new(), heard: grant.map(|_| 0), taken: 0 };
         if let Some(grant) = grant { tmux.grant(0, grant); }
@@ -886,7 +702,7 @@ fn tmux_windows_closed_as_they_appear_are_judged_by_their_processes() {
 
 /// mux.dismiss with check, as the app's Close of a server's tab asks before deciding (019 8b9e268fa,
 /// AppDelegate.closeServerTab): it closes nothing and says whether work runs, an idle shell's window as idle and one
-/// running a program as needing confirmation, as herdr's check does. Needs tmux.
+/// running a program as needing confirmation. Needs tmux.
 #[test]
 fn a_tmux_check_closes_nothing_and_says_whether_work_runs() {
     if isolation::isolated() { return; }

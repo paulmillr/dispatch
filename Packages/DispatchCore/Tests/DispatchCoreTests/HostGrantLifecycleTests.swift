@@ -4,8 +4,8 @@ import Foundation
 import XCTest
 
 final class HostGrantLifecycleTests: XCTestCase {
-    func testMobileCapabilitiesMatchCanonical26CapabilityList() {
-        let expected = "agent.events,agent.inspect,agent.pi,agent.pi.configure,agent.queue,agent.side,agent.submit,agent.version,backend.register,cancel,events,file.read,file.text,git.read,herdr.rpc,herdr.start,herdr.terminal,hooks.configure,host.identity,input.window,shell.lifecycle,stats.ping,stats.processes,stats.sample,tmux.pane,udp"
+    func testMobileCapabilitiesMatchCanonicalCapabilityList() {
+        let expected = "agent.events,agent.inspect,agent.pi,agent.pi.configure,agent.queue,agent.side,agent.submit,agent.version,backend.register,cancel,events,file.read,file.text,git.read,hooks.configure,host.identity,input.window,shell.lifecycle,stats.ping,stats.processes,stats.sample,tmux.pane,udp"
         XCTAssertEqual(HostGrant.mobileAllCapabilities.joined(separator: ","), expected)
         XCTAssertFalse(HostGrant.mobileAllCapabilities.contains(Api.PermissionCapabilityNames.fileWrite))
         XCTAssertTrue(HostGrant.mobileAllCapabilities.contains(Api.PermissionCapabilityNames.gitRead))
@@ -32,7 +32,7 @@ final class HostGrantLifecycleTests: XCTestCase {
         XCTAssertEqual(HostGrant.mobileSummary([]), "Restricted · SSH only")
         XCTAssertEqual(
             HostGrant.mobileSummary(Set(HostGrant.mobileAllCapabilities)),
-            "Stats, tmux, herdr, Chat, Hooks, File reads, Git, UDP"
+            "Stats, tmux, Chat, Hooks, File reads, Git, UDP"
         )
     }
 
@@ -103,6 +103,25 @@ final class HostGrantLifecycleTests: XCTestCase {
         XCTAssertTrue(decoded.capabilities.contains(Api.PermissionCapabilityNames.statsPing))
     }
 
+    /// Grants saved while Dispatch supported herdr load as the same grants without it, still current.
+    func testASavedGrantWithTheRetiredFeatureStaysCurrentWithoutIt() throws {
+        let retired = ["herdr.start", "herdr.rpc", "herdr.terminal"]
+        func saved(_ grant: HostGrant, adding capabilities: [String]) throws -> HostGrant {
+            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(grant)) as? [String: Any])
+            object["capabilities"] = try XCTUnwrap(object["capabilities"] as? [String]) + capabilities
+            if let features = object["features"] as? [String] { object["features"] = features + ["herdr"] }
+            return try JSONDecoder().decode(HostGrant.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        let chosen = HostGrant(helperEnabled: true, features: HostIntegrationDraft.defaultFeatures)
+        let alone = HostGrant(helperEnabled: true, features: [.statistics, .files])
+        let profile = HostGrant(profile: .full, hooks: true)
+        XCTAssertEqual(try saved(chosen, adding: retired), chosen)
+        XCTAssertEqual(try saved(profile, adding: retired), profile)
+        // Only the retired feature brought this capability here, so it goes too.
+        XCTAssertEqual(try saved(alone, adding: retired + ["backend.register"]), alone)
+        XCTAssertTrue([chosen, alone, profile].allSatisfy { $0.isCurrent && $0.capabilities.isDisjoint(with: retired) })
+    }
+
     func testHostIntegrationDraftFilesWriteDependencyAndReconnectCheck() {
         var draft = HostIntegrationDraft(current: nil, agents: [:])
         XCTAssertTrue(draft.isDefault)
@@ -119,7 +138,7 @@ final class HostGrantLifecycleTests: XCTestCase {
         XCTAssertTrue(draft.checked.contains(.files))
         XCTAssertTrue(draft.checked.contains(.filesWrite))
 
-        let active = HostGrant(helperEnabled: true, features: [.statistics, .chat, .tmux, .herdr])
+        let active = HostGrant(helperEnabled: true, features: [.statistics, .chat, .tmux])
         XCTAssertTrue(draft.needsReconnect([active]), "Adding Files/Hooks beyond active grant needs reconnect")
 
         draft.toggleHelper()
@@ -159,7 +178,7 @@ final class HostGrantLifecycleTests: XCTestCase {
         XCTAssertTrue(draft.isDefault)
         draft.toggleFileAccess(); draft.toggleAgentAccess()
         XCTAssertEqual([draft.fileAccess, draft.agentAccess], [false, false])
-        XCTAssertEqual(draft.features, [.statistics, .tmux, .herdr])
+        XCTAssertEqual(draft.features, [.statistics, .tmux])
         draft.toggleFileAccess(); draft.toggleAgentAccess()
         XCTAssertTrue(draft.isDefault)
 

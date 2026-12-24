@@ -31,24 +31,6 @@ fn an_old_mux_samples_unrecorded_leader_look_is_not_known() {
     assert!(lacking[0].as_ref().is_err_and(|error| error.contains("expected uid, got process")), "{lacking:?}");
 }
 
-/// Captures from helpers before a Herdr opening carried this helper's hook endpoint (hooks.rs `shared`, from
-/// native.rs `herdr`) prepared that opening's environment with no `reserve` on `native/hooks`. A replay answers the
-/// shared endpoint's `reserve` there as not known where its row is not next, so the agent runs without hooks, as it did;
-/// a recording that reserved it serves it, and a pane's own `reserve`, where its row is next, is served as before.
-#[test]
-fn an_old_herdr_openings_unrecorded_hook_endpoint_is_not_known() {
-    let at = |section: &str, op: &str| (1, Record { args: crate::value::null().encoded(), ..row(section, op) });
-    let (prepare, lock, reserve, clock) = (|| at("native/startup", "prepare"), || at("native/herdr/restore/3/lock", "lock"), || at("native/hooks", "reserve"), || at("native/hooks", "clock"));
-    let ask = |tape: &Tape, ops: &[&str]| ops.iter().map(|op| tape.call("native/hooks", op, crate::value::null().encoded(), || unreachable!("replayed")).map(|_| ()).map_err(|error| error.to_string())).collect::<Vec<_>>();
-    let old = Tape::replay(vec![reserve(), prepare(), lock(), clock(), reserve()]);
-    let never = Err("capture's helper never asked native/hooks:reserve".to_owned());
-    assert_eq!(ask(&old, &["reserve", "reserve", "clock", "reserve"]), vec![Ok(()), never, Ok(()), Ok(())], "the old opening's endpoint is not known");
-    let new = Tape::replay(vec![prepare(), reserve(), lock(), clock()]);
-    assert_eq!(ask(&new, &["reserve", "clock"]), vec![Ok(()), Ok(())], "a recorded endpoint is served");
-    let lacking = ask(&new, &["reserve"]);
-    assert!(lacking[0].as_ref().is_err_and(|error| error.contains("expected nothing, got reserve") || error.contains("record end")), "{lacking:?}");
-}
-
 /// Captures from helpers before the SSH discovery split walked the panes at every sample (one fused `processes` row on
 /// `mux/<n>/ssh`: the panes' terminals and the processes on them). The helper now asks `terminals` whenever its scan
 /// changed and `processes` only when what could change them did, so a replay leaves an old walk it does not ask (a
@@ -213,54 +195,6 @@ fn an_old_helpers_unrecorded_child_reread_is_not_known() {
     let due = (ask(&tape, 9), ask(&tape, 7));
     tape.pass(4);
     assert_eq!((early, due, ask(&tape, 9), tape.finish().map_err(|error| error.to_string())), ((never.clone(), never.clone()), (never, Ok(())), Ok(()), Ok(())));
-}
-
-/// Caching a known nonbinary Herdr peer preserves authority when its client ends; a new account,
-/// birth, command, socket, path or connected peer still needs its recorded verification.
-#[test]
-fn an_old_authenticated_herdr_can_detach_on_each_nonbinary_request() {
-    use crate::value::{self, bytes, unsigned};
-    let authority = messages::api::SshProcess { pid: 7, executable: "/herdr".into(), seconds: 1, microseconds: 0 };
-    let peer_bytes = authority.encoded();
-    let adopt = "native/herdr/adopt/1";
-    let fact = |section: &str, op: &str, args: Vec<u8>, output: Vec<u8>| Record {
-        section: section.into(), op: op.into(), args, output, ..row(section, op)
-    };
-    let checks = |section: &str, detach: bool, change: usize| {
-        let mut process = authority.clone();
-        if change == 2 { process.seconds += 1; }
-        let sample = crate::process::encode(&crate::process::Snapshot { process, uid: if change == 1 { 502 } else { 501 }, parent: if detach { 1 } else { 42 }, foreground: if detach { 3 } else { 1 }, tty: if detach { 4294967295 } else { 99 }, group: if detach { 8 } else { 7 } });
-        let socket = value::map(vec![("socket", value::boolean(true)), ("device", unsigned(1)), ("inode", unsigned(if change == 4 { 10 } else { 9 })), ("uid", unsigned(501))]).encoded();
-        let path = bytes(if change == 5 { b"/other" } else { b"/socket" }).encoded();
-        vec![
-            fact(section, "socket", path.clone(), socket.clone()),
-            fact(section, "process", unsigned(7).encoded(), sample.clone()),
-            fact(section, "arguments", peer_bytes.clone(), value::list(vec![value::text("/herdr"), value::text(if change == 3 { "client" } else { "server" })]).encoded()),
-            fact(section, "process", unsigned(7).encoded(), sample),
-            fact(section, "uid", value::null().encoded(), unsigned(501).encoded()),
-            fact(section, "socket", path, socket),
-        ]
-    };
-    let run = |kind: &str, change: usize| {
-        let auth = format!("native/herdr/1/auth/{kind}");
-        let channel = format!("native/herdr/1/channel/{kind}");
-        let proof = checks(adopt, false, 0);
-        let redundant = checks(&auth, true, change);
-        let initial = fact(&auth, "socket", redundant[0].args.clone(), redundant[0].output.clone());
-        let mut connected = authority.clone();
-        if change == 6 { connected.pid += 1; }
-        let peer = fact(&channel, "peer", value::null().encoded(), connected.encoded());
-        let tape = Tape::replay(proof.iter().cloned().chain([initial.clone(), peer.clone()]).chain(redundant).map(|r| (0, r)).collect());
-        for r in proof.iter().chain([&initial, &peer]) { tape.call(&r.section, &r.op, r.args.clone(), || unreachable!("replayed")).unwrap(); }
-        tape.finish().map_err(|error|error.to_string())
-    };
-    for kind in ["api/4", "query/1", "input/1", "process/7/1", "read/5/1"] {
-        assert_eq!(run(kind, 0), Ok(()), "detaching preserves authenticated authority on {kind}");
-        for (change, authority) in [(1, "account"), (2, "birth"), (3, "command"), (4, "socket"), (5, "path"), (6, "peer")] {
-            assert!(run(kind, change).is_err(), "changed {authority} stays exact on {kind}");
-        }
-    }
-    assert!(run("stream/5/1", 0).is_err(), "binary observer authentication stays exact");
 }
 
 /// A command's recording made before a field was appended to its params replays: that field is not the recording's to

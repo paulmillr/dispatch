@@ -256,7 +256,7 @@ final class SpacesNavigator {
             throw TabsFailure(message: "A space is already being made on \(destination.hostName).")
         }
         defer { creatingSpace.remove(destination.host) }
-        return try await model.createSpace(on: destination.host, name: "", directory: "~", multiplexer: destination.multiplexer)
+        return try await model.createSpace(on: destination.host, name: "", directory: "~")
     }
 
     /// A space New space made (the form's Create, the quick menu): the space opens with its one shell tab on top, in
@@ -480,7 +480,7 @@ final class SpacesNavigator {
         }
     }
 
-    /// `-DispatchTabsScript "edit,done,space:herdr:app,pop,tab:herdr:app:1,pop"`: one step every 1.5 s after a
+    /// `-DispatchTabsScript "edit,done,space:tmux:app,pop,tab:tmux:app:1,pop"`: one step every 1.5 s after a
     /// 2 s start, for screen recordings that check every transition frame by frame. `agents` and `spaces` switch the
     /// tab bar (through `selectSection`); on an iPad `right:<tab>` and `down:<tab>` open a tab beside the focused pane,
     /// `pane:<n>` focuses the nth pane, `layout:<grid|twoAbove|…>` applies a layout, `merge` merges, `sidebar` hides or
@@ -599,8 +599,8 @@ private struct SpacesPresentations: ViewModifier {
             .environment(\.hostNewSpace, newSpace)
     }
 
-    /// The host sheet's + (and the iPad popover's): a space with New space's defaults on the host's shown multiplexer
-    /// (the quick menu's first entry), opened as Create's is once the sheet is gone.
+    /// The host sheet's + (and the iPad popover's): a space with New space's defaults on the host's multiplexer
+    /// (the quick menu's entry), opened as Create's is once the sheet is gone.
     private var newSpace: HostNewSpace {
         let navigator = navigator
         let destination = { (host: UUID) in NewSpaceDestination.all(navigator.model.workspaces, host: host).first }
@@ -1257,7 +1257,7 @@ struct SpacesDetachedLine: View {
 }
 
 /// M2b's line for a connected host without spaces: New space, which opens the form for this host; held, the quick
-/// menu of its multiplexers makes one at once (New space's defaults), as a row's context menu (Close, Rename) is held.
+/// menu makes one at once (New space's defaults), as a row's context menu (Close, Rename) is held.
 /// VoiceOver offers the menu's entries as actions.
 struct SpacesNewSpaceLine: View {
     let host: TabsHost

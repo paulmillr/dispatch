@@ -145,7 +145,7 @@ impl<S> Control<S> {
 const DRAIN:u64=5000;
 /// How long (ms) an input may go with none of the bytes before it or of it taken by its terminal before it ends (a Stop or
 /// an answer may wait behind it). Upstream waits on such an input without end; this is its give-up wait elsewhere (upstream
-/// helper/multiplexers/tmux/src/close.rs:19 `WAIT`, helper/multiplexers/herdr/src/observe.rs:32 `LONGEST`), well past a busy
+/// helper/multiplexers/tmux/src/close.rs:19 `WAIT`), well past a busy
 /// agent not reading for a while (`DRAIN` only delays a key, it never fails one). An input still moving never ends by it.
 const STALL:u64=30_000;
 const POLL:u64=10;
@@ -352,7 +352,6 @@ impl Backend {
             if let mux::Body::Backend(backend) = &node.body {
                 let capability = match backend.kind.as_str() {
                     "tmux" => api::permission_capability_names::TMUX_PANE,
-                    "herdr" => api::permission_capability_names::HERDR_RPC,
                     "native" => return Some(true),
                     _ => return None,
                 };
@@ -835,7 +834,7 @@ impl Backend {
         let modes=&pane.term.frame().display.modes;let keyboard=term::Keyboard::default();
         let key=|key|term::key(&term::KeyEvent{key,action:term::Action::Press,mods:term::Mods(0),consumed:term::Mods(0),text:String::new(),composing:false,base:None},modes,&keyboard);
         let input=pending.input.pop_front().ok_or(io::ErrorKind::InvalidData)?;
-        pending.settle=match &input {Input::Paste(text) if kind=="tmux"=>if live.value.key=="codex"&&["/exit","/quit"].contains(&text.as_str()){100}else{300},Input::Paste(_)if kind=="herdr"=>300,_=>0};
+        pending.settle=match &input {Input::Paste(text) if kind=="tmux"=>if live.value.key=="codex"&&["/exit","/quit"].contains(&text.as_str()){100}else{300},_=>0};
         pending.drain=(matches!(input,Input::Paste(_))&&kind=="native").then_some(now.saturating_add(DRAIN));pending.settled=false;
         let bytes=match &input {
             Input::Paste(text)=>term::paste(text.as_bytes(),modes),Input::Key(value)=>key(*value),Input::Raw(bytes)=>bytes.clone(),
@@ -848,16 +847,8 @@ impl Backend {
         self.sent=self.sent.checked_add(1).ok_or(io::ErrorKind::InvalidInput)?;pending.token=self.sent;pending.length=bytes.len();pending.wait=None;pending.result=None;pending.moved=now;pending.left=usize::MAX;
         let args=value::map(vec![("token",value::unsigned(pending.token)),("bytes",value::bytes(&bytes))]).encoded();
         self.tape.call(&section,"input",args,||Ok(Vec::new()))?;
-        pending.rpc=false;
-        if kind=="herdr" {
-            let intent=match &input {Input::Paste(text)=>Some(crate::native::HerdrInput::Paste(text)),Input::Key(key)=>Some(crate::native::HerdrInput::Key(*key)),_=>None};
-            if let Some(intent)=intent {
-                pending.rpc=native.herdr.as_mut().ok_or(io::ErrorKind::NotFound)?.input(self.source,pending.token,pending.pane,&pending.binding.process,intent)?;
-                if !pending.rpc{return Err(io::ErrorKind::NotFound.into())}
-            }
-        }
         let pane=native.panes.get_mut(&pending.pane).ok_or(io::ErrorKind::NotFound)?;
-        if !pending.rpc{pane.input(self.source,pending.token,bytes);}pane.leases+=1;Ok(())
+        pane.input(self.source,pending.token,bytes);pane.leases+=1;Ok(())
     }
 
     fn forget(&mut self,key:&str,ended:&[api::SshProcess]) {
@@ -866,7 +857,7 @@ impl Backend {
     }
 
     /// When the first input in flight ends if its terminal takes nothing more of it (`STALL`).
-    pub(super) fn stall(&self)->Option<u64>{self.written.values().filter(|pending|!pending.rpc).map(|pending|pending.moved.saturating_add(STALL)).min()}
+    pub(super) fn stall(&self)->Option<u64>{self.written.values().map(|pending|pending.moved.saturating_add(STALL)).min()}
     /// Ending chats nothing is in flight to any more.
     pub(super) fn settled(&self)->Vec<u32> {self.ending.iter().copied().filter(|chat|!self.written.values().any(|pending|pending.chat==*chat)).collect()}
 
@@ -975,11 +966,7 @@ impl Backend {
         // Their submissions' results went out in an earlier pass (Chat publishes a pass's state before its results).
         let settled=self.settled();self.ending.retain(|chat|!settled.contains(chat));self.expire(settled);
         let withdrawn = self.live.iter().filter_map(|(&chat, live)| {
-            // Herdr can lose its server while the agent's OS process survives. Its retained
-            // tree/history is not a live chat route; do not wait for process discovery to kill it.
-            let lost=self.native.as_ref().is_some_and(|owner|{let native=owner.borrow();native.herdr.as_ref().is_some_and(|herdr|
-                herdr.backend(live.binding.terminal,&native.model).is_some_and(|backend|herdr.offline(backend)==Some(false)))});
-            (!live.retired&&(lost||self.permitted(live.binding.terminal)==Some(false))).then_some(chat)
+            (!live.retired&&self.permitted(live.binding.terminal)==Some(false)).then_some(chat)
         }).collect();
         self.expire(withdrawn);
         self.prepared(now)?;
@@ -1170,8 +1157,6 @@ impl Backend {
         self.deliver(events);
         let inputs=self.codex.as_mut().map_or(Vec::new(),|codex|codex.inputs());
         for input in inputs {if let Err(error)=self.input(input.call,input.chat,input.value,Some(crate::parts::permission::required("chat.send")),now){if let Some(codex)=&mut self.codex{codex.written(input.call,api::ChatSent{written:false,uncertain:false,reason:Some(error.to_string())});}}}
-        let delivered=self.native.as_ref().and_then(|owner|owner.borrow_mut().herdr.as_mut().map(|herdr|herdr.inputs(self.source))).unwrap_or_default();
-        for (token,result) in delivered {if let Some(pending)=self.written.values_mut().find(|pending|pending.rpc&&pending.token==token){pending.result=Some(result);}}
         let mut events=Vec::new();let mut receipts=Vec::new();
         for (call,mut pending) in std::mem::take(&mut self.written) {
             let (complete,ended,partial)=self.native.as_ref().map_or((false,true,false),|owner|{
@@ -1179,9 +1164,6 @@ impl Backend {
                 (pane.is_some_and(|p|p.written.get(&self.source).is_some_and(|token|*token>=pending.token)),
                  pane.is_none_or(|p|p.eof||p.ended.is_some()),pane.and_then(|p|p.remaining(self.source,pending.token)).map_or(pending.length>0,|left|left<pending.length))
             });
-            let (complete,ended,partial)=if pending.rpc {
-                (pending.result.as_ref().is_some_and(Result::is_ok),pending.result.as_ref().is_some_and(Result::is_err),pending.result.as_ref().is_some_and(|result|result.as_ref().is_err_and(|error|error.code=="uncertain")))
-            }else{(complete,ended,partial)};
             let mut stuck=false;
             if !complete&&!ended&&!pending.rpc&&let Some(owner)=&self.native {
                 let mut native=owner.borrow_mut();let pane=native.panes.get_mut(&pending.pane);

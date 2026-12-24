@@ -5,7 +5,7 @@ import SwiftUI
 // pictures take the terminal's own colours (ChatThemeStore), the rest the sheet's (SSHIntegrationConsent's style).
 
 enum Onboarding {
-    /// The steps the footer names, in order: what to type for Chat, for tmux, herdr and SSH, then the choices.
+    /// The steps the footer names, in order: what to type for Chat, for tmux and SSH, then the choices.
     static let steps = [("text.bubble", "Chat"), ("square.split.2x1", "Tabs"), ("laptopcomputer", "Prefs")]
 
     @MainActor static func sheetFont(_ size: CGFloat, bold: Bool = false) -> Font { Font(AppFont.native(size: size, semibold: bold)) }
@@ -142,13 +142,13 @@ enum Onboarding {
         }
     }
 
-    /// Page 2: the commands that open tmux and herdr as tabs and spaces, and that SSH works the same way.
+    /// Page 2: the commands that open tmux windows as tabs, and that SSH works the same way.
     struct TabsPage: View {
         var body: some View {
             let theme = ChatThemeStore.shared.current
             VStack(alignment: .leading, spacing: 12) {
-                Text("Start tmux or herdr in any tab:").font(sheetFont(12)).foregroundStyle(Chrome.ink)
-                HStack(spacing: 8) { command("tmux -CC"); command("tmux -CC attach"); command("herdr") }
+                Text("Start tmux in any tab:").font(sheetFont(12)).foregroundStyle(Chrome.ink)
+                HStack(spacing: 8) { command("tmux -CC"); command("tmux -CC attach") }
                 beforeAfter {
                     picture { prompt("tmux -CC attach").font(AppFont.sourceCodePro(size: 10.5)).padding(9) }
                 } after: {
@@ -168,7 +168,7 @@ enum Onboarding {
                         }
                     }
                 }
-                Text("tmux windows open as tabs, herdr workspaces as spaces.").font(sheetFont(11.5)).foregroundStyle(Chrome.ink.opacity(0.85))
+                Text("tmux windows open as tabs, sessions as spaces.").font(sheetFont(11.5)).foregroundStyle(Chrome.ink.opacity(0.85))
                 HStack(spacing: 7) {
                     Image(systemName: "network").font(.system(size: 10, weight: .medium)).foregroundStyle(Chrome.accent).frame(width: 16)
                     Text("Works over ssh too: Dispatch asks once to upload its helper. Keep Agent hooks checked for Chat there.")

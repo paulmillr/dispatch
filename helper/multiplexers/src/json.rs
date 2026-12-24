@@ -1,4 +1,4 @@
-//! JSON for herdr's lines: a reader that lays a document out as one flat list of nodes in document order (no
+//! JSON for tmux window options and process facts: a reader that lays a document out as one flat list of nodes in document order (no
 //! allocation per container; strings stay in the input unless they hold escapes), and string quoting for writing.
 use crate::{Error, simd};
 
@@ -72,7 +72,7 @@ pub fn parse_with<F: Fn(&[u8], u8, u8) -> Option<usize>>(
     if text.len() >= NONE as usize {
         return Err(Error::Malformed);
     }
-    // Compact JSON holds a node per 8 bytes or more (herdr snapshots: 8.4): one allocation for most documents.
+    // Compact JSON holds a node per 8 bytes or more: one allocation for most documents.
     let mut nodes = Vec::with_capacity(text.len() / 6 + 4);
     let mut decoded = Vec::new();
     let (mut open, mut object, mut depth) = (NONE, false, 0);
@@ -80,7 +80,7 @@ pub fn parse_with<F: Fn(&[u8], u8, u8) -> Option<usize>>(
     'value: loop {
         match *text.get(at).ok_or(Error::Malformed)? {
             first @ (b'{' | b'[') => {
-                // Callers walk documents recursively (herdr's layouts): this bounds their stack.
+                // Callers walk documents recursively: this bounds their stack.
                 if depth == 64 {
                     return Err(Error::Malformed);
                 }

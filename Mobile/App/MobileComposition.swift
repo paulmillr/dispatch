@@ -216,13 +216,6 @@ final class MobileComposition {
         // Pull to refresh: the links answer, then every host's rows are read again (the links alone say nothing new
         // about an agent whose thread is not open).
         tabs.refresh = { await hosts.refresh(); await conversations.refreshAll() }
-        // New space on a multiplexer the host does not show: the host follows it from now on, as Edit host's choice.
-        tabs.follow = { id, name in
-            guard var record = hosts.session(id)?.host,
-                  let preference = HostRecord.MultiplexerPreference(rawValue: name), record.multiplexer != preference else { return }
-            record.multiplexer = preference
-            hosts.update(record)
-        }
         tabs.needsYouCount = { excluding in
             let here = excluding.flatMap { tabs.tab($0) }.map { tabs.urgency(of: $0) == .needsYou } ?? false
             return max(0, conversations.needsYouCount - (here ? 1 : 0))
@@ -236,7 +229,6 @@ final class MobileComposition {
         let route: UInt64?
         let topology: Mux.Tree?
         let live: Bool
-        let switching: Bool
         let following: String?
         let home: String?
         let sameMachine: String?
@@ -275,7 +267,6 @@ final class MobileComposition {
             let sameMachine = duplicates[session.id]
             let signature = Signature(record: session.host, link: session.link, mode: session.mode, route: session.route,
                                       topology: session.topology, live: session.topologyIsLive,
-                                      switching: session.switchingMultiplexer,
                                       following: session.following, home: session.machine?.account?.home,
                                       sameMachine: sameMachine, shells: session.shells.tabs)
             if synced[session.id] != signature {
@@ -590,9 +581,8 @@ final class MobileComposition {
     static func input(_ session: HostSession) -> TabsHostInput {
         let record = session.host
         let host = TabsHost(session)
-        let override = record.multiplexer == .automatic ? nil : record.multiplexer.rawValue
         return TabsHostInput(host: host, route: session.route, topology: session.topology,
-                             multiplexer: session.following ?? override, mode: tabsMode(session), shells: session.shells.tabs)
+                             multiplexer: session.following, mode: tabsMode(session), shells: session.shells.tabs)
     }
 
     /// The mode Spaces lists a host in: its connection's, else plain when the host's Helper switch is off (its next
@@ -955,7 +945,7 @@ extension TabsHost {
                   home: session.machine?.account?.home, loginHome: session.machine?.account?.loginHome,
                   state: SpacesHostState(session.link), order: record.order,
                   // A plain connection's Shell space is this connection's own: live, not stale.
-                  live: (session.topologyIsLive || session.isPlain) && !session.switchingMultiplexer,
+                  live: session.topologyIsLive || session.isPlain,
                   multiplexer: session.spacesMultiplexer, plain: session.plainSSH,
                   files: record.files, reconnecting: Self.reconnecting(session.link), offlineSince: Self.offlineSince(session))
     }

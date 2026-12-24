@@ -52,7 +52,7 @@ os.chmod(path, 0o600)
 """, public)
         host_key = remote("cat", "/etc/ssh/ssh_host_ed25519_key.pub", capture_output=True, text=True).stdout.strip()
         user = remote("id", "-un", capture_output=True, text=True).stdout.strip()
-        remote("sh", "-c", "uname -s; herdr --version; tmux -V")
+        remote("sh", "-c", "uname -s; tmux -V")
         with runner.ssh_bridge(args.vm, vm["sshAddress"], vm["sshLocalPort"]) as (gateway, port):
             options = ["-F", "/dev/null", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes",
                        "-o", "UserKnownHostsFile=" + client + "/known_hosts", "-i", client + "/key", "-p", str(port),

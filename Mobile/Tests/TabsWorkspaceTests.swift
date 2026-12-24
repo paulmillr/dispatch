@@ -18,12 +18,12 @@ final class TabsWorkspaceTests: RecordedCase {
         clock.advance(60)
         workspace.update(host: TabsFixtures.host)
         workspace.apply(TabsFixtures.app(devName: "server", extraTab: true).topology)
-        XCTAssertNil(workspace.tab("herdr:app:2")?.activity, "renamed while the phone was away")
-        XCTAssertNil(workspace.tab("herdr:app:4")?.activity, "made while the phone was away")
+        XCTAssertNil(workspace.tab("tmux:app:2")?.activity, "renamed while the phone was away")
+        XCTAssertNil(workspace.tab("tmux:app:4")?.activity, "made while the phone was away")
         clock.advance(60)
         workspace.apply(TabsFixtures.app(devName: "build", extraTab: true).topology)
         let seen = clock.now
-        XCTAssertEqual(workspace.tab("herdr:app:2")?.activity, seen, "renamed between two live snapshots")
+        XCTAssertEqual(workspace.tab("tmux:app:2")?.activity, seen, "renamed between two live snapshots")
 
         let first: UInt64 = 1, second: UInt64 = 2
         workspace.connect(first)
@@ -32,9 +32,9 @@ final class TabsWorkspaceTests: RecordedCase {
         workspace.connect(nil)
         workspace.connect(second)
         workspace.apply(TabsFixtures.app(backend: 3, first: 900, devName: "deploy", extraTab: true, focus: 0).topology)
-        XCTAssertEqual(workspace.tab("herdr:app:2")?.activity, seen, "renamed while reconnecting")
+        XCTAssertEqual(workspace.tab("tmux:app:2")?.activity, seen, "renamed while reconnecting")
 
-        // Another multiplexer followed: its tabs were there all along, none of them is new.
+        // Another server followed: its tabs were there all along, none of them is new.
         workspace.remove(backend: 3)
         let tmux = TopologySketch(backend: 4, first: 1200, spaces: [
             .init(key: "tmux:work", name: "work", tabs: [.init(key: "tmux:work:@1", name: "vim", panes: [.init(key: "%1", cwd: "/srv")])]),
@@ -48,7 +48,7 @@ final class TabsWorkspaceTests: RecordedCase {
     func testUnchangedNodesAreNotInvalidated() {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app().topology)
-        let claude = workspace.tab("herdr:app:1")!, docs = workspace.space("herdr:docs")!
+        let claude = workspace.tab("tmux:app:1")!, docs = workspace.space("tmux:docs")!
         let invalidated = Invalidations()
         withObservationTracking {
             _ = (claude.name, claude.panes, claude.activePane, claude.activity, claude.node, claude.space)
@@ -58,7 +58,7 @@ final class TabsWorkspaceTests: RecordedCase {
         // Another tab is renamed: only that tab changes.
         workspace.apply(TabsFixtures.app(devName: "server").topology)
         XCTAssertEqual(invalidated.names, [])
-        XCTAssertEqual(workspace.tab("herdr:app:2")?.name, "server")
+        XCTAssertEqual(workspace.tab("tmux:app:2")?.name, "server")
     }
 
     /// A changed node updates in place and counts as activity; a reconnect's new node ids keep the objects (by key).
@@ -66,18 +66,18 @@ final class TabsWorkspaceTests: RecordedCase {
         let clock = TestClock()
         let workspace = TabsFixtures.workspace(now: { clock.now })
         workspace.apply(TabsFixtures.app().topology)
-        let dev = workspace.tab("herdr:app:2")!
+        let dev = workspace.tab("tmux:app:2")!
         XCTAssertNil(dev.activity, "the first snapshot says nothing about when a tab last changed")
         clock.advance(60)
         workspace.apply(TabsFixtures.app(devName: "server").topology)
-        XCTAssertTrue(workspace.tab("herdr:app:2") === dev)
+        XCTAssertTrue(workspace.tab("tmux:app:2") === dev)
         XCTAssertEqual(dev.name, "server")
         XCTAssertEqual(dev.activity, clock.now)
         let old = dev.node
         workspace.apply(TabsFixtures.app(backend: 1, first: 500, devName: "server").topology)
-        XCTAssertTrue(workspace.tab("herdr:app:2") === dev)
+        XCTAssertTrue(workspace.tab("tmux:app:2") === dev)
         XCTAssertNotEqual(dev.node, old)
-        XCTAssertEqual(dev.node, TabsFixtures.app(first: 500).ids["herdr:app:2"])
+        XCTAssertEqual(dev.node, TabsFixtures.app(first: 500).ids["tmux:app:2"])
     }
 
     /// A tab that appears while the host is listed is new: its time is now.
@@ -87,24 +87,24 @@ final class TabsWorkspaceTests: RecordedCase {
         workspace.apply(TabsFixtures.app().topology)
         clock.advance(30)
         workspace.apply(TabsFixtures.app(extraTab: true).topology)
-        XCTAssertEqual(workspace.tab("herdr:app:4")?.activity, clock.now)
-        XCTAssertEqual(workspace.space("herdr:app")?.tabs.count, 4)
-        XCTAssertEqual(workspace.space("herdr:app")?.activity, clock.now)
+        XCTAssertEqual(workspace.tab("tmux:app:4")?.activity, clock.now)
+        XCTAssertEqual(workspace.space("tmux:app")?.tabs.count, 4)
+        XCTAssertEqual(workspace.space("tmux:app")?.activity, clock.now)
     }
 
     /// Detached nodes are running but dismissed on this connection: they leave the lists.
     func testDetachedNodesAreHidden() {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app(detachDev: true).topology)
-        XCTAssertNil(workspace.tab("herdr:app:2"))
-        XCTAssertEqual(workspace.space("herdr:app")?.tabs.map(\.name), ["claude", "zsh"])
+        XCTAssertNil(workspace.tab("tmux:app:2"))
+        XCTAssertEqual(workspace.space("tmux:app")?.tabs.map(\.name), ["claude", "zsh"])
     }
 
     /// The pane switcher's pick wins over the server's focus while the pane exists.
     func testPickedPaneWinsWhileItExists() throws {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app(focus: 1).topology)
-        let zsh = try XCTUnwrap(workspace.tab("herdr:app:3"))
+        let zsh = try XCTUnwrap(workspace.tab("tmux:app:3"))
         XCTAssertEqual(zsh.activePane?.key, "p:zsh2")
         zsh.pick(zsh.panes[0])
         workspace.apply(TabsFixtures.app(focus: 1).topology)
@@ -119,51 +119,37 @@ final class TabsWorkspaceTests: RecordedCase {
     func testAgentBindingMakesAChatTab() throws {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app().topology)
-        XCTAssertTrue(try XCTUnwrap(workspace.tab("herdr:app:1")).isChat)
-        XCTAssertNotNil(workspace.tab("herdr:app:1")?.agentPane?.chat)
-        XCTAssertFalse(try XCTUnwrap(workspace.tab("herdr:app:3")).isChat)
-        XCTAssertEqual(TabSegment.initial(for: workspace.tab("herdr:app:1")!), .chat)
-        XCTAssertEqual(TabSegment.initial(for: workspace.tab("herdr:app:3")!), .terminal)
+        XCTAssertTrue(try XCTUnwrap(workspace.tab("tmux:app:1")).isChat)
+        XCTAssertNotNil(workspace.tab("tmux:app:1")?.agentPane?.chat)
+        XCTAssertFalse(try XCTUnwrap(workspace.tab("tmux:app:3")).isChat)
+        XCTAssertEqual(TabSegment.initial(for: workspace.tab("tmux:app:1")!), .chat)
+        XCTAssertEqual(TabSegment.initial(for: workspace.tab("tmux:app:3")!), .terminal)
     }
 
     /// A program name tells a shell at its prompt from a running program; a renamed window says nothing.
     func testProgramComesFromUnrenamedWindows() {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app().topology)
-        XCTAssertEqual(workspace.tab("herdr:app:3")?.program, "zsh")
-        XCTAssertEqual(workspace.tab("herdr:app:3")?.atShell, true)
-        XCTAssertNil(workspace.tab("herdr:app:2")?.program)
+        XCTAssertEqual(workspace.tab("tmux:app:3")?.program, "zsh")
+        XCTAssertEqual(workspace.tab("tmux:app:3")?.atShell, true)
+        XCTAssertNil(workspace.tab("tmux:app:2")?.program)
         XCTAssertTrue(MobileTab.isShell("-zsh"))
         XCTAssertFalse(MobileTab.isShell("pnpm"))
     }
 
-    /// The Mac's automatic tab names: a renamed tab keeps its name, an agent's tab takes its conversation title, and a
-    /// herdr tab numbered by position shows its pane's name, else its folder.
+    /// The Mac's automatic tab names: a renamed tab keeps its name, an agent's tab takes its conversation title, and tmux
+    /// names an unrenamed window after its program: that name stays, whatever its pane says.
     func testTabsAreNamedAsTheMacNamesThem() {
-        var host = TabsFixtures.host
-        host.multiplexer = "herdr"
-        let workspace = MobileWorkspace(host: host, activity: TabActivityStore())
-        workspace.apply(TopologySketch(spaces: [.init(key: "herdr:w", name: "w", tabs: [
-            .init(key: "herdr:w:1", name: "1", panes: [.init(key: "p:1", name: "vim", cwd: "/Users/alex/src/app")]),
-            .init(key: "herdr:w:2", name: "2", panes: [.init(key: "p:2", name: "", cwd: "/Users/alex/src/docs")]),
-            .init(key: "herdr:w:3", name: "notes", renamed: true, panes: [.init(key: "p:3", name: "zsh", cwd: "/Users/alex")]),
-            .init(key: "herdr:w:4", name: "4", panes: [.init(key: "p:4", name: "", cwd: "/Users/alex")]),
+        let workspace = TabsFixtures.workspace()
+        workspace.apply(TopologySketch(spaces: [.init(key: "tmux:w", name: "w", tabs: [
+            .init(key: "tmux:w:1", name: "vim", panes: [.init(key: "p:1", name: "notes.md", cwd: "/Users/alex/src/app")]),
+            .init(key: "tmux:w:2", name: "notes", renamed: true, panes: [.init(key: "p:2", name: "zsh", cwd: "/Users/alex")]),
+            .init(key: "tmux:w:3", name: "2", panes: [.init(key: "p:3", name: "zsh", cwd: "/Users/alex")]),
         ])]).topology)
-        let homes = host.homes
-        XCTAssertEqual(workspace.tab("herdr:w:1")?.label(conversation: nil, homes: homes), "vim")
-        XCTAssertEqual(workspace.tab("herdr:w:2")?.label(conversation: nil, homes: homes), "docs")
-        XCTAssertEqual(workspace.tab("herdr:w:3")?.label(conversation: "Fix the build", homes: homes), "notes")
-        XCTAssertEqual(workspace.tab("herdr:w:4")?.label(conversation: nil, homes: homes), "~")
-        XCTAssertEqual(workspace.tab("herdr:w:1")?.label(conversation: "Fix the build", homes: homes), "Fix the build")
-        // The attached terminal's own title, as the Mac's pane label reads it: a shell's prompt title names the folder.
-        XCTAssertEqual(workspace.tab("herdr:w:1")?.label(conversation: nil, homes: homes, paneTitle: "~/src/app"), "app")
-        XCTAssertEqual(workspace.tab("herdr:w:1")?.label(conversation: nil, homes: homes, paneTitle: "vim notes.md"), "vim notes.md")
-        // A pane named after Dispatch's launcher shows its agent, as a launcher-named tmux window does (and on the Mac).
-        XCTAssertEqual(workspace.tab("herdr:w:1")?.label(conversation: nil, homes: homes, paneTitle: "dispatch-helper", agent: "claude"), "claude")
-        // tmux names an unrenamed window after its program: that name stays.
-        let tmux = TabsFixtures.workspace()
-        tmux.apply(TabsFixtures.app().topology)
-        XCTAssertEqual(tmux.tab("herdr:app:3")?.label(conversation: nil, homes: homes), "zsh")
+        XCTAssertEqual(workspace.tab("tmux:w:1")?.label(conversation: nil), "vim")
+        XCTAssertEqual(workspace.tab("tmux:w:1")?.label(conversation: "Fix the build"), "Fix the build")
+        XCTAssertEqual(workspace.tab("tmux:w:2")?.label(conversation: "Fix the build"), "notes")
+        XCTAssertEqual(workspace.tab("tmux:w:3")?.label(conversation: nil), "2", "a program's name, though it reads as a number")
     }
 
     /// A tmux window named after Dispatch's launcher (`claude` typed in a Dispatch shell runs `dispatch-helper launch
@@ -176,13 +162,12 @@ final class TabsWorkspaceTests: RecordedCase {
         ])])
         let workspace = TabsFixtures.workspace()
         workspace.apply(sketch.topology)
-        let homes = TabsFixtures.host.homes
         let tab = try XCTUnwrap(workspace.tab("tmux:s:@1"))
         XCTAssertEqual(TabNaming.agent(named: [nil, tab.panes.first?.name, tab.name]), "claude", "from the pane's title")
-        XCTAssertEqual(tab.label(conversation: nil, homes: homes, agent: "claude"), "claude")
-        XCTAssertEqual(tab.label(conversation: "Fix the build", homes: homes, agent: "claude"), "Fix the build")
-        XCTAssertEqual(tab.label(conversation: nil, homes: homes), "dispatch-helper")
-        XCTAssertEqual(workspace.tab("tmux:s:@2")?.label(conversation: nil, homes: homes, agent: "claude"), "dispatch-helper")
+        XCTAssertEqual(tab.label(conversation: nil, agent: "claude"), "claude")
+        XCTAssertEqual(tab.label(conversation: "Fix the build", agent: "claude"), "Fix the build")
+        XCTAssertEqual(tab.label(conversation: nil), "dispatch-helper")
+        XCTAssertEqual(workspace.tab("tmux:s:@2")?.label(conversation: nil, agent: "claude"), "dispatch-helper")
         let window = try XCTUnwrap(sketch.topology.nodes[try XCTUnwrap(sketch.ids["tmux:s:@1"])])
         XCTAssertEqual(ChatConversations.name(tab: window, in: sketch.topology, title: nil, agent: "claude"), "claude")
         XCTAssertEqual(ChatConversations.name(tab: window, in: sketch.topology, title: "Fix the build", agent: "claude"), "Fix the build")
@@ -197,12 +182,11 @@ final class TabsWorkspaceTests: RecordedCase {
         ])])
         let workspace = TabsFixtures.workspace()
         workspace.apply(sketch.topology)
-        let homes = TabsFixtures.host.homes
         let launched = try XCTUnwrap(workspace.tab("tmux:s:@1"))
-        XCTAssertEqual(launched.label(conversation: "Fix the build", homes: homes, agent: "claude"), "Fix the build")
-        XCTAssertEqual(launched.label(conversation: nil, homes: homes, agent: "claude"), "claude")
-        XCTAssertEqual(launched.label(conversation: "Fix the build", homes: homes, agent: "codex"), "claude", "another agent's name")
-        XCTAssertEqual(workspace.tab("tmux:s:@2")?.label(conversation: "Fix the build", homes: homes, agent: "claude"), "notes")
+        XCTAssertEqual(launched.label(conversation: "Fix the build", agent: "claude"), "Fix the build")
+        XCTAssertEqual(launched.label(conversation: nil, agent: "claude"), "claude")
+        XCTAssertEqual(launched.label(conversation: "Fix the build", agent: "codex"), "claude", "another agent's name")
+        XCTAssertEqual(workspace.tab("tmux:s:@2")?.label(conversation: "Fix the build", agent: "claude"), "notes")
         let window = try XCTUnwrap(sketch.topology.nodes[try XCTUnwrap(sketch.ids["tmux:s:@1"])])
         XCTAssertEqual(ChatConversations.name(tab: window, in: sketch.topology, title: "Fix the build", agent: "claude"), "Fix the build")
         XCTAssertEqual(ChatConversations.name(tab: window, in: sketch.topology, title: nil, agent: "claude"), "claude")
@@ -210,7 +194,7 @@ final class TabsWorkspaceTests: RecordedCase {
         XCTAssertEqual(ChatConversations.name(tab: named, in: sketch.topology, title: "Fix the build", agent: "claude"), "notes")
     }
 
-    /// Two backends on one host (herdr and tmux) list side by side; removing one leaves the other.
+    /// Two backends on one host (two tmux servers) list side by side; removing one leaves the other.
     func testBackendsMergeAndLeave() {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app(backend: 1).topology)
@@ -232,7 +216,7 @@ final class TabsWorkspaceTests: RecordedCase {
         workspace.apply(sketch.topology)
         clock.advance(5)
         workspace.noteActivity(terminal: sketch.ids["p:zsh2"]!)
-        XCTAssertEqual(workspace.tab("herdr:app:3")?.activity, clock.now)
+        XCTAssertEqual(workspace.tab("tmux:app:3")?.activity, clock.now)
     }
 
     /// Times survive the app: the store writes them to the cache database and reads them back.
@@ -246,7 +230,7 @@ final class TabsWorkspaceTests: RecordedCase {
         XCTAssertEqual(reread.date(host: TabsFixtures.host.id, key: "p:dev"), date)
         let workspace = TabsFixtures.workspace(store: reread)
         workspace.apply(TabsFixtures.app().topology)
-        XCTAssertEqual(workspace.tab("herdr:app:2")?.activity, date)
+        XCTAssertEqual(workspace.tab("tmux:app:2")?.activity, date)
     }
 
     /// The store keeps at most its limit per host, the newest.
@@ -336,8 +320,8 @@ final class TabsReconnectTests: RecordedCase {
         XCTAssertEqual(workspace.tabs.count, tabs.count, "the old connection's view gave way")
         XCTAssertTrue(zip(workspace.tabs, tabs).allSatisfy { $0 === $1 })
         XCTAssertTrue(zip(workspace.spaces, spaces).allSatisfy { $0 === $1 })
-        XCTAssertEqual(workspace.space("herdr:app")?.backend, 9)
-        XCTAssertEqual(workspace.tab("herdr:app:1")?.panes.first?.id, reconnected.ids["p:claude"])
+        XCTAssertEqual(workspace.space("tmux:app")?.backend, 9)
+        XCTAssertEqual(workspace.tab("tmux:app:1")?.panes.first?.id, reconnected.ids["p:claude"])
     }
 
     /// Persisted times are by host and pane key, so they apply to the next connection's ids.
@@ -351,7 +335,7 @@ final class TabsReconnectTests: RecordedCase {
         let seen = clock.now
         let next = TabsFixtures.workspace(now: { clock.now }, store: store)
         next.apply(TabsFixtures.app(backend: 5, first: 800, devName: "server").topology)
-        XCTAssertEqual(next.tab("herdr:app:2")?.activity, seen)
+        XCTAssertEqual(next.tab("tmux:app:2")?.activity, seen)
     }
 }
 

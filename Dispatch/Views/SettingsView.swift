@@ -25,17 +25,6 @@ struct SettingsView: View {
     /// Search: what is typed in the title bar's field; while not empty, the page lists the settings that match.
     @State private var query = ""
     @State private var resettingSSH = false
-    /// Multiplexers whose terminal-started sessions can open as spaces, by the helper's name
-    /// (the legacy route's fixed pair until its removal).
-    private var multiplexers: [String] {
-        Self.multiplexers(local: TerminalRuntime.shared.helpers[.local].map { $0.multiplexers.filter(\.external).map(\.name) })
-    }
-    /// Tmux and herdr always, as in 0.1.9: the switch also decides for the hosts' sessions, whatever this Mac has
-    /// installed. `local`: those this Mac's helper names (nil: no helper yet); another it names comes after.
-    static func multiplexers(local: [String]?) -> [String] {
-        let known = ["tmux", "herdr"]
-        return known + (local ?? []).filter { !known.contains($0) }
-    }
     @State private var draft = Preferences()
     @State private var error: String?
     @State private var keyError: String?
@@ -46,7 +35,6 @@ struct SettingsView: View {
     @State private var fonts: [String] = []
     @State private var agentsExpanded = false
     @State private var filesOptionsExpanded = false
-    @State private var multiplexersExpanded = false
     @State private var remoteHelperExpanded = false
     @State private var dictationExpanded = false
     @State private var appearanceExpanded = false
@@ -660,7 +648,7 @@ struct SettingsView: View {
         try? TerminalRuntime.shared.apply(TerminalRuntime.shared.preferences)
     }
 
-    /// Whole features, each with its options: Chat mode and its agents, tmux and herdr sessions as spaces, files mode
+    /// Whole features, each with its options: Chat mode and its agents, tmux sessions as spaces, files mode
     /// and git, attention notifications, the remote helper, and dictation.
     private var featureSettings: some View {
         VStack(spacing: 8) {
@@ -702,17 +690,9 @@ struct SettingsView: View {
                 Text(chatError).font(typography, .body).foregroundStyle(.red).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // One switch for every multiplexer: on while any is, and it turns them all on or off.
-            integrationCard("Tmux & herdr", detail: "open sessions as native spaces with tmux -CC or herdr",
-                            enabled: Binding(get: { multiplexers.contains { draft.spaces[on: $0] } },
-                                             set: { on in for name in multiplexers { draft.spaces[on: name] = on } }),
-                            fold: Fold(title: "Multiplexers", changed: changed { preferences in multiplexers.map { preferences.spaces[on: $0] } },
-                                       isExpanded: $multiplexersExpanded)) {
-                ForEach(multiplexers, id: \.self) { name in
-                    cardOption(name, detail: sessionDetail(name), detailBelow: true) {
-                        settingToggle("Open \(name) sessions as spaces", isOn: $draft.spaces[on: name])
-                    }
-                }
+            // Always offered: the switch also decides for the hosts' sessions, whatever this Mac has installed.
+            integrationCard("Tmux", detail: "open sessions as native spaces with tmux -CC or tmux -CC attach",
+                            enabled: $draft.spaces[on: "tmux"]) {
                 Text("The tab that started a session closes once it opens as a space.")
                     .font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 7)
@@ -787,7 +767,7 @@ struct SettingsView: View {
     /// The helper Dispatch uploads to SSH hosts for stats, files and remote chat; off, hosts connect over plain SSH.
     /// Without Auto-confirm, a new host asks which features to allow; with it, the helper gets the defaults except UDP.
     private var remoteHelperSettings: some View {
-        integrationCard("Remote helper", detail: "for Chat, Files, herdr and stats on SSH hosts · uploads to ~/.dispatch",
+        integrationCard("Remote helper", detail: "for Chat, Files, tmux and stats on SSH hosts · uploads to ~/.dispatch",
                         privacy: "On each SSH host the helper can see processes, files you can read, agent transcripts and Git, as features allow.",
                         enabled: $draft.enableHostDetection,
                         fold: Fold(title: "Options", changed: changed { [$0.autoGrantNewHosts, $0.autoReconnectSSH, $0.moshServerNetworkTimeout] },
@@ -975,7 +955,7 @@ struct SettingsView: View {
                 .onSubmit(commitStartup)
                 .onDisappear(perform: commitStartup)
                 .accessibilityIdentifier("settings-startup-command")
-                .help("Typed at the first prompt of new local tabs, as if you had. SSH, tmux and herdr tabs are left alone. Saved as you leave the field.")
+                .help("Typed at the first prompt of new local tabs, as if you had. SSH and tmux tabs are left alone. Saved as you leave the field.")
         }
     }
 
@@ -1060,7 +1040,7 @@ struct SettingsView: View {
     }
 
     /// What new local tabs run: the login shell, or a command typed under Custom….
-    /// SSH, tmux and herdr tabs keep their own.
+    /// SSH and tmux tabs keep their own.
     @ViewBuilder private var shellOption: some View {
         let login = "Login shell" + (System.machine.launch.shell.map { " (\(($0 as NSString).lastPathComponent))" } ?? "")
         let custom = customShell != nil || !draft.shell.isEmpty
@@ -1124,7 +1104,7 @@ struct SettingsView: View {
                     dropdown("Prefix keys", selection: Binding(get: { draft.prefixKeys.label }, set: { label in
                         if let spaces = PrefixSpaces.allCases.first(where: { $0.label == label }) { draft.prefixKeys = spaces }
                     }), choices: PrefixSpaces.allCases.map(\.label))
-                    .help("tmux and herdr spaces answer their tool's own keys; other spaces tmux's: c new tab, n/p next/previous tab, % and \" split, x close pane, d detach.")
+                    .help("tmux spaces answer their server's own keys; other spaces tmux's defaults: c new tab, n/p next/previous tab, % and \" split, x close pane, d detach.")
                     .accessibilityIdentifier("settings-prefix-keys")
                 }
                 row("Dictate", detail: voiceKeyDetail) {
@@ -1207,7 +1187,7 @@ struct SettingsView: View {
         let live = hasActiveSSHConnections() ? "Disconnects every SSH connection, then closes " : "Closes "
         return live + "\(count(remote.count, "remote space")) (\(count(remote.reduce(0) { $0 + $1.tabs.count }, "tab"))) and forgets "
             + "\(count(hosts, "saved host")) with their cached data and the helper choices of \(count(logins, "SSH login")). "
-            + "Remote tmux and herdr sessions and running programs keep running. Global preferences are kept."
+            + "Remote tmux sessions and running programs keep running. Global preferences are kept."
     }
 
     /// Reset: Dispatch quits (the usual confirmation for running programs), then DispatchRemoval.resetLocal runs.
@@ -1397,7 +1377,7 @@ struct SettingsView: View {
         let font = fold($fontExpanded), size = fold($sizeExpanded), tabs = fold($tabsAndSpacesExpanded),
             security = fold($securityExpanded), transfer = fold($importExportExpanded), experiments = fold($experimentsExpanded),
             appearance = fold($appearanceExpanded), chat = fold($agentsExpanded),
-            files = fold($filesOptionsExpanded), muxes = fold($multiplexersExpanded), notifications = fold($notificationsExpanded),
+            files = fold($filesOptionsExpanded), notifications = fold($notificationsExpanded),
             helper = fold($remoteHelperExpanded), dictation = fold($dictationExpanded)
         return [
             Searchable(title: "Font", tab: .general, place: "Text", words: "terminal typeface family"),
@@ -1442,7 +1422,7 @@ struct SettingsView: View {
             Searchable(title: "While the agent works", tab: .features, place: "Chat mode", words: "queue steer return", open: chat),
             Searchable(title: "Open agents in", tab: .features, place: "Chat mode", open: chat),
             Searchable(title: "Tool steps", tab: .features, place: "Chat mode", open: chat),
-            Searchable(title: "Tmux & herdr", tab: .features, place: "Features", words: "multiplexer sessions spaces", open: muxes),
+            Searchable(title: "Tmux", tab: .features, place: "Features", words: "multiplexer sessions spaces"),
             Searchable(title: "Files", tab: .features, place: "Features", words: "browser preview git commits"),
             Searchable(title: "Git", tab: .features, place: "Files", words: "commits uncommitted changes diff", open: files),
             Searchable(title: "Drag and drop", tab: .features, place: "Files", open: files),
@@ -1610,13 +1590,6 @@ struct SettingsView: View {
                                            privacy: String? = nil, info: String? = nil,
                                            @ViewBuilder control: () -> Control) -> some View {
         SettingsOption(title: title, detail: detail, detailBelow: detailBelow, privacy: privacy, info: info, control: control)
-    }
-
-    /// The commands whose sessions a multiplexer's switch opens as spaces, for the multiplexers Dispatch knows; the
-    /// card's footer says what happens to the tab that started one.
-    private func sessionDetail(_ name: String) -> String? {
-        let commands = ["tmux": "tmux -CC or tmux -CC attach", "herdr": "herdr or herdr session attach"]
-        return commands[name]
     }
 
 

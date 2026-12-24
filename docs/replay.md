@@ -45,6 +45,9 @@ edit to `pi.js` leaves the helper's recordings valid. Ones from before that repl
 that read `pi.js` themselves (`SSHLinuxPiIntegrationTests` uploads it, `SSHPiIntegrationTests` compares it) are recorded
 again.
 
+Recordings from helpers that registered herdr's typed launch replay with the shell startup files they had
+(`RECORDED` in `helper/bin/src/assemble.rs`, capture builds only). It can go once none is left.
+
 - **I work on the app only.** Replay `python3 test/xcode.py --suite exhaustive`, or one class
   (`python3 test/xcode.py DispatchTests/ChatTests`). Passing means the app still sends and asks what was recorded. A
   test you changed on purpose, or a new one: delete its folder in `replays/`, if any, then record it and replay that

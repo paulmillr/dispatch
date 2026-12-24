@@ -264,7 +264,7 @@ extension ChatModelPickerTests {
         XCTAssertEqual(session.commandResult?.title, "Working directory")
         XCTAssertTrue(session.commandResult?.text.hasSuffix("/" + state.lastPathComponent + "/work") == true)
         try await command("/mcp")
-        let mcp = session.commandResult?.text ?? ""; XCTAssertTrue(mcp == "• No MCP servers configured.\nSee the MCP docs to configure them." || (mcp.hasPrefix("• ") && mcp.hasSuffix("Use /mcp verbose for tools and resources.")), mcp) // a Codex not started by Dispatch's launcher (a tmux or herdr pane over SSH) lists its built-in tools
+        let mcp = session.commandResult?.text ?? ""; XCTAssertTrue(mcp == "• No MCP servers configured.\nSee the MCP docs to configure them." || (mcp.hasPrefix("• ") && mcp.hasSuffix("Use /mcp verbose for tools and resources.")), mcp) // a Codex not started by Dispatch's launcher (a tmux pane over SSH) lists its built-in tools
         try await command("/recap")
         XCTAssertEqual(session.commandResult?.text, "Fixture recap: the conversation is ready for its next turn.\n\nNext: Send the next fixture prompt.")
         phase = "background tool prompt"

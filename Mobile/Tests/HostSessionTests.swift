@@ -74,7 +74,7 @@ final class HostSessionTests: RecordedCase {
     }
 
     func testReconnectDropsTheClientAndRetryNowWakesTheDriver() async throws {
-        let ready = Step.ready(machine: HostFixture.machine(), backends: HostFixture.backends(["herdr", "tmux"], versions: ["herdr": "0.9.3"]), topology: nil)
+        let ready = Step.ready(machine: HostFixture.machine(), backends: HostFixture.backends(["tmux"], versions: ["tmux": "3.7"]), topology: nil)
         let since = Date()
         let driver = steps([.event(.link(.connecting)), ready,
                             .event(.link(.reconnecting(attempt: 1, since: since))), .awaitRetry,
@@ -83,7 +83,7 @@ final class HostSessionTests: RecordedCase {
         session.connect()
         try await TestSupport.eventually { session.link == .reconnecting(attempt: 1, since: since) }
         XCTAssertNil(session.route)
-        XCTAssertEqual(session.multiplexerLine, "herdr 0.9.3", "herdr is preferred when both are installed")
+        XCTAssertEqual(session.multiplexerLine, "tmux 3.7")
         session.retryNow()
         try await TestSupport.eventually { session.link == .connected }
         XCTAssertNotNil(session.route)
@@ -256,20 +256,13 @@ final class HostSessionTests: RecordedCase {
         try await TestSupport.eventually { links.seen.filter { if case .failed = $0 { true } else { false } }.count == 2 }
     }
 
-    func testMultiplexerPreference() async throws {
-        let driver = steps([.ready(machine: HostFixture.machine(), backends: HostFixture.backends(["native", "herdr", "tmux"], versions: ["tmux": "3.7"]), topology: nil), .hold])
-        var record = host()
-        record.multiplexer = .tmux
-        let sessions = registry(driver, hosts: [record])
-        let session = sessions.ordered[0]
+    func testTheHostsMultiplexerIsTmuxNeverTheNativeOne() async throws {
+        let driver = steps([.ready(machine: HostFixture.machine(), backends: HostFixture.backends(["native", "tmux"], versions: ["tmux": "3.7"]), topology: nil), .hold])
+        let session = registry(driver, hosts: [host()]).ordered[0]
         session.connect()
         try await TestSupport.eventually { session.link == .connected }
-        XCTAssertEqual(session.multiplexers.map(\.name), ["herdr", "tmux"], "native is never a space source")
+        XCTAssertEqual(session.multiplexers.map(\.name), ["tmux"], "native is never a space source")
         XCTAssertEqual(session.multiplexerLine, "tmux 3.7")
-        record.multiplexer = .automatic
-        sessions.update(record)
-        XCTAssertTrue(sessions.ordered[0] === session, "A preference change keeps the connection")
-        XCTAssertEqual(session.multiplexerLine, "herdr")
     }
 
     func testNoMultiplexerSaysNone() async throws {
@@ -671,51 +664,27 @@ final class HostSessionTests: RecordedCase {
         XCTAssertFalse(cached.topologyIsLive)
     }
 
-    /// A switch of the followed multiplexer drops the old one's snapshot and leaves the host's spaces unknown until the
-    /// new one answers, with a snapshot or with no server (Spaces offers New space only once they are known to be none).
-    func testAMultiplexerSwitchIsUnknownUntilItAnswers() async throws {
-        let ready = Step.ready(machine: HostFixture.machine(), backends: HostFixture.backends(["herdr", "tmux"]),
-                               topology: HostFixture.topology())
-        let driver = steps([.event(.following("tmux")), ready, .awaitRetry, .event(.following("herdr")), .awaitRetry,
-                            .event(.noBackend), .awaitRetry, .event(.following("tmux")), .awaitRetry,
-                            .event(.topology(HostFixture.topology())), .hold])
-        let session = registry(driver, hosts: [host()]).ordered[0]
-        // Spaces' tmux or herdr mark, as each change is observed: never the multiplexer the spaces are leaving.
-        let marks = Recorder { session.spacesMultiplexer }
-        session.connect()
-        try await TestSupport.eventually { session.link == .connected }
-        XCTAssertFalse(session.switchingMultiplexer)
-        XCTAssertEqual(TabsHost(session).multiplexer, "tmux")
-        session.retryNow()
-        try await TestSupport.eventually { session.following == "herdr" }
-        XCTAssertNil(session.topology)
-        XCTAssertTrue(session.switchingMultiplexer)
-        XCTAssertFalse(TabsHost(session).live, "Spaces does not know the host's spaces yet")
-        XCTAssertNil(TabsHost(session).multiplexer, "nor where they come from")
-        session.retryNow()
-        try await TestSupport.eventually { !session.switchingMultiplexer }
-        XCTAssertTrue(TabsHost(session).live, "known now: herdr has no server")
-        XCTAssertEqual(TabsHost(session).multiplexer, "herdr")
-        session.retryNow()
-        try await TestSupport.eventually { session.following == "tmux" }
-        XCTAssertTrue(session.switchingMultiplexer)
-        session.retryNow()
-        try await TestSupport.eventually { session.topology != nil }
-        XCTAssertFalse(session.switchingMultiplexer)
-        XCTAssertEqual(session.spacesMultiplexer, "tmux")
-        let seen = marks.seen.reduce(into: [String?]()) { seen, mark in if seen.last != .some(mark) { seen.append(mark) } }
-        XCTAssertEqual(seen, [nil, "tmux", nil, "herdr", nil, "tmux"])
-    }
-
     /// The mark comes from the launch cache's followed multiplexer at once (with its cached spaces), and a host that
     /// follows none shows none.
     func testTheSpacesMarkStartsFromTheCache() {
         let session = registry(steps([.hold]), hosts: [host()]).ordered[0]
         XCTAssertNil(session.spacesMultiplexer)
-        session.restore(machine: HostFixture.machine(), multiplexers: HostFixture.backends(["herdr", "tmux"]).multiplexers,
+        session.restore(machine: HostFixture.machine(), multiplexers: HostFixture.backends(["tmux"]).multiplexers,
+                        following: "tmux", topology: HostFixture.topology())
+        XCTAssertEqual(session.spacesMultiplexer, "tmux")
+        XCTAssertEqual(TabsHost(session).multiplexer, "tmux")
+    }
+
+    /// A cache an older build wrote while the host followed a multiplexer Dispatch no longer supports: its spaces are not
+    /// listed, and the machine and its labels stay.
+    func testACacheOfAnUnsupportedMultiplexerShowsNoSpaces() {
+        let session = registry(steps([.hold]), hosts: [host()]).ordered[0]
+        session.restore(machine: HostFixture.machine(), multiplexers: [.init(kind: .herdr, version: "0.9.5", external: true)],
                         following: "herdr", topology: HostFixture.topology())
-        XCTAssertEqual(session.spacesMultiplexer, "herdr")
-        XCTAssertEqual(TabsHost(session).multiplexer, "herdr")
+        XCTAssertNotNil(session.machine)
+        XCTAssertNil(session.topology)
+        XCTAssertNil(session.spacesMultiplexer)
+        XCTAssertEqual(session.multiplexerLine, "none")
     }
 
     /// Unreadable trusted host keys refuse every connection with a clear state, without running the driver, until the
@@ -771,7 +740,7 @@ final class HostSessionTests: RecordedCase {
 
     /// The helper's grant is the spike's plus `git.read` (Files & git), and the New host sheet discloses every capability in it.
     func testHelperGrantMatchesTheSpikeAndTheStatement() {
-        XCTAssertEqual(HelperGrant.capabilities.joined(separator: ","), "agent.events,agent.inspect,agent.pi,agent.pi.configure,agent.queue,agent.side,agent.submit,agent.version,backend.register,cancel,events,file.read,file.text,git.read,herdr.rpc,herdr.start,herdr.terminal,hooks.configure,host.identity,input.window,shell.lifecycle,stats.ping,stats.processes,stats.sample,tmux.pane,udp")
+        XCTAssertEqual(HelperGrant.capabilities.joined(separator: ","), "agent.events,agent.inspect,agent.pi,agent.pi.configure,agent.queue,agent.side,agent.submit,agent.version,backend.register,cancel,events,file.read,file.text,git.read,hooks.configure,host.identity,input.window,shell.lifecycle,stats.ping,stats.processes,stats.sample,tmux.pane,udp")
         for capability in HelperGrant.capabilities {
             let disclosure = HelperGrant.disclosures.first { capability.hasPrefix($0.prefix) }
             XCTAssertNotNil(disclosure, "\(capability) is not disclosed")
@@ -1060,7 +1029,7 @@ extension HostSessionTests {
 }
 
 extension HostSessionTests {
-    /// The fixture host with neither tmux nor herdr anywhere its sessions can see, whatever this Mac has installed
+    /// The fixture host without tmux anywhere its sessions can see, whatever this Mac has installed
     /// (`no-multiplexer` in scripts/mobile-live-fixture.py).
     private func withoutMultiplexer() async throws -> HostSession {
         addTeardownBlock { try await TestSupport.ask("no-multiplexer") }

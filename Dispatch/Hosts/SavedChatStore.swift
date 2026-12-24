@@ -14,7 +14,7 @@ struct SavedChat: Codable, Sendable {
     var effort: String?
     /// The tab showed this chat.
     var shown: Bool
-    /// Its tab is in a tmux or herdr space: the agent outlives the app, and the chat shows again until it binds.
+    /// Its tab is in a tmux space: the agent outlives the app, and the chat shows again until it binds.
     var multiplexed: Bool
     var turns: [ChatTurn]
     /// The merge state beside the turns, so a live read of the same conversation adds only what they lack.
@@ -118,7 +118,7 @@ struct SavedChatStore {
 
 extension ChatSession {
     /// What the quit saves of this chat: its loaded turns and their merge state, the conversation they belong to and
-    /// what names it; nil with nothing to show. `multiplexed`: its tab is in a tmux or herdr space, whose agent outlives
+    /// what names it; nil with nothing to show. `multiplexed`: its tab is in a tmux space, whose agent outlives
     /// the app.
     func saved(multiplexed: Bool) -> SavedChat? {
         guard turns.contains(where: { !$0.items.isEmpty }) else { return nil }

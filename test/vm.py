@@ -63,19 +63,6 @@ def guest(vm, *args, **kwargs):
     return run("tart", "exec", vm, *args, **kwargs)
 
 
-def raise_pty_limit(vm):
-    """The large herdr test opens 500 ptys and macOS allows 511: raise the guest's limit with its passwordless sudo, or
-    say why the test may run out."""
-    current = guest(vm, "/usr/sbin/sysctl", "-n", "kern.tty.ptmx_max", capture_output=True, text=True).stdout.strip()
-    if current.isdigit() and int(current) >= 999:
-        return
-    try:
-        guest(vm, "/usr/bin/sudo", "-n", "/usr/sbin/sysctl", "-w", "kern.tty.ptmx_max=999", capture_output=True, text=True)
-    except subprocess.CalledProcessError as error:
-        print(f"Warning: kern.tty.ptmx_max={current} in {vm} and sudo refused to raise it ({(error.stderr or '').strip()}); "
-              "the large herdr test may run out of ptys.", file=sys.stderr, flush=True)
-
-
 def shell(vm, script, *args, **kwargs):
     return guest(vm, "/bin/bash", "-c", script, "dispatch-vm", *args, **kwargs)
 
@@ -136,7 +123,7 @@ def archive(path, directory, members):
 
 
 def setup(vm, image):
-    binaries = {"herdr": Path("/opt/homebrew/bin/herdr"), "codex": pinned_tool('codex')}
+    binaries = {"codex": pinned_tool('codex')}
     for source in binaries.values():
         if not source.is_file():
             raise RuntimeError("Missing host test dependency: " + str(source))
@@ -168,12 +155,10 @@ mkdir -p /Users/admin/dispatch-tests
         copy_archive(vm, tools_archive, GUEST + "/tools")
     shell(vm, r'''
 set -euo pipefail
-install -m 755 /Users/admin/dispatch-tests/tools/herdr /opt/homebrew/bin/herdr
 mkdir -p "$(dirname "$1")"
 install -m 755 /Users/admin/dispatch-tests/tools/codex "$1"
 ln -sf "$1" /opt/homebrew/bin/codex
 "$1" --version
-/opt/homebrew/bin/herdr --version
 /opt/homebrew/bin/tmux -V
 ''', str(CODEX))
     provision_rust(vm)
@@ -715,8 +700,6 @@ def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selectio
     result = None
     try:
         version = prepare_test_inputs(vm, profile, needs_codex=not fast, prebuilt=not guest_build)
-        if not fast:
-            raise_pty_limit(vm)
         profile.data['tool_versions'] = {} if fast else {'codex': version.strip()}
         for name, match in [('claude', 'Claude'), ('agy', 'Antigravity')]:
             if not fast and (not selected or 'DispatchTests' in selected or any(match in test for test in selected)):
@@ -936,7 +919,7 @@ def ssh_bridge(vm, address, port):
 
 
 def linux_profile(vm, remote, gateway, port, tools):
-    remote("/bin/sh", "-c", "command -v herdr && command -v tmux && command -v python3 && (systemctl is-active --quiet ssh || systemctl is-active --quiet ssh.socket)")
+    remote("/bin/sh", "-c", "command -v tmux && command -v python3 && (systemctl is-active --quiet ssh || systemctl is-active --quiet ssh.socket)")
     resolved = json.loads(remote("/usr/bin/python3", "-c", '''
 import json, os, shutil, sys
 requested = json.loads(sys.argv[1])
@@ -984,7 +967,7 @@ Path(sys.argv[1] + '/known_hosts').write_text(sys.argv[2] + '\\n')
 Path(sys.argv[1] + '.json').write_text(sys.argv[3])
 Path(sys.argv[1]).with_name('host-linux-ssh.json').write_text(sys.argv[3])
 ''', client, "dispatch-linux-test-server " + host_key, json.dumps(profile))
-    guest(vm, "/usr/bin/ssh", *options, profile["destination"], "uname -s; herdr --version; tmux -V; " + shlex.join([resolved[tools.get("agent", "codex")], "--version"]))
+    guest(vm, "/usr/bin/ssh", *options, profile["destination"], "uname -s; tmux -V; " + shlex.join([resolved[tools.get("agent", "codex")], "--version"]))
 
 
 def linux(vm, server, tools=None):

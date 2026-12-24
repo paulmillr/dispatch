@@ -190,14 +190,14 @@ final class HostSessionStoreTests: RecordedCase {
         let origin = TerminalTab(directory: "/remote")
         var login = Space(name: "Login", tab: origin); login.hostID = host
         var backend = Space(name: "Server", directory: "/remote/project")
-        await backend.structure([TerminalTab(directory: "/remote/project")], selected: 0, backend: 2)
+        await backend.structure([TerminalTab(directory: "/remote/project")], selected: 0, backend: 1)
         backend.remote = connection; backend.hostID = host
         workspace.spaces = [login, backend]; workspace.selectedSpace = backend.id
         let surfaces = Set(workspace.allSurfaceIDs)
         for surface in surfaces {
             workspace.hosts.associate(surface, context: .init(host: host, generation: connection.rawValue, state: .connected, authenticated: true))
         }
-        let retained = HelperWorkspace.Detached(route: .init(mux: 2, key: "server"), presentation: [backend],
+        let retained = HelperWorkspace.Detached(route: .init(mux: 1, key: "tmux/0a0b"), presentation: [backend],
                                                nodes: ["server/terminal": backend.tabs[0].id])
         runtime.hosts.reconnect.retain(.init(connection: connection, host: host, shell: .init(destination: "fixture"),
             scope: nil, origin: origin.id, surfaces: surfaces, backends: [retained]))
@@ -212,6 +212,54 @@ final class HostSessionStoreTests: RecordedCase {
         let snapshot = try JSONDecoder().decode(HostSessionStore.Snapshot.self, from: Data(contentsOf: store.url))
         XCTAssertEqual(snapshot.spaces.last, backend)
         XCTAssertEqual(snapshot.connections.first?.backends, [retained])
+    }
+
+    /// A session saved while Dispatch supported herdr (multiplexer 2) loads without its herdr spaces: the host, its
+    /// shell tab and its tmux space stay.
+    func testASavedSessionLoadsWithoutItsHerdrSpaces() async throws {
+        let runtime = TerminalRuntime.shared, previous = runtime.workspace
+        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        let store = HostSessionStore(url: root.appendingPathComponent("host-session.json"))
+        let workspace = Workspace(); runtime.workspace = workspace
+        defer { AppReplay.retire { runtime.hosts.stop(); runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
+        let host = HostID.authenticated("example-server"), connection = SSHConnectionID()
+        let origin = TerminalTab(directory: "/home/alex")
+        var login = Space(name: "Login", tab: origin); login.hostID = host
+        func served(_ name: String, backend: UInt64) async -> Space {
+            var space = Space(name: name, directory: "/srv/app")
+            await space.structure([TerminalTab(directory: "/srv/app")], selected: 0, backend: backend)
+            space.remote = connection; space.hostID = host
+            return space
+        }
+        let herdr = await served("herdr", backend: 2), tmux = await served("tmux", backend: 1)
+        let surfaces = Set((login.tabs + herdr.tabs + tmux.tabs).flatMap(\.surfaceIDs))
+        let kept = HelperWorkspace.Detached(route: .init(mux: 1, key: "tmux/0a0b"), presentation: [tmux], nodes: ["%1": tmux.tabs[0].id])
+        let retired = HelperWorkspace.Detached(route: .init(mux: 2, key: "herdr.sock"), presentation: [herdr], nodes: ["term_1": herdr.tabs[0].id])
+        let context = TerminalHostContext(host: host, generation: connection.rawValue, state: .connected, authenticated: true)
+        let snapshot = HostSessionStore.Snapshot(
+            hosts: [HostRecord(id: host, name: "example", destinations: ["alex@example.test"], order: 1)],
+            spaces: [login, herdr, tmux], selectedSpace: herdr.id,
+            contexts: Dictionary(surfaces.map { ($0, context) }, uniquingKeysWith: { first, _ in first }),
+            connections: [.init(.init(connection: connection, host: host, shell: .init(destination: "alex@example.test"), scope: nil,
+                                      origin: origin.id, surfaces: surfaces, backends: [retired, kept]))])
+        try PrivateFile.write(JSONEncoder().encode(snapshot), to: store.url)
+        workspace.spaces = []
+
+        XCTAssertTrue(store.restore(runtime: runtime))
+        XCTAssertEqual(workspace.spaces.map(\.id), [login.id, tmux.id])
+        XCTAssertEqual(workspace.selectedSpace, login.id, "The dropped space was the selected one")
+        XCTAssertEqual(workspace.hosts.record(host).name, "example")
+        let recipe = try XCTUnwrap(runtime.hosts.reconnect.recipes[connection])
+        XCTAssertEqual(recipe.backends, [kept])
+        XCTAssertEqual(recipe.surfaces, Set((login.tabs + tmux.tabs).flatMap(\.surfaceIDs)))
+        XCTAssertNil(workspace.hosts.terminals[herdr.tabs[0].id])
+
+        // Only herdr spaces saved: nothing to reopen, as for an empty session.
+        var alone = snapshot
+        alone.spaces = [herdr]; alone.connections[0].backends = [retired]
+        alone.dropUnsupported()
+        XCTAssertTrue(alone.spaces.isEmpty)
+        XCTAssertEqual(alone.hosts.map(\.id), [host])
     }
 
     func testAVersionOneSnapshotSplitsAMachineIntoItsLogins() throws {
@@ -322,13 +370,13 @@ final class HostSessionStoreTests: RecordedCase {
 
     func testNativeReferencesAndLayoutsSurviveDiskRoundTrip() async throws {
         // Multiplexer sessions as the helper presents them: backends, nodes, containers, presentation.
-        var herdr = Space(name: "herdr", directory: "/remote/project")
-        await herdr.structure([TerminalTab(directory: "/remote/project")], selected: 0, backend: 2)
-        herdr.remote = SSHConnectionID()
+        var remote = Space(name: "remote", directory: "/remote/project")
+        await remote.structure([TerminalTab(directory: "/remote/project")], selected: 0, backend: 2)
+        remote.remote = SSHConnectionID()
         var tmux = Space(name: "tmux", directory: "/remote/tmux")
         await tmux.structure([TerminalTab(directory: "/remote/tmux"), TerminalTab(directory: "/remote/other")], selected: 1, name: "Window")
         tmux.presentation = TabPresentation(windows: tmux.containers.map(\.id), selected: tmux.containers[1].id, preset: .columns)
-        let spaces = [herdr, tmux]
+        let spaces = [remote, tmux]
         let restored = try JSONDecoder().decode([Space].self, from: JSONEncoder().encode(spaces))
         XCTAssertEqual(restored, spaces)
         XCTAssertEqual(restored[0].tabs[0].terminal, 1)

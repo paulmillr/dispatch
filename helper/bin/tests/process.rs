@@ -56,8 +56,8 @@ impl App {
         command.arg("local").env("HOME", &root).env("DISPATCH_TEST_ROOT", root.canonicalize().unwrap()).env("SHELL", "/bin/sh")
             .env("CODEX_HOME", root.join("codex")).env("CLAUDE_CONFIG_DIR", root.join("claude")).env("PI_CODING_AGENT_DIR", root.join("pi"))
             .env("XDG_CONFIG_HOME", root.join("config")).env("XDG_DATA_HOME", root.join("data"))
-            .env("TMUX_TMPDIR", root.join("tmux")).env("HERDR_SOCKET_PATH", root.join("herdr.sock")).env_remove("TMUX").env_remove("TMUX_PANE")
-            // The helper's tmux and herdr are the pinned ones (isolation::tool), as the test's own.
+            .env("TMUX_TMPDIR", root.join("tmux")).env_remove("TMUX").env_remove("TMUX_PANE")
+            // The helper's tmux is the pinned one (isolation::tool), as the test's own.
             .env("PATH", std::env::join_paths(std::iter::once(isolation::tool("tmux").parent().unwrap().to_owned())
                 .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap())
             .env_remove("DISPATCH_CAPTURE").env_remove("DISPATCH_REPLAY")
@@ -817,22 +817,6 @@ fn an_installed_tmux_factory_opens_the_default_only_after_it_exists() {
     assert!(panes.status.success());
     assert_eq!(String::from_utf8(panes.stdout).unwrap().lines().count(),2,"start's detached pane and the requested new space's pane");
     app.end();server.end();
-}
-
-#[test]
-fn opening_the_default_herdr_never_starts_an_absent_server() {
-    use std::os::unix::fs::PermissionsExt;
-    let mut app=App::configured(false,|root,command|{
-        let bin=root.join("bin");std::fs::create_dir(&bin).unwrap();
-        let program=bin.join("herdr");
-        std::fs::write(&program,"#!/bin/sh\ncase \"$1\" in --version) printf 'herdr 0.9.5\\n';; server) printf started > \"$HOME/server-started\"; exit 2;; *) exit 2;; esac\n").unwrap();
-        std::fs::set_permissions(program,std::fs::Permissions::from_mode(0o700)).unwrap();
-        command.env("PATH",format!("{}:/usr/bin:/bin",bin.display()));
-    });
-    app.call(1,commands::MuxFind::PART,commands::MuxFind::ID,api::MuxFindParams{kind:api::MuxKind::HERDR,key:String::new()}.encoded());
-    assert!(matches!(app.take(|e|matches!(e,Envelope::Result(r)if r.call==1)),Envelope::Result(api::EnvelopeResult{outcome:Outcome::Error(_),..})));
-    assert!(!app.root.join("server-started").exists(),"connecting to the default Herdr must not start it");
-    app.end();
 }
 #[path="process/energy.rs"]
 mod energy;

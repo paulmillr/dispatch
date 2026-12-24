@@ -637,7 +637,7 @@ fn side(mode:Side) {
 }
 
 #[test]
-fn a_checked_command_stops_when_its_agent_exits_after_paste() { submission(false); }
+fn a_checked_command_stops_when_its_agent_exits_after_paste() { submission(); }
 
 /// The Return after a paste waits until the agent has read the paste (upstream 2dc162c9 native Terminal::draining):
 /// an agent that is slow to read it and exits at its end leaves the Return unwritten, never typed into the shell.
@@ -673,61 +673,20 @@ fn the_key_after_a_paste_waits_until_a_slow_agent_has_read_it() {
     if let Err(error)=outcome{std::panic::resume_unwind(error)}
 }
 
-#[test]
-#[ignore="needs the existing real Herdr CLI"]
-fn herdr_preserves_checked_paste_intent_and_does_not_type_return_into_the_shell() { submission(true); }
-
-fn submission(herdr:bool) {
-    for (checked,healthy) in [(false,false),(true,false),(false,true)] {
-    if healthy && !herdr {continue}
+fn submission() {
+    for checked in [false,true] {
     let mut app=App::new();
     let outcome=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
     let checkout=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     // CODEX_HOME is root/codex (App::launch); the agent executable keeps its name in its own directory.
     let binary=app.root.join("bin/codex");std::fs::create_dir(app.root.join("bin")).unwrap();let state=app.root.join("boundary");
     let source=checkout.join("scripts/fixtures/exit-after-paste.c");
-    let source=if healthy {
-        // Keep the frozen exit-at-paste oracle unchanged; this variant waits for Return.
-        let source=std::fs::read_to_string(source).unwrap().replace("char tail[6]", "int pasted = 0; char tail[6]").replace("if (!memcmp(tail, \"\\033[201~\", sizeof(tail))) {", "if (!memcmp(tail, \"\\033[201~\", sizeof(tail))) pasted = 1;\n        if (pasted && byte == '\\r') {");
-        let path=app.root.join("healthy.c");std::fs::write(&path,source).unwrap();path
-    }else{source};
     let compiled=Command::new("/usr/bin/cc").args(["-Wall","-Wextra","-Werror"]).arg(source).arg("-o").arg(&binary).env("TMPDIR",&app.root).output().unwrap();
     assert!(compiled.status.success(),"{}",String::from_utf8_lossy(&compiled.stderr));
     let quote=|s:&std::ffi::OsStr|format!("'{}'",s.to_str().unwrap().replace('\'',"'\\''"));
     let command=format!("/usr/bin/python3 {} --binary {} --state {}",quote(checkout.join("scripts/submission_fixture.py").as_os_str()),quote(binary.as_os_str()),quote(state.as_os_str()));
-    let directory=std::fs::File::open(&app.root).unwrap();
-    // Linux: the root by its descriptor (short whatever its path, for Herdr's socket); elsewhere the short root itself.
-    let home=if cfg!(target_os="linux") {PathBuf::from(format!("/proc/{}/fd/{}",std::process::id(),directory.as_raw_fd()))} else {app.root.clone()};
-    let program=isolation::tool("herdr").into_os_string();
-    struct Server(Option<Child>,std::ffi::OsString,PathBuf);
-    impl Drop for Server {fn drop(&mut self){if let Some(child)=&mut self.0 {
-        let _=Command::new(&self.1).args(["server","stop"]).env("HOME",&self.2).env("HERDR_SOCKET_PATH",self.2.join("herdr.sock")).env("HERDR_CONFIG_PATH",self.2.join("herdr.toml")).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        let until=Instant::now()+Duration::from_secs(3);for _ in 0..{if child.try_wait().unwrap().is_some(){break}if Instant::now()>=until{let _=child.kill();let _=child.wait();break}io::wait(&[],Some(10));}
-    }}}
-    let mut server=Server(None,program.clone(),home.clone());
-    if herdr {
-        // Retain the same physical fixture through a short owned descriptor path for Unix sockets.
-        app.end();app.child=App::launch(&home,false);app.input=app.child.stdin.take();app.output=app.child.stdout.take().unwrap();
-        io::nonblocking(app.output.as_raw_fd()).unwrap();app.bytes.clear();app.records.clear();app.received=None;
-        std::fs::write(home.join("herdr.toml"),"[update]\nversion_check = false\nmanifest_check = false\n").unwrap();
-        server.0=Some(Command::new(&program).arg("server").env("HOME",&home).env("HERDR_SOCKET_PATH",home.join("herdr.sock")).env("HERDR_CONFIG_PATH",home.join("herdr.toml")).env("XDG_CONFIG_HOME",home.join("config")).env("XDG_STATE_HOME",home.join("state")).current_dir(&home).stdout(Stdio::null()).stderr(std::fs::File::create(home.join("herdr-server.log")).unwrap()).spawn().unwrap());
-        let until=Instant::now()+Duration::from_secs(5);for _ in 0..{if home.join("herdr.sock").exists(){break}assert!(Instant::now()<until,"Herdr did not start");io::wait(&[],Some(10));}
-        app.call(90,commands::MuxClaim::PART,commands::MuxClaim::ID,api::MuxClaimParams{kind:api::MuxKind::HERDR,enabled:true,close_launching:false}.encoded());app.result(90);
-        app.call(91,commands::MuxOpen::PART,commands::MuxOpen::ID,api::MuxOpenParams{ features: None,object:90,key:api::MuxKey::Backends}.encoded());app.result(91);
-    }
-    let launcher=if herdr {format!("HERDR_SOCKET_PATH={} HERDR_CONFIG_PATH={} exec {}",quote(home.join("herdr.sock").as_os_str()),quote(home.join("herdr.toml").as_os_str()),quote(&program))}else{command.clone()};
-    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:0,login:herdr.then_some(true),command:Some(launcher),..Default::default()}.encoded());
-    let mut pane=commands::MuxCreate::read_result(&app.result(1)).unwrap().pane;
-    if herdr {
-        app.call(92,commands::PtyOpen::PART,commands::PtyOpen::ID,api::PtyOpenParams{object:90,pane,grid:None,above:None}.encoded());app.result(92);
-        let Envelope::Notify(n)=app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Backends(v))) if v.backends.backends.iter().any(|b|b.kind==api::MuxKind::HERDR))))else{unreachable!()};
-        let Some(Notify::Mux(notify::Mux::Backends(v)))=Notify::read(n.part,n.notify,&n.data)else{unreachable!()};let backend=v.backends.backends.iter().find(|b|b.kind==api::MuxKind::HERDR).unwrap().id;
-        app.call(93,commands::MuxOpen::PART,commands::MuxOpen::ID,api::MuxOpenParams{ features: None,object:91,key:api::MuxKey::Backend(api::MuxKeyBackend{id:backend})}.encoded());app.result(93);
-        let Envelope::Notify(n)=app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Mux(notify::Mux::Tree(v))) if v.object==91&&v.tree.sessions.iter().flat_map(|s|&s.windows).flat_map(|w|&w.panes).any(|p|!p.foreground.is_empty()))))else{unreachable!()};
-        let Some(Notify::Mux(notify::Mux::Tree(v)))=Notify::read(n.part,n.notify,&n.data)else{unreachable!()};pane=v.tree.sessions.iter().flat_map(|s|&s.windows).flat_map(|w|&w.panes).find(|p|!p.foreground.is_empty()).unwrap().id;
-        app.call(94,commands::PtyOpen::PART,commands::PtyOpen::ID,api::PtyOpenParams{object:92,pane,grid:None,above:None}.encoded());app.result(94);
-        app.call(95,commands::PtySend::PART,commands::PtySend::ID,api::PtySendParams{object:92,bytes:format!("{command}\r").into_bytes()}.encoded());app.result(95);
-    }
+    app.call(1,commands::MuxCreate::PART,commands::MuxCreate::ID,api::MuxCreateParams{parent:0,command:Some(command),..Default::default()}.encoded());
+    let pane=commands::MuxCreate::read_result(&app.result(1)).unwrap().pane;
     app.call(2,commands::ChatOpen::PART,commands::ChatOpen::ID,api::ChatOpenParams{object:1,key:api::ChatKey::List}.encoded());app.result(2);
     let Envelope::Notify(n)=app.take(|e|matches!(e,Envelope::Notify(n) if matches!(Notify::read(n.part,n.notify,&n.data),Some(Notify::Chat(notify::Chat::List(v))) if v.object==1&&v.list.as_ref().is_some_and(|list|list.chats.iter().any(|row|row.terminal==Some(pane)&&row.harness=="Codex")))))else{unreachable!()};
     let Some(Notify::Chat(notify::Chat::List(v)))=Notify::read(n.part,n.notify,&n.data)else{unreachable!()};
@@ -737,12 +696,11 @@ fn submission(herdr:bool) {
     else {app.call(3,commands::ChatSend::PART,commands::ChatSend::ID,api::ChatSendParams{chat,text:text.into(),..Default::default()}.encoded());}
     let bytes=app.result(3);
     let mut sent=if checked {let api::ChatOutcome::Sent(sent)=commands::ChatCommand::read_result(&bytes).unwrap()else{panic!("checked terminal receipt")};sent}else{commands::ChatSend::read_result(&bytes).unwrap()};
-    if !healthy {assert!(sent.reason.is_some());sent.reason=None;}
-    assert_eq!(sent,api::ChatSent{written:healthy,uncertain:!healthy,reason:None});
+    assert!(sent.reason.is_some());sent.reason=None;
+    assert_eq!(sent,api::ChatSent{written:false,uncertain:true,reason:None});
     let until=Instant::now()+Duration::from_secs(10);
     for _ in 0..{if state.join("shell.bin").exists(){break}assert!(Instant::now()<until,"submission fixture did not finish");io::wait(&[],Some(10));}
-    assert_eq!(["paste.bin","shell.bin","exit-status"].map(|name|std::fs::read(state.join(name)).unwrap()),[format!("\x1b[200~{text}\x1b[201~{}",if healthy {"\r"}else{""}).into_bytes(),Vec::new(),b"0".to_vec()]);
-    drop(server);
+    assert_eq!(["paste.bin","shell.bin","exit-status"].map(|name|std::fs::read(state.join(name)).unwrap()),[format!("\x1b[200~{text}\x1b[201~").into_bytes(),Vec::new(),b"0".to_vec()]);
     }));
     app.end();
     if let Err(error)=outcome{std::panic::resume_unwind(error)}
@@ -853,7 +811,7 @@ fn a_remote_helper_in_the_runtime_folder_turns_no_agent_hooks_on() {
     app.end();
 }
 
-/// A pane that outlived the helper that made it (a long-lived herdr or tmux server keeps each pane's environment):
+/// A pane that outlived the helper that made it (a long-lived tmux server keeps each pane's environment):
 /// its endpoint names a runtime folder that is gone, and the agent still starts, without Dispatch.
 #[test]
 fn a_launcher_whose_helper_is_gone_runs_the_program_without_dispatch() {

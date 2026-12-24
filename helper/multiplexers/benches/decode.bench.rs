@@ -1,13 +1,12 @@
-//! Speed of the byte-heavy paths on recorded streams (fixtures/): tmux `%output` unescaping, herdr frame lines
-//! (JSON + base64) and newline search, each the plain way and the vector way. Every run checks that both give the
+//! Speed of the byte-heavy paths on recorded streams (fixtures/): tmux `%output` unescaping
+//! and newline search, each the plain way and the vector way. Every run checks that both give the
 //! same output. Prints the median of the runs. Then the replicated tree's size on the wire (no timing).
 //! Run on one core: `cargo bench --no-run`, then `taskset -c <core> <bench binary> [runs]`.
-use dispatch_protocol_mux::herdr::Herdr;
 use dispatch_protocol_mux::{
     Adapter, Axis, Body, Cell, Channel, Event, Id, Layout, Lines, Model, Pane,
 };
 use dispatch_protocol_mux::{
-    Backend, Session, Snapshot, Unit, Version, Window, json, simd, tmux::Tmux,
+    Backend, Session, Snapshot, Unit, Version, Window, simd, tmux::Tmux,
 };
 use std::collections::BTreeMap;
 use std::hint::black_box;
@@ -124,27 +123,6 @@ fn main() {
             |input, out| simd::unescape(input, out).unwrap(),
         );
     }
-    let frames: Vec<Vec<u8>> = fixture("herdr-frames")
-        .into_iter()
-        .filter(|r| r.0)
-        .map(|r| r.2)
-        .collect();
-    let frame =
-        |find: fn(&[u8], u8, u8) -> Option<usize>,
-         base64: fn(&[u8], &mut Vec<u8>) -> Result<(), dispatch_protocol_mux::Error>| {
-            move |line: &[u8], out: &mut Vec<u8>| {
-                let json = json::parse_with(line, find).unwrap();
-                base64(json.root().get("bytes").unwrap().bytes().unwrap(), out).unwrap();
-            }
-        };
-    bench(
-        "herdr frame lines, JSON + base64",
-        runs,
-        200,
-        &frames,
-        frame(simd::plain::find, simd::plain::base64),
-        frame(simd::find, simd::base64),
-    );
     let stream: Vec<u8> = fixture("tmux-tui")
         .into_iter()
         .filter(|r| r.0)
@@ -238,26 +216,21 @@ fn bytes(units: impl IntoIterator<Item = Unit>) -> usize {
 fn trees(name: &str) -> Vec<Snapshot> {
     let (mut model, mut trees) = (Model::new(), Vec::<Snapshot>::new());
     let backend = model.backend(name, Backend::default());
-    let (mut tmux, mut herdr) = (Tmux::new(false, backend), Herdr::new(false, backend));
+    let mut tmux = Tmux::new(false, backend);
     let mut out = Vec::new();
-    let adapter: &mut dyn Adapter = if name.starts_with("tmux") {
-        &mut tmux
-    } else {
-        &mut herdr
-    };
     for (received, channel, line) in fixture(name) {
         let channel = match channel.strip_prefix("pane:") {
-            Some(key) => match adapter.id(key) {
+            Some(key) => match tmux.id(key) {
                 Some(id) => Channel::Pane(id),
                 None => continue,
             },
             None => Channel::Control,
         };
         if !received {
-            adapter.sent(channel, &line);
+            tmux.sent(channel, &line);
             continue;
         }
-        adapter
+        tmux
             .receive(&mut model, channel, &line, &mut out)
             .unwrap();
         model.commit();
@@ -409,8 +382,6 @@ fn wire() {
         "tmux-control",
         "tmux-layouts",
         "tmux-session",
-        "herdr-moves",
-        "herdr-agents",
     ]
     .map(|name| (name, trees(name)));
     for (name, trees) in named

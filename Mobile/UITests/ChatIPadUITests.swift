@@ -9,7 +9,7 @@ import XCTest
 final class ChatIPadUITests: XCTestCase {
     private static let sample = ["-DispatchTabsSample", "YES"]
     /// The sample's first agent tab, on its Chat segment (the Chat demo's M4a thread).
-    private static let chatTab = sample + ["-DispatchTabsShow", "tab:herdr:app:1"]
+    private static let chatTab = sample + ["-DispatchTabsShow", "tab:tmux:app:1"]
 
     override func setUp() async throws {
         continueAfterFailure = false

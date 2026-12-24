@@ -102,7 +102,7 @@ impl Part for Permission {
     fn reduce(&mut self,call:u64,_removed:&[String],phase:super::Reduction,_now:u64,_out:&mut Out)->std::io::Result<bool>{
         if phase!=super::Reduction::Release{return Ok(true)}
         if self.searched{return Ok(true)}
-        let relevant=|name:&str|["backend.register","tmux.pane","herdr.start","agent.submit","hooks.configure"].contains(&name);
+        let relevant=|name:&str|["backend.register","tmux.pane","agent.submit","hooks.configure"].contains(&name);
         let Some(change)=self.queue.front().filter(|change|change.call==call)else{return Ok(true)};
         if !change.grant.capabilities.iter().any(|name|relevant(name)&&self.queue.iter().all(|pending|pending.grant.capabilities.contains(name))){return Ok(true)}
         let tape=self.helper.tape();

@@ -16,15 +16,12 @@ final class SSHChatIntegrationTests: RecordedCase {
     func testRemoteTmuxCanLaunchWithoutHooksOrChatDiscovery() async throws {
         try await walkthrough("tmux", withoutDiscovery: true, grant: .init(profile: .full, hooks: false))
     }
-    func testRemoteHerdrAgentDiscoveryHistoryAndSourcePreview() async throws { try await walkthrough("herdr") }
     func testRemotePlainApprovalHooks() async throws { try await walkthrough("plain", hooks: true) }
     func testRemoteTmuxRepeatedCodeModeApprovals() async throws { try await walkthrough("tmux", hooks: true, codeModeApprovals: true) }
     func testRemoteTmuxAsyncQuestionsCanAnswerAndSkipWithoutConsumingDraft() async throws {
         try await walkthrough("tmux", asynchronous: true)
     }
-    func testRemoteHerdrApprovalHooks() async throws { try await walkthrough("herdr", hooks: true) }
 
-    func testRemoteHerdrSideConversationsKeepParentRunning() async throws { try await walkthrough("herdr", sideConversations: true) }
     func testRemotePlainSideConversationsKeepParentRunning() async throws { try await walkthrough("plain", sideConversations: true) }
     func testRemoteTmuxSideConversationsKeepParentRunning() async throws { try await walkthrough("tmux", sideConversations: true) }
     func testRemoteTmuxCommandSideConversationsKeepParentRunning() async throws { try await walkthrough("tmux-command", sideConversations: true) }
@@ -53,8 +50,7 @@ final class SSHChatIntegrationTests: RecordedCase {
         let app = try await TmuxWalkthrough(autoClose: true, server: backend != "tmux" && backend != "tmux-command", liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         if withoutDiscovery { runtime.chat.stop() }
         let server = try await SSHTestServer(grant: grant)
-        defer { await AppReplay.retire { await server.stop(herdr: server.root.appendingPathComponent("herdr.sock").path) } }
-        let socket = server.root.appendingPathComponent("herdr.sock").path
+        defer { await AppReplay.retire { await server.stop() } }
         let origin = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let original = try XCTUnwrap(runtime.views[origin])
@@ -65,16 +61,13 @@ final class SSHChatIntegrationTests: RecordedCase {
             // typed while zsh still started, it was cut there with its Return, and ssh never ran.
             try await TerminalTestSupport.settle(original, prompt: true)
         }
-        TerminalTestSupport.send("ssh " + sshArguments.map(HerdrLaunch.quote).joined(separator: " "), to: original)
+        TerminalTestSupport.send("ssh " + sshArguments.map(ShellQuoting.quote).joined(separator: " "), to: original)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.loginState(runtime, origin)) { TerminalTestSupport.loggedIn(runtime, origin) }
         if backend == "tmux" {
             TerminalTestSupport.send(tmuxCommand, to: original)
             try await app.wait { app.workspace.current?.structured == true }
         } else if backend == "tmux-command" {
             try await app.wait { app.workspace.current?.structured == true }
-        } else if backend == "herdr" {
-            TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path) + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: original)
-            try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
         }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }

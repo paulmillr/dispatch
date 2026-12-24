@@ -96,7 +96,7 @@ extension HostSessions {
     #endif
 
     /// How the demo's "studio" (and any host added in the demo) connects: as the mockups show it, asking about its
-    /// host key, offering a key that differs from the trusted one, or without tmux or herdr.
+    /// host key, offering a key that differs from the trusted one, or without tmux.
     enum DemoStudio: String { case connects, trust, mismatch, nomux }
 
     /// The mockups' hosts over the scripted driver: two Macs with agents, a third Mac, and an offline Linux VPS.
@@ -118,9 +118,9 @@ extension HostSessions {
             switch host.name {
             case "vps": return [.event(.link(.connecting)), .sleep(.milliseconds(100)), .event(.link(.failed("Connection timed out")))]
             case "ai":
-                return [.event(.link(.connecting)), .sleep(.milliseconds(85)), .event(.following("herdr")),
+                return [.event(.link(.connecting)), .sleep(.milliseconds(85)), .event(.following("tmux")),
                         .ready(machine: HostFixture.machine(identity: "demo-ai", hostname: "ai"),
-                               backends: HostFixture.backends(["herdr", "tmux"], versions: ["herdr": "0.9.3", "tmux": "3.7"]),
+                               backends: HostFixture.backends(["tmux"], versions: ["tmux": "3.7"]),
                                topology: HostFixture.topology([.init(name: "dispatch", cwd: "/Users/alex/src/dispatch", tabs: 2, agents: 2),
                                                                .init(name: "notes", cwd: "/Users/alex/notes", tabs: 1, agents: 0)])),
                         .event(.latency(.milliseconds(24))), .hold]

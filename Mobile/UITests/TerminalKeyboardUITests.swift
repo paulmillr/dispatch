@@ -13,7 +13,7 @@ final class TerminalKeyboardUITests: XCTestCase {
 
     private func launch(hardwareKeyboard: Bool) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-DispatchTabsSample", "YES", "-DispatchTabsShow", "tab:herdr:app:2",
+        app.launchArguments = ["-DispatchTabsSample", "YES", "-DispatchTabsShow", "tab:tmux:app:2",
                                "-DispatchHardwareKeyboard", hardwareKeyboard ? "YES" : "NO",
                                "-DispatchTerminalEcho", "keys", "-terminal.keysShown", "NO", "-appearance", "dark"]
         app.launch()

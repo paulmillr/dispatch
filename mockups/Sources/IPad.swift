@@ -443,7 +443,7 @@ struct HostPopover: View {
                 VStack(spacing: 0) {
                     row("Address", "alex@mba2.tail3f.ts.net")
                     Hairline()
-                    row("Multiplexer", "herdr 0.9.5")
+                    row("Multiplexer", "tmux 3.7")
                     Hairline()
                     row("Helper", "Full features", chevron: true)
                 }

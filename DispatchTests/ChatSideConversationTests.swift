@@ -186,7 +186,7 @@ final class ChatSideConversationTests: RecordedCase {
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         let terminal = try XCTUnwrap(runtime.views[id])
         let session = runtime.chat.session(for: id)
-        TerminalTestSupport.send("TZ=" + zone + " " + CodexTestSupport.command(state: fixture.state, binary: fixture.binary) + " --remote " + HerdrLaunch.quote("unix://" + socket.path), to: terminal)
+        TerminalTestSupport.send("TZ=" + zone + " " + CodexTestSupport.command(state: fixture.state, binary: fixture.binary) + " --remote " + ShellQuoting.quote("unix://" + socket.path), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) {
             session.active && terminal.agentMenuScreen.contains("dispatch-fixture default")
         }

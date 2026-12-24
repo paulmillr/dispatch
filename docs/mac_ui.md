@@ -19,12 +19,12 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
     fit a window filling the screen and disable one that does not fit the window. A layout already applied never
     changes when its room shrinks: its panes get smaller. Nothing listens for displays.
 - **Splits.** ⌘D and ⇧⌘D make a new tab in the focused tab's folder, in a new pane beside the focused one, up to four
-  panes (`Workspace.splitPane`); in a tmux or herdr space the new tab is a server window. View › Merge Panes joins the
+  panes (`Workspace.splitPane`); in a tmux space the new tab is a server window. View › Merge Panes joins the
   innermost split around the focused pane.
 - **Number keys.** With split panes ⌘1…9 focus the panes in reading order. Without, ⌘1…8 select the first eight tabs
   and ⌘9 the last (`Space.tabShortcutNumber`).
 - **Closing.** What a close selects is the closed item's neighbor in the order shown: the next one or, for the last,
-  the one before (`TabSelection.replacement`). It holds for tabs, server windows, panes and spaces. A tmux or herdr
+  the one before (`TabSelection.replacement`). It holds for tabs, server windows, panes and spaces. A tmux
   server's own choice does not move the selection (`TabCloseSelectionTests`).
 - **Automatic tab names** (`TerminalTab.displayLabel`, `ContainerTab.displayLabel`, the phone's `MobileTab.label`) take
   the first of: what Files shows while the tab shows it (`FilesTab.tabName`: the open file with its folder, the folder,
@@ -39,7 +39,7 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   the sidebar's marks stay.
 - **Terminal menu.** Right-click opens Copy, Paste, Select All, Open Link and Copy Link, Clear Screen, Split Right and
   Split Down, unless the program reads the mouse, which then gets the click. It has no AutoFill or Services
-  (`TerminalView.showContextMenu`). Clear Screen (⌘K) is disabled in the alternate screen and in a tmux or herdr tab,
+  (`TerminalView.showContextMenu`). Clear Screen (⌘K) is disabled in the alternate screen and in a tmux tab,
   whose history is the server's.
 - **One window.** Its close button, Close Window and Quit (⌥⌘W) detach every space and quit, after the close
   confirmation.
@@ -120,7 +120,7 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
 | Esc | Leaves a queue selection or edit first. While the agent works, two presses within a second stop it; while idle it leaves editor mode |
 | ⇧⌘⏎, ⇧⌘⌫ | Allow Once and Deny the newest pending permission card, from anywhere in the pane |
 | ⏎, Esc in a question form | Next, then Send Answers; Skip while nothing is answered |
-| ⌃D twice in an empty compact draft | Quits an idle agent and closes the tab ([integrations](integrations.md#tmux-and-herdr)); shows Terminal while it works |
+| ⌃D twice in an empty compact draft | Quits an idle agent and closes the tab ([integrations](integrations.md#tmux)); shows Terminal while it works |
 | Tab, ⇧Tab | Indent and outdent the selected lines |
 
 A row under the pointer shows its buttons but takes no keys. The tab and space steps (⌘[ ] and ⇧⌘[ ] by default) and

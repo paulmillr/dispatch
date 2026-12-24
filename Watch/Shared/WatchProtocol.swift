@@ -19,7 +19,7 @@ enum WatchProtocol {
 }
 
 /// Identity of a conversation, exactly as the phone keys it (`ChatConversationKey`, Mobile/Chat/MobileChatOutbox.swift):
-/// the host (`HostRecord.id`) and the terminal's topology `key` (tmux `…:%<pane>`, herdr `term_…`). Never a node id:
+/// the host (`HostRecord.id`) and the terminal's topology `key` (tmux `…:%<pane>`). Never a node id:
 /// those belong to one helper connection and change with every reconnect (docs/ios.md, Identity).
 struct WatchConversationKey: Hashable, Codable, Sendable {
     /// `HostRecord.id.uuidString`.

@@ -91,7 +91,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         // The fixture server predates Dispatch; invoke the `--ssh-launch` shim explicitly.
         let arguments: [String] = [System.executable.path, "--ssh-launch"] + server.options + [server.destination]
-        let command = arguments.map(HerdrLaunch.quote).joined(separator: " ")
+        let command = arguments.map(ShellQuoting.quote).joined(separator: " ")
         TerminalTestSupport.send(command + "; printf 'LOCAL_EXIT_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             TerminalTestSupport.loggedIn(app.runtime, pane.id)
@@ -352,9 +352,9 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         XCTAssertNotNil(login.shellPID)
         XCTAssertEqual(login.grant.selectedFeatures, [.statistics, .tmux])
         let terminal = try XCTUnwrap(app.runtime.views[login.launch.tabID])
-        TerminalTestSupport.send("if typeset -f herdr >/dev/null; then printf 'UNEXPECTED_HERDR_%s\\n' WRAPPER; else printf 'NO_HERDR_%s\\n' WRAPPER; fi", to: terminal)
+        TerminalTestSupport.send("if typeset -f codex >/dev/null; then printf 'UNEXPECTED_CODEX_%s\\n' WRAPPER; else printf 'NO_CODEX_%s\\n' WRAPPER; fi", to: terminal)
         try await TestSupport.eventually(diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
-            TerminalTestSupport.screen(terminal: terminal).contains("NO_HERDR_WRAPPER")
+            TerminalTestSupport.screen(terminal: terminal).contains("NO_CODEX_WRAPPER")
         }
         let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         try await app.attach(); try await app.ready()
@@ -772,7 +772,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         }
         let receipt = server.root.appendingPathComponent("startup-cancel-retry")
         let recovered = try XCTUnwrap(app.runtime.views[surface])
-        TerminalTestSupport.send("printf ready > " + HerdrLaunch.quote(receipt.path), to: recovered)
+        TerminalTestSupport.send("printf ready > " + ShellQuoting.quote(receipt.path), to: recovered)
         try await TestSupport.eventually(diagnostic:
             "Input after startup retry: parked=\(recovered.inputParked) foreground=\(recovered.foregroundPID) currentView=\(app.runtime.views[surface] === recovered) reconnect=\(String(describing: app.runtime.hosts.reconnect.state(for: surface))) shells=\(app.runtime.ssh.links.values.map { "\($0.launch.tabID):\(String(describing: $0.shellPID))" })\n\(TerminalTestSupport.screen(terminal: recovered))") {
             (try? String(decoding: await System.read(receipt), as: UTF8.self)) == "ready"
@@ -796,7 +796,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
             }
             XCTAssertNil(app.runtime.hosts.reconnect.state(for: surface))
             let receipt = server.root.appendingPathComponent("immediate-recovery-\(attempt)")
-            TerminalTestSupport.send("printf ready > " + HerdrLaunch.quote(receipt.path), to: terminal)
+            TerminalTestSupport.send("printf ready > " + ShellQuoting.quote(receipt.path), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(5), diagnostic: "Input after reconnect was lost on attempt \(attempt)") {
                 (try? String(decoding: await System.read(receipt), as: UTF8.self)) == "ready"
             }
@@ -827,7 +827,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let view = try XCTUnwrap(app.runtime.views[surface])
         try await server.silenceUDP(for: .seconds(5))
         let receipt = server.root.appendingPathComponent("after-udp-loss")
-        TerminalTestSupport.send("printf ready > " + HerdrLaunch.quote(receipt.path), to: view)
+        TerminalTestSupport.send("printf ready > " + ShellQuoting.quote(receipt.path), to: view)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: view)) {
             (try? String(decoding: await System.read(receipt), as: UTF8.self)) == "ready"
         }
@@ -1007,7 +1007,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
             let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
             _ = try await connect(app, server: server, surface: origin)
             let terminal = try XCTUnwrap(app.runtime.views[origin])
-            TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: terminal)
+            TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: terminal)
             try await app.wait { app.workspace.current?.structured == true && app.workspace.current?.tabs.allSatisfy { !$0.isConnecting } == true }
             let tab = try XCTUnwrap(app.workspace.activeTab)
             let host = try XCTUnwrap(app.workspace.hosts.terminals[tab.id]).host
@@ -1046,7 +1046,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: origin)
         let login = try XCTUnwrap(app.runtime.views[origin])
-        TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: login)
+        TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: login)
         try await app.wait { app.workspace.current?.structured == true && app.workspace.current?.tabs.allSatisfy { !$0.isConnecting } == true }
         let first = try XCTUnwrap(app.workspace.current)
         let host = try XCTUnwrap(app.workspace.activeTab.flatMap { app.workspace.hosts.terminals[$0.id] }).host
@@ -1124,7 +1124,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: origin)
         let terminal = try XCTUnwrap(app.runtime.views[origin])
-        TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: terminal)
+        TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: terminal)
         try await app.wait { app.workspace.current?.structured == true && app.workspace.current?.tabs.allSatisfy { !$0.isConnecting } == true }
         try await app.ready()
         let attached = try XCTUnwrap(app.workspace.current)
@@ -1334,7 +1334,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let origin = try XCTUnwrap(app.workspace.activeSurfaceID)
         _ = try await connect(app, server: server, surface: origin)
         let terminal = try XCTUnwrap(app.runtime.views[origin])
-        TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: terminal)
+        TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: terminal)
         try await app.wait { app.workspace.current?.structured == true && app.workspace.current?.tabs.count == 2 }
         try await app.wait { app.workspace.current?.tabs.allSatisfy { !$0.isConnecting } == true }
         let tabs = try XCTUnwrap(app.workspace.current).tabs
@@ -1586,7 +1586,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[surface].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[surface])
-        TerminalTestSupport.send("ssh " + (options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.screen(terminal: terminal).contains("Enter passphrase for key")
         }
@@ -1672,7 +1672,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[surface].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[surface])
-        TerminalTestSupport.send("ssh " + (options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             app.runtime.ssh.links.values.contains { $0.launch.tabID == surface && $0.shellPID != nil }
         }

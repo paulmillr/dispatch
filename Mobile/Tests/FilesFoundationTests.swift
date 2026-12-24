@@ -60,7 +60,7 @@ final class FilesFoundationTests: RecordedCase {
         let ticks = Ticks()
         let facts = SpaceGitFacts(interval: .seconds(2), sleep: { _ in try await ticks.next() })
         facts.route = { _ in fixture.route }
-        let key = SpaceGitFacts.Key(host: UUID(), key: "herdr:app:1")
+        let key = SpaceGitFacts.Key(host: UUID(), key: "tmux:app:1")
         let watch = Task { await facts.watch(key, directory: fixture.root) }
         try await TestSupport.eventually { facts.facts(key)?.branch == "main" && ticks.waiting }
         XCTAssertEqual(gitAsks("repository").count - roots, 1)
@@ -171,8 +171,8 @@ final class FilesFoundationTests: RecordedCase {
     func testTheCapsuleOffersFilesOnEveryTab() throws {
         let workspace = TabsFixtures.workspace()
         workspace.apply(TabsFixtures.app().topology)
-        XCTAssertEqual(TabSegment.available(for: try XCTUnwrap(workspace.tab("herdr:app:1"))), [.terminal, .chat, .files])
-        XCTAssertEqual(TabSegment.available(for: try XCTUnwrap(workspace.tab("herdr:app:3"))), [.terminal, .chat, .files],
+        XCTAssertEqual(TabSegment.available(for: try XCTUnwrap(workspace.tab("tmux:app:1"))), [.terminal, .chat, .files])
+        XCTAssertEqual(TabSegment.available(for: try XCTUnwrap(workspace.tab("tmux:app:3"))), [.terminal, .chat, .files],
                        "a tab without an agent keeps Chat")
         XCTAssertEqual(TabSegment.chat.symbol, "dispatch.chat")
         XCTAssertEqual(TabSegment.files.symbol, "folder")
@@ -269,8 +269,8 @@ final class FilesFoundationTests: RecordedCase {
     func testClosingATabTakesItsFilesScreens() {
         let model = TabsSample.model()
         let navigator = SpacesNavigator(model: model)
-        let tab = TabRef(host: TabsSample.mba2.id, key: "herdr:app:2")
-        let space = SpaceRef(host: tab.host, key: "herdr:app")
+        let tab = TabRef(host: TabsSample.mba2.id, key: "tmux:app:2")
+        let space = SpaceRef(host: tab.host, key: "tmux:app")
         let file = TabsRoute.files(tab, FilesRoute(mode: .files, path: "src/theme.ts"))
         navigator.split = true
         navigator.path = [.space(space), .tab(tab), file]
@@ -305,7 +305,7 @@ final class FilesFoundationTests: RecordedCase {
         host.plain = plain
         host.files = files
         model.sync([TabsHostInput(host: host, topology: TabsFixtures.app().topology)])
-        return (model, TabRef(host: host.id, key: "herdr:app:1"))
+        return (model, TabRef(host: host.id, key: "tmux:app:1"))
     }
 
     private func show(_ view: some View, size: CGSize = CGSize(width: 402, height: 200)) throws -> (UIWindow, UIViewController) {
@@ -450,7 +450,7 @@ final class FilesFoundationTests: RecordedCase {
         facts.route = { _ in fixture.route }
         let start = gitAsks("repository").count, branches = gitAsks("branch").count
         let host = UUID()
-        let web = SpaceGitFacts.Key(host: host, key: "herdr:web:1")
+        let web = SpaceGitFacts.Key(host: host, key: "tmux:web:1")
         await facts.resolve(web, directory: directory)
         XCTAssertEqual(facts.facts(web), SpaceGitFacts.Facts(directory: directory, root: fixture.root, branch: "dark-mode"))
         XCTAssertEqual(facts.isRepository(web), true)
@@ -461,13 +461,13 @@ final class FilesFoundationTests: RecordedCase {
         facts.invalidate(host: host)
         await facts.resolve(web, directory: directory)
         XCTAssertEqual(gitAsks("repository").count - start, 2, "a new connection or grant reads it again")
-        let home = SpaceGitFacts.Key(host: host, key: "herdr:home:1")
+        let home = SpaceGitFacts.Key(host: host, key: "tmux:home:1")
         await facts.resolve(home, directory: fixture.home)
         XCTAssertEqual(facts.isRepository(home), false)
         XCTAssertNil(facts.facts(home)?.branch)
         XCTAssertEqual(gitAsks("branch").count - branches, 2, "no branch outside a repository")
         XCTAssertNil(facts.facts(web, directory: fixture.home), "facts are for their folder")
-        facts.retain(host: host, keys: ["herdr:home:1"])
+        facts.retain(host: host, keys: ["tmux:home:1"])
         XCTAssertNil(facts.facts(web), "a closed tab's facts go")
         XCTAssertNotNil(facts.facts(home))
         facts.forget(host: host)
@@ -486,7 +486,7 @@ final class FilesFoundationTests: RecordedCase {
         }, branch: SpaceGitFacts.helper.branch)
         let facts = SpaceGitFacts(reader: reader)
         facts.route = { _ in fixture.route }
-        let key = SpaceGitFacts.Key(host: UUID(), key: "herdr:app:1")
+        let key = SpaceGitFacts.Key(host: UUID(), key: "tmux:app:1")
         let previous = SpaceGitFacts.Facts(directory: fixture.root, root: fixture.root, branch: "main")
         facts.seed(key, previous)
         let first = Task { await facts.resolve(key, directory: second) }

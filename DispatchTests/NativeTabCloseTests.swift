@@ -118,7 +118,7 @@ final class NativeTabCloseTests: RecordedCase {
         _ = try await app.server(["new-window", "-d", "-n", "topology-during-quit", "/bin/sh"])
         try await app.wait { app.workspace.current?.windows.contains { $0.name == "topology-during-quit" } == true }
         XCTAssertFalse(app.workspace.allTabIDs.contains(tab.id))
-        finish?.resume(throwing: HerdrFailure("Quit refused"))
+        finish?.resume(throwing: ShownFailure("Quit refused"))
         await task.value
         XCTAssertTrue(app.workspace.allTabIDs.contains(tab.id))
         XCTAssertEqual(app.workspace.activeTab?.id, neighbor, "Recovery must not steal focus")
@@ -165,7 +165,7 @@ final class NativeTabCloseTests: RecordedCase {
         _ = try await app.server(["kill-pane", "-t", pane])
         _ = try await app.server(["rename-window", "-t", "edge:keeper", "after-exit"])
         try await app.wait { app.workspace.current?.windows.contains { $0.name == "after-exit" } == true }
-        finish?.resume(throwing: HerdrFailure("The quit reply arrived after the terminal exited"))
+        finish?.resume(throwing: ShownFailure("The quit reply arrived after the terminal exited"))
         await task.value
         XCTAssertFalse(app.workspace.allTabIDs.contains(tab.id))
         XCTAssertNil(app.runtime.views[tab.id], "An exited terminal must not retain a view waiting for another topology")
@@ -241,10 +241,6 @@ final class NativeTabCloseTests: RecordedCase {
         XCTAssertTrue(app.workspace.detached.isEmpty)
     }
 
-    func testLocalHerdrCloseTerminatesIdleButDetachesBackgroundJob() async throws {
-        try await checkHerdr(remote: false)
-    }
-
     func testClosingIdlePanePreservesHiddenSiblingWork() async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         _ = try await app.server(["new-window", "-d", "-n", "keeper", "/bin/sh"])
@@ -275,7 +271,7 @@ final class NativeTabCloseTests: RecordedCase {
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[source]?.surface != nil }
         let origin = try XCTUnwrap(app.runtime.views[source])
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: origin)
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: origin)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             TerminalTestSupport.loggedIn(app.runtime, source)
         }
@@ -303,7 +299,7 @@ final class NativeTabCloseTests: RecordedCase {
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[source]?.surface != nil }
         let origin = try XCTUnwrap(app.runtime.views[source])
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: origin)
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: origin)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             TerminalTestSupport.loggedIn(app.runtime, source)
         }
@@ -322,7 +318,7 @@ final class NativeTabCloseTests: RecordedCase {
         let space = try XCTUnwrap(app.workspace.current?.id)
         let child = try XCTUnwrap(app.workspace.activeTab?.id)
         let pane = try XCTUnwrap(app.runtime.views[child])
-        TerminalTestSupport.send(HerdrLaunch.quote(TestSupport.tool("tmux")) + " detach", to: pane)
+        TerminalTestSupport.send(ShellQuoting.quote(TestSupport.tool("tmux")) + " detach", to: pane)
         try await TestSupport.eventually(timeout: .seconds(10)) { try await app.controlClients() == 0 }
         // User ruling (main 309): a typed `tmux detach` is not a disconnect. Only its tmux space goes; the login, its
         // helper connection and its UDP helpers stay (an explicit Disconnect or Quit ends those).
@@ -341,68 +337,5 @@ final class NativeTabCloseTests: RecordedCase {
         try await TestSupport.pause(for: .milliseconds(1500))
         _ = try await PresentationTestSupport.capture(app.window, named: "f14-command-w-after-typed-detach")
         XCTAssertFalse(listed(), "Close Tab left the detached tmux space listed: \(app.workspace.spaces.map(\.name)), error=\(app.error ?? "none")")
-    }
-
-    func testRemoteHerdrCloseTerminatesIdleButDetachesBackgroundJob() async throws {
-        try await checkHerdr(remote: true)
-    }
-
-    private func checkHerdr(remote: Bool) async throws {
-        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
-        let server = remote ? try await SSHTestServer() : nil
-        defer { await AppReplay.retire { await server?.stop() } }
-        let root = server?.root ?? URL(fileURLWithPath: "/tmp/close-herdr-\(System.uuid().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let socket = root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire {
-            _ = try? await HerdrSocket(path: socket).request("server.stop")
-            if server == nil { try? FileManager.default.removeItem(at: root) }
-        } }
-        let source = try XCTUnwrap(app.workspace.activeSurfaceID)
-        try await app.wait { app.runtime.views[source]?.surface != nil }
-        let origin = try XCTUnwrap(app.runtime.views[source])
-        if let server {
-            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: origin)
-            try await TestSupport.eventually(timeout: .seconds(20)) {
-                TerminalTestSupport.loggedIn(app.runtime, source)
-            }
-        }
-        TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(root.path)
-            + "; export XDG_STATE_HOME=" + HerdrLaunch.quote(root.path) + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: origin)
-        try await app.wait { app.workspace.current?.shows("herdr") == true }
-        let busy = try XCTUnwrap(app.workspace.activeTab), busyTab = try XCTUnwrap(app.workspace.activeWindowKey)
-        let got4 = try await HerdrTestSupport.panes(app.workspace, socket: socket)
-        let surface = try XCTUnwrap(got4.first)
-        try await app.wait { app.runtime.views[surface.id]?.surface != nil }
-        let view = try XCTUnwrap(app.runtime.views[surface.id])
-        TerminalTestSupport.send("sleep 120 & printf 'JOB_%s\\n' STARTED", to: view)
-        try await app.wait { TerminalTestSupport.screen(terminal: view).contains("JOB_STARTED") }
-        app.workspace.newTab()
-        try await app.wait {
-            let panes = try? await HerdrTestSupport.panes(app.workspace, socket: socket)
-            return app.workspace.activeWindowKey != busyTab && app.workspace.activeTab?.isConnecting == false && panes?.isEmpty == false
-        }
-        let idle = try XCTUnwrap(app.workspace.activeTab), idleTab = try XCTUnwrap(app.workspace.activeWindowKey)
-        let got5 = try await HerdrTestSupport.panes(app.workspace, socket: socket)
-        let idleSurface = try XCTUnwrap(got5.first)
-        try await app.wait { app.runtime.views[idleSurface.id]?.surface != nil }
-        let idleView = try XCTUnwrap(app.runtime.views[idleSurface.id])
-        TerminalTestSupport.send("printf 'IDLE_%s\\n' READY", to: idleView)
-        try await app.wait { TerminalTestSupport.screen(terminal: idleView).contains("IDLE_READY") }
-        app.controller.closeCurrentTab()
-        try await app.wait { !app.workspace.allTabIDs.contains(idle.id) }
-        // Remote controls update the sidebar optimistically before the server replies.
-        try await app.wait {
-            guard let data = try? await HerdrSocket(path: socket).request("session.snapshot"),
-                  let snapshot = try? HerdrRPC.snapshot(from: data) else { return false }
-            return !snapshot.tabs.contains { $0.tab_id == idleTab }
-        }
-        app.workspace.selectTab(busy.id)
-        let answerer = CloseConfirmationAnswerer(server: CloseConfirmationAnswerer.detach); defer { answerer.stop() }
-        app.controller.closeCurrentTab()
-        try await app.wait { answerer.serverAnswered == 1 }
-        try await app.wait { !app.workspace.allTabIDs.contains(busy.id) }
-        let retained = try await HerdrRPC.snapshot(from: HerdrSocket(path: socket).request("session.snapshot"))
-        XCTAssertTrue(retained.tabs.contains { $0.tab_id == busyTab })
     }
 }

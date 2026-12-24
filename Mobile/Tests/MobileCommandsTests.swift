@@ -68,7 +68,7 @@ final class MobileCommandsTests: RecordedCase {
     /// the space of what the user last opened there.
     func testTheShownTabAndSpaceInTheStackAndTheSplit() {
         let navigator = navigator()
-        let app = space(mba2, "herdr:app"), dev = tab(mba2, "herdr:app:2")
+        let app = space(mba2, "tmux:app"), dev = tab(mba2, "tmux:app:2")
         XCTAssertNil(navigator.shownTab)
         XCTAssertNil(navigator.shownSpace)
         navigator.path = [.space(app)]
@@ -136,7 +136,7 @@ final class MobileCommandsTests: RecordedCase {
         let offline = MobileWorkspace(host: TabsFixtures.host, activity: TabActivityStore())
         offline.apply(TabsFixtures.app().topology)
         model.insert(offline)
-        let shown = tab(TabsFixtures.host.id, "herdr:docs:1")
+        let shown = tab(TabsFixtures.host.id, "tmux:docs:1")
         navigator.path = [.tab(shown)]
         let enabled = navigator.enabledCommands(presenting: false)
         XCTAssertTrue(enabled.contains(.switchSegment))
@@ -148,20 +148,20 @@ final class MobileCommandsTests: RecordedCase {
     /// returns to the space), the split's detail column shows the neighbour.
     func testNextAndPreviousTabStepRoundTheSpaceInPlace() {
         let navigator = navigator()
-        let app = space(mba2, "herdr:app")
-        navigator.path = [.space(app), .tab(tab(mba2, "herdr:app:1"))]
+        let app = space(mba2, "tmux:app")
+        navigator.path = [.space(app), .tab(tab(mba2, "tmux:app:1"))]
         navigator.stepTab(1)
-        XCTAssertEqual(navigator.path, [.space(app), .tab(tab(mba2, "herdr:app:2"))])
+        XCTAssertEqual(navigator.path, [.space(app), .tab(tab(mba2, "tmux:app:2"))])
         navigator.stepTab(1)
         navigator.stepTab(1)
-        XCTAssertEqual(navigator.path, [.space(app), .tab(tab(mba2, "herdr:app:1"))], "Round the end")
+        XCTAssertEqual(navigator.path, [.space(app), .tab(tab(mba2, "tmux:app:1"))], "Round the end")
         navigator.stepTab(-1)
-        XCTAssertEqual(navigator.path, [.space(app), .tab(tab(mba2, "herdr:app:3"))])
+        XCTAssertEqual(navigator.path, [.space(app), .tab(tab(mba2, "tmux:app:3"))])
 
         navigator.split = true
-        navigator.path = [.space(space(studio, "tmux:docs")), .tab(tab(mba2, "herdr:app:1"))]
+        navigator.path = [.space(space(studio, "tmux:docs")), .tab(tab(mba2, "tmux:app:1"))]
         navigator.stepTab(-1)
-        XCTAssertEqual(navigator.path, [.space(space(studio, "tmux:docs")), .tab(tab(mba2, "herdr:app:3"))],
+        XCTAssertEqual(navigator.path, [.space(space(studio, "tmux:docs")), .tab(tab(mba2, "tmux:app:3"))],
                        "The sidebar keeps its space")
         navigator.path = [.space(app)]
         navigator.stepTab(1)
@@ -172,7 +172,7 @@ final class MobileCommandsTests: RecordedCase {
     /// round the end; it opens a tab running an agent on its Chat segment, in the shown tab's place.
     func testAttentionVisitsWhatNeedsTheUserThenUnseenResults() {
         let navigator = navigator()
-        let order = [tab(mba2, "herdr:e2e:1"), tab(studio, "tmux:docs:@1"), tab(ai, "herdr:curves:1")]
+        let order = [tab(mba2, "tmux:e2e:1"), tab(studio, "tmux:docs:@1"), tab(ai, "tmux:curves:1")]
         XCTAssertEqual(navigator.attentionTabs, order)
         navigator.attention(1)
         XCTAssertEqual(navigator.path, [.tab(order[0])], "From elsewhere: the first, pushed")
@@ -184,12 +184,12 @@ final class MobileCommandsTests: RecordedCase {
         XCTAssertEqual(navigator.path, [.tab(order[0])], "Round the end")
         navigator.attention(-1)
         XCTAssertEqual(navigator.path, [.tab(order[2])])
-        navigator.path = [.space(space(mba2, "herdr:app"))]
+        navigator.path = [.space(space(mba2, "tmux:app"))]
         navigator.attention(-1)
-        XCTAssertEqual(navigator.path, [.space(space(mba2, "herdr:app")), .tab(order[2])], "From elsewhere back: the last")
+        XCTAssertEqual(navigator.path, [.space(space(mba2, "tmux:app")), .tab(order[2])], "From elsewhere back: the last")
         navigator.split = true
         navigator.attention(1)
-        XCTAssertEqual(navigator.path, [.space(space(mba2, "herdr:app")), .tab(order[0])], "The split's detail column")
+        XCTAssertEqual(navigator.path, [.space(space(mba2, "tmux:app")), .tab(order[0])], "The split's detail column")
     }
 
     /// Toggle Sidebar (⌃⌘S) applies where the split can hide its sidebar: an iPad's, beside a tab. With the sidebar
@@ -197,7 +197,7 @@ final class MobileCommandsTests: RecordedCase {
     /// tab that has the window, which keeps it.
     func testToggleSidebarAndTheCommandsWithTheSidebarHidden() {
         let navigator = navigator()
-        let app = space(mba2, "herdr:app"), dev = tab(mba2, "herdr:app:2")
+        let app = space(mba2, "tmux:app"), dev = tab(mba2, "tmux:app:2")
         navigator.split = true
         navigator.path = [.space(app), .tab(dev)]
         XCTAssertFalse(navigator.enabledCommands(presenting: false).contains(.toggleSidebar), "The Duo's split keeps its sidebar")
@@ -215,15 +215,15 @@ final class MobileCommandsTests: RecordedCase {
         XCTAssertTrue(navigator.sidebarIsHidden)
         XCTAssertTrue(navigator.enabledCommands(presenting: false).isSuperset(of: [.toggleSidebar, .previousTab, .nextTab, .closeTab]))
         navigator.stepTab(1)
-        XCTAssertEqual(navigator.shownTab, tab(mba2, "herdr:app:3"))
+        XCTAssertEqual(navigator.shownTab, tab(mba2, "tmux:app:3"))
         XCTAssertTrue(navigator.sidebarIsHidden, "⌘]: the next tab takes the window as well")
         navigator.stepTab(-1)
         navigator.attention(1)
-        XCTAssertEqual(navigator.shownTab, tab(mba2, "herdr:e2e:1"))
+        XCTAssertEqual(navigator.shownTab, tab(mba2, "tmux:e2e:1"))
         XCTAssertTrue(navigator.sidebarIsHidden, "⌘J too")
         navigator.showRoot()
         XCTAssertFalse(navigator.sidebarIsHidden, "⌘1, ⌘2: the sidebar comes back with its tab bar")
-        XCTAssertEqual(navigator.shownTab, tab(mba2, "herdr:e2e:1"), "The detail column keeps its tab")
+        XCTAssertEqual(navigator.shownTab, tab(mba2, "tmux:e2e:1"), "The detail column keeps its tab")
         navigator.toggleSidebar()
         navigator.toggleSidebar()
         XCTAssertFalse(navigator.sidebarIsHidden)
@@ -236,7 +236,7 @@ final class MobileCommandsTests: RecordedCase {
         let navigator = navigator()
         let facts = SpaceGitFacts()
         navigator.gitFacts = facts
-        let claude = tab(mba2, "herdr:app:1")
+        let claude = tab(mba2, "tmux:app:1")
         navigator.path = [.tab(claude)]
         let modes: Set<MobileCommand> = [.switchFiles, .commits]
         XCTAssertFalse(MobileCommand.allCases.contains { $0.chord == "⇧⌘U" })
@@ -250,7 +250,7 @@ final class MobileCommandsTests: RecordedCase {
                                      activity: TabActivityStore())
         denied.apply(TabsFixtures.app().topology)
         navigator.model.insert(denied)
-        navigator.path = [.tab(tab(TabsFixtures.host.id, "herdr:docs:1"))]
+        navigator.path = [.tab(tab(TabsFixtures.host.id, "tmux:docs:1"))]
         XCTAssertTrue(navigator.enabledCommands(presenting: false).isDisjoint(with: modes), "No Files & git grant")
     }
 
@@ -264,12 +264,12 @@ final class MobileCommandsTests: RecordedCase {
     /// Spaces and Agents show the tab bar: the stack goes back to it; the split's sidebar does and keeps its tab.
     func testSectionsGoBackToTheTabBar() {
         let navigator = navigator()
-        let shown = tab(mba2, "herdr:app:2")
-        navigator.path = [.space(space(mba2, "herdr:app")), .tab(shown), .detached(mba2)]
+        let shown = tab(mba2, "tmux:app:2")
+        navigator.path = [.space(space(mba2, "tmux:app")), .tab(shown), .detached(mba2)]
         navigator.showRoot()
         XCTAssertEqual(navigator.path, [])
         navigator.split = true
-        navigator.path = [.space(space(mba2, "herdr:app")), .tab(shown)]
+        navigator.path = [.space(space(mba2, "tmux:app")), .tab(shown)]
         navigator.showRoot()
         XCTAssertEqual(navigator.path, [.tab(shown)])
     }

@@ -14,7 +14,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         let id = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[id])
-        let command = "ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ")
+        let command = "ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " ")
         TerminalTestSupport.send(command + "; printf 'DIRECT_STATUS_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             TerminalTestSupport.loggedIn(app.runtime, id)
@@ -85,7 +85,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         assert 'DISPATCH_SSH_SESSION' not in os.environ
         print('PRIVATE_SESSION_'+'VERIFIED')
         """
-        TerminalTestSupport.send("python3 -c " + HerdrLaunch.quote(environment), to: terminal)
+        TerminalTestSupport.send("python3 -c " + ShellQuoting.quote(environment), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(10), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.screen(terminal: terminal).contains("PRIVATE_SESSION_VERIFIED")
         }
@@ -96,7 +96,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
             return app.runtime.ssh.machine(for: id) == nil && screen.contains("FINAL_REMOTE_OUTPUT") && screen.contains("DIRECT_STATUS_17")
         }
         let explicit = "printf 'EXPLICIT_REMOTE_%s\\n' OUTPUT; exit 23"
-        TerminalTestSupport.send("ssh -tt " + (server.options + [server.destination, explicit]).map(HerdrLaunch.quote).joined(separator: " ") +
+        TerminalTestSupport.send("ssh -tt " + (server.options + [server.destination, explicit]).map(ShellQuoting.quote).joined(separator: " ") +
             "; printf 'EXPLICIT_STATUS_%s\\n' \"$?\"", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             let screen = TerminalTestSupport.screen(terminal: terminal)
@@ -104,12 +104,8 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         }
     }
 
-    func testRemoteHerdrMasterLossPreservesDraftLayoutAndPendingApprovalWithoutReplay() async throws {
-        try await recovery("herdr")
-    }
-
     func testRemoteTmuxMasterLossPreservesDraftLayoutAndPendingApprovalWithoutReplay() async throws {
-        try await recovery("tmux")
+        try await recovery()
     }
 
     func testRemoteTmuxReconnectPreservesDraftBeforeFirstTurn() async throws {
@@ -122,7 +118,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         defer { AppReplay.retire { runtime.chat = previous } }
         let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let server = try await SSHTestServer(grant: .init(helperEnabled: true, features: Set(HostIntegrationFeature.allCases).subtracting([.hooks, .udp]))); defer { await AppReplay.retire { await server.stop() } }
-        let sshCommand = "ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ")
+        let sshCommand = "ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " ")
         func connect() async throws -> SSHCoordinator.Link {
             let source = try XCTUnwrap(app.workspace.activeTab?.id)
             try await app.wait { runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
@@ -132,7 +128,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
                 TerminalTestSupport.loggedIn(runtime, source)
             }
             let connection = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == source })
-            TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: terminal)
+            TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: terminal)
             try await app.wait { app.workspace.current?.structured == true }
             return connection
         }
@@ -183,7 +179,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
 
     private func interruptMaster(_ connection: SSHCoordinator.Link) async throws {
         let control = try XCTUnwrap(connection.launch.controlMaster, "The master-interruption simulation requires an actual OpenSSH master")
-        let command = "exec " + ([control.executable] + control.controlArguments("check")).map(HerdrLaunch.quote).joined(separator: " ") + " 2>&1"
+        let command = "exec " + ([control.executable] + control.controlArguments("check")).map(ShellQuoting.quote).joined(separator: " ") + " 2>&1"
         let checked = try await SSHCommand.run(executable: "/bin/sh", arguments: ["-c", command])
         let output = String(decoding: checked.output, as: UTF8.self)
         XCTAssertEqual(checked.status, 0, output)
@@ -205,7 +201,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         XCTAssertEqual(got, 0)
     }
 
-    private func recovery(_ backend: String) async throws {
+    private func recovery() async throws {
         let fixture = try await CodexEndpointFixture(prefix: "dispatch-ssh-recovery-", delay: 0.01, hooks: false)
         var passed = false
         defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
@@ -216,13 +212,8 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         try await TestSupport.integrations(["codex"], enabled: true, chat: runtime.chat)
         let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let sshd = try await SSHTestServer(grant: .init(helperEnabled: true, features: Set(HostIntegrationFeature.allCases).subtracting([.udp]))); defer { await AppReplay.retire { await sshd.stop() } }
-        let socket = sshd.root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
-        let sshCommand = "ssh " + (sshd.options + [sshd.destination]).map(HerdrLaunch.quote).joined(separator: " ")
-        let backendCommand = backend == "tmux"
-            ? "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge"
-            : "export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(sshd.root.path) +
-                "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr"
+        let sshCommand = "ssh " + (sshd.options + [sshd.destination]).map(ShellQuoting.quote).joined(separator: " ")
+        let backendCommand = "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge"
 
         func connect() async throws -> SSHCoordinator.Link {
             let id = try XCTUnwrap(app.workspace.activeTab?.id)
@@ -235,13 +226,12 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
             let connection = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == id })
             TerminalTestSupport.send(backendCommand, to: view)
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: view)) {
-                backend == "tmux" ? app.workspace.current?.structured == true : app.workspace.current?.shows("herdr") == true
+                app.workspace.current?.structured == true
             }
             return connection
         }
 
         let connection = try await connect()
-        let originalSpace = try XCTUnwrap(app.workspace.current)
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), chat = runtime.chat
@@ -250,10 +240,10 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         TerminalTestSupport.send(command, to: terminal)
         try await SSHChatTestSupport.trustHooks(state: fixture.state, command: command, session: session, terminal: terminal)
         chat.chooseChat(true, session: session)
-        session.draft = "history before \(backend) interruption"
+        session.draft = "history before tmux interruption"
         chat.submit(session)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: session.status ?? "No recovery history") {
-            !session.busy && session.sessionID != nil && session.turns.flatMap(\.items).contains { $0.text == "Local fixture reply: history before \(backend) interruption" }
+            !session.busy && session.sessionID != nil && session.turns.flatMap(\.items).contains { $0.text == "Local fixture reply: history before tmux interruption" }
         }
         let identity = try XCTUnwrap(session.remoteAgent), conversation = try XCTUnwrap(session.sessionID)
         let process = try XCTUnwrap(AgentProcess.capture(identity.pid))
@@ -261,29 +251,21 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         // The chat of this connection generation; nothing may reach the agent through it after the loss.
         let oldHelper = try XCTUnwrap(session.helper)
 
-        if backend == "tmux" {
-            app.workspace.newTab()
-            try await app.wait { app.workspace.current?.tabs.count == 2 && app.workspace.current?.tabs.allSatisfy({ !$0.isConnecting }) == true }
-            app.workspace.split(.columns)
-            try await app.wait { app.workspace.current?.panes.count == 2 }
-            app.workspace.selectTab(id)
-        } else {
-            app.workspace.newTab()
-            try await app.wait { app.workspace.current?.tabs.count == 2 && app.workspace.current?.tabs.allSatisfy({ !$0.isConnecting }) == true }
-            XCTAssertTrue(app.workspace.applyLayout(.columns))
-            app.workspace.selectSurface(id)
-        }
-        app.workspace.renameSpace(try XCTUnwrap(app.workspace.current?.id), to: "Recovery \(backend)")
-        try await app.wait { app.workspace.current?.name == "Recovery \(backend)" }
-        let layout = try XCTUnwrap(app.workspace.current?.layout)
-        let serverPanes = await backend == "tmux" ? try app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"]) : ""
-        session.draft = "\(backend) approval before interruption"
+        app.workspace.newTab()
+        try await app.wait { app.workspace.current?.tabs.count == 2 && app.workspace.current?.tabs.allSatisfy({ !$0.isConnecting }) == true }
+        app.workspace.split(.columns)
+        try await app.wait { app.workspace.current?.panes.count == 2 }
+        app.workspace.selectTab(id)
+        app.workspace.renameSpace(try XCTUnwrap(app.workspace.current?.id), to: "Recovery tmux")
+        try await app.wait { app.workspace.current?.name == "Recovery tmux" }
+        let serverPanes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        session.draft = "tmux approval before interruption"
         chat.submit(session)
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: session.status ?? "No pending recovery approval") {
             session.approvals.contains(where: \.pending)
         }
         let approval = try XCTUnwrap(session.approvals.first(where: \.pending))
-        let draft = "UNSENT_\(backend)_\(System.uuid().uuidString)"
+        let draft = "UNSENT_tmux_\(System.uuid().uuidString)"
         session.draft = draft
         let requests = try await System.read(fixture.state.appendingPathComponent("requests.jsonl"))
         let before = try await System.read(URL(fileURLWithPath: try XCTUnwrap(session.transcriptPath)))
@@ -305,17 +287,9 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         XCTAssertEqual(got2, requests)
         let got3 = try await System.read(URL(fileURLWithPath: try XCTUnwrap(session.transcriptPath)))
         XCTAssertFalse(String(decoding: got3, as: UTF8.self).contains(draft))
-        if backend == "herdr" {
-            XCTAssertEqual(app.workspace.spaces.first(where: { $0.id == originalSpace.id })?.layout, layout)
-            XCTAssertNotEqual(originalSpace.hostID, .local)
-            XCTAssertEqual(app.workspace.spaces.first(where: { $0.id == originalSpace.id })?.hostID, originalSpace.hostID)
-            XCTAssertEqual(app.workspace.hosts.terminals[id]?.host, originalSpace.hostID)
-            XCTAssertEqual(app.workspace.hosts.state(originalSpace.hostID), .disconnected)
-        } else {
-            XCTAssertTrue(app.workspace.allSurfaceIDs.contains(id))
-            let got4 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
-            XCTAssertEqual(try got4, serverPanes)
-        }
+        XCTAssertTrue(app.workspace.allSurfaceIDs.contains(id))
+        let got4 = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got4, serverPanes)
 
         let host = try XCTUnwrap(app.workspace.hosts.terminals[session.id]).host
         runtime.hosts.reconnect.reconnect(hostID: host, sourceSurfaceID: session.id)
@@ -324,7 +298,7 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         XCTAssertNotEqual(reconnected.launch.connectionID, connection.launch.connectionID)
         func restoredSurface() -> UUID? {
             app.workspace.current?.tabs.flatMap(\.surfaceIDs).first { candidate in
-                runtime.link(of: candidate) != nil && (backend == "tmux" ? app.workspace.current?.tabs.first { $0.id == candidate }.flatMap { app.target($0) } == "%0" : candidate == id)
+                runtime.link(of: candidate) != nil && app.workspace.current?.tabs.first { $0.id == candidate }.flatMap { app.target($0) } == "%0"
             }
         }
         try await TestSupport.eventually(timeout: .seconds(15)) { restoredSurface() != nil }
@@ -339,17 +313,17 @@ final class SSHRecoveryIntegrationTests: RecordedCase {
         XCTAssertTrue(runtime.views[restoredID] === terminal)
         XCTAssertEqual(restored.draft, draft, "Reconnect preserves the existing draft")
         XCTAssertTrue(restored.showChat, "Reattach restores the selected chat presentation")
-        XCTAssertEqual(app.workspace.current?.name, "Recovery \(backend)")
+        XCTAssertEqual(app.workspace.current?.name, "Recovery tmux")
         XCTAssertEqual(app.workspace.current?.layout.paneIDs.count, 2)
         XCTAssertFalse(restored.approvals.contains(where: \.pending))
-        XCTAssertTrue(restored.turns.flatMap(\.items).contains { $0.text == "Local fixture reply: history before \(backend) interruption" })
+        XCTAssertTrue(restored.turns.flatMap(\.items).contains { $0.text == "Local fixture reply: history before tmux interruption" })
         let got5 = try await System.read(fixture.state.appendingPathComponent("requests.jsonl"))
         XCTAssertEqual(got5, requests, "Reattachment never replays a prompt or permission")
         let after = try await System.read(URL(fileURLWithPath: try XCTUnwrap(restored.transcriptPath)))
         XCTAssertTrue(after.starts(with: before), "Recovery must retain the existing transcript")
         XCTAssertFalse(String(decoding: after, as: UTF8.self).contains(draft))
         XCTAssertFalse(restored.turns.flatMap(\.items).contains { $0.kind == .tool && $0.output.contains("DISPATCH_LOCAL_TOOL_OK") })
-        _ = try await PresentationTestSupport.capture(app.window, named: "recovery-" + backend, in: "ssh-recovery-validation")
+        _ = try await PresentationTestSupport.capture(app.window, named: "recovery-tmux", in: "ssh-recovery-validation")
         passed = testRun?.failureCount == 0
     }
 
@@ -368,15 +342,15 @@ enum SSHChatTestSupport {
             let group = System.process("group", login.pid) { getpgid(login.pid) }
             guard login.alive, group > 1, AgentProcess.info(login.pid)?.uid == System.uid, login.owns(foreground: UInt64(group)),
                   let home = processHome(login) else {
-                throw HerdrFailure("The SSH login does not own its terminal.")
+                throw ShownFailure("The SSH login does not own its terminal.")
             }
             let directory = URL(fileURLWithPath: home).appendingPathComponent(".dispatch/run/\(login.pid)")
             let held = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard held >= 0 else { throw HerdrFailure("Could not pin the SSH login's directory.") }
+            guard held >= 0 else { throw ShownFailure("Could not pin the SSH login's directory.") }
             defer { Darwin.close(held) }
             var info = stat()
             guard fstat(held, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o077 == 0, login.alive else {
-                throw HerdrFailure("The SSH login changed.")
+                throw ShownFailure("The SSH login changed.")
             }
             let current = { () -> Bool in
                 var path = stat()
@@ -384,13 +358,13 @@ enum SSHChatTestSupport {
                     && login.owns(foreground: UInt64(group))
                     && link.control.epoch == AppHelper.objects.epoch && AppHelper.routes.withLock({ $0[id] }) == link.control.route
             }
-            guard current() else { throw HerdrFailure("The SSH login's directory changed.") }
-            let peer = try HerdrSocket.open(directory.appendingPathComponent("ssh.sock").path)
+            guard current() else { throw ShownFailure("The SSH login's directory changed.") }
+            let peer = try TestSupport.unixSocket(directory.appendingPathComponent("ssh.sock").path)
             defer { Darwin.close(peer) }
             var pid: pid_t = 0, size = socklen_t(MemoryLayout<pid_t>.size), uid: uid_t = 0, gid: gid_t = 0
             guard getsockopt(peer, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0,
                   size == MemoryLayout<pid_t>.size, pid == login.pid, getpeereid(peer, &uid, &gid) == 0, uid == getuid(), current() else {
-                throw HerdrFailure("The SSH observer belongs to another process.")
+                throw ShownFailure("The SSH observer belongs to another process.")
             }
             return true
         }
@@ -402,7 +376,7 @@ enum SSHChatTestSupport {
         let marker = "DISPATCH_AGENT_LAUNCH_" + generation
         // The command's echo cannot contain the complete marker. Observing it
         // proves the old editor and scrollback were cleared before this launch.
-        let clear = "printf '\\033[2J\\033[3J\\033[H%s%s\\n' DISPATCH_AGENT_LAUNCH_ " + HerdrLaunch.quote(generation)
+        let clear = "printf '\\033[2J\\033[3J\\033[H%s%s\\n' DISPATCH_AGENT_LAUNCH_ " + ShellQuoting.quote(generation)
         TerminalTestSupport.send(clear, to: terminal)
         try await TestSupport.eventually(diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.screen(terminal: terminal).contains(marker)

@@ -83,7 +83,7 @@ final class ShellSessions {
 
     nonisolated static let keyPrefix = "shell:"
     nonisolated static func key(for id: UUID) -> String { keyPrefix + id.uuidString.lowercased() }
-    /// Whether a tab or node key is a shell tab's (helper keys are `tmux:…`, `herdr:…`, `term_…`).
+    /// Whether a tab or node key is a shell tab's (helper keys are `tmux:…`).
     nonisolated static func isKey(_ key: String) -> Bool { key.hasPrefix(keyPrefix) }
     /// Output dates a tab at most this often: each new date is a sync of the lists.
     nonisolated static let outputGranularity: TimeInterval = 5

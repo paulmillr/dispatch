@@ -36,9 +36,6 @@ enum FilesTerminalTyping {
     static let busy = "The terminal is busy."
     static let stale = "The terminal did not show its screen in time, so nothing was typed. Try again."
     static let stopped = "Open in Terminal stopped before typing anything."
-    /// herdr sends its own rendering of the pane (always on the alternate screen, its own modes): the program's modes
-    /// never reach the phone.
-    static let unknownModes = "herdr does not tell the phone what holds this terminal, so nothing was typed. Type the cd in Terminal."
     static let changed = "A full-screen program took the terminal as the folder was typed. Check the terminal."
     static func failed(_ detail: String) -> String { "The cd did not reach the terminal (\(detail)). Nothing was retried." }
     static func uncertain(_ detail: String) -> String {

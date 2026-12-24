@@ -318,7 +318,7 @@ impl Plain {
                     let v = views.get_mut(&object).ok_or_else(|| format!("pty object {object} is not open"))?;
                     if v.history.is_some() { return Err(format!("pty object {object} is read-only history")); }
                     let p = panes.get_mut(&v.key.pane).filter(|p| p.ended.is_none() && !v.ended).ok_or_else(|| format!("pty object {object}'s terminal ended"))?;
-                    Ok((&mut p.term, &mut v.keyboard, &mut v.top, None))
+                    Ok((&mut p.term, &mut v.keyboard, &mut v.top))
                 };
                 let (object, input) = view::apply(command, params, open).ok_or_else(|| format!("pty command {command} is not served"))??;
                 let pane = self.panes.get_mut(&self.views[&object].key.pane).expect("an applied view's terminal");
@@ -383,10 +383,10 @@ impl Plain {
                     let made = Some((p.term.version(), v.top));
                     if made == v.made || now < v.sent.unwrap_or(0) + self.shown.wait(v.key.pane, now) { continue }
                     v.made = made;
-                    (Some(p.reflow.state(&p.term, v.top, false, None)), None, None)
+                    (Some(p.reflow.state(&p.term, v.top, false)), None, None)
                 }
                 // Its last state, kept until the view closes.
-                Some(status) => { v.ended = true; (None, Some(p.reflow.state(&p.term, v.top, true, None)), status) }
+                Some(status) => { v.ended = true; (None, Some(p.reflow.state(&p.term, v.top, true)), status) }
             };
             let value = state.as_ref().or(final_state.as_ref()).map_or_else(Vec::new, api::PtyState::encoded);
             if !v.ended && value == v.value { continue }

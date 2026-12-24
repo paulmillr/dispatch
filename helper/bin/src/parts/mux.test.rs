@@ -41,29 +41,6 @@ fn udp_starts_a_recoverable_mux_state() {
     assert!(notifications.iter().all(|n| !matches!(n, api::Notify::Mux(notify::Mux::Backends(_) | notify::Mux::Tree(_)))), "UDP mux values must go through recoverable state pieces");
 }
 
-/// A Herdr whose control ended (native.rs closes it on a step error; the helper goes on) does not withhold the backend
-/// catalog: an open without a backend still gets mux.backends, so the app can open its pane (a recording of SSHSpaceTests
-/// testConnectingSpinnerPrecedesAuthenticationAndClearsOnFailure: no catalog after "Herdr control ended", no pane, :106).
-#[test]
-fn an_ended_herdr_does_not_withhold_the_backend_catalog() {
-    if isolation::isolated() { return; }
-    let helper = Helper::fixture(false);
-    let client = Client::new(&helper);
-    let mut mux = Mux::new(helper, Default::default(), client).unwrap();
-    mux.helper.native().borrow_mut().herdr.as_mut().expect("a local helper controls Herdr").close().unwrap();
-    let mut out = Out::default();
-    mux.call(1, commands::MuxOpen::ID, &api::MuxOpenParams { features: None, object: 0, key: MuxKey::Backends }.encoded(), 0, &mut out);
-    let start = std::time::Instant::now();
-    let published = |out: &Out| out.envelopes.iter().any(|e| matches!(e, Envelope::Notify(n)
-        if matches!(api::Notify::read(n.part, n.notify, &n.data), Some(api::Notify::Mux(notify::Mux::Backends(_))))));
-    while !published(&out) {
-        assert!(start.elapsed().as_secs() < 5, "the backend catalog was not published");
-        mux.begin();
-        mux.step(start.elapsed().as_millis() as u64, &[], &mut out).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-}
-
 /// Spec "Server over server": clients use one helper at once (two Mac tabs of one SSH session, a Mac and a phone): each has a
 /// login of its own. A later client makes its own instead of taking the first one's, which stays the first one's (else
 /// the Mac's second tab was refused "this mux request is outside the owned login" and the first lost its terminal).
@@ -123,12 +100,12 @@ fn a_tree_read_again_unchanged_is_not_sent_again() {
         let mut state = State::new(Some(5), 0);
         let mut out = Out::default();
         if udp { out.peer = Peer::Udp; }
-        state.observe(5, tree("work"), false, false, 0, &mut out);
+        state.observe(5, tree("work"), false, 0, &mut out);
         assert!(!out.envelopes.is_empty(), "the first goes (udp {udp})");
         out.envelopes.clear();
-        for now in 1..4 { state.observe(5, tree("work"), false, false, now, &mut out); }
+        for now in 1..4 { state.observe(5, tree("work"), false, now, &mut out); }
         assert!(out.envelopes.is_empty(), "an equal tree read again goes no more (udp {udp})");
-        state.observe(5, tree("build"), false, false, 4, &mut out);
+        state.observe(5, tree("build"), false, 4, &mut out);
         assert!(!out.envelopes.is_empty(), "a changed one goes (udp {udp})");
     }
 }

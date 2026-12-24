@@ -20,7 +20,7 @@ struct TabsHost: Identifiable, Equatable {
     /// The spaces come from the connected helper (`HostSession.topologyIsLive`); false while they are the cache's or a
     /// previous connection's, whose node ids the current helper does not know.
     var live = true
-    /// "tmux" or "herdr": where the spaces come from (`HostSession.spacesMultiplexer`); nil while unknown.
+    /// "tmux": where the spaces come from (`HostSession.spacesMultiplexer`); nil while unknown.
     var multiplexer: String? = nil
     /// Plain SSH (`HostSession.plainSSH`, docs/ios.md: the Helper switch is off, or this connection fell back): the header
     /// marks it where the multiplexer goes, connected or not.
@@ -52,7 +52,7 @@ struct TabsHost: Identifiable, Equatable {
     func expand(_ path: String) -> String { homes.expand(path) }
 }
 
-/// A tab across hosts: the host and its tmux window's or herdr tab's node key (stable across reconnects; node ids are
+/// A tab across hosts: the host and its tmux window's node key (stable across reconnects; node ids are
 /// per helper connection).
 struct TabRef: Hashable, Sendable, Codable {
     let host: UUID
@@ -64,13 +64,13 @@ extension TabRef: Identifiable {
     var id: Self { self }
 }
 
-/// A space across hosts: the host and its tmux session's or herdr workspace's node key.
+/// A space across hosts: the host and its tmux session's node key.
 struct SpaceRef: Hashable, Sendable, Codable {
     let host: UUID
     let key: String
 }
 
-/// One terminal of a tab: a tmux pane or a herdr pane. A tab without splits has one.
+/// One terminal of a tab: a tmux pane. A tab without splits has one.
 struct MobilePane: Identifiable, Equatable {
     /// The pane's node id on this host (what pty.open and Chat take).
     let id: UInt64
@@ -83,7 +83,7 @@ struct MobilePane: Identifiable, Equatable {
     var agent: Api.MuxAgent?
 }
 
-/// A tab: a tmux window or herdr tab with its panes. The phone shows one pane at a time: the one the phone picked in the
+/// A tab: a tmux window with its panes. The phone shows one pane at a time: the one the phone picked in the
 /// pane switcher while it exists, else the window's focused pane (a split tmux window shows its active pane; the phone
 /// never creates splits).
 @MainActor @Observable
@@ -95,8 +95,6 @@ final class MobileTab: Identifiable {
     private(set) var name: String
     /// Whether the user named the window; otherwise tmux names it after its program.
     private(set) var renamed: Bool
-    /// herdr numbers an unnamed tab by its position ("1", "2"): its pane names it instead (ContainerTab.numbered).
-    private(set) var numbered = false
     private(set) var panes: [MobilePane]
     /// The terminal the server focuses in this window.
     private(set) var focused: UInt64?
@@ -156,29 +154,20 @@ final class MobileTab: Identifiable {
 
     /// The name it shows, by the Mac's automatic names (ContainerTab.displayLabel, the same rules): a renamed tab keeps
     /// its name (but one named after its agent by the phone's launch, `TabNaming.named`); else the agent's
-    /// conversation title; else for a numbered herdr tab its pane's (`TabNaming.paneLabel`, from the terminal's own
-    /// title, `paneTitle`, OSC 0/2, when the phone has it attached, else the pane's name); else the window's name, the
-    /// agent's in place of the launcher's (`TabNaming.shown`).
-    func label(conversation: String?, homes: HomePath, paneTitle: String? = nil, agent: String? = nil) -> String {
+    /// conversation title; else the window's name, the agent's in place of the launcher's (`TabNaming.shown`).
+    func label(conversation: String?, agent: String? = nil) -> String {
         guard !TabNaming.named(name, renamed: renamed, agent: agent) else { return name }
-        if let title = TabNaming.conversationLabel(conversation) { return title }
-        guard numbered, let pane = activePane else { return TabNaming.shown(name, agent: agent) }
-        let folder: String? = pane.cwd.map { cwd in
-            let path = homes.abbreviate(cwd)
-            return path == "/" || path == "~" ? path : (path as NSString).lastPathComponent
-        }
-        return TabNaming.paneLabel(paneTitle ?? pane.name, folder: folder, directory: pane.cwd ?? "", tab: name, agent: agent)
+        return TabNaming.conversationLabel(conversation) ?? TabNaming.shown(name, agent: agent)
     }
 
     func pick(_ pane: MobilePane) { if picked != pane.key { picked = pane.key } }
 
-    fileprivate func update(node: UInt64, space: SpaceRef, name: String, renamed: Bool, numbered: Bool, panes: [MobilePane],
+    fileprivate func update(node: UInt64, space: SpaceRef, name: String, renamed: Bool, panes: [MobilePane],
                             focused: UInt64?, activity: Date?) {
         if self.node != node { self.node = node }
         if self.space != space { self.space = space }
         if self.name != name { self.name = name }
         if self.renamed != renamed { self.renamed = renamed }
-        if self.numbered != numbered { self.numbered = numbered }
         if self.panes != panes { self.panes = panes }
         if self.focused != focused { self.focused = focused }
         if self.activity != activity { self.activity = activity }
@@ -191,13 +180,13 @@ final class MobileTab: Identifiable {
     /// own OSC 7 is the Terminal segment's subtitle).
     fileprivate func update(shell tab: ShellSessions.ShellTab, space: SpaceRef) {
         let pane = MobilePane(id: 0, key: tab.key, name: tab.label, cwd: nil)
-        update(node: 0, space: space, name: tab.label, renamed: true, numbered: false, panes: [pane], focused: nil,
+        update(node: 0, space: space, name: tab.label, renamed: true, panes: [pane], focused: nil,
                activity: tab.activity)
         if shell != tab.state { shell = tab.state }
     }
 }
 
-/// A space: a herdr workspace or a tmux session, with its tabs in server order; or a plain SSH host's one synthetic
+/// A space: a tmux session, with its tabs in server order; or a plain SSH host's one synthetic
 /// space, "Shell", whose tabs are the phone's own shells (`ShellSessions`).
 @MainActor @Observable
 final class MobileSpace: Identifiable {
@@ -265,8 +254,8 @@ struct MobileDetached: Identifiable, Equatable, Sendable {
     var id: String { key }
 }
 
-/// One host's spaces and tabs (Phase 2), built from the helper's trees (`Mux.Tree`): herdr workspaces or tmux
-/// sessions are spaces, their tabs or windows are tabs, their panes are a tab's terminals. Snapshots merge into the
+/// One host's spaces and tabs (Phase 2), built from the helper's trees (`Mux.Tree`): tmux sessions
+/// are spaces, their windows are tabs, their panes are a tab's terminals. Snapshots merge into the
 /// objects already shown: an unchanged node keeps its object and no property of it is written, so rows are never
 /// recreated. Detached nodes (dismissed on this connection, still running) are left out.
 @MainActor @Observable
@@ -276,12 +265,9 @@ final class MobileWorkspace: Identifiable {
     /// The host's route: commands need it; nil while the host is not connected (the last-known tabs stay listed).
     private(set) var route: UInt64?
     private(set) var spaces: [MobileSpace] = []
-    /// The multiplexer this host's new spaces go to (`MultiplexerChoice.choose`): the one the host follows, whose spaces
-    /// it shows. Nil before detection.
+    /// The multiplexer this host's new spaces go to (`MultiplexerChoice.choose`), whose spaces it shows. Nil before
+    /// detection and without one.
     var choice: MultiplexerChoice?
-    /// Every installed multiplexer a new space can go to (`MultiplexerChoice.available`), herdr first; empty before
-    /// detection.
-    var multiplexers: [MultiplexerChoice] = []
     /// The host's recent project folders, newest first.
     var recents: [TabsRecentProject] = []
     /// How the host is reached (`TabsHostInput.mode`): plain SSH shows the Shell space and no topology.
@@ -506,15 +492,14 @@ final class MobileWorkspace: Identifiable {
                 let pending = renames[key]?.name
                 let name = pending ?? window.name
                 let renamed = window.renamed || pending != nil
-                let numbered = host.multiplexer == "herdr" && !renamed
                 if let tab = tabObjects[key] {
-                    tab.update(node: node, space: space, name: name, renamed: renamed, numbered: numbered, panes: panes,
+                    tab.update(node: node, space: space, name: name, renamed: renamed, panes: panes,
                                focused: focused, activity: latest)
                     return tab
                 }
                 let tab = MobileTab(ref: ref, node: node, space: space, name: name, renamed: renamed, panes: panes,
                                     focused: focused, activity: latest)
-                tab.update(node: node, space: space, name: name, renamed: renamed, numbered: numbered, panes: panes,
+                tab.update(node: node, space: space, name: name, renamed: renamed, panes: panes,
                            focused: focused, activity: latest)
                 tabObjects[key] = tab
                 return tab
@@ -566,13 +551,8 @@ final class MobileWorkspace: Identifiable {
             guard node.detached, node.kind != .pane else { return nil }
             let parent = node.parent.flatMap { topology.nodes[$0] }
             if parent?.detached == true { return nil }
-            var name = node.name
-            if let window = topology.windows[node.id], !window.renamed, Int(name) != nil, let pane = window.panes.first {
-                // herdr's unrenamed tabs are numbered by position, which no longer means anything once detached.
-                name = pane.title
-            }
             return MobileDetached(host: host, key: node.key, node: node.id, kind: node.kind == .session ? .space : .tab,
-                                  name: name, space: node.kind == .window ? parent?.name : nil, parent: node.parent)
+                                  name: node.name, space: node.kind == .window ? parent?.name : nil, parent: node.parent)
         }
     }
 
@@ -603,14 +583,14 @@ final class MobileWorkspace: Identifiable {
     }
 
     /// Moves a tab before `before` (or last) in its space, on the server: tmux's window order in the session (the
-    /// helper's mux.move), herdr's tab order in its workspace. The tree brings the new order.
+    /// helper's mux.move). The tree brings the new order.
     func move(tab: MobileTab, before: MobileTab?) async throws {
         guard let space = space(of: tab), space.kind == .multiplexer else { return }
         try await commands().move(tab.node, parent: space.node, before: before?.node)
     }
 
     /// A tab row's Move to: the tab goes to another of the host's spaces, after its last tab (`memberships.move` with the
-    /// other space as parent and no `before`; the `memberships.append` feature puts a herdr tab last), as a tab dragged
+    /// other space as parent and no `before`), as a tab dragged
     /// into another space's pane on the Mac. The topology brings it there; a server that cannot move it (tmux across
     /// sessions) answers with an error.
     func move(tab: MobileTab, to target: MobileSpace) async throws {

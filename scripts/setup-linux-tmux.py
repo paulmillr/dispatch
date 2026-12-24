@@ -3,7 +3,7 @@
 
 The release and its SHA-256 are the macOS pin's (scripts/test-tools.lock.json `tmux`), downloaded once into
 build/downloads and verified there. Requires gcc, make, pkg-config, libevent-dev and libncurses-dev in the guest.
-Never changes /usr/bin/tmux, herdr, or VM images; replaces only /opt/dispatch-test-tools/tmux.
+Never changes /usr/bin/tmux or VM images; replaces only /opt/dispatch-test-tools/tmux.
 """
 
 import argparse
@@ -50,7 +50,6 @@ sudo -n make install
 printf '%s\\n' "$4" | sudo -n tee "$3/source.json" >/dev/null
 "$3/bin/tmux" -V
 /usr/bin/tmux -V
-herdr --version
 ''', staging, directory, PREFIX, source)
     finally:
         guest('rm -rf -- "$1"', staging)

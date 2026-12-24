@@ -38,8 +38,8 @@ final class HelperAppTests: RecordedCase {
         XCTAssertFalse(carriers.retains(id, epoch: 1))
     }
 
-    /// Whole native-key maps from recorded Herdr and tmux trees; each fixture carries its source, hash and record. The
-    /// keys are the workspace's (HelperWorkspace.Tree): the nodes the app shows (a collapsed window's panes sit in its
+    /// Whole native-key maps from recorded tmux trees and the helper's own; each fixture carries its source, hash and
+    /// record. The keys are the workspace's (HelperWorkspace.Tree): the nodes the app shows (a collapsed window's panes sit in its
     /// session), each by its server's own key.
     @MainActor
     func testMuxNativeKeysAreIndependentOfOpaqueNodeNumbers() throws {

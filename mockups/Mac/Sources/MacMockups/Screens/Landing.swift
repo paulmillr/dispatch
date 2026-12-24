@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Screens for the landing page (dispatch.yachts, the gh-pages branch): the terminal with the sidebar hidden, for the
-// theme picker (render with `--scheme`), and herdr in a plain terminal beside the same session in Dispatch.
+// theme picker (render with `--scheme`), and a tmux server's sessions in Dispatch.
 
 enum Landing {
     static let screens: [Screen] = [
@@ -14,13 +14,8 @@ enum Landing {
                 ], layout: nil, titleRow: true, otherSpaces: true)) { TerminalScreen(lines: Sample.gitLog) }
             }
         },
-        Screen("L2-herdr", group: "landing", "herdr 0.9.5 in a plain terminal: its workspaces and tabs drawn in text") {
-            PlainTerminalWindow(width: size.width, height: size.height, title: "app — herdr — 100×24") {
-                CapturedScreen(rows: HerdrCapture.rows)
-            }
-        },
-        Screen("L3-herdr-dispatch", group: "landing", "The same herdr session in Dispatch: workspaces as spaces, tabs as tabs") {
-            // Settings › Show git branches on (off by default), so the spaces show the branches herdr's list does.
+        Screen("L3-tmux-dispatch", group: "landing", "tmux in Dispatch: sessions as spaces, windows as tabs") {
+            // Settings › Show git branches on (off by default), so the spaces show their branches.
             DispatchWindow(width: size.width, height: size.height, sidebar: SidebarModel(spaces: [
                 SpaceItem(name: "app", branch: "dark-mode", shortcut: 1, selected: true),
                 SpaceItem(name: "billing", branch: "fix/invoices", shortcut: 2),
@@ -91,7 +86,7 @@ enum Landing {
         T(c(8, "  ? for shortcuts")),
     ]
 
-    /// L2 and L3 share a size: herdr's 100 × 24 cells and the title bar.
+    /// L3's size: 100 × 24 cells and the title bar.
     static let size = CGSize(width: 860, height: 480)
 }
 
@@ -178,36 +173,4 @@ struct R {
     init(_ text: String, fg: Tone? = nil, bg: Tone? = nil, bold: Bool = false) {
         self.text = text; self.fg = fg; self.bg = bg; self.bold = bold
     }
-}
-
-/// herdr 0.9.5 at 100 × 24, its default theme, captured from `tmux capture-pane -e`: workspaces app, billing and docs
-/// (fictional repositories), the app workspace's tabs server, tests and claude, and in server the dotfiles prompt and a
-/// fictional dev server's output (Sample.server).
-enum HerdrCapture {
-    static let rows: [[R]] = [
-        [R(" spaces", fg: .rgb(0x6c7086), bold: true), R("                  "), R("│", fg: .rgb(0x1e1e2e)), R("  server  ", fg: .rgb(0x181825), bg: .rgb(0x89b4fa), bold: true), R(" ", bg: .rgb(0x181825)), R("  tests  ", fg: .rgb(0x7f849c), bg: .rgb(0x313244)), R(" ", bg: .rgb(0x181825)), R("  claude  ", fg: .rgb(0x7f849c), bg: .rgb(0x313244)), R(" ", bg: .rgb(0x181825)), R(" + ", fg: .rgb(0x7f849c), bg: .rgb(0x181825))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e)), R("app", fg: .ansi(12)), R(" dark-mode*"), R(" ", bold: true), R("❯", fg: .ansi(2), bold: true), R(" swift run Server")],
-        [R(" ", bg: .rgb(0x1e1e2e)), R("· ", fg: .rgb(0x6c7086), bg: .rgb(0x1e1e2e)), R("app", fg: .rgb(0xcdd6f4), bg: .rgb(0x1e1e2e), bold: true), R("                   ", bg: .rgb(0x1e1e2e)), R("│", fg: .rgb(0x1e1e2e)), R("Building for debugging...")],
-        [R("   ", bg: .rgb(0x1e1e2e)), R("dark-mode", fg: .rgb(0xcba6f7), bg: .rgb(0x1e1e2e)), R("             ", bg: .rgb(0x1e1e2e)), R("│", fg: .rgb(0x1e1e2e)), R("Build complete!", fg: .ansi(2)), R(" (1.84s)")],
-        [R(" "), R("· ", fg: .rgb(0x6c7086)), R("billing", fg: .rgb(0xa6adc8)), R("               "), R("│", fg: .rgb(0x1e1e2e)), R("[Server]", fg: .ansi(8)), R(" Listening on "), R("http://localhost:8080", fg: .ansi(4))],
-        [R("   "), R("fix/invoices", fg: .rgb(0x6c7086)), R("          "), R("│", fg: .rgb(0x1e1e2e)), R("GET ", fg: .ansi(6)), R(" /invoices          "), R("200", fg: .ansi(2)), R("   12ms", fg: .ansi(8))],
-        [R(" "), R("· ", fg: .rgb(0x6c7086)), R("docs", fg: .rgb(0xa6adc8)), R("                  "), R("│", fg: .rgb(0x1e1e2e)), R("GET ", fg: .ansi(6)), R(" /invoices/1042     "), R("200", fg: .ansi(2)), R("    4ms", fg: .ansi(8))],
-        [R("   "), R("main", fg: .rgb(0x6c7086)), R("                  "), R("│", fg: .rgb(0x1e1e2e)), R("POST", fg: .ansi(5)), R(" /invoices/1042     "), R("422", fg: .ansi(3)), R("    9ms", fg: .ansi(8)), R("  rounding mismatch")],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e)), R("GET ", fg: .ansi(6)), R(" /invoices/1042     "), R("200", fg: .ansi(2)), R("    3ms", fg: .ansi(8))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e)), R("GET ", fg: .ansi(6)), R(" /health            "), R("200", fg: .ansi(2)), R("    1ms", fg: .ansi(8))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e))],
-        [R(" new", fg: .rgb(0x6c7086)), R("                 "), R("menu", fg: .rgb(0x6c7086)), R("│", fg: .rgb(0x1e1e2e))],
-        [R("─────────────────────────│", fg: .rgb(0x1e1e2e))],
-        [R(" agents", fg: .rgb(0x6c7086), bold: true), R("           "), R("grouped", fg: .rgb(0x6c7086), bold: true), R("│", fg: .rgb(0x1e1e2e))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e))],
-        [R("                         "), R("│", fg: .rgb(0x1e1e2e))],
-        [R("                        "), R("«", fg: .rgb(0x6c7086)), R("│", fg: .rgb(0x1e1e2e))],
-    ]
 }

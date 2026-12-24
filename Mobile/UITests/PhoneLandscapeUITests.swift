@@ -60,7 +60,7 @@ final class PhoneLandscapeUITests: XCTestCase {
     /// L14, L15: the terminal takes the window; the rail's keyboard button raises the keyboard with the key row on
     /// it, the rail folds to Back and the disc; a second tap lowers it.
     func testTerminalTakesTheWindowAndTheRailRaisesTheKeys() {
-        launch(["-DispatchTabsShow", "tab:herdr:app:2"])
+        launch(["-DispatchTabsShow", "tab:tmux:app:2"])
         let terminal = app.textViews["Terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         assertRail(content: terminal)
@@ -91,7 +91,7 @@ final class PhoneLandscapeUITests: XCTestCase {
     /// The rail follows the island: turned the other way, it moves to the other edge; either way it stands clear of the
     /// island, which reaches further in on the Air (`MobileLandscape.railInset`).
     func testTheRailFollowsTheIsland() {
-        launch(["-DispatchTabsShow", "tab:herdr:app:2"])
+        launch(["-DispatchTabsShow", "tab:tmux:app:2"])
         let first = rail.frame.midX > window.midX
         assertClearOfTheIsland()
         XCUIDevice.shared.orientation = .landscapeRight
@@ -140,7 +140,7 @@ final class PhoneLandscapeUITests: XCTestCase {
 
     /// L12: Chat's empty composer is the rail's Reply; Reply unfolds it with the keyboard.
     func testChatsEmptyComposerIsReply() {
-        launch(["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "chat"])
+        launch(["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "chat"])
         let composer = app.textViews.matching(NSPredicate(format: "label != 'Terminal'")).firstMatch
         let reply = app.buttons["Reply"]
         XCTAssertTrue(reply.waitForExistence(timeout: 10), "Reply at the rail's foot")
@@ -162,7 +162,7 @@ final class PhoneLandscapeUITests: XCTestCase {
     /// Commits' first row on its side: the uncommitted changes open beside the log, as a commit does, both the window's
     /// height; the rail's foot stays empty.
     func testTheUncommittedChangesBesideTheLog() {
-        launch(["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "commits",
+        launch(["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "commits",
                 "-DispatchTabsFilesRoute", "commits:uncommitted"])
         XCTAssertTrue(modes.buttons["Commits"].isSelected)
         let file = app.buttons["uncommitted-file-src/components/Sidebar.tsx"]
@@ -177,7 +177,7 @@ final class PhoneLandscapeUITests: XCTestCase {
     /// The modes hold still from mode to mode: the rail keeps the foot's place whether the mode has an action there
     /// (Chat's Reply) or not (Files, Commits), and fills the window's height in every mode.
     func testTheModesHoldStillAcrossModes() {
-        launch(["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "chat"])
+        launch(["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "chat"])
         XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 10), "Chat's Reply")
         let start = modes.frame
         for mode in ["Commits", "Files", "Chat"] {
@@ -193,7 +193,7 @@ final class PhoneLandscapeUITests: XCTestCase {
 
     /// A mode chosen on its side is the one the upright screen shows: Commits' log stays.
     func testTurningUprightKeepsTheMode() {
-        launch(["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "chat"])
+        launch(["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "chat"])
         modes.buttons["Commits"].tap()
         XCTAssertTrue(app.buttons["commits-uncommitted"].waitForExistence(timeout: 5))
         XCUIDevice.shared.orientation = .portrait
@@ -208,7 +208,7 @@ final class PhoneLandscapeUITests: XCTestCase {
     func testAFilePreviewKeepsItsTitleBesideThePage() {
         func open(_ file: String) {
             app = XCUIApplication()
-            app.launchArguments = ["-DispatchTabsSample", "YES", "-DispatchTabsTree", "NO", "-DispatchTabsShow", "tab:herdr:app:1",
+            app.launchArguments = ["-DispatchTabsSample", "YES", "-DispatchTabsTree", "NO", "-DispatchTabsShow", "tab:tmux:app:1",
                                    "-DispatchTabsSegment", "files", "-DispatchFilesPreview", file, "-appearance", "dark"]
             app.launchEnvironment["DISPATCH_MOBILE_STORE"] = "memory"
             app.launch()

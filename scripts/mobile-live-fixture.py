@@ -238,7 +238,7 @@ def password_login(root):
     environment = dict(HOME=str(home), PATH=SSHD_PATH, SHELL='/bin/zsh', USER='phone', LOGNAME='phone',
                        TZ='UTC', LANG='en_US.UTF-8', LC_ALL='en_US.UTF-8', HOST='hostname', HOSTNAME='hostname',
                        DISPATCH_TESTING='1', DISPATCH_TEST_ROOT=str(root / 'dt'), TMUX_TMPDIR=str(root),
-                       HERDR_SOCKET_PATH=str(root / 'herdr.sock'), ZDOTDIR=str(home), ENV=str(home / '.shrc'),
+                       ZDOTDIR=str(home), ENV=str(home / '.shrc'),
                        PS1='fixture%#')
     with (root / 'password.log').open('w') as log:
         server = subprocess.Popen([str(program), str(root / 'password'), str(home)], env=environment,
@@ -331,8 +331,6 @@ def start_sshd(root):
 def stop(root, captures=None):
     git_signature(root, 'restore')
     fixture_helper(root, 'resume')
-    if (root / 'live.json').is_file():
-        fixture_herdr(root, 'stop')
     chat_readback(root, 'restore')
     stop_password(root)
     live = json.loads((root / 'live.json').read_text()) if (root / 'live.json').is_file() else {}
@@ -437,16 +435,16 @@ def bootstrap_fault(root, action):
     start_sshd(root)
 
 
-# What no_multiplexer's sessions cannot read: any path ending in /tmux or /herdr (programs and links alike).
-NO_MULTIPLEXER = '(version 1)(allow default)(deny file-read* (regex #"/(tmux|herdr)$"))'
+# What no_multiplexer's sessions cannot read: any path ending in /tmux (programs and links alike).
+NO_MULTIPLEXER = '(version 1)(allow default)(deny file-read* (regex #"/tmux$"))'
 
 
 def no_multiplexer(root, action):
-    """A host with neither tmux nor herdr ('on'), or the fixture's usual host (''). Moving the fixture's own links away
+    """A host without tmux ('on'), or the fixture's usual host (''). Moving the fixture's own links away
     is not enough: the helper also takes the login shell's PATH (on macOS /etc/zprofile adds /etc/paths.d, Homebrew's
     folder among them) and appends the well-known folders it trusts (helper/bin/src/launch/search.rs `known`), so this
     Mac's own tmux would be found. Every session instead runs the usual ForceCommand inside a sandbox that refuses to
-    read those names wherever they are installed; nothing outside the fixture changes."""
+    read that name wherever they are installed; nothing outside the fixture changes."""
     if action not in ('', 'on'):
         raise ValueError(action)
     config, saved = root / 'sshd_config', root / 'sshd_config.no-multiplexer'
@@ -975,64 +973,6 @@ def fixture_helper(root, action, dry_run=False):
     os.kill(process['pid'], signal.SIGSTOP)
 
 
-def fixture_herdr(root, action, dry_run=False):
-    """A private real Herdr server, with the same neutral paths/environment as this fixture's sshd."""
-    assert action in ('start', 'stop')
-    saved = root / 'herdr-process.json'
-    live = json.loads((root / 'live.json').read_text())
-    home, work = Path(live['home']), Path(live['work'])
-    link, binary = home / '.local/bin/herdr', (TOOLS / 'herdr').resolve()
-    if dry_run:
-        print(action, 'private Herdr', root / 'herdr.sock', binary)
-        return
-    if action == 'stop':
-        if not saved.exists():
-            return
-        process = json.loads(saved.read_text())
-        if same_fixture_process(process):
-            try:
-                with socket.socket(socket.AF_UNIX) as peer:
-                    peer.settimeout(2)
-                    peer.connect(str(root / 'herdr.sock'))
-                    peer.sendall(b'{"id":"stop","method":"server.stop","params":{}}\n')
-                    peer.recv(4096)
-            except OSError:
-                pass
-            for stop in (signal.SIGTERM, signal.SIGKILL):
-                end = time.monotonic() + 2
-                while same_fixture_process(process) and time.monotonic() < end:
-                    time.sleep(0.05)
-                if not same_fixture_process(process):
-                    break
-                os.kill(process['pid'], stop)
-        if link.is_symlink() and link.resolve() == binary:
-            link.unlink()
-        saved.unlink()
-        return
-    assert not saved.exists() and not link.exists()
-    directory = root / 'herdr'
-    directory.mkdir(exist_ok=True)
-    config = directory / 'config.toml'
-    config.write_text('[update]\nversion_check=false\nmanifest_check=false\n[terminal]\ndefault_shell="/bin/zsh"\nshell_mode="login"\n'
-                      + 'new_cwd=' + json.dumps(str(work)) + '\n[server]\nheadless_cols=100\nheadless_rows=30\n')
-    link.symlink_to(binary)
-    environment = dict(HOME=str(home), PATH=f'{home / ".local/bin"}:{SSHD_PATH}', SHELL='/bin/zsh', TERM='xterm-256color',
-                       USER=live['user'], LOGNAME=live['user'], TZ='UTC', LANG='en_US.UTF-8', LC_ALL='en_US.UTF-8',
-                       HOST='hostname', HOSTNAME='hostname', PS1='fixture%#', ZDOTDIR=str(home), DISPATCH_TESTING='1',
-                       DISPATCH_TEST_ROOT=str(root / 'dt'), TMUX_TMPDIR=str(root), HERDR_SOCKET_PATH=str(root / 'herdr.sock'),
-                       HERDR_CONFIG_PATH=str(config), XDG_CONFIG_HOME=str(directory), XDG_STATE_HOME=str(directory / 'state'),
-                       XDG_DATA_HOME=str(directory / 'data'), XDG_CACHE_HOME=str(directory / 'cache'))
-    with (directory / 'server.log').open('w') as log:
-        server = subprocess.Popen([str(binary), 'server'], cwd=work, env=environment, stdin=subprocess.DEVNULL,
-                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    saved.write_text(json.dumps(fixture_process(server.pid)))
-    end = time.monotonic() + 10
-    while not (root / 'herdr.sock').exists():
-        if server.poll() is not None or time.monotonic() >= end:
-            raise RuntimeError('private Herdr did not start: ' + (directory / 'server.log').read_text())
-        time.sleep(0.05)
-
-
 # Only this fixture's signer file is held; a writer-reader handshake acknowledges the real verification read.
 SIGNATURE_WRITERS = {}
 
@@ -1089,7 +1029,7 @@ def git_signature(root, action):
     raise ValueError('git-signature expects prepare, hold, or restore')
 
 
-COMMANDS = {'git-signature': git_signature, 'bootstrap-fault': bootstrap_fault, 'chat-readback': chat_readback, 'codex-goal': codex_goal, 'fixture-helper': fixture_helper, 'herdr-fixture': fixture_herdr, 'codex-fixture': codex_fixture, 'chat-thread': chat_thread, 'git-cut': git_cut, 'review-index': lambda root, action: subprocess.run(
+COMMANDS = {'git-signature': git_signature, 'bootstrap-fault': bootstrap_fault, 'chat-readback': chat_readback, 'codex-goal': codex_goal, 'fixture-helper': fixture_helper, 'codex-fixture': codex_fixture, 'chat-thread': chat_thread, 'git-cut': git_cut, 'review-index': lambda root, action: subprocess.run(
                 ['/usr/bin/git', '-C', str(Path(json.loads((root / 'live.json').read_text())['work']) / 'files/review')]
                 + (['add', '-N', '.'] if action == 'intent' else ['reset', '-q', 'HEAD', '--', '.']), check=True), 'claude-reply': claude_reply, 'git-audit': git_audit, 'git-gate': git_gate, 'platform': platform,
             'no-multiplexer': no_multiplexer,

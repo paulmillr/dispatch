@@ -99,7 +99,7 @@ final class SSHShellIntegrationTests: RecordedCase {
         var terminal = try XCTUnwrap(app.runtime.views[tab.id])
         let local = try await capture(app.window, "tint-local")
         XCTAssertNil(app.runtime.ssh.tint(for: tab))
-        let command = "ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ")
+        let command = "ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " ")
         TerminalTestSupport.send(command, to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20)) {
             TerminalTestSupport.loggedIn(app.runtime, tab.id)
@@ -166,7 +166,7 @@ final class SSHShellIntegrationTests: RecordedCase {
 
         let aliasArguments = server.options + ["-o", "HostName=127.0.0.1", "-o", "HostKeyAlias=[127.0.0.1]:\(server.port)", System.machine.name + "@tint-test-alias"]
         try await SSHTestServer.authorize(arguments: aliasArguments)
-        let alias = "ssh " + aliasArguments.map(HerdrLaunch.quote).joined(separator: " ")
+        let alias = "ssh " + aliasArguments.map(ShellQuoting.quote).joined(separator: " ")
         TerminalTestSupport.send(alias, to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.loggedIn(app.runtime, tab.id)
@@ -200,7 +200,7 @@ final class SSHShellIntegrationTests: RecordedCase {
             return try XCTUnwrap(app.runtime.views[id])
         }
         func ssh(_ server: SSHTestServer, from terminal: TerminalView, helper: Bool) async throws {
-            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
             // Ordinary SSH runs without a launch request; only the remote shell can answer.
             if helper {
                 try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
@@ -246,7 +246,7 @@ final class SSHShellIntegrationTests: RecordedCase {
 
         // tmux reached over the helper connection: buffers follow the same setting.
         pasteboard.clearContents(); pasteboard.setString("untouched", forType: .string)
-        TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: remote)
+        TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: remote)
         try await TestSupport.eventually(timeout: .seconds(10)) { app.workspace.spaces.contains { $0.structured && $0.remote != nil && $0.remote == app.runtime.link(of: remote.id)?.launch.connectionID } }
         _ = try await app.server(["set-buffer", "-b", "remote", "tmux-off"])
         try await assertRefused("tmux over the helper cannot copy with the setting off")
@@ -264,7 +264,7 @@ final class SSHShellIntegrationTests: RecordedCase {
         let id = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[id])
-        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.loggedIn(app.runtime, id)
         }
@@ -309,7 +309,7 @@ final class SSHShellIntegrationTests: RecordedCase {
         let source = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[source].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[source])
-        let command = "ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ")
+        let command = "ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " ")
         TerminalTestSupport.send(command, to: terminal)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
             TerminalTestSupport.loggedIn(app.runtime, source)
@@ -327,9 +327,9 @@ final class SSHShellIntegrationTests: RecordedCase {
         }
         let fresh = try XCTUnwrap(app.runtime.views[newID])
         XCTAssertEqual(app.runtime.ssh.tint(for: try XCTUnwrap(app.workspace.activeTab)), tint)
-        TerminalTestSupport.send("printf 'SSH_NEW_%s_%s_%s\\n' \"${TMUX-unset}\" \"${HERDR_ENV-unset}\" \"${DISPATCH_SSH_HELPER:+yes}\"", to: fresh)
-        try await app.wait { TerminalTestSupport.screen(terminal: fresh).contains("SSH_NEW_unset_unset_yes") }
-        TerminalTestSupport.send("\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: fresh)
+        TerminalTestSupport.send("printf 'SSH_NEW_%s_%s\\n' \"${TMUX-unset}\" \"${DISPATCH_SSH_HELPER:+yes}\"", to: fresh)
+        try await app.wait { TerminalTestSupport.screen(terminal: fresh).contains("SSH_NEW_unset_yes") }
+        TerminalTestSupport.send("\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge", to: fresh)
         try await app.wait { app.workspace.current?.structured == true && !app.workspace.allTabIDs.contains(newID) }
         XCTAssertNotNil(app.runtime.views[newID], "Hidden gateway retains the authenticated SSH master")
         XCTAssertTrue(app.runtime.ssh.links.values.contains { $0.launch.tabID == newID })

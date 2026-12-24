@@ -9,11 +9,6 @@ import SwiftUI
 /// typed path with completions from the directories the host's open tabs are in. Create makes the space on the host's
 /// multiplexer and opens it in the terminal. The host row marks the multiplexer the host shows (`MultiplexerMark`), as
 /// Spaces' host header does.
-///
-/// Not in the mockup: Multiplexer, the host's installed ones (herdr, tmux; never the helper's native one, whose sessions
-/// end with the connection) under the card when there are two, the one the host shows picked. A host shows one
-/// multiplexer's spaces at a time, so another one becomes the host's on Create (its footnote says so), as Multiplexer in
-/// Edit host would.
 struct NewSpaceSheet: View {
     let model: MobileTabs
     /// A host's New space pre-selects it; New tab's picker passes the recent space's.
@@ -29,8 +24,6 @@ struct NewSpaceSheet: View {
     @State private var other = false
     /// A recent project folder picked instead of home (its absolute path).
     @State private var recent: String?
-    /// The multiplexer picked by name; nil: the one the host shows.
-    @State private var multiplexer: String?
     @State private var addingHost = false
     @State private var creating = false
     @State private var failure: String?
@@ -70,11 +63,7 @@ struct NewSpaceSheet: View {
                     directoryField
                 }
                 .background(Self.field, in: RoundedRectangle(cornerRadius: 14))
-                if let workspace, options.choices.count > 1 {
-                    multiplexerPicker
-                    if let note = options.note(for: chosen, host: workspace.host.name) { footnote(note) }
-                }
-                if let warning = chosen?.warning {
+                if let warning = workspace?.choice?.warning {
                     footnote(warning).foregroundStyle(Color.caution)
                 }
             }
@@ -93,7 +82,6 @@ struct NewSpaceSheet: View {
             recent = nil
             await workspace?.recentProjects()
         }
-        .onChange(of: workspace?.id) { multiplexer = nil }
         .sheet(isPresented: $addingHost) {
             hostViews.newHost { id in
                 addingHost = false
@@ -150,19 +138,6 @@ struct NewSpaceSheet: View {
     }
 
     private static let field = Color(uiColor: .scheme(.groupedRow, else: .tertiarySystemBackground))
-
-    private var options: NewSpaceMultiplexers { NewSpaceMultiplexers(workspace) }
-    /// Where Create makes the space.
-    private var chosen: MultiplexerChoice? { options.chosen(multiplexer) }
-
-    /// Two or more: a segmented control (the app's system controls, docs/ios.md). One needs no choice: the host row's
-    /// mark names it.
-    private var multiplexerPicker: some View {
-        Picker("Multiplexer", selection: Binding(get: { chosen?.name ?? "" }, set: { multiplexer = $0 })) {
-            ForEach(options.choices, id: \.name) { Text($0.name).tag($0.name) }
-        }
-        .pickerStyle(.segmented)
-    }
 
     private var header: some View {
         ZStack {
@@ -412,12 +387,10 @@ struct NewSpaceSheet: View {
         guard canCreate, let workspace else { return }
         creating = true
         let name = name, directory = other ? directory.trimmingCharacters(in: .whitespaces) : recent ?? "~"
-        let multiplexer = chosen
         Task {
             defer { creating = false }
             do {
-                let tab = try await model.createSpace(on: workspace.id, name: name, directory: directory.isEmpty ? nil : directory,
-                                                      multiplexer: multiplexer)
+                let tab = try await model.createSpace(on: workspace.id, name: name, directory: directory.isEmpty ? nil : directory)
                 created(tab)
             } catch {
                 failure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -488,70 +461,25 @@ struct NewTabPicker: View {
     }
 }
 
-/// New space's Multiplexer: the host's installed multiplexers (`MobileWorkspace.multiplexers`), the one the host shows
-/// (`choice`) picked until another is.
-struct NewSpaceMultiplexers {
-    let choices: [MultiplexerChoice]
-    /// The one whose spaces the host shows.
-    let shown: MultiplexerChoice?
-
-    @MainActor init(_ workspace: MobileWorkspace?) {
-        shown = workspace?.choice
-        let detected = workspace?.multiplexers ?? []
-        choices = detected.isEmpty ? [shown].compactMap { $0 } : detected
-    }
-
-    init(choices: [MultiplexerChoice], shown: MultiplexerChoice?) {
-        self.choices = choices
-        self.shown = shown
-    }
-
-    /// The picked one while the host has it, else the shown one, else the first.
-    func chosen(_ name: String?) -> MultiplexerChoice? {
-        name.flatMap { name in choices.first { $0.name == name } } ?? shown.flatMap { shown in choices.first { $0.name == shown.name } }
-            ?? choices.first
-    }
-
-    /// The footnote when Create switches the host to another multiplexer.
-    func note(for chosen: MultiplexerChoice?, host: String) -> String? {
-        guard let chosen, let shown, chosen.name != shown.name else { return nil }
-        return "\(host) shows one multiplexer’s spaces at a time. Create switches it from \(shown.name) to \(chosen.name), "
-            + "as Multiplexer in its details does."
-    }
-}
-
-/// A place the quick menu (holding New space) makes a space without the form: a connected host and one of its
-/// installed multiplexers, the one the host shows first. Another one becomes the host's (`switches`), as New space's
-/// footnote says.
+/// A place the quick menu (holding New space) makes a space without the form: a connected host and its multiplexer.
 struct NewSpaceDestination: Identifiable, Equatable {
     let host: UUID
     let hostName: String
     let multiplexer: MultiplexerChoice
-    /// The host shows another multiplexer's spaces: making a space here switches it to this one.
-    let switches: Bool
     var id: String { host.uuidString + ":" + multiplexer.name }
 
     /// Every connected host's in host order, or only `host`'s.
     @MainActor static func all(_ workspaces: [MobileWorkspace], host: UUID? = nil) -> [NewSpaceDestination] {
-        workspaces.filter { $0.route != nil && (host == nil || $0.id == host) }.flatMap { workspace in
-            let options = NewSpaceMultiplexers(workspace)
-            let shown = options.shown?.name
-            let ordered = options.choices.filter { $0.name == shown } + options.choices.filter { $0.name != shown }
-            return ordered.map { choice in
-                NewSpaceDestination(host: workspace.id, hostName: workspace.host.name, multiplexer: choice,
-                                    switches: shown != nil && choice.name != shown)
-            }
+        workspaces.filter { $0.route != nil && (host == nil || $0.id == host) }.compactMap { workspace in
+            workspace.choice.map { NewSpaceDestination(host: workspace.id, hostName: workspace.host.name, multiplexer: $0) }
         }
     }
 
     /// The menu's line: a host's own menu (`host` given) names the multiplexer, the menu across hosts the host.
     func title(host: UUID?) -> String { host == nil ? hostName : "New \(multiplexer.name) space" }
 
-    /// Under it: what a switch does, else (across hosts) the multiplexer.
-    func subtitle(host: UUID?) -> String? {
-        if switches { return "Switches \(hostName) to \(multiplexer.name)" }
-        return host == nil ? multiplexer.name : nil
-    }
+    /// Under it, across hosts: the multiplexer.
+    func subtitle(host: UUID?) -> String? { host == nil ? multiplexer.name : nil }
 
     /// The VoiceOver action's name.
     func spoken(host: UUID?) -> String {
@@ -562,12 +490,11 @@ struct NewSpaceDestination: Identifiable, Equatable {
 }
 
 /// A new space's name, by the Mac's rule (`Space.usesDirectoryName`): its folder's last component ("/" for the root),
-/// following the folder until the space is renamed. On tmux and herdr the server keeps that rule, so the Mac and the
-/// phone show the same name: the helper names a tmux space after its first window's folder while the windows'
-/// `@dispatch-window` option says `usesDirectoryName` (`entities.rename` turns it off), and herdr labels a workspace
-/// after its pane's folder until it is given a label. Both follow `cd`. So a space made without a name gets none from
-/// the phone (no `entities.rename`); this is only what it will be called: New space's placeholder, and the label tmux's
-/// `memberships.place` requires (shown only while the folder is unknown).
+/// following the folder until the space is renamed. On tmux the server keeps that rule, so the Mac and the phone show
+/// the same name: the helper names a space after its first window's folder while the windows' `@dispatch-window` option
+/// says `usesDirectoryName` (`entities.rename` turns it off), and follows `cd`. So a space made without a name gets none
+/// from the phone (no `entities.rename`); this is only what it will be called: New space's placeholder, and the label
+/// tmux's `memberships.place` requires (shown only while the folder is unknown).
 enum NewSpaceName {
     /// `directory` as typed (`~`, `~/src/app`, absolute) on `host`; nil when it cannot be made absolute (no home known).
     static func automatic(_ directory: String?, host: TabsHost) -> String? {

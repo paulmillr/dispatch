@@ -23,7 +23,7 @@ final class FilesListingTests: RecordedCase {
                        .unsupported("No"))
     }
 
-    static let ref = TabRef(host: UUID(uuidString: "00000000-0000-0000-0000-00000000F11E")!, key: "herdr:web:1")
+    static let ref = TabRef(host: UUID(uuidString: "00000000-0000-0000-0000-00000000F11E")!, key: "tmux:web:1")
     /// The fixture's ages are minutes before this (scripts/files_fixture.py NOW).
     nonisolated static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -418,7 +418,7 @@ extension FilesListingTests {
         await browser.load()
         XCTAssertEqual(source.calls.last?.hidden, true)
         XCTAssertTrue(browser.rows.contains { $0.name == ".env" })
-        let other = FilesBrowser(tab: TabRef(host: Self.ref.host, key: "herdr:web:2"), host: "mba2", preferences: preferences) { nil }
+        let other = FilesBrowser(tab: TabRef(host: Self.ref.host, key: "tmux:web:2"), host: "mba2", preferences: preferences) { nil }
         XCTAssertTrue(other.showsHidden, "One choice for every tab")
         browser.showsHidden = false
         XCTAssertFalse(browser.rows.contains { $0.name == ".env" }, "The listing without hidden names is kept")

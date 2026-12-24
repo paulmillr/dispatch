@@ -3,8 +3,8 @@ import Dictation
 import Foundation
 import Observation
 
-/// The app's own preferences (Settings), in `UserDefaults`. Per-host choices (Chat, the multiplexer) live in the host's
-/// record instead (`HostRecord.chat`, `HostRecord.multiplexer`).
+/// The app's own preferences (Settings), in `UserDefaults`. Per-host choices (Chat, Files) live in the host's record
+/// instead (`HostRecord.chat`, `HostRecord.files`).
 @MainActor @Observable
 final class MobileSettings {
     static let programClipboardKey = "allowProgramClipboard"

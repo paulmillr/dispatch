@@ -96,7 +96,7 @@ enum SSHIntegrationConsent {
 
     private final class ConsentSheet: NSPanel {
         /// The helper's permissions. Files answers for copying in too, and Agents for Chat and every agent's hooks up
-        /// front (Settings › Hosts has them apart). tmux and herdr come with the helper.
+        /// front (Settings › Hosts has them apart). tmux comes with the helper.
         private enum Row: CaseIterable {
             case stats, files, agents, udp
 
@@ -239,7 +239,7 @@ enum SSHIntegrationConsent {
             stack.addArrangedSubview(rows)
             let explanation = label((current == nil ? "Uncheck the helper to connect with plain SSH." :
                 "Reductions apply now. Additions apply on your next connection. The helper stays cached when disabled.")
-                + " tmux and herdr integration come with the helper."
+                + " tmux integration comes with the helper."
                 + " Agent hooks edit each agent’s configuration in your home folder."
                 + " " + HostIntegrationDraft.statsNote, size: 11)
             explanation.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true

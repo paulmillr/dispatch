@@ -6,7 +6,7 @@ import XCTest
 
 @MainActor
 final class SSHHostIsolationIntegrationTests: RecordedCase {
-    func testDistinctAuthenticatedHostsIsolateCollidingHerdrAndCodexIdentities() async throws {
+    func testDistinctAuthenticatedHostsIsolateCollidingTmuxAndCodexIdentities() async throws {
         let profile = try await SSHLinuxTestProfile.load()
         // The same canonical path on both hosts (macOS's /private/tmp, not its /tmp link), inside the run's root: the Mac
         // host's helper is a test's, which installs Codex's hooks nowhere else (helper process.rs `contained`); under
@@ -27,8 +27,8 @@ final class SSHHostIsolationIntegrationTests: RecordedCase {
         try await TestSupport.integrations(["codex"], enabled: true, chat: runtime.chat)
         let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
         let sshd = try await SSHTestServer(); defer { await AppReplay.retire { await sshd.stop() } }
-        let socket = root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
+        let socket = root.appendingPathComponent("tmux.sock").path
+        defer { await AppReplay.retire { _ = try? await SSHCommand.run(executable: TestSupport.tool("tmux"), arguments: ["-S", socket, "kill-server"]) } }
 
         func connect(_ destination: String, options: [String]) async throws -> SSHCoordinator.Link {
             app.workspace.newLocalSpace()
@@ -36,25 +36,25 @@ final class SSHHostIsolationIntegrationTests: RecordedCase {
             try await app.wait { runtime.views[id].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
             let terminal = try XCTUnwrap(runtime.views[id])
             try await SSHTestServer.authorize(arguments: options + [destination])
-            TerminalTestSupport.send("ssh " + (options + [destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            TerminalTestSupport.send("ssh " + (options + [destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(25), diagnostic: TerminalTestSupport.screen(terminal: terminal)) {
                 TerminalTestSupport.loggedIn(runtime, id)
             }
             return try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == id })
         }
-        func attach(_ connection: SSHCoordinator.Link) async throws -> (TerminalView, ChatSession, Space) {
+        func attach(_ connection: SSHCoordinator.Link, tmux: String) async throws -> (TerminalView, ChatSession, Space) {
             let origin = try XCTUnwrap(runtime.views[connection.launch.tabID])
-            TerminalTestSupport.send("export PATH=\(TestSupport.path):\(HerdrLaunch.quote(profile.path)); export XDG_CONFIG_HOME=" + HerdrLaunch.quote(root.path) +
-                "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: origin)
+            TerminalTestSupport.send("export PATH=\(TestSupport.path):/usr/local/bin:/usr/bin:/bin; " + [tmux, "-u", "-S", socket, "-f", "/dev/null", "-CC", "new-session", "-s", "isolation", "/bin/bash"]
+                .map(ShellQuoting.quote).joined(separator: " "), to: origin)
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: TerminalTestSupport.screen(terminal: origin)) {
-                app.workspace.current?.shows("herdr") == true && app.workspace.current?.remote == connection.launch.connectionID
+                app.workspace.current?.shows("tmux") == true && app.workspace.current?.remote == connection.launch.connectionID
             }
             let id = try XCTUnwrap(app.workspace.activeSurfaceID)
             try await app.wait { runtime.views[id]?.surface != nil }
             return (try XCTUnwrap(runtime.views[id]), runtime.chat.session(for: id), try XCTUnwrap(app.workspace.current))
         }
         let mac = try await connect(sshd.destination, options: sshd.options)
-        let (macTerminal, macSession, macSpace) = try await attach(mac)
+        let (macTerminal, macSession, macSpace) = try await attach(mac, tmux: TestSupport.tool("tmux"))
         let command = CodexTestSupport.command(state: state, binary: fixture.binary)
         TerminalTestSupport.send(command, to: macTerminal)
         try await SSHChatTestSupport.trustHooks(state: state, command: command, session: macSession, terminal: macTerminal)
@@ -66,7 +66,7 @@ final class SSHHostIsolationIntegrationTests: RecordedCase {
         }
         let conversation = try XCTUnwrap(macSession.sessionID), transcript = try XCTUnwrap(macSession.transcriptPath)
         // Through the app, which waits for Codex to take input: an Enter typed 100 ms after the text could land in
-        // Codex's paste burst over SSH and herdr and leave "/quit" in its composer.
+        // Codex's paste burst over SSH and tmux and leave "/quit" in its composer.
         macSession.draft = "/quit"; runtime.chat.sendFromComposer(macSession)
         try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "Codex still active after /quit:\n" + TerminalTestSupport.screen(terminal: macTerminal)) { !macSession.active }
         runtime.chat.chooseChat(false, session: macSession)
@@ -78,7 +78,7 @@ final class SSHHostIsolationIntegrationTests: RecordedCase {
             do {
                 let result = try await SSHTestCommand.run(destination: linux.launch.shell.destination, argv: argv, input: input)
                 guard result.status == 0 else {
-                    throw HerdrFailure("Remote fixture command \(argv) exited \(result.status): " + String(decoding: result.output, as: UTF8.self))
+                    throw ShownFailure("Remote fixture command \(argv) exited \(result.status): " + String(decoding: result.output, as: UTF8.self))
                 }
                 return result.output
             } catch {
@@ -88,11 +88,9 @@ final class SSHHostIsolationIntegrationTests: RecordedCase {
         }
         var remoteFixture: SSHTestDaemon?, linuxAttached = false
         func cleanup() async {
-            if linuxAttached {
-                do { try await SSHTestCommand.stopHerdr(destination: linux.launch.shell.destination, socket: socket) }
-                catch { XCTFail("Cannot stop the Linux herdr fixture: " + error.localizedDescription) }
-            }
+            // Ending tmux control mode closes this SSH session: stop the fixture first.
             await remoteFixture?.stop()
+            if linuxAttached { _ = try? await remote([profile.supportedTmuxPath, "-S", socket, "kill-server"]) }
             if passed { _ = try? await remote(["/bin/rm", "-rf", "--", root.path]) }
             else { print("Host isolation Linux fixture retained at " + root.path) }
         }
@@ -120,16 +118,16 @@ final class SSHHostIsolationIntegrationTests: RecordedCase {
                 argv: ["/usr/bin/python3", script, "serve", "--state", state.path, "--delay", "0.01", "--no-hooks"], pidFile: root.appendingPathComponent("model.pid").path)
             remoteFixture = daemon
             try await daemon.waitUntilReady()
-            stage = "attach Linux herdr and resume colliding conversation"
-            let (linuxTerminal, linuxSession, linuxSpace) = try await attach(linux)
+            stage = "attach Linux tmux and resume colliding conversation"
+            let (linuxTerminal, linuxSession, linuxSpace) = try await attach(linux, tmux: profile.supportedTmuxPath)
             linuxAttached = true
             // Both servers use the same socket path and colliding ids; each space belongs to its own host's helper.
             XCTAssertNotEqual(linuxSpace.remote, macSpace.remote)
             XCTAssertNotEqual(linuxSpace.id, macSpace.id)
             let linuxTab = try XCTUnwrap(app.workspace.activeTab), macTab = try XCTUnwrap(app.workspace.spaces.flatMap(\.tabs).first { $0.surfaceIDs.contains(macSession.id) })
-            XCTAssertEqual(app.workspace.windowKey(of: linuxTab), app.workspace.windowKey(of: macTab), "The fresh servers deliberately use colliding tab IDs")
+            XCTAssertEqual(app.target(linuxTab), app.target(macTab), "The fresh servers deliberately use colliding pane IDs")
             XCTAssertNotEqual(linuxTab.surfaceIDs, macTab.surfaceIDs)
-            let linuxCommand = ["python3", script, "launch", "--state", state.path, "--codex", profile.codexPath, "--resume", conversation].map(HerdrLaunch.quote).joined(separator: " ")
+            let linuxCommand = ["python3", script, "launch", "--state", state.path, "--codex", profile.codexPath, "--resume", conversation].map(ShellQuoting.quote).joined(separator: " ")
             TerminalTestSupport.send(linuxCommand, to: linuxTerminal)
             try await SSHChatTestSupport.trustHooks(state: state, command: linuxCommand, session: linuxSession, terminal: linuxTerminal) { path in
                 String(decoding: try await remote(["/bin/cat", path]), as: UTF8.self)

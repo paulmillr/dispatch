@@ -107,7 +107,7 @@ final class ClaudeQuestionTests: RecordedCase {
         // Claude reads the configuration the helper installed its integration into (the test home's).
         try await TestSupport.trustClaudeWorkspace(state.appendingPathComponent("work"), config: System.home.appendingPathComponent(".claude"))
         TerminalTestSupport.send(["python3", script, "launch", "--state", state.path, "--claude", claude, "--integration", "--hooks",
-            "--config", System.home.appendingPathComponent(".claude").path].map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            "--config", System.home.appendingPathComponent(".claude").path].map(ShellQuoting.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) {
             session.active && session.agentID == "claude" && !session.loadingHistory && !session.busy && terminal.agentMenuScreen.contains("for shortcuts")
         }

@@ -1,6 +1,6 @@
 # dispatch-protocol-mux
 
-The multiplexer state machine: one model of backends, sessions, windows and panes for tmux, herdr and a plain pty
+The multiplexer state machine: one model of backends, sessions, windows and panes for tmux and a plain pty
 ("native"), the adapters that turn each multiplexer's traffic into that model and model commands into its traffic, the
 tree's changes as self-contained units with their bytes, and a replica that shows a tree the model had from units
 arriving late, out of order, twice or never. Pure: no sockets, processes or clocks. It depends only on
@@ -40,11 +40,11 @@ starting or connecting to multiplexers.
 - `detached` on a session, window or pane: the app dismissed it and the multiplexer keeps it. Only the host sets it. A
   node shows when neither it nor a container above it is detached.
 - Keys: tmux `$1`, `$1:@2`, `$1:%3` (windows and panes within their session, as a window linked into two sessions is
-  in each); herdr its own (`w1`, `w1:t3`, terminal ids); native the caller's name for the pty, with `/window` and
+  in each); native the caller's name for the pty, with `/window` and
   `/session` for its containers.
 - Flags: `ACTIVITY` (output while the pane was not shown), `BELL`, `ATTENTION` (a notification a caller saw in the
   output, via `Model::alert`). Agents report through the pane's agent, not flags.
-- A program that describes nodes (a tmux stream, a herdr server) can never take the last ids: its nodes are made only
+- A program that describes nodes (a tmux stream) can never take the last ids: its nodes are made only
   while 4,096 stay free (`Keys::bounded`, `RESERVE`).
 
 ## Versions and units
@@ -94,11 +94,6 @@ reports back.
     lists and formats without window ids never remove windows missing from their reply. Only a complete pane list
     removes panes: `join-pane` can close the source window before the pane is reported in its destination.
   - A pane's size is its terminal's, not its layout rectangle's: pane-status rows and scrollbars take part of that.
-- **`Herdr`**: every request line is its own API connection, and replies and events come back on the control channel.
-  A `session_snapshot` is the whole state: workspaces are sessions, tabs are windows, panes are keyed by terminal id,
-  which survives moves. An `events.subscribe` line keeps its connection open and replaces the previous one. Agents
-  come from the snapshot (`agent_status`, name, label); herdr has no blocked kind or progress. Agent events come per
-  pane, so a driving adapter subscribes again when its panes change.
 - **`Native`**: one pty is one session, window and pane, named after the caller's name for it.
 
 ### Source effects and completions
@@ -108,34 +103,19 @@ tree version, terminal events, effects and confirmed results together: publish t
 `control::Writes<T>` handles short writes without crediting unwritten bytes. A producer can also borrow a host's own
 model through `control::Context`, as `helper/bin` does.
 
-`herdr::drive::Driver` drives a herdr server through host-executed effects (`drive::Host`, `watch::Host`):
-
-- **Observation.** Every pane's screen is kept, streamed by its own observer: herdr sends frames only when the screen
-  changes. A server whose protocol is not 19 or 22, or a pane whose stream fails, announces its reason and is read
-  with `pane.read` instead, at most once a second (`Interval` sets a longer one). Observing never takes input
-  ownership and never resizes the server. A rendered frame is not the program's bytes: it has no bells and no input
-  modes.
-- **Commands.** `submit(call, Plan, map, state)` and `rename` run in order, one at a time. Each waits for its
-  correlated reply and then for a snapshot asked for after it; an older snapshot cannot confirm it. A command that may
-  have run without confirmation returns `uncertain`: the caller reconciles before deciding to send another. Call ids
-  are never reused. Labels have 1 to 256 UTF-8 bytes and no control characters.
-- **Lifetimes.** The source capability names one verified server lifetime. `Restart` reconnects to that server; a
-  replacement server is `End` and a new source. `End` removes the source's nodes and settles its calls. Keep the
-  driver until `settled()`: late results belong to their original lifetime and cannot reach a replacement pane.
-  Unknown or repeated result tokens assert.
-
 `tmux::drive::Driver` (correlated reads of the prefix table) and the feature `control` (`control::native::Port`:
-input, guarded keys and process checks for one native pty) have the same shape. Only their own tests use them.
+input, guarded keys and process checks for one native pty) work through
+host-executed effects of that kind. Only their own tests use them.
 
 ## Speed
 
-`simd` has byte search, tmux's octal unescaping and base64 decoding, each with a `plain` reference and a vector path
+`simd` has byte search and tmux's octal unescaping, each with a `plain` reference and a vector path
 (SSE2, NEON). `benches/decode.bench.rs` runs both on recorded streams and checks that the outputs are equal.
 
 `oracle/` (a separate package) feeds the same recorded streams through independent reference parsers and through this
 crate, checks that both reach the same result, and prints both times: `cd oracle && cargo build --release`, then
 `taskset -c <core> target/release/dispatch-protocol-mux-oracle [runs] [name] [crate|helper]`. The crate was faster on
-every row, least on tmux snapshots and JSON.
+every row, least on tmux snapshots.
 
 ## Tests
 
@@ -153,7 +133,5 @@ every row, least on tmux snapshots and JSON.
 - One tmux control client sees one session (tmux sends output only for it); several clients, several adapters.
 - tmux reports no agent state. Callers that know one set it with `Model::set(pane, |p: &mut Pane| &mut p.agent,
   Some(agent))`.
-- herdr names no terminal device and no pane command; a host that finds them sets them itself.
-- Window size changes for herdr are not available (herdr sizes from its attached clients).
 - Split ids are not carried: a split is its window's key and its path in the layout.
 - Versions are u32 (a step per state change, not per output byte).

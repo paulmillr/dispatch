@@ -17,13 +17,10 @@ fn the_mac_identity_is_the_platform_uuid_not_the_kernels() {
 }
 
 /// A process's identity (pid, executable, start, its account and parent) holds while its terminal's foreground group
-/// moves: a herdr server keeps the terminal it started on, whose foreground changes with every command typed there. Two
-/// samples that differed only there called the server gone (HerdrTests testMovedSplitWindowKeepsItsServerSplit, VM
-/// run tb14/3 reactor-18586-0: native/herdr/1/auth/7 arguments NotFound "entity not found" at 937 ms, the endpoint check
-/// failed and a focus answered uncertain). Another start, account or parent is another process (a reused pid).
+/// moves: a server keeps the terminal it started on, whose foreground changes with every command typed there. Another start, account or parent is another process (a reused pid).
 #[test]
 fn an_identity_holds_while_its_terminals_foreground_moves() {
-    let first = Snapshot { process: SshProcess { pid: 7, executable: "/bin/herdr".into(), seconds: 1, microseconds: 2 }, tty: 3, group: 7, foreground: 9, parent: 1, uid: 501 };
+    let first = Snapshot { process: SshProcess { pid: 7, executable: "/bin/tmux".into(), seconds: 1, microseconds: 2 }, tty: 3, group: 7, foreground: 9, parent: 1, uid: 501 };
     let changed: [fn(&mut Snapshot); 6] = [
         |s| s.foreground = 10, |s| s.group = 8, |s| s.tty = 4,
         |s| s.process.seconds = 5, |s| s.parent = 2, |s| s.uid = 502,
@@ -39,8 +36,7 @@ fn an_identity_holds_while_its_terminals_foreground_moves() {
 }
 
 /// An ancestry walk is of the same processes, sampled twice each: a shell between the process and its owner runs the
-/// commands typed there, so its terminal's foreground moves while it is walked (the herdr client's chain up to its pane's
-/// shell, the hook owner's). Only another process breaks the walk.
+/// commands typed there, so its terminal's foreground moves while it is walked (the hook owner's). Only another process breaks the walk.
 #[test]
 fn an_ancestry_walk_holds_while_foregrounds_move() {
     let process = |pid: u32, parent: u32| Snapshot { process: SshProcess { pid, executable: "/bin/zsh".into(), seconds: pid.into(), microseconds: 0 }, tty: 3, group: pid as i32, foreground: 0, parent, uid: 501 };

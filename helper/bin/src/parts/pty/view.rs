@@ -2,15 +2,7 @@
 //! what the app's pty commands make of its modes (keys, the mouse, the wheel, pastes, settings). The pty part's
 //! terminals and an ordinary SSH host's (parts/ssh/plain.rs) share it.
 use messages::api;
-use std::collections::{BTreeMap, VecDeque};
-
-/// A backend's history: the scroll steps waiting for it, and where it is as the backend last said.
-#[derive(Default)]
-pub(crate) struct Scrolls { pub steps: VecDeque<Step>, pub at: mux::History }
-
-/// A scroll waiting for a backend: by a wheel or page step, or to a place (rows back from the bottom).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Step { By(mux::Scroll), To(u64) }
+use std::collections::BTreeMap;
 
 /// What the app said of each pane's view, whether it shows it and since when (mux.show), and when each pane last
 /// raised its priority: the app read its screen while hidden (mux.read), someone typed into it, its program rang or
@@ -254,17 +246,11 @@ impl Reflow {
         reply
     }
 
-    /// `state`, with the rewrapped ranges still in its history; or, for a backend that keeps the history (`at`), the
-    /// backend's drawing and its history: [0, max), the top `offset` rows above the bottom (none: at the bottom).
-    pub(crate) fn state(&self, term: &term::Term, top: Option<u64>, ended: bool, at: Option<mux::History>) -> api::PtyState {
-        let Some(at) = at else {
-            let mut value = state(term, top, ended);
-            value.history_reflow = self.0.iter().filter(|range| range.end > value.history_start).cloned().collect();
-            return value;
-        };
-        let value = state(term, None, ended);
-        let top = (at.offset != 0).then(|| at.max - at.offset.min(at.max));
-        api::PtyState { top, history_start: 0, history_end: at.max, history_blocks: Vec::new(), history_reflow: Vec::new(), ..value }
+    /// `state`, with the rewrapped ranges still in its history.
+    pub(crate) fn state(&self, term: &term::Term, top: Option<u64>, ended: bool) -> api::PtyState {
+        let mut value = state(term, top, ended);
+        value.history_reflow = self.0.iter().filter(|range| range.end > value.history_start).cloned().collect();
+        value
     }
 }
 
@@ -307,22 +293,8 @@ pub(crate) fn history(term: &term::Term, range: &api::PtyHistoryRange) -> Result
 /// predictions follow) or other bytes (mouse reports, wheel steps, answers to its requests; possibly none).
 pub(crate) enum Input { Typed(Vec<u8>), Bytes(Vec<u8>) }
 
-/// What a view's command works on: its terminal, keyboard and history position, and the scroll steps its backend
-/// takes when that backend keeps the history (a multiplexer that renders the pane: the wheel and page keys go there,
-/// it decides between its history, a mouse report and cursor keys; spec "Small things": with mouse reporting the wheel is a key).
-pub(crate) type Opened<'a> = (&'a mut term::Term, &'a mut term::Keyboard, &'a mut Option<u64>, Option<&'a mut Scrolls>);
-
-/// Queue a scroll step: one of the same kind (page, cell, modifiers) still waiting takes its lines instead (as
-/// upstream's app joined wheel steps while one was in flight); a place decides the position, so the steps waiting
-/// before it go (last one wins).
-fn step(steps: &mut VecDeque<Step>, step: Step) {
-    match (steps.back_mut(), &step) {
-        (_, Step::To(_)) => steps.clear(),
-        (Some(Step::By(last)), Step::By(next)) if mux::Scroll { lines: next.lines, ..*last } == *next => return last.lines = last.lines.saturating_add(next.lines),
-        _ => {}
-    }
-    steps.push_back(step);
-}
+/// What a view's command works on: its terminal, keyboard and history position.
+pub(crate) type Opened<'a> = (&'a mut term::Term, &'a mut term::Keyboard, &'a mut Option<u64>);
 
 /// A view's command (`command`, its `params`) on the terminal, keyboard and history position `open` gives for its
 /// object (its error: the object is not there to take it), with that object; none for a command that is not a view's. Its params are
@@ -345,20 +317,8 @@ fn input<'a>(value: api::command::Pty, unread: impl Fn() -> String, open: impl F
         Pty::Send(p) => { open(p.object)?; Input::Typed(p.bytes) }
         Pty::Key(p) => {
             let event = key(&p).ok_or_else(&unread)?;
-            let (t, keyboard, _, steps) = open(p.object)?;
-            let pages = match event.key {
-                term::Key::PageUp | term::Key::Pad(term::Pad::PageUp) => 1,
-                term::Key::PageDown | term::Key::Pad(term::Pad::PageDown) => -1,
-                _ => 0,
-            };
-            let held = event.mods.0 & (term::Mods::SHIFT.0 | term::Mods::CTRL.0 | term::Mods::ALT.0 | term::Mods::SUPER.0);
-            match steps {
-                Some(steps) if pages != 0 && event.action != term::Action::Release && (held == 0 || held == term::Mods::SHIFT.0) => {
-                    step(&mut steps.steps, Step::By(mux::Scroll { lines: pages * i32::from(t.frame().display.rows.max(1)), page: true, column: 0, row: 0, modifiers: held as u8 }));
-                    Input::Bytes(Vec::new())
-                }
-                _ => Input::Typed(term::key(&event, &t.frame().display.modes, &*keyboard)),
-            }
+            let (t, keyboard, _) = open(p.object)?;
+            Input::Typed(term::key(&event, &t.frame().display.modes, &*keyboard))
         }
         Pty::Paste(p) => {
             let (t, ..) = open(p.object)?;
@@ -371,23 +331,13 @@ fn input<'a>(value: api::command::Pty, unread: impl Fn() -> String, open: impl F
             Input::Bytes(term::mouse(&event, &t.frame().display.modes))
         }
         Pty::Scroll(p) => {
-            // The state gave a backend's history as [0, max) with its top `max - offset` rows down it.
-            match open(p.object)? {
-                (.., Some(scrolls)) => step(&mut scrolls.steps, Step::To(p.top.map_or(0, |top| scrolls.at.max.saturating_sub(top)))),
-                (_, _, top, None) => *top = p.top,
-            }
+            *open(p.object)?.2 = p.top;
             Input::Bytes(Vec::new())
         }
         Pty::Wheel(p) => {
             let count = |n: i32| u16::try_from(n.unsigned_abs()).map_err(|_| "wheel step count does not fit u16".to_string());
             let (horizontal, vertical) = (count(p.horizontal)?, count(p.vertical)?);
-            let (t, keyboard, top, steps) = open(p.object)?;
-            if let Some(steps) = steps {
-                if vertical != 0 {
-                    step(&mut steps.steps, Step::By(mux::Scroll { lines: p.vertical, page: false, column: p.column, row: p.row, modifiers: (mods(&p.mods).0 & 7) as u8 }));
-                }
-                return Ok((object, Input::Bytes(Vec::new())));
-            }
+            let (t, keyboard, top) = open(p.object)?;
             let d = t.frame().display;
             let modes = d.modes;
             let mut bytes = Vec::new();

@@ -184,51 +184,6 @@ final class HostDisconnectTests: RecordedCase {
         try await disconnected(fresh, host: host, started: try await helpers().subtracting(between), "Reconnect's login")
     }
 
-    func testDisconnectReleasesRetainedHerdrAndReusedOriginWithoutKillingJobs() async throws {
-        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
-        // The origin shell is exited and reused below; only herdr keeps it.
-        app.workspace.closeLaunching["herdr"] = false
-        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
-        let source = try XCTUnwrap(app.workspace.activeSurfaceID)
-        let first = try await connect(app, server: server, terminal: source)
-        let host = try XCTUnwrap(app.workspace.hosts.terminals[source]).host
-        let origin = try XCTUnwrap(app.runtime.views[source])
-        let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
-        TerminalTestSupport.send("export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=" + HerdrLaunch.quote(server.root.path)
-            + "; export HERDR_SOCKET_PATH=" + HerdrLaunch.quote(socket) + "; herdr", to: origin)
-        try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
-        let nativeID = try XCTUnwrap(app.workspace.activeSurfaceID)
-        let native = try await terminal(nativeID, in: app)
-        let processFile = server.root.appendingPathComponent("native-pid")
-        TerminalTestSupport.send("printf '%s\\n' $$ > " + HerdrLaunch.quote(processFile.path) + "; printf 'NATIVE_%s\\n' READY", to: native)
-        try await app.wait { TerminalTestSupport.screen(terminal: native).contains("NATIVE_READY") }
-        let got = try await System.read(processFile)
-        let pid = try XCTUnwrap(Int32(String(decoding: got, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
-        let process = try XCTUnwrap(AgentProcess.capture(pid))
-        app.workspace.selectSurface(source)
-        TerminalTestSupport.send("exit", to: origin)
-        try await TestSupport.eventually(timeout: .seconds(15)) { app.runtime.ssh.machine(for: source) == nil }
-        XCTAssertNotNil(app.runtime.ssh.links[first.launch.connectionID])
-        let next = try await connect(app, server: server, terminal: source)
-        XCTAssertNotEqual(next.launch.connectionID, first.launch.connectionID)
-        XCTAssertEqual(app.workspace.hosts.terminals[nativeID]?.generation, first.launch.connectionID.rawValue,
-                       "A reused origin must not reassign the retained native connection")
-        app.runtime.hosts.disconnect(host)
-        try await released([first, next], in: app)
-        try await TestSupport.eventually { app.workspace.hosts.terminals[source]?.state == .disconnected }
-        XCTAssertTrue(process.alive, "Disconnect preserves remote herdr jobs")
-        XCTAssertEqual(app.workspace.hosts.terminals[nativeID]?.state, .disconnected)
-        XCTAssertFalse(app.runtime.hosts.canDisconnect(host))
-        struct Snapshot: Decodable { let snapshot: HerdrSnapshot }
-        let snapshot = try await JSONDecoder().decode(Snapshot.self, from: HerdrSocket(path: socket).request("session.snapshot"))
-        XCTAssertFalse(snapshot.snapshot.workspaces.isEmpty)
-        app.runtime.hosts.reset(host)
-        XCTAssertTrue(process.alive, "Reset only clears client state; the remote herdr shell keeps running")
-        XCTAssertFalse(app.workspace.spaces.contains { $0.hostID == host })
-        XCTAssertNil(app.workspace.hosts.records[host])
-    }
-
     func testHostPopoverDisconnectsEveryDirectSSHTmuxSpaceAndPreservesServer() async throws {
         // Reads the sidebar through offscreen captures, which cannot draw Liquid Glass.
         let app = try await TmuxWalkthrough(liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
@@ -236,7 +191,7 @@ final class HostDisconnectTests: RecordedCase {
         app.controller.settings.values.spaceOrder = .tree
         let source = try XCTUnwrap(app.workspace.activeSurfaceID)
         let command = (["/usr/bin/ssh"] + server.options + ["-tt", server.destination,
-            "\(HerdrLaunch.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge"]).map(HerdrLaunch.quote).joined(separator: " ")
+            "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t edge"]).map(ShellQuoting.quote).joined(separator: " ")
         try await app.attach(command: "TERM=xterm-256color " + command); try await app.ready()
         try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.hosts.terminals[source] != nil }
         let host = try XCTUnwrap(app.workspace.hosts.terminals[source]).host
@@ -464,7 +419,7 @@ final class HostDisconnectTests: RecordedCase {
     }
 
     private func command(_ server: SSHTestServer, integrated: Bool = true) -> String {
-        ([integrated ? "ssh" : "/usr/bin/ssh"] + server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " ")
+        ([integrated ? "ssh" : "/usr/bin/ssh"] + server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " ")
     }
 
     private func terminal(_ id: UUID, in app: TmuxWalkthrough) async throws -> TerminalView {

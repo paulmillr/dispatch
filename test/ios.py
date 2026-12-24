@@ -784,7 +784,8 @@ def test_files():
 
 def unrecorded(selectors, corpus):
     """The selected cases (none selected: every one) of the bundle's test sources without a recording in `corpus`
-    (None: all of them), as Class/test."""
+    (None: all of them), as Class/test. One that always runs live (AppCase.swift `alwaysLive`) counts as without one."""
+    live = set(re.findall(rf'"{TARGET}/(\w+/\w+)"', (ROOT / 'DispatchTests/AppCase.swift').read_text())) if corpus else set()
     lack = set()
     for path in sorted((ROOT / 'Mobile/Tests').glob('*.swift')):
         owner = None
@@ -797,7 +798,8 @@ def unrecorded(selectors, corpus):
                 case = f'{TARGET}/{owner}/{found[1]}'
                 if selectors and not any(case == s or case.startswith(s + '/') for s in selectors):
                     continue
-                if not (corpus and next((corpus / path.stem / found[1]).glob('link-*-0.rpl.zst'), None)):
+                if f'{owner}/{found[1]}' in live or not (
+                        corpus and next((corpus / path.stem / found[1]).glob('link-*-0.rpl.zst'), None)):
                     lack.add(f'{owner}/{found[1]}')
     return lack
 

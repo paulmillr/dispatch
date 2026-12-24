@@ -5,9 +5,6 @@ mod capture;
 #[path="native/io.rs"] pub(crate) mod resource;
 pub(crate) mod startup;
 pub(crate) use startup::Startup;
-mod herdr;
-pub(crate) use herdr::Input as HerdrInput;
-pub(crate) use herdr::prepare as prepare_herdr;
 use messages::api;
 use mux::{Adapter, Body, Channel, Command as Action};
 use std::{collections::{BTreeMap,BTreeSet,VecDeque}, fs::File, io::{self,Read,Write}, os::{fd::{AsRawFd,RawFd},unix::{net::UnixStream,ffi::OsStringExt,fs::{DirBuilderExt,OpenOptionsExt,PermissionsExt,MetadataExt}}}, path::PathBuf, process::{Child,Command,Stdio}};
@@ -62,8 +59,6 @@ pub(crate) struct Pane {
     retiring:Option<u64>,
     pub(crate) master: Option<crate::io::Descriptor>,
     adapter: Option<mux::native::Native>,
-    /// None: it scrolls here. Its backend keeps its history (herdr renders the pane).
-    pub scrolls: Option<Scrolls>,
     /// Its screen as text at a version of `term` (`Pane::screen`): read again only once the terminal changed.
     screen: std::cell::RefCell<Option<(u64,std::rc::Rc<Screen>)>>,
 }
@@ -82,7 +77,6 @@ pub(crate) fn shown(term:&term::Term)->Screen{
 }
 
 // A backend-scrolled pane's queue lives with the view that fills it (not feature-gated: the remote build has views too).
-pub(crate) use crate::parts::pty::view::{Scrolls, Step};
 
 /// How long a retired pane's hung-up program may take to end on its own (ms), as upstream's RETIREMENT_GRACE (2dc162c9
 /// core/src/system.rs): a shell saves its history, a login says its bye.
@@ -102,7 +96,6 @@ pub(crate) struct Native {
     pub hooks:crate::hooks::Hub,
     pub startup_failure:Option<api::MuxStartupFailure>,
     pub(crate) tmux:tmux::Tmux,
-    pub(crate) herdr:Option<herdr::Herdr>,
     pub(crate) idle:Option<crate::process::idle::Worker>,
     pub events:VecDeque<(u64,u64,usize,u64,api::PtyHappened)>,
     pub event:u64,
@@ -132,8 +125,7 @@ pub(crate) struct Native {
     observed: u64,
     /// Discovery must revisit a display answer superseded by terminal activity or a job exit.
     recheck_idle: bool,
-    /// Whether a client views this helper (`Timing::attended`, set by the mux part): unviewed, nothing is sampled and the
-    /// herdr terminals views held are let go.
+    /// Whether a client views this helper (`Timing::attended`, set by the mux part): unviewed, nothing is sampled.
     pub attended: bool,
     remote: bool,
     pub(crate) programs: crate::assemble::Programs,
@@ -158,25 +150,22 @@ impl Native {
         let root=model.create("native/session",Body::Session(mux::Session{name:"Native".into(),..Default::default()}));
         model.edit(backend,|b:&mut mux::Backend|{b.sessions.push(root);b.active=Some(root);});
         model.commit();
-        Ok(Self{programs:crate::assemble::TYPED.iter().map(|(_,key)|*key).collect(),startup_failure:None,events:VecDeque::new(),event:0,eventbytes:0,tmux:Default::default(),herdr:None,idle:None,hooks:crate::hooks::Hub::new(startup.clone()),model,panes:BTreeMap::new(),shown:Shown::default(),focus:None,backend,detached:BTreeMap::new(),logins:BTreeMap::new(),orphans:Vec::new(),login_used:BTreeSet::new(),root,serial:0,terminals:1,sample:0,seen:0,observed:0,recheck_idle:false,attended:true,startup,tape:tape.clone(),remote,advanced:false,search:None,searched:false,grants:Default::default(),held:BTreeMap::new(),paced:None})
+        Ok(Self{programs:crate::assemble::TYPED.iter().map(|(_,key)|*key).collect(),startup_failure:None,events:VecDeque::new(),event:0,eventbytes:0,tmux:Default::default(),idle:None,hooks:crate::hooks::Hub::new(startup.clone()),model,panes:BTreeMap::new(),shown:Shown::default(),focus:None,backend,detached:BTreeMap::new(),logins:BTreeMap::new(),orphans:Vec::new(),login_used:BTreeSet::new(),root,serial:0,terminals:1,sample:0,seen:0,observed:0,recheck_idle:false,attended:true,startup,tape:tape.clone(),remote,advanced:false,search:None,searched:false,grants:Default::default(),held:BTreeMap::new(),paced:None})
     }
     pub fn initialize(&mut self,tape:crate::tape::Tape,home:PathBuf,storage:PathBuf){
         if self.idle.is_none(){self.idle=Some(crate::process::idle::Worker::new(tape.clone(),"native/idle".into()));}
-        if self.herdr.is_none(){self.herdr=Some(herdr::Herdr::new(self.startup.clone(),home,tape,storage));}
     }
     /// Each descriptor, whether it is read, whether it is written: a pane the window holds (`reading`) is not read.
     pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool,bool)> {
         self.panes.values().filter_map(|p|p.job_exit.as_ref()?.descriptor()).map(|fd|(fd,true,false)).chain(
         self.panes.iter().filter(|(_,p)|!p.eof).filter_map(|(id,p)|p.master.as_ref().map(|f|(f.clone(),self.reading(*id),(!p.queue.is_empty()&&!self.tmux.holds(*id))||self.tmux.writing(*id)))).chain(self.hooks.descriptors().into_iter()
-            .chain(self.tmux.descriptors()).chain(self.herdr.as_ref().into_iter().flat_map(|herdr|herdr.descriptors())).chain(self.idle.as_ref().into_iter().flat_map(|idle|idle.descriptors())).chain(self.search.as_ref().and_then(|worker|worker.descriptor())).map(|(fd,write)|(fd,true,write)))).collect()
+            .chain(self.tmux.descriptors()).chain(self.idle.as_ref().into_iter().flat_map(|idle|idle.descriptors())).chain(self.search.as_ref().and_then(|worker|worker.descriptor())).map(|(fd,write)|(fd,true,write)))).collect()
     }
     /// Slow connection mode (`local.output`, parts/pty.rs): the panes client `source`'s views hold now (their newest state
     /// not taken by its link for a round trip), in place of those it held before; none once it ends. A pane any client
     /// holds has its program paused where its source can pause it, nothing of its output lost and its keys still going
     /// in: a native terminal is not read (its program blocks on its writes), tmux pauses the pane for its control client
-    /// and repaints it when it continues (Tmux::step). herdr is left alone: its server cannot pause a program for a client
-    /// and already keeps one frame per slow client (herdr client_transport.rs ClientWriter.render, capacity one), so not
-    /// reading its stream would pause nothing and only deliver stale frames later.
+    /// and repaints it when it continues (Tmux::step).
     pub fn hold(&mut self,source:u64,panes:std::collections::BTreeSet<u16>){if panes.is_empty(){self.held.remove(&source);}else{self.held.insert(source,panes);}}
     /// Whether any client holds `pane` (`hold`).
     pub fn holding(&self,pane:u16)->bool{self.held.values().any(|panes|panes.contains(&pane))}
@@ -216,21 +205,20 @@ impl Native {
     }
     /// Discovery samples by this epoch: the inputs changed, or an older idle answer was superseded.
     pub fn observation(&self)->u64 {self.observed}
-    /// The tree, every pane's screen and foreground programs, tmux's notifications, herdr's shells.
+    /// The tree, every pane's screen and foreground programs, tmux's notifications.
     fn changes(&self)->u64 {
         use std::hash::{Hash,Hasher};
         let mut hash=std::collections::hash_map::DefaultHasher::new();
         (self.model.version(),self.tmux.revision).hash(&mut hash);
         for (id,pane) in &self.panes {
             (id,pane.term.version(),pane.generation,pane.ended.is_some()).hash(&mut hash);
-            if let Some((server,shell))=self.herdr.as_ref().and_then(|herdr|herdr.process(*id)){(server.pid,server.seconds,shell.process.pid,shell.process.seconds,shell.foreground).hash(&mut hash);}
         }
         hash.finish()
     }
     pub fn deadline(&self,now:u64)->Option<u64> {
         self.panes.values().any(|p|p.ended.is_none()).then_some(now.saturating_add(REAP)).into_iter().chain(self.hooks.deadline().map(|at|now.saturating_add(at.saturating_duration_since(std::time::Instant::now()).as_millis().try_into().unwrap_or(u64::MAX))))
             .chain(self.panes.values().filter_map(|p|p.sync_hold.map(|(_,at)|at)))
-            .chain(self.herdr.as_ref().and_then(|herdr|herdr.deadline())).chain(self.tmux.deadline(now)).min()
+            .chain(self.tmux.deadline(now)).min()
     }
     pub fn inspect(&mut self,id:u16,identity:api::SshProcess)->io::Result<()> {
         let Some(pane)=self.panes.get_mut(&id).filter(|pane|pane.pid()==Some(identity.pid)&&pane.ended.is_none())else{return Ok(())};
@@ -257,22 +245,6 @@ impl Native {
         if let Some(path)=self.startup.search_path(){environment.push(("PATH".into(),path.to_string_lossy().into_owned()));}
         Ok(environment)
     }
-    /// What a shell Herdr starts here gets, as a native shell has it: the app's integration (environment), this
-    /// helper's shell integration entered again (startup::reentry) from what a native shell starts with (prepare), and
-    /// this helper's hook endpoint (hooks::Hub::shared), so a typed agent's launch configures its hooks there too.
-    pub fn herdr(&self)->io::Result<Vec<(String,String)>>{
-        let prepared=self.prepare(None,&crate::parts::helper::integration(&self.grants,self.remote,&self.programs))?;
-        // The shell's whole environment, as its tmux function sees it: what prepare sets over what it inherits (this
-        // helper's own, as recorded startup inputs), for the names reentry reads.
-        let inputs=self.startup.inputs();
-        let inherited=["DISPATCH_SSH_HELPER","DISPATCH_SSH_STARTUP","DISPATCH_SSH_ZDOTDIR","ZDOTDIR","HOME","XDG_DATA_DIRS"].into_iter()
-            .map(|name|Ok((name,inputs.input(name,||Ok(std::env::var_os(name)))?))).collect::<io::Result<Vec<_>>>()?;
-        let read=|key:&str|inherited.iter().find(|(name,_)|*name==key).and_then(|(_,value)|value.clone());
-        Ok(self.environment()?.into_iter().chain(crate::startup::reentry(&crate::startup::started(&prepared,&read),&self.startup.get()?.home))
-            .chain(self.hooks.shared().into_iter().flatten()).collect())
-    }
-    /// The login shell an ordinary new terminal on an external Herdr server starts, as Herdr launches it (herdr::launch).
-    pub fn herdr_shell(&self,integration:&crate::startup::Integration)->io::Result<(Vec<String>,Vec<(String,String)>)>{Ok(herdr::launch(&self.prepare(None,integration)?))}
     pub fn prepare(&self,original:Option<&str>,integration:&crate::startup::Integration)->io::Result<Command>{
         let startup=self.startup.get()?;
         let prepared=startup.prepare(original,integration,&self.environment()?)?;
@@ -353,7 +325,7 @@ impl Native {
         self.model.edit(window,|w:&mut mux::Window|w.name=title.clone());self.model.commit();
         let mut identity=None;
         if let Some(reservation)=reservation {if let Some(owner)=process.child.clone(){identity=Some(owner.clone());if let Err(error)=self.hooks.insert(pane,owner,reservation){let _=process.kill();let _=process.wait();let _=process.close();let _=adapter.command(&mut self.model,Action::Close(pane),&mut Vec::new());self.detached.remove(&pane);return Err(error.to_string())}}}
-        self.panes.insert(pane,Pane{term:term::Term::new(term::Config{cols:80,rows:24,events:4096,..Default::default()}),sync_hold:None,reflow:Reflow::default(),queue:VecDeque::new(),read:BTreeMap::new(),ended:None,eof:false,busy:None,identity,creator:Some(source),checking:None,checked:None,job_exit:None,gate,tty,title,number:Some(self.terminals),process:Some(process),output:Vec::new(),stopping:false,retiring:None,master:Some(master),adapter:Some(adapter),scrolls:None,screen:Default::default(),written:BTreeMap::new(),tags:VecDeque::new(),programs:Vec::new(),generation:0,sampled:None,sampled_at:0,leases:0,alerts:0,raised:false});
+        self.panes.insert(pane,Pane{term:term::Term::new(term::Config{cols:80,rows:24,events:4096,..Default::default()}),sync_hold:None,reflow:Reflow::default(),queue:VecDeque::new(),read:BTreeMap::new(),ended:None,eof:false,busy:None,identity,creator:Some(source),checking:None,checked:None,job_exit:None,gate,tty,title,number:Some(self.terminals),process:Some(process),output:Vec::new(),stopping:false,retiring:None,master:Some(master),adapter:Some(adapter),screen:Default::default(),written:BTreeMap::new(),tags:VecDeque::new(),programs:Vec::new(),generation:0,sampled:None,sampled_at:0,leases:0,alerts:0,raised:false});
         if p.login==Some(true){self.logins.insert(source,pane);self.login_used.insert(source);}
         Ok(api::MuxCreated{node:window,pane})
     }
@@ -467,7 +439,6 @@ impl Native {
         // Each owner's own cleanup failure is its end: it is reported, and release goes on.
         let ended=|what:&str,result:io::Result<bool>|result.unwrap_or_else(|error|{note!("dispatch-helper: {what} did not close cleanly: {error}");true});
         if let Some(idle)=&mut self.idle{idle.close();if !ended("the idle inspector",idle.finished()){return Ok(false)}}
-        if let Some(herdr)=&mut self.herdr{if !ended("Herdr control",herdr.close().and_then(|()|herdr.finished())){return Ok(false)}}
         self.hooks.clear();if !ended("the hook endpoint",self.hooks.finished()){return Ok(false)}let mut done=true;
         for pane in self.panes.values_mut(){done&=pane.retire(now);}
         if done{self.startup.close()?;}
@@ -480,12 +451,11 @@ impl Native {
         // A pane a tmux control client reads takes only its commands: what the app sent the pane waits for whoever reads
         // it after that client (Tmux::holds), as upstream's pane input waits for the end of its control session.
         let reading=self.panes.keys().map(|id|(*id,self.reading(*id))).collect::<BTreeMap<_,_>>();
-        let releasing=|id|self.herdr.as_ref().is_some_and(|herdr|herdr.releasing_replies(id));
-        for (id,p) in &mut self.panes{if let Err(error)=p.pass(now,self.tmux.holds(*id),self.tmux.ending(*id),reading[id],releasing(*id)){p.fail(*id,error);}}
+        for (id,p) in &mut self.panes{if let Err(error)=p.pass(now,self.tmux.holds(*id),self.tmux.ending(*id),reading[id]){p.fail(*id,error);}}
         let output=self.panes.iter_mut().filter_map(|(&id,p)|(!p.output.is_empty()).then(||(id,std::mem::take(&mut p.output)))).collect::<Vec<_>>();
         for (id,bytes) in output{
             match self.tmux.input(id,&bytes,&mut self.model,&mut self.panes){
-                Ok(plain)=>if let Some(pane)=self.panes.get_mut(&id){let answers=pane.term.feed(&plain);if !releasing(id){pane.answer(answers);}},
+                Ok(plain)=>if let Some(pane)=self.panes.get_mut(&id){let answers=pane.term.feed(&plain);pane.answer(answers);},
                 Err(why)=>self.tmux.fail(Some(id),why),
             }
         }
@@ -503,11 +473,6 @@ impl Native {
         // The terminal event policy also applies to events owned by the multiplexer, without a pane.
         for _ in 0..{if !self.events.front().is_some_and(|(_,read,_,_,what)|now.saturating_sub(*read)>crate::parts::pty::view::limit(what)||self.eventbytes>8*1024*1024||self.events.len()>4096){break}let (_,_,size,_,_)=self.events.pop_front().expect("oldest native event");self.eventbytes-=size;}
 
-        if let Some(mut herdr)=self.herdr.take(){
-            // Not known whose: Herdr's control ends, the helper goes on.
-            if let Err(error)=herdr.step(now,self){note!("dispatch-helper: Herdr control ended: {error}");let _=herdr.close();}
-            self.herdr=Some(herdr);
-        }
         let paced=self.paced()?;
         for (id,p) in &mut self.panes {
             p.synchronized_output(now);
@@ -545,7 +510,7 @@ impl Native {
         }
         self.model.commit();
         self.panes.retain(|id,p|p.ended.is_none()||p.leases>0||self.model.node(*id).is_some());
-        self.hooks.retain(|pane,owner,token|self.panes.get(&pane).is_some_and(|p|p.ended.is_none())||self.tmux.live(pane)||self.herdr.as_ref().is_some_and(|herdr|herdr.hook(pane,owner,token)));
+        self.hooks.retain(|pane,owner,token|self.panes.get(&pane).is_some_and(|p|p.ended.is_none())||self.tmux.live(pane));
         let owners=self.panes.iter().filter(|(_,pane)|!pane.eof&&pane.ended.is_none()).filter_map(|(&id,pane)|pane.identity.clone().map(|owner|(id,owner))).collect::<Vec<_>>();
         // The hook endpoint ends alone: launchers lose their hooks, nothing else.
         if let Err(error)=self.hooks.step(&owners){note!("dispatch-helper: the hook endpoint ended: {error}");self.hooks.pause();}
@@ -639,7 +604,7 @@ impl Pane {
     }
     pub(crate) fn external(tty:String,cols:u16,rows:u16)->Self{
         let (cols,rows)=crate::parts::pty::grid(cols,rows);
-        Self{term:term::Term::new(term::Config{cols,rows,events:4096,..Default::default()}),sync_hold:None,reflow:Reflow::default(),queue:VecDeque::new(),read:BTreeMap::new(),ended:None,eof:false,busy:None,identity:None,creator:None,checking:None,checked:None,job_exit:None,gate:None,tty,title:String::new(),number:None,written:BTreeMap::new(),programs:Vec::new(),generation:0,sampled:None,sampled_at:0,tags:VecDeque::new(),leases:0,alerts:0,raised:false,process:None,output:Vec::new(),stopping:false,retiring:None,master:None,adapter:None,scrolls:None,screen:Default::default()}
+        Self{term:term::Term::new(term::Config{cols,rows,events:4096,..Default::default()}),sync_hold:None,reflow:Reflow::default(),queue:VecDeque::new(),read:BTreeMap::new(),ended:None,eof:false,busy:None,identity:None,creator:None,checking:None,checked:None,job_exit:None,gate:None,tty,title:String::new(),number:None,written:BTreeMap::new(),programs:Vec::new(),generation:0,sampled:None,sampled_at:0,tags:VecDeque::new(),leases:0,alerts:0,raised:false,process:None,output:Vec::new(),stopping:false,retiring:None,master:None,adapter:None,screen:Default::default()}
     }
     pub fn owned(&self)->bool{self.process.is_some()}
     /// The rows a view that opens this terminal shows above it (pty.open's above: another terminal's, which its tab
@@ -758,7 +723,7 @@ impl Pane {
     /// `held`: its input waits (Tmux::holds); `ending`: for a client that ended its control stream and has not exited, which
     /// gets an empty line typed first (a bare line end: what a wait-exit client waits for), the rest still waiting.
     /// `reading`: its output is read (not while Slow connection mode holds it, `Native::hold`, unless its program ended).
-    fn pass(&mut self,now:u64,held:bool,ending:bool,reading:bool,releasing:bool)->io::Result<()> {
+    fn pass(&mut self,now:u64,held:bool,ending:bool,reading:bool)->io::Result<()> {
         if self.stopping || self.eof {self.reap();return Ok(())}
         self.tag();
         if self.master.is_none(){return Ok(())}
@@ -779,9 +744,8 @@ impl Pane {
         for _ in 0..if eof||held {0}else{self.queue.len().saturating_add(self.tags.len())} {
             let Some(&(size,source,call,asker))=self.tags.front() else{break};
             if size==0 {self.tags.pop_front();if source!=0 {self.written.insert(source,call);}continue}
-            // Even while a departing Herdr client is still foreground, a reply can remain unread and become shell
-            // input once that client exits. The app's tagged typing is not a terminal reply.
-            if (releasing&&asker.is_some())||stale(asker.filter(|group|*group!=0),self.process.as_ref().map(resource::Terminal::group)) {
+            // The app's tagged typing is not a terminal reply.
+            if stale(asker.filter(|group|*group!=0),self.process.as_ref().map(resource::Terminal::group)) {
                 let count=size.min(self.queue.len());self.discard(count)?;continue
             }
             let count=size.min(self.queue.make_contiguous().len());

@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// With one space the sidebar hides, unless Settings keeps it. Vertical tabs lists that space's tabs there, so it
     /// hides only while the space has one tab too.
     private var automaticSidebarVisible: Bool {
-        guard settings.values.hideSingleSpace, workspace.lastingSpaceCount <= 1 else { return true }
+        guard settings.values.hideSingleSpace, workspace.spaces.count <= 1 else { return true }
         return workspace.verticalTabs && (workspace.current.map { $0.structured ? $0.containers.count : $0.tabs.count } ?? 0) > 1
     }
     var sidebarVisible: Bool {
@@ -448,7 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         default:
             information = "\(running) in \(place). \(ending) ends \(them)."
         }
-        let tmux = subject.isQuit ? " tmux and herdr sessions keep running." : ""
+        let tmux = subject.isQuit ? " tmux sessions keep running." : ""
         return (message, information + tmux, action)
     }
 
@@ -512,7 +512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// The user's Close Tab (⌘W, a tab's ×, its menu), as the phone's: a tab whose every pane runs an agent with its
-    /// turn over ends at once; a server's tab (tmux, herdr) asks the helper first and ends verified-idle work, else
+    /// turn over ends at once; a server's tab (tmux) asks the helper first and ends verified-idle work, else
     /// asks Terminate or Detach (`closeServerTab`); the app's own shells close through the helper's policy, which asks
     /// before ending a busy one (`HelperWorkspace.close`).
     func closeTab(_ id: UUID) {
@@ -581,7 +581,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// What a server's busy tab runs, for its close question: the agent by its name and state, else nothing named (a
-    /// window's name is no program's: herdr numbers its tabs, a tmux window can be named after a host). The phone's
+    /// window's name is no program's: a tmux window can be named after a host). The phone's
     /// words (`TabsCloseCopy`), with Detach on the question.
     static func closeQuestion(agent: String?, working: Bool, waiting: Bool) -> String {
         let running: String
@@ -880,7 +880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         switch item.action {
         case #selector(clearScreen):
             guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID else { return false }
-            // Not while a full-screen program shows, nor in a tmux or herdr tab (`TerminalView.canClearScreen`).
+            // Not while a full-screen program shows, nor in a tmux tab (`TerminalView.canClearScreen`).
             return runtime.files.mode(for: id) == .terminal && runtime.views[id]?.canClearScreen == true
         case #selector(findInContent), #selector(findNext), #selector(findPrevious):
             guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID else { return false }

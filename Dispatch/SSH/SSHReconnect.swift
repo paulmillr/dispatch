@@ -50,7 +50,7 @@ enum SSHAutomaticFailure: LocalizedError {
         if error is CancellationError { return false }
         if error is SSHRecoveryIncomplete { return true }
         if let failure = error as? SSHSetupFailure { return failure.reason == SSHSetupFailure.timedOut }
-        if let failure = error as? HerdrFailure {
+        if let failure = error as? ShownFailure {
             return [SSHTimeout.message, SSHCommand.timedOut, SSHCommand.stalled(25)].contains(failure.message)
         }
         return false
@@ -98,8 +98,8 @@ final class SSHReconnectController {
         /// The host a restore reached is this recipe's: its login (machine and account) and its boot, refused with
         /// a reconnect's words otherwise.
         func verify(machine: String, uid: UInt32, boot: String?) throws {
-            guard isLogin(machine: machine, uid: uid) else { throw HerdrFailure("The authenticated host or account changed. Open a new connection.") }
-            guard sameBoot(boot) else { throw HerdrFailure("The host restarted since this connection was made. Open a new connection.") }
+            guard isLogin(machine: machine, uid: uid) else { throw ShownFailure("The authenticated host or account changed. Open a new connection.") }
+            guard sameBoot(boot) else { throw ShownFailure("The host restarted since this connection was made. Open a new connection.") }
         }
     }
     struct State: Equatable {

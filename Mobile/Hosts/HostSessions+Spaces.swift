@@ -11,7 +11,7 @@ struct HostRemovalConfirmation: Equatable {
 /// (M1e), reordering over `HostStore`, and the host screens Spaces embeds through `SpacesHostViews` (New host M8a and Edit
 /// host, as sheets).
 extension HostSessions: SpacesHostActions {
-    static var removalMessage: String { "Its spaces and tabs close on this \(MobileDevice.name), and Dispatch forgets its password and host key. Nothing changes on the host: its tmux or herdr sessions and agents keep running." }
+    static var removalMessage: String { "Its spaces and tabs close on this \(MobileDevice.name), and Dispatch forgets its password and host key. Nothing changes on the host: its tmux sessions and agents keep running." }
 
     func removalConfirmation(for host: UUID) -> HostRemovalConfirmation? {
         store.record(host).map {

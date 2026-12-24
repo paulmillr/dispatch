@@ -19,8 +19,7 @@ Constructed, not captured:
   overlap.
 
 Not Codex traffic: `codex-command-models.json` is the model catalog the picker and hook tests give a real Codex
-(`model_catalog_json`); `tmux-vt.py` is a full-screen program for the tmux tests; `ssh_stream_peer.py` is a scripted
-transport peer.
+(`model_catalog_json`); `tmux-vt.py` is a full-screen program for the tmux tests.
 
 The Codex 0.157 cases in `ChatCommandTests`, `ChatModelChoicesCacheTests` and `ChatRoutingIntegrationTests` are
 constructed from the upstream

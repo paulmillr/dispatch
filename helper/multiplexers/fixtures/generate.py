@@ -8,15 +8,13 @@ checkout of the corpus. Writes `<name>.lines` and PROVENANCE.md next to this scr
 
 A `.lines` file is the multiplexer conversation of one recording, line by line, in recorded order:
 `<in|out> <channel> <length>\\n<bytes>\\n` per line. `in` is what the multiplexer sent, `out` what the recorded
-helper (or app) wrote to it. Channel `control` is tmux's control client or herdr's API (every herdr request is
-its own connection; their reply and event lines are merged in the order they completed); `pane:<id>` is one herdr
-terminal stream (`herdr terminal session control <id>`). Line ends are cut; a tmux line keeps its `\\r`.
+helper (or app) wrote to it. Channel `control` is tmux's control client. Line ends are cut; a tmux line keeps its `\\r`.
 Records `app topology` hold, as JSON, the topology the recorded helper reported to the app for this multiplexer at
 that point (`notify topology` frames, each one that differs from the one before; without its reopen key and the
 node fields `agent` (chat bindings) and `tty` (a device number of the recording machine)): what a model fed the
 same lines is compared with.
 
-`tmux(..., fault=sink)` and `herdr(..., fault=sink)` report captured IO errors separately to the sink, retaining
+`tmux(..., fault=sink)` reports captured IO errors separately to the sink, retaining
 their fd, operation, channel, error value and both partial line buffers (hexadecimal). These observations are not
 native bytes. Without a sink, SourceFault refuses an incomplete byte-only replay. Consumers must retain the fault
 metadata and account for that evidence separately from topology comparisons.
@@ -41,14 +39,6 @@ SOURCES = [
      '4830d5a8a234dafdf71283669a27a43234da082347f977215d53a9eac1c81fb8.rpl.zst', 'tmux', 'mux/1', 22, 1 << 18, None),
     ('tmux-tui', 'SSHPiIntegrationTests/testRemoteTmuxPiChatAndBranchReconnect/'
      '737bccf308d4b041226072569ffa452bb412a0555e9c735614352377bae80df3.rpl.zst', 'tmux', 'mux/1', 22, 1 << 18, None),
-    ('herdr-moves', 'HerdrTests/testMovedSplitWindowKeepsItsServerSplitInNewAndExistingSpaces/'
-     'c30497460f05991387d970c55cb7c079e70bed72722f07aaae8731745b866fd9.rpl.zst', 'herdr', 'mux/2', None, None, None),
-    # A coding agent's states as herdr reports them: unknown, blocked on a question, idle, working.
-    ('herdr-agents', 'SSHClaudeIntegrationTests/testRemoteHerdrClaudeReattachmentRejectsOldApprovalAndRecoversQuestions/'
-     '5951d37209a67120a50375e39157be476a8814a1fb246b04f5c4224e578e7348.rpl.zst', 'herdr', 'mux/2', None, None, None),
-    ('herdr-frames', 'ChatModelPickerTests/testRealSSHHerdrChatCommands/'
-     '43762cf861a3c5d96da08046aa2784447f9eb74f15cbe94d658d3ea1c61f64f7.rpl.zst', 'herdr', 'mux/2', None, 1 << 18,
-     'pane:'),
 ]
 
 LINE = re.compile(r'^\d+ \d+\.\d{3} (\S+) (\S+) ?(.*)$')
@@ -215,40 +205,14 @@ def tmux(helper, path, section, fd, *, fault=None):
                 break
 
 
-def herdr(helper, path, section, *, fault=None):
-    """API connections (control) and terminal streams (pane:<terminal>), line by line."""
-    streams = {}  # fd -> (direction, channel, Lines)
-    for op, rest in records(helper, path, section, 2):
-        if op == 'topology':
-            yield 'app', 'topology', rest.encode()
-        elif op == 'connect' and 'herdr.sock"}' in rest and re.search(r' -> (\d+)$', rest):
-            fd = int(re.search(r' -> (\d+)$', rest).group(1))
-            streams[fd] = (None, 'control', Lines(), Lines())
-        elif op == 'spawn' and 'b"terminal", b"session", b"control"' in rest:
-            terminal = re.search(r'b"terminal", b"session", b"control", b"([^"]+)"', rest).group(1)
-            m = re.search(r' -> \{pid: \d+, input: (\d+), output: (\d+)', rest)
-            for fd in map(int, m.groups()):
-                streams[fd] = (None, 'pane:' + terminal, Lines(), Lines())
-        elif op == 'close' and rest.isdigit():
-            streams.pop(int(rest), None)
-        elif op in ('read', 'write') and IO.match(rest) and int(IO.match(rest).group(1)) in streams:
-            m = IO.match(rest)
-            _, channel, received, written = streams[int(m.group(1))]
-            data = transfer(op, rest, channel, received, written, fault)
-            if data is None:
-                continue
-            lines = (received if op == 'read' else written).feed(data)
-            yield from (('in' if op == 'read' else 'out', channel, line) for line in lines)
-
-
 def main():
     helper, replays = sys.argv[1:3]
     here = os.path.dirname(os.path.abspath(__file__))
     commit = subprocess.run(['git', '-C', replays, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
     rows = []
-    for name, recording, kind, section, fd, limit, only in SOURCES:
+    for name, recording, _, section, fd, limit, only in SOURCES:
         path = os.path.join(replays, recording)
-        found = tmux(helper, path, section, fd) if kind == 'tmux' else herdr(helper, path, section)
+        found = tmux(helper, path, section, fd)
         size, count = 0, 0
         with open(os.path.join(here, name + '.lines'), 'wb') as out:
             for direction, channel, line in found:
@@ -262,8 +226,8 @@ def main():
         rows.append((name, recording, digest, count, size, limit, only))
     with open(os.path.join(here, 'PROVENANCE.md'), 'w') as out:
         out.write('# Fixtures\n\nExtracted by `generate.py` from the Dispatch replay corpus '
-                  f'(https://github.com/paulmillr/dispatch-replays, commit {commit}): real tmux control-mode and herdr '
-                  'API/terminal-stream traffic recorded by Dispatch\'s tests. `in` lines are what the multiplexer sent, '
+                  f'(https://github.com/paulmillr/dispatch-replays, commit {commit}): real tmux control-mode '
+                  'traffic recorded by Dispatch\'s tests. `in` lines are what the multiplexer sent, '
                   '`out` lines what the recorded client wrote.\n\n')
         for name, recording, digest, count, size, limit, only in rows:
             cut = (f', `{only}` lines only' if only else '') + (f', cut after {limit} bytes' if limit else '')

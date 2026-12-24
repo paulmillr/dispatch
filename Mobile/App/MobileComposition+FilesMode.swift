@@ -82,8 +82,7 @@ extension MobileComposition {
     }
 
     /// Open in Terminal: the tab's shell changes to the file's folder and the tab shows Terminal. Offered only for a
-    /// folder whose name has no control characters, while the tab's program is a shell, the host is connected and its
-    /// panes are tmux's (herdr's rendering never says what holds a pane: `FilesTerminalTyping.unknownModes`); checked
+    /// folder whose name has no control characters, while the tab's program is a shell and the host is connected; checked
     /// again when tapped (the pane's program by its window), then on the terminal's screen as it is now: the pane's
     /// presence is attached through the current connection and shown (held output follows again), and nothing is typed
     /// before its screen is the server's (`FilesTerminalTyping`), else "The terminal is busy" (a full-screen program) or
@@ -92,8 +91,8 @@ extension MobileComposition {
     /// tab's Files screen is still the one shown and the caller was not cancelled (the screen left: nothing more is typed
     /// or shown). Returns why it did nothing (or how the send went, never retried), nil when it typed.
     func filesOpenInTerminal(_ tab: MobileTab, folder: String) -> (() async -> String?)? {
-        guard FilesAsk.typable(folder, shell: tab.program), tab.atShell, let session = hosts.session(tab.ref.host), session.route != nil,
-              session.following?.lowercased() != "herdr" else { return nil }
+        guard FilesAsk.typable(folder, shell: tab.program), tab.atShell,
+              hosts.session(tab.ref.host)?.route != nil else { return nil }
         let ref = tab.ref, navigator = navigator, tabs = tabs, hosts = hosts, presences = presences
         return {
             guard let tab = tabs.tab(ref), let pane = tab.activePane, let session = hosts.session(ref.host),

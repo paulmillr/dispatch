@@ -452,10 +452,10 @@ final class HostSessions {
         changed?()
     }
 
-    /// Saves an edit: the session keeps its connection unless the address, port, user or authentication changed. A new
-    /// multiplexer preference is followed on the live connection. Chat or Files & git turned off withdraws their
-    /// capabilities from the running helper with `permission.set`. Turning them back on reuses the route if the login
-    /// authorized them. The Helper switch reconnects unless it goes off while the connection is already plain.
+    /// Saves an edit: the session keeps its connection unless the address, port, user or authentication changed.
+    /// Chat or Files & git turned off withdraws their capabilities from the running helper with `permission.set`. Turning
+    /// them back on reuses the route if the login authorized them. The Helper switch reconnects unless it goes off while
+    /// the connection is already plain.
     func update(_ record: HostRecord) {
         guard let previous = store.record(record.id) else { return }
         // Disconnect is the session's, not the edit's: a sheet opened before it carries the old value.

@@ -338,12 +338,12 @@ class Serving(unittest.TestCase):
         import platform
         system = platform.freedesktop_os_release()
         self.assertEqual(serve.profile('127.0.0.1', 22022, '/client/key', '/client/hosts', {'codex': Path('/tools/codex'),
-            'tmux': Path('/tools/tmux'), 'herdr': Path('/tools/herdr')}), {
+            'tmux': Path('/tools/tmux')}), {
             'destination': 'user@127.0.0.1', 'options': ['-F', '/dev/null', '-o', 'BatchMode=yes', '-o',
             'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=/client/hosts', '-o', 'IdentitiesOnly=yes',
             '-o', 'LogLevel=ERROR', '-i', '/client/key', '-p', '22022'],
             'codex': str(net.ROOT / 'bin/codex'), 'supportedTmux': str(net.ROOT / 'bin/tmux'),
-            'herdr': str(net.ROOT / 'bin/herdr'), 'distribution': system['ID'], 'label': system['PRETTY_NAME']})
+            'distribution': system['ID'], 'label': system['PRETTY_NAME']})
 
     def test_relay_preserves_both_byte_streams_and_independent_half_closes(self):
         import serve
@@ -1282,7 +1282,7 @@ print(json.dumps(dict(same_directory=(alias.stat().st_dev,alias.stat().st_ino)==
 home=pathlib.Path(os.environ['HOME']); storage=pathlib.Path('/tmp/dispatch-protocol-test/server/home')
 root=home/'.cache/dispatch-tests'/('linux-'+str(uuid.uuid4()).upper()); root.mkdir(parents=True)
 results=[]
-for name in ('tmux.sock','herdr.sock'):
+for name in ('tmux.sock','other.sock'):
  with socket.socket(socket.AF_UNIX) as sock:
   try: sock.bind(str(root/name)); error=None
   except OSError as failure: error=str(failure)
@@ -1302,7 +1302,7 @@ print(json.dumps(dict(user=os.getenv('USER'),host=socket.gethostname(),home=str(
                 got['profile'] = {key:profile.get(key) for key in ('distribution','label')}
                 expected=dict(user='user',host='hostname',home='/home/user',cwd='/home/user',passwd='/home/user',
                     files=['storage','home'],sockets=[dict(name=name,length=len('/home/user/.cache/dispatch-tests/linux-'+'0'*36+'/'+name),error=None)
-                    for name in ('tmux.sock','herdr.sock')],profile=dict(distribution=system['ID'],label=system['PRETTY_NAME']))
+                    for name in ('tmux.sock','other.sock')],profile=dict(distribution=system['ID'],label=system['PRETTY_NAME']))
                 self.assertEqual(got,expected)
             finally:
                 if (state/'ready.json').exists():
@@ -1337,7 +1337,7 @@ print(json.dumps(dict(user=os.getenv('USER'),host=socket.gethostname(),home=str(
             subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'user', '-f', str(key)], check=True)
             other = out / 'other'
             subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'other', '-f', str(other)], check=True)
-            tool = out / 'herdr'
+            tool = out / 'tmux'
             tool.write_text('#!/bin/sh\nprintf "fixture-tool\\n"\n')
             tool.chmod(0o755)
             state, hosts = out / 'state', out / 'known_hosts'
@@ -1349,7 +1349,7 @@ print(json.dumps(dict(user=os.getenv('USER'),host=socket.gethostname(),home=str(
             for index in range(2):
                 command = [sys.executable, '-B', str(here / 'serve.py'), 'start', '--out', str(state),
                     '--listen', '127.0.0.1', '--port', str(port), '--key', str(key) + '.pub', '--identity', str(key),
-                    '--known-hosts', str(hosts), '--tool', 'herdr=' + str(tool)]
+                    '--known-hosts', str(hosts), '--tool', 'tmux=' + str(tool)]
                 active = None
                 with (out / f'serve-{index}.log').open('w') as log:
                     parent = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
@@ -1363,7 +1363,7 @@ print(json.dumps(dict(user=os.getenv('USER'),host=socket.gethostname(),home=str(
                         result = subprocess.run([*argv, 'python3 -c ' + __import__('shlex').quote(script)], capture_output=True, text=True, timeout=20)
                         self.assertEqual(result.returncode, 0, result.stderr + (out / f'serve-{index}.log').read_text())
                         identity = json.loads(result.stdout)
-                        toolrun = subprocess.run([*argv, str(net.ROOT / 'bin/herdr')], capture_output=True, text=True, timeout=20)
+                        toolrun = subprocess.run([*argv, str(net.ROOT / 'bin/tmux')], capture_output=True, text=True, timeout=20)
                         # Replace the configured identity rather than adding a second allowed identity.
                         wrong_options = [str(other) if word == str(key) else word for word in profile['options']]
                         wrong = subprocess.run(['ssh', *wrong_options, profile['destination'], 'true'], capture_output=True, timeout=20)

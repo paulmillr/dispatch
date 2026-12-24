@@ -2245,7 +2245,7 @@ impl Peer {
     /// The recorded pass after the app frames still to come (`segment`) starts with answers to calls the app sent before
     /// all of them: those answers go now. The helper read a pass's calls in order and answered each from what came before
     /// it, so such an answer holds nothing of a call still to come; whether the app sends the next call before or after
-    /// hearing it is its own timing (HerdrTests testHandoffClosesOnlyLaunchingTabAndRemovesEmptySpace: pty.open, then a
+    /// hearing it is its own timing (pty.open, then a
     /// new tab's mux.create that waits for the first tab's view). Anything else of the pass (a state, which may already
     /// reflect a later call, and every frame after it) waits for those calls as before.
     fn answered(&mut self) -> io::Result<Vec<Envelope>> {

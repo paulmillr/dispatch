@@ -10,7 +10,7 @@
 //!   the host's route with the app. UDP is the default (SSH kept if UDP cannot connect); `--pipe` stays on SSH's
 //!   channel. Closing the viewer ends the host.
 //!
-//! The same executable runs a typed program (`launch KEY ARGS`, or run as `codex`, `pi`, `herdr`), its native hook
+//! The same executable runs a typed program (`launch KEY ARGS`, or run as `codex`, `pi`), its native hook
 //! (`hook KEY [ENDPOINT]`), and the renderer.
 use crate::ssh::Provider;
 use crate::{assemble, host, surface, udp, view};

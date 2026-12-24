@@ -120,7 +120,6 @@ extension TerminalView {
             case .pwd(let path): runtime.workspace?.updateTab(self.id, directory: path)
             case .childExited: self.didExit()
             case .commandFinished:
-                self.endHerdrLaunchHold()
                 guard runtime.views[self.id] === self else { return }
                 runtime.files.shellPrompted(self.id)
             case .bell:

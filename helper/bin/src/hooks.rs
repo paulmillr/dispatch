@@ -31,9 +31,9 @@ struct Pane {reservation:Reservation,owner:api::SshProcess}
 struct Pending {socket:Resource<UnixStream>,endpoint:u16,source:api::SshProcess,capability:Vec<u8>,grant:Option<Grant>,deadline:Instant}
 struct Peer {endpoint:u16,capability:Vec<u8>,grant:Option<Grant>,socket:Resource<UnixStream>,pane:u16,source:api::SshProcess,owner:api::SshProcess,buffer:Vec<u8>,output:VecDeque<u8>,call:Option<u64>,command:Option<(u16,u16)>,replying:bool,deadline:Instant}
 pub struct Incoming {pub part:u16,pub connection:u64,pub pane:u16,pub source:api::SshProcess,pub owner:api::SshProcess,pub capability:Vec<u8>,pub envelope:Envelope}
-pub struct Hub {observations:Observations,origin:Instant,current:Instant,accepting:bool,root:std::rc::Rc<crate::native::Startup>,panes:BTreeMap<u16,Pane>,pending:BTreeMap<u64,Pending>,peers:BTreeMap<u64,Peer>,serial:u64,incoming:VecDeque<Incoming>,delivered:Vec<(u16,u64,bool)>,leases:Vec<Lease>,publisher:Option<crate::process::discovery::worker::Worker>,identity:Option<api::SshProcess>,publishing:bool,dirty:bool,shared:std::cell::OnceCell<Reservation>}
+pub struct Hub {observations:Observations,origin:Instant,current:Instant,accepting:bool,root:std::rc::Rc<crate::native::Startup>,panes:BTreeMap<u16,Pane>,pending:BTreeMap<u64,Pending>,peers:BTreeMap<u64,Peer>,serial:u64,incoming:VecDeque<Incoming>,delivered:Vec<(u16,u64,bool)>,leases:Vec<Lease>,publisher:Option<crate::process::discovery::worker::Worker>,identity:Option<api::SshProcess>,publishing:bool,dirty:bool}
 impl Hub {
-    pub fn new(root:std::rc::Rc<crate::native::Startup>)->Self{let origin=Instant::now();Self{observations:Default::default(),origin,current:origin,accepting:true,root,panes:BTreeMap::new(),pending:BTreeMap::new(),peers:BTreeMap::new(),serial:0,incoming:VecDeque::new(),delivered:Vec::new(),leases:Vec::new(),publisher:None,identity:None,publishing:false,dirty:false,shared:std::cell::OnceCell::new()}}
+    pub fn new(root:std::rc::Rc<crate::native::Startup>)->Self{let origin=Instant::now();Self{observations:Default::default(),origin,current:origin,accepting:true,root,panes:BTreeMap::new(),pending:BTreeMap::new(),peers:BTreeMap::new(),serial:0,incoming:VecDeque::new(),delivered:Vec::new(),leases:Vec::new(),publisher:None,identity:None,publishing:false,dirty:false}}
     pub fn taped(&mut self,tape:crate::tape::Tape){assert!(self.panes.is_empty()&&self.peers.is_empty()&&self.pending.is_empty());self.observations.tape=tape;}
     pub fn resume(&mut self){self.accepting=true;}
     #[cfg(test)]
@@ -58,24 +58,6 @@ impl Hub {
         Ok(Reservation{listener,path,identity,capability,token})
     }
 
-    /// The one endpoint of every terminal this helper has a multiplexer start (a Herdr server, its panes): upstream's route
-    /// (herdr client.rs Herdr::environment DISPATCH_HELPER_ENDPOINT), so a launch there configures its agent's hooks as in
-    /// a native terminal. Its shell is not this helper's child: a peer belongs to the pane whose verified shell it descends
-    /// from (`step`'s owners), as a borrowed backend's. None when no endpoint can be made (the agent runs without hooks).
-    pub fn shared(&self)->Option<Vec<(String,String)>>{
-        if self.shared.get().is_none(){match self.reserve(){Ok(reservation)=>{let _=self.shared.set(reservation);},Err(error)=>{note!("dispatch-helper: multiplexer hook endpoint unavailable: {:?}",error.kind());return None}}}
-        let shared=self.shared.get()?;
-        // An external multiplexer receives the physical authority, not the reservation's public equality token.
-        // Keep that raw input before encoding its exact native request; never recover it from a recorded send.
-        let capability=self.observations.tape.fact("native/hooks","shared_capability",value::bytes(&shared.token).encoded(),
-            ||Ok(value::bytes(&shared.capability).encoded()),|bytes|{
-                let owned=value::read(bytes)?;
-                value::view(&owned).bytes().filter(|bytes|bytes.len()==16).map(|bytes|bytes.to_vec()).ok_or_else(||io::ErrorKind::InvalidData.into())
-            });
-        let capability=match capability{Ok(capability)=>capability,Err(error)=>{note!("dispatch-helper: multiplexer hook authority input unavailable: {:?}",error.kind());return None}};
-        let name=capability.iter().map(|b|format!("{b:02x}")).collect::<String>();
-        Some(vec![(ENDPOINT.into(),shared.path.with_file_name(format!("h{name}")).to_string_lossy().into_owned()),(CAPABILITY.into(),name)])
-    }
     pub fn insert(&mut self,pane:u16,owner:api::SshProcess,reservation:Reservation)->io::Result<()>{
         let bytes=self.observations.tape.call("native/hooks","owner",value::unsigned(pane.into()).encoded(),||Ok(owner.encoded()))?;
         let owner=api::SshProcess::decode(&bytes).ok_or(io::ErrorKind::InvalidData)?;
@@ -84,11 +66,11 @@ impl Hub {
     pub fn remove(&mut self,pane:u16){self.panes.remove(&pane);self.pending.retain(|_,p|p.endpoint!=pane);let closed=self.peers.iter().filter_map(|(&id,p)|(p.endpoint==pane).then_some(id)).collect::<Vec<_>>();for id in closed{self.close(id)}}
     pub fn origins(&self)->impl Iterator<Item=(u16,&api::SshProcess,&[u8])>{self.panes.iter().map(|(&pane,entry)|(pane,&entry.owner,entry.reservation.token.as_slice()))}
     pub fn retain(&mut self,live:impl Fn(u16,&api::SshProcess,&[u8])->bool){let gone=self.origins().filter_map(|(pane,owner,token)|(!live(pane,owner,token)).then_some(pane)).collect::<Vec<_>>();for pane in gone{self.remove(pane)}}
-    pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.panes.values().filter(|_|self.accepting).filter_map(|p|p.reservation.listener.descriptor.clone().map(|descriptor|(descriptor,false))).chain(self.peers.values().filter_map(|p|p.socket.descriptor.clone().map(|descriptor|(descriptor,!p.output.is_empty())))).chain(self.leases.iter().filter(|_|self.accepting).filter_map(|lease|lease.reservation.listener.descriptor.clone().map(|descriptor|(descriptor,false)))).chain(self.shared.get().filter(|_|self.accepting).and_then(|shared|shared.listener.descriptor.clone().map(|descriptor|(descriptor,false)))).chain(self.publisher.iter().flat_map(|worker|worker.descriptors())).collect()}
+    pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.panes.values().filter(|_|self.accepting).filter_map(|p|p.reservation.listener.descriptor.clone().map(|descriptor|(descriptor,false))).chain(self.peers.values().filter_map(|p|p.socket.descriptor.clone().map(|descriptor|(descriptor,!p.output.is_empty())))).chain(self.leases.iter().filter(|_|self.accepting).filter_map(|lease|lease.reservation.listener.descriptor.clone().map(|descriptor|(descriptor,false)))).chain(self.publisher.iter().flat_map(|worker|worker.descriptors())).collect()}
     pub fn deadline(&self)->Option<Instant>{self.peers.values().map(|p|p.deadline).chain(self.pending.values().map(|p|p.deadline)).min()}
     pub fn take(&mut self,part:u16)->Vec<Incoming>{let (taken,kept):(Vec<_>,Vec<_>)=self.incoming.drain(..).partition(|request|request.part==part);self.incoming=kept.into_iter().collect();taken}
     pub fn delivered(&mut self,part:u16)->Vec<(u64,bool)>{let (taken,kept):(Vec<_>,Vec<_>)=self.delivered.drain(..).partition(|(owner,_,_)|*owner==part);self.delivered=kept;taken.into_iter().map(|(_,id,ok)|(id,ok)).collect()}
-    pub fn clear(&mut self){let panes=self.panes.keys().copied().collect::<Vec<_>>();for pane in panes{self.remove(pane)}if !self.leases.is_empty(){self.leases.clear();self.dirty=true;}self.pending.clear();let closed=self.peers.keys().copied().collect::<Vec<_>>();for id in closed{self.close(id)}self.incoming.clear();self.shared.take();}
+    pub fn clear(&mut self){let panes=self.panes.keys().copied().collect::<Vec<_>>();for pane in panes{self.remove(pane)}if !self.leases.is_empty(){self.leases.clear();self.dirty=true;}self.pending.clear();let closed=self.peers.keys().copied().collect::<Vec<_>>();for id in closed{self.close(id)}self.incoming.clear();}
     pub fn reply(&mut self,connection:u64,outcome:Outcome)->io::Result<()>{
         let peer=self.peers.get_mut(&connection).ok_or(io::ErrorKind::NotFound)?;let call=peer.call.ok_or(io::ErrorKind::InvalidInput)?;
         let mut envelope=Envelope::Result(EnvelopeResult{route:0,call,outcome});
@@ -107,14 +89,13 @@ impl Hub {
         let mut frame=Vec::new();messages::wire::varint(&mut frame,bytes.len() as u64);frame.extend(bytes);peer.output.extend(frame);peer.call=None;peer.replying=true;peer.deadline=self.current+Duration::from_secs(30);Ok(())
     }
     pub fn step(&mut self,owners:&[(u16,api::SshProcess)])->io::Result<()>{
-        if self.panes.is_empty()&&self.leases.is_empty()&&self.shared.get().is_none()&&self.peers.is_empty()&&self.pending.is_empty(){return Ok(())}
+        if self.panes.is_empty()&&self.leases.is_empty()&&self.peers.is_empty()&&self.pending.is_empty(){return Ok(())}
         let owners=owners.iter().cloned().chain(self.panes.iter().map(|(&pane,p)|(pane,p.owner.clone()))).collect::<Vec<_>>();
         let obs=&self.observations;
         let clock=obs.tape.call("native/hooks","clock",value::null().encoded(),||Ok(value::unsigned(self.origin.elapsed().as_micros().try_into().map_err(|_|io::ErrorKind::InvalidData)?).encoded()))?;
         let now=self.origin+Duration::from_micros(value::view(&value::read(&clock)?).unsigned().ok_or(io::ErrorKind::InvalidData)?);
         self.current=now;let uid=obs.uid()?;
-        for (pane,reservation,grant) in self.panes.iter().filter(|_|self.accepting).map(|(&pane,entry)|(pane,&entry.reservation,None)).chain(self.leases.iter().filter(|_|self.accepting).map(|lease|(lease.grant.binding.terminal,&lease.reservation,Some(&lease.grant))))
-            .chain(self.shared.get().filter(|_|self.accepting).map(|shared|(0,shared,None))) {for _ in 0..PEERS.saturating_sub(self.peers.len()+self.pending.len()){
+        for (pane,reservation,grant) in self.panes.iter().filter(|_|self.accepting).map(|(&pane,entry)|(pane,&entry.reservation,None)).chain(self.leases.iter().filter(|_|self.accepting).map(|lease|(lease.grant.binding.terminal,&lease.reservation,Some(&lease.grant)))) {for _ in 0..PEERS.saturating_sub(self.peers.len()+self.pending.len()){
             let section=&reservation.listener.section;let mut accepted=None;
             let event=obs.tape.ready(&section,"accept",||{
                 let listener=reservation.listener.physical.as_ref()?;

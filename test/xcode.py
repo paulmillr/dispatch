@@ -546,14 +546,6 @@ def main():
         describe(selection, args.list)
         if args.list:
             return 0
-        if not args.replay and any(case.endswith('/testLargeSessionSkipsIdleInvalidationAndPreservesChangedIdentities')
-                                   for case in selection['selected']):
-            limit = subprocess.run(['sysctl', '-n', 'kern.tty.ptmx_max'], capture_output=True, text=True)
-            if limit.returncode == 0 and limit.stdout.strip().isdigit() and int(limit.stdout) < 999:
-                print(f"Warning: kern.tty.ptmx_max={limit.stdout.strip()}. The large Herdr test creates 500 PTYs, "
-                      "plus launcher/helper terminals; other processes share this limit. "
-                      "Recommended setting: 999. An administrator can raise it for this boot with: "
-                      "sudo sysctl -w kern.tty.ptmx_max=999. No setting was changed.", file=sys.stderr, flush=True)
         if not args.live and not args.replay and (missing := corpus_missing(ROOT)):
             raise ValueError(missing)
         return execute(ROOT, args.tests, args.skip,

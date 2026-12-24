@@ -248,4 +248,4 @@ Other:
     (SHA-256 99981dd7...08e7), the second `test/suites.json` compacted by Python's `json.dumps` (SHA-256
     545a38a0...f11c).
   - Every other `.stream` with a script of its name (`kitty.py`, `parity.py`, `limits.py`, ...): that script.
-- `oracle/sweep.py` extracts every pty and herdr frame stream of the replay corpus for `oracle/` or `ghostty/`.
+- `oracle/sweep.py` extracts every pty stream of the replay corpus for `oracle/` or `ghostty/`.

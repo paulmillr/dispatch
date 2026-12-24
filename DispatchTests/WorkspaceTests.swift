@@ -60,14 +60,6 @@ final class WorkspaceTests: RecordedCase {
         XCTAssertEqual(workspace.current?.name, "remote")
     }
 
-    /// Settings > Features > Tmux & herdr offers both on a Mac that has neither installed, as 0.1.9's did: the switch
-    /// also decides whether a host's tmux and herdr sessions open as spaces.
-    func testSettingsOfferTmuxAndHerdrWhenThisMacHasNeither() {
-        XCTAssertEqual(SettingsView.multiplexers(local: []), ["tmux", "herdr"])
-        XCTAssertEqual(SettingsView.multiplexers(local: nil), ["tmux", "herdr"])
-        XCTAssertEqual(SettingsView.multiplexers(local: ["herdr", "zellij"]), ["tmux", "herdr", "zellij"])
-    }
-
     func testTabAndSpaceShortcutsDispatchThroughTheApplicationMenu() async throws {
         let controller = AppDelegate(), workspace = controller.workspace
         let answerer = CloseConfirmationAnswerer(); defer { AppReplay.retire { answerer.stop() } }
@@ -593,7 +585,7 @@ final class WorkspaceTests: RecordedCase {
         XCTAssertEqual(workspace.activeTab?.id, second)
     }
 
-    /// Layouts regroup a tmux or herdr space's windows; back in one strip, ⌘] still steps in the strip's (and the ⌘
+    /// Layouts regroup a tmux space's windows; back in one strip, ⌘] still steps in the strip's (and the ⌘
     /// digits') server order, and a split strip lists its windows in that order too.
     func testWindowCyclingKeepsServerOrderAcrossLayouts() throws {
         let workspace = Workspace()
@@ -853,7 +845,7 @@ final class WorkspaceTests: RecordedCase {
         XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(explicitDefault)), explicitDefault)
         let explicitTheme = try JSONDecoder().decode(Preferences.self, from: Data(#"{"theme":"Example Theme"}"#.utf8))
         XCTAssertEqual(explicitTheme.resolvedTheme(systemIsDark: true), "Example Theme")
-        // Prefix keys were a switch for tmux and herdr spaces plus a style for the other spaces.
+        // Prefix keys were a switch for multiplexer spaces plus a style for the other spaces.
         let prefixes = try [#"{}"#, #"{"backendPrefixKeys":false}"#, #"{"prefixKeys":"herdr","backendPrefixKeys":false}"#].map {
             try JSONDecoder().decode(Preferences.self, from: Data($0.utf8)).prefixKeys
         }
@@ -861,44 +853,42 @@ final class WorkspaceTests: RecordedCase {
     }
 
     func testHostNewSpacePrefersCurrentThenExistingBackendOtherwiseNative() throws {
-        for backend in ["tmux", "herdr"] {
-            let workspace = Workspace()
-            let host = HostID.authenticated("host-a")
-            let shell = SSHShell(destination: "user@host-a", options: ["-p", "2222"])
-            var native = Space(name: "native", directory: "/tmp")
-            native.hostID = host
-            native.panes[0].tabs[0].machine = .ssh(shell)
-            var tab = TerminalTab(directory: "/tmp")
-            tab.machine = .ssh(shell)
-            var managed = Space(name: backend, tab: tab)
-            managed.hostID = host
-            // Either multiplexer's session is a structured space of its own helper backend.
-            managed.structure([tab], selected: 0, backend: backend == "tmux" ? 1 : 2)
-            let other = Space(name: "other host", directory: "/tmp")
-            workspace.spaces = [native, managed, other]
-            workspace.selectSpace(managed.id)
-            XCTAssertEqual(workspace.newSpaceSource(on: host)?.id, managed.id)
-            workspace.selectSpace(other.id)
-            XCTAssertEqual(workspace.newSpaceSource(on: host)?.id, managed.id,
-                           "A backend on the requested host wins over its earlier native space")
-            workspace.selectSpace(native.id)
-            XCTAssertEqual(workspace.newSpaceSource(on: host)?.id, native.id)
-            workspace.newSpace(on: host)
-            XCTAssertEqual(workspace.spaces.count, 4)
-            XCTAssertEqual(workspace.current?.hostID, host)
-            XCTAssertEqual(workspace.activeTab?.machine, .ssh(shell))
-            XCTAssertEqual(workspace.activeTab?.launchCommand, shell.command())
-            XCTAssertEqual(workspace.current?.structured, false)
+        let workspace = Workspace()
+        let host = HostID.authenticated("host-a")
+        let shell = SSHShell(destination: "user@host-a", options: ["-p", "2222"])
+        var native = Space(name: "native", directory: "/tmp")
+        native.hostID = host
+        native.panes[0].tabs[0].machine = .ssh(shell)
+        var tab = TerminalTab(directory: "/tmp")
+        tab.machine = .ssh(shell)
+        var managed = Space(name: "tmux", tab: tab)
+        managed.hostID = host
+        // A multiplexer's session is a structured space of its own helper backend.
+        managed.structure([tab], selected: 0)
+        let other = Space(name: "other host", directory: "/tmp")
+        workspace.spaces = [native, managed, other]
+        workspace.selectSpace(managed.id)
+        XCTAssertEqual(workspace.newSpaceSource(on: host)?.id, managed.id)
+        workspace.selectSpace(other.id)
+        XCTAssertEqual(workspace.newSpaceSource(on: host)?.id, managed.id,
+                       "A backend on the requested host wins over its earlier native space")
+        workspace.selectSpace(native.id)
+        XCTAssertEqual(workspace.newSpaceSource(on: host)?.id, native.id)
+        workspace.newSpace(on: host)
+        XCTAssertEqual(workspace.spaces.count, 4)
+        XCTAssertEqual(workspace.current?.hostID, host)
+        XCTAssertEqual(workspace.activeTab?.machine, .ssh(shell))
+        XCTAssertEqual(workspace.activeTab?.launchCommand, shell.command())
+        XCTAssertEqual(workspace.current?.structured, false)
 
-            workspace.spaces = [native, other]
-            workspace.selectSpace(other.id)
-            workspace.newSpace(on: host)
-            XCTAssertEqual(workspace.current?.hostID, host)
-            XCTAssertEqual(workspace.activeTab?.machine, .ssh(shell))
-            workspace.newSpace(on: .local)
-            XCTAssertEqual(workspace.current?.hostID, .local)
-            XCTAssertEqual(workspace.activeTab?.machine, .local)
-        }
+        workspace.spaces = [native, other]
+        workspace.selectSpace(other.id)
+        workspace.newSpace(on: host)
+        XCTAssertEqual(workspace.current?.hostID, host)
+        XCTAssertEqual(workspace.activeTab?.machine, .ssh(shell))
+        workspace.newSpace(on: .local)
+        XCTAssertEqual(workspace.current?.hostID, .local)
+        XCTAssertEqual(workspace.activeTab?.machine, .local)
     }
 
     /// The LOCAL header's '+' makes a space on this Mac even when the local space it starts from runs a typed ssh: that
@@ -974,7 +964,7 @@ final class WorkspaceTests: RecordedCase {
         workspace.newLocalSpace()
         let groups = NewSpaceMenu.immediateGroups(workspace: workspace, host: host)
         let plain = try XCTUnwrap(groups.flatMap(\.options).first { $0.choice.backend == .native })
-        try XCTUnwrap(plain.action)()
+        plain.action()
         let created = try XCTUnwrap(workspace.activeTab)
         XCTAssertEqual(workspace.current?.hostID, host)
         XCTAssertEqual(created.machine, .ssh(shell),
@@ -999,7 +989,7 @@ final class WorkspaceTests: RecordedCase {
         workspace.newLocalSpace()
         let groups = NewSpaceMenu.immediateGroups(workspace: workspace, host: host)
         let plain = try XCTUnwrap(groups.flatMap(\.options).first { $0.choice.backend == .native })
-        try XCTUnwrap(plain.action)()
+        plain.action()
         let created = try XCTUnwrap(workspace.activeTab)
         XCTAssertEqual(workspace.current?.hostID, host)
         XCTAssertEqual(created.machine, .ssh(shell),
@@ -1442,36 +1432,6 @@ final class WorkspaceTransactionTests: RecordedCase {
         commitsOnce { workspace.closeTab(second) }
         XCTAssertEqual(workspace.allSurfaceIDs, [first])
         XCTAssertEqual(workspace.activeTab?.id, first)
-    }
-
-    func testCreatingHerdrSplitPublishesOneCompleteOptimisticLayout() async throws {
-        let herdr = try await HerdrSession(); defer { await AppReplay.retire { await herdr.close() } }
-        let workspace = herdr.app.workspace
-        let got = try await herdr.snapshot()
-        let key = try XCTUnwrap(got.workspaces.first).workspace_id
-        _ = try await herdr.api("tab.create", ["workspace_id": key, "focus": false])
-        try await TestSupport.eventually { workspace.current?.tabs.count == 2 }
-        let count = try XCTUnwrap(workspace.current).tabs.count
-        let original = try XCTUnwrap(workspace.current?.activePane)
-        let identities = Set(original.tabs.flatMap(\.surfaceIDs))
-        try await herdr.pause()
-        let revision = workspace.layoutRevision
-
-        workspace.splitPane(.columns)
-
-        XCTAssertEqual(workspace.layoutRevision, revision + 1, "Optimistic creation, original selection and split placement commit together")
-        let split = try XCTUnwrap(workspace.current), created = try XCTUnwrap(split.activeTab)
-        XCTAssertTrue(created.isConnecting)
-        XCTAssertEqual(split.panes.count, 2)
-        XCTAssertEqual(split.panes.first { $0.id == original.id }, original)
-        XCTAssertEqual(split.activePane?.tabs.map(\.id), [created.id])
-        XCTAssertTrue(identities.isSubset(of: Set(split.tabs.flatMap(\.surfaceIDs))))
-        XCTAssertEqual(split.tabs.count, count + 1)
-        let pane = split.focusedPane
-        await herdr.resume()
-        try await TestSupport.eventually { workspace.activeTab?.id == created.id && workspace.activeTab?.isConnecting == false }
-        XCTAssertEqual(workspace.current?.focusedPane, pane)
-        XCTAssertEqual(workspace.current?.panes.first { $0.id == original.id }, original)
     }
 
     func testCreatingTmuxSplitCommitsOnceAndRetainsPlacementAfterConfirmation() async throws {

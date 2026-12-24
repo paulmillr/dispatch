@@ -20,8 +20,7 @@ fn an_inherited_start_is_recorded_with_the_parents_executable() {
     assert_eq!((program,child),(Some(process.executable.clone().into_bytes()),process.executable));
 }
 
-/// A listener below a HOME past sun_path is still reached by the process it is for (a herdr controller, told its
-/// relay's address): by the listener's descriptor of its directory. A replay tells the address recorded.
+/// A listener below a HOME past sun_path is still reached by the process it is for (told its address): by the listener's descriptor of its directory. A replay tells the address recorded.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_listener_past_sun_path_has_an_address_that_reaches_it() {

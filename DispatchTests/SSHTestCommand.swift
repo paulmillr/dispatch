@@ -11,34 +11,16 @@ enum SSHTestCommand {
     nonisolated(unsafe) static var logins: [String: (executable: String, options: [String], directory: String?)] = [:]
 
     static func run(destination: String, argv: [String], input: Data = Data(), errors: Bool = false) async throws -> SSHCommand.Result {
-        let (executable, arguments) = try login(destination, command: argv.map(HerdrLaunch.quote).joined(separator: " "))
-        guard argv.first != "pkill" && argv.first != "killall" else { throw HerdrFailure("Pattern cleanup is disabled for this isolated run") }
+        let (executable, arguments) = try login(destination, command: argv.map(ShellQuoting.quote).joined(separator: " "))
+        guard argv.first != "pkill" && argv.first != "killall" else { throw ShownFailure("Pattern cleanup is disabled for this isolated run") }
         return try await SSHCommand.run(executable: executable, arguments: arguments, input: input, errors: errors, directory: logins[destination]?.directory)
     }
 
     /// The fixture's own ssh running `command` on an authorized destination, as SSHMaster.arguments runs one.
     static func login(_ destination: String, command: String) throws -> (String, [String]) {
-        guard let login = logins[destination] else { throw HerdrFailure("No authorized SSH login for " + destination) }
+        guard let login = logins[destination] else { throw ShownFailure("No authorized SSH login for " + destination) }
         return (login.executable, login.options + ["-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=3",
-                                                   "-T", "--", destination, "exec /bin/sh -c " + HerdrLaunch.quote(command)])
-    }
-
-    /// The production helper intentionally cannot stop an entire herdr server.
-    /// A disposable fixture stops its own server through its exact private socket.
-    static func stopHerdr(destination: String, socket: String) async throws {
-        let stop = """
-        import json, os, socket, struct, sys
-        with socket.socket(socket.AF_UNIX) as client:
-            client.settimeout(3)
-            client.connect(sys.argv[1])
-            _, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            assert uid == os.getuid()
-            client.sendall(json.dumps({'id':'cleanup','method':'server.stop','params':{}}).encode()+b'\\n')
-            reply = json.loads(client.makefile('rb').readline(65536))
-            assert reply.get('id') == 'cleanup' and 'error' not in reply, reply
-        """
-        let result = try await run(destination: destination, argv: ["/usr/bin/python3", "-c", stop, socket])
-        guard result.status == 0 else { throw HerdrFailure("Cannot stop the herdr fixture: " + String(decoding: result.output, as: UTF8.self)) }
+                                                   "-T", "--", destination, "exec /bin/sh -c " + ShellQuoting.quote(command)])
     }
 }
 
@@ -62,7 +44,7 @@ final class SSHTestDaemon {
         pathlib.Path(sys.argv[1]).write_text(json.dumps({'pid':os.getpid(),'start':started()}))
         os.execv(sys.argv[2], sys.argv[2:])
         """
-        let (executable, arguments) = try SSHTestCommand.login(destination, command: (["/usr/bin/python3", "-c", launch, pidFile] + argv).map(HerdrLaunch.quote).joined(separator: " "))
+        let (executable, arguments) = try SSHTestCommand.login(destination, command: (["/usr/bin/python3", "-c", launch, pidFile] + argv).map(ShellQuoting.quote).joined(separator: " "))
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         if let directory = SSHTestCommand.logins[destination]?.directory { process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true) }
@@ -81,13 +63,13 @@ final class SSHTestDaemon {
 
     func waitUntilReady(marker: String = "Local Codex endpoint:") async throws {
         _ = try await AppReplay.call("fixture.ready", ["pidFile": pidFile, "marker": marker]) {
-            guard let output = self.output else { throw HerdrFailure("Fixture output is unavailable") }
+            guard let output = self.output else { throw ShownFailure("Fixture output is unavailable") }
             try await TestSupport.eventually(timeout: .seconds(10)) {
                 let attributes = try FileManager.default.attributesOfItem(atPath: output.path)
-                guard (attributes[.size] as? NSNumber)?.intValue ?? 0 <= 1_048_576 else { throw HerdrFailure("Remote model fixture output exceeded its limit") }
+                guard (attributes[.size] as? NSNumber)?.intValue ?? 0 <= 1_048_576 else { throw ShownFailure("Remote model fixture output exceeded its limit") }
                 let text = try String(contentsOf: output, encoding: .utf8)
                 if text.contains(marker) { return true }
-                guard self.process.isRunning else { throw HerdrFailure("Remote model fixture exited: " + text) }
+                guard self.process.isRunning else { throw ShownFailure("Remote model fixture exited: " + text) }
                 return false
             }
             return true

@@ -1,5 +1,15 @@
 use super::*;
-use crate::testing::{Random, fixture};
+use crate::testing::{Random, script};
+
+/// The topologies a recorded helper reported, as JSON.
+fn topologies() -> Vec<Vec<u8>> {
+    ["tmux-control", "tmux-layouts", "tmux-session", "tmux-find", "tmux-tui"]
+        .iter()
+        .flat_map(|name| script(name))
+        .filter(|(direction, _, _)| direction == "app")
+        .map(|(_, _, line)| line)
+        .collect()
+}
 
 fn write(value: Value, out: &mut Vec<u8>) {
     let items: Vec<Value> = value.array().collect();
@@ -26,15 +36,12 @@ fn write(value: Value, out: &mut Vec<u8>) {
     }
 }
 
-/// Every line herdr sent or was sent, read and written back, is the same bytes; every cut of it is refused.
+/// Every recorded topology, read and written back, is the same bytes; every cut of it is refused.
 #[test]
-fn every_herdr_line_round_trips() {
+fn every_recorded_document_round_trips() {
     let mut random = Random::new(6);
     let mut count = 0;
-    for (_, _, line) in fixture("herdr-moves")
-        .into_iter()
-        .chain(fixture("herdr-frames"))
-    {
+    for line in topologies() {
         let json = parse(&line).unwrap();
         let mut out = Vec::new();
         write(json.root(), &mut out);
@@ -46,36 +53,39 @@ fn every_herdr_line_round_trips() {
         assert_eq!(parse(&line[..cut]).err(), Some(Error::Malformed));
         count += 1;
     }
-    assert!(count > 300);
+    assert!(count > 30);
 }
 
-/// The fields a frame is read by, from the first recorded frame.
+/// The fields a topology is read by, from the first recorded one.
 #[test]
-fn accessors_read_a_frame() {
-    let line = fixture("herdr-frames").into_iter().find(|r| r.0).unwrap().2;
+fn accessors_read_a_topology() {
+    let line = topologies().remove(0);
     let json = parse(&line).unwrap();
-    let frame = json.root();
-    let field = |key| frame.get(key).unwrap();
-    let read = (
-        field("type").str(),
-        field("encoding").str(),
-        field("seq").u64(),
-        field("width").u64(),
-        field("height").u64(),
-        field("full").bool(),
-        field("bytes").bytes().map(<[u8]>::len),
-        frame.get("missing").map(Value::kind),
-    );
+    let root = json.root();
+    let nodes: Vec<_> = root.get("nodes").unwrap().array().collect();
+    let pane = nodes[2];
+    let size = pane.get("size").unwrap();
     assert_eq!(
-        read,
         (
-            Some("terminal.frame"),
-            Some("ansi"),
+            root.get("backend").unwrap().u64(),
+            nodes.len(),
+            nodes[0].get("parent").map(Value::kind),
+            nodes[1].get("renamed").unwrap().bool(),
+            pane.get("kind").unwrap().str(),
+            pane.get("cwd").unwrap().bytes(),
+            size.get("columns").unwrap().u64(),
+            size.get("rows").unwrap().u64(),
+            root.get("missing").map(Value::kind),
+        ),
+        (
             Some(1),
-            Some(146),
-            Some(44),
-            Some(true),
-            Some(9128),
+            3,
+            Some(Kind::Null),
+            Some(false),
+            Some("terminal"),
+            Some(&b"/"[..]),
+            Some(100),
+            Some(35),
             None
         )
     );

@@ -65,7 +65,7 @@ pub(crate) fn required(method: &str) -> &'static str {
 
 
 /// The new typed methods name the same old capabilities. Native panes are the SSH shell, now owned by local;
-/// tmux/herdr still check their own grants in the engine's registered multiplexer.
+/// tmux still checks its own grant in the engine's registered multiplexer.
 pub(crate) fn capability(part: u16, id: u16, params: &[u8], attachment: bool) -> &'static str {
     use api::Command::*;
     match api::Command::read(part, id, params) {

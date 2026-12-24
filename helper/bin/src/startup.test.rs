@@ -228,7 +228,7 @@ fn payloads_come_from_where_the_app_ships_them() {
 
 /// What a server a shell of the native integration starts gets, so that its shells read the same startup files (ssh
 /// typed there goes through the helper): `reentry` is the integration's tmux function in Rust, for the servers whose
-/// launch is not that function (herdr). The function itself, sourced in bash with a stand-in tmux that prints its
+/// launch is not that function. The function itself, sourced in bash with a stand-in tmux that prints its
 /// environment, gives the same values for an integrated environment and one without a user ZDOTDIR or data dirs.
 #[test]
 fn reentry_is_what_the_integrations_tmux_function_gives_its_server() {
@@ -259,7 +259,15 @@ fn reentry_is_what_the_integrations_tmux_function_gives_its_server() {
     assert_eq!(rust(&[("HOME", "/h")]), Vec::new(), "no integration, nothing to enter again");
 }
 
-/// What Native::herdr enters again is what a native shell's tmux function gives once that shell has started: a real zsh
+/// The environment `command` starts with from the inherited `env`: what it sets, without what it removes, else `env`'s.
+fn started<'a>(command: &'a std::process::Command, env: &'a dyn Fn(&str) -> Option<std::ffi::OsString>) -> impl Fn(&str) -> Option<std::ffi::OsString> + 'a {
+    move |key| match command.get_envs().find(|(name, _)| *name == key) {
+        Some((_, value)) => value.map(std::ffi::OsString::from),
+        None => env(key),
+    }
+}
+
+/// What a prepared shell enters again is what a native shell's tmux function gives once that shell has started: a real zsh
 /// started as `prepare` starts one (its startup files, its environment over the inherited one), whose wrappers rewrite
 /// DISPATCH_SSH_ZDOTDIR before anything runs, from the same inherited environment as reentry(started(prepared, ..)):
 /// an inherited XDG_DATA_DIRS stays, an empty value counts as unset, an empty user ZDOTDIR is $HOME (never the startup
@@ -296,7 +304,7 @@ fn reentry_of_a_prepared_shell_is_what_its_started_shells_tmux_function_gives() 
     }
 }
 
-/// No Herdr environment ever names the startup directory as the user's ZDOTDIR: a zsh started there would source its
+/// No environment entered again ever names the startup directory as the user's ZDOTDIR: a zsh started there would source its
 /// own .zshenv forever. Every way the helper's environment can name (or not) a user ZDOTDIR, for zsh and bash.
 #[test]
 fn no_reentry_names_the_startup_directory_as_the_users_zdotdir() {

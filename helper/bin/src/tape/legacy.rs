@@ -88,20 +88,6 @@ fn fused(row: &Record) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
     ))
 }
 
-/// Captures from helpers that never watched a shown Herdr pane through its binary observer: they read each pane with
-/// public `pane.read` calls (`native/herdr/<n>/auth/read/<watch>/<k>`) and have no `auth/stream/` section at all. The
-/// helper now connects a shown pane's observer first (multiplexers herdr/watch.rs `start`); a replay answers that
-/// connection's sections as not known, so its watch falls back to public reads (watch.rs `fallback`), as theirs did.
-pub fn unstreamed(records: &[Record]) -> BTreeSet<String> {
-    let source = |section: &str| section.strip_prefix("native/herdr/").and_then(|rest| rest.split_once("/auth/")).filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).map(|(n, what)| (n.to_owned(), what.starts_with("stream/")));
-    let (mut sources, mut streamed) = (BTreeSet::new(), BTreeSet::new());
-    for (n, stream) in records.iter().filter_map(|row| source(&row.section)) {
-        if stream { streamed.insert(n.clone()); }
-        sources.insert(n);
-    }
-    sources.difference(&streamed).map(|n| format!("native/herdr/{n}/auth/stream/")).collect()
-}
-
 /// Captures from helpers before a terminal's foreground job was read only once it changed (native.rs `seen`): those
 /// read it at every sample (`native/pty/<n>/foreground`, its `group` first) without asking the terminal's `group` on
 /// its own section first, which the helper now does in the same pass before any such read; they asked that `group`
@@ -114,11 +100,6 @@ pub fn unstreamed(records: &[Record]) -> BTreeSet<String> {
 /// its row is next, and otherwise answers it as not known, so the job's leader stays unknown, as it was. Those helpers
 /// (before 851bad726) also checked a tmux pane in full at every sample; a sample of a shell the helper verified before
 /// is served from that check (tape.rs `verified`).
-///
-/// Captures from helpers before a Herdr opening carried this helper's hook endpoint (hooks.rs `shared`, from native.rs
-/// `herdr`) prepared that opening's environment (`native/startup` `prepare`) and took its lock
-/// (`native/herdr/<..>/lock`) with no `native/hooks` `reserve` between. A replay serves a `reserve` there where its
-/// row is next, and otherwise answers it as not known, so the agent runs without hooks, as it did.
 pub fn unasked(records: &[Record], passes: &[usize]) -> BTreeSet<(String, String)> {
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     let pty = |section: &str| section.strip_prefix("native/pty/").is_some_and(number);
@@ -131,18 +112,6 @@ pub fn unasked(records: &[Record], passes: &[usize]) -> BTreeSet<(String, String
         last.insert(&row.section, (&row.op, *pass));
     }
     unasked.extend(last.into_keys().filter(|section| !looked.contains(section)).map(|section| (section.to_owned(), "process".to_owned())));
-    let (mut prepared, mut reserved) = (false, false);
-    for row in records {
-        match (row.section.as_str(), row.op.as_str()) {
-            ("native/startup", "prepare") => (prepared, reserved) = (true, false),
-            ("native/hooks", "reserve") => reserved = true,
-            (section, "lock") if prepared && section.starts_with("native/herdr/") && section.ends_with("/lock") => {
-                if !reserved { unasked.insert(("native/hooks".to_owned(), "reserve".to_owned())); }
-                break
-            }
-            _ => {}
-        }
-    }
     for (row, pass) in records.iter().zip(passes) {
         if row.op != "group" { continue }
         if pty(&row.section) { asked.insert(&row.section, *pass); continue }
@@ -158,68 +127,4 @@ pub fn unasked(records: &[Record], passes: &[usize]) -> BTreeSet<(String, String
 /// changed (native.rs `inspect`: its screen, job or process), so it leaves the inspections of an unchanged one.
 pub fn resampled(unasked: &BTreeSet<(String, String)>) -> BTreeSet<String> {
     if unasked.is_empty() { BTreeSet::new() } else { BTreeSet::from(["native/idle".to_owned()]) }
-}
-
-/// Older nonbinary Herdr connections re-read an authority that `Source::connected` now already knows: the same connected
-/// peer, on the same socket as the adopted server. Only the six successful checks preserving that earlier authority
-/// may be left. The initial socket check, peer credentials, adoption, and every changed or failed fact stay exact.
-/// This is not a policy for binary observer streams or for another server taking over the endpoint.
-pub fn authenticated(records: &[Record]) -> BTreeSet<usize> {
-    let mut sections = BTreeMap::<&str, Vec<usize>>::new();
-    for (index, row) in records.iter().enumerate().filter(|(_, row)| row.section.starts_with("native/herdr/")) {
-        sections.entry(&row.section).or_default().push(index);
-    }
-    let same = |a: usize, b: usize| {
-        let (a, b) = (&records[a], &records[b]);
-        a.error.is_none() && b.error.is_none() && a.op == b.op && a.args == b.args
-            && (if a.op == "process" { server(&a.output, &b.output) } else { a.output == b.output })
-    };
-    let checked = |rows: &[usize]| rows.len() == 6
-        && rows.iter().zip(["socket", "process", "arguments", "process", "uid", "socket"])
-            .all(|(&index, op)| records[index].op == op && records[index].error.is_none())
-        && same(rows[0], rows[5]) && same(rows[1], rows[3]);
-    let proofs = sections.iter().filter(|(section, _)| !section.contains("/auth/") && !section.contains("/channel/"))
-        .flat_map(|(_, rows)| rows.windows(6)).filter(|rows| checked(rows)).collect::<Vec<_>>();
-    let mut elidable = BTreeSet::new();
-    for (&section, rows) in &sections {
-        let Some((source, subject)) = section.strip_prefix("native/herdr/").and_then(|rest| rest.split_once("/auth/")) else { continue };
-        let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-        let parts = subject.split('/').collect::<Vec<_>>();
-        let nonbinary = match parts.as_slice() {
-            ["api" | "query" | "input", counter] => number(counter),
-            ["process" | "read", owner, counter] => number(owner) && number(counter),
-            _ => false,
-        };
-        if !number(source) || !nonbinary || rows.len() != 7 || !checked(&rows[1..]) || !same(rows[0], rows[1]) { continue }
-        let channel = format!("native/herdr/{source}/channel/{subject}");
-        let Some(peer) = sections.get(channel.as_str()).and_then(|rows| rows.iter().find(|&&index| records[index].op == "peer")) else { continue };
-        if records[*peer].error.is_some() { continue }
-        let matches = proofs.iter().any(|proof| {
-            if !proof.iter().zip(&rows[1..]).all(|(&a, &b)| same(a, b)) { return false }
-            crate::value::read(&records[proof[1]].output).ok().is_some_and(|value|
-                crate::value::view(&value).get("process").and_then(crate::value::View::bytes) == Some(records[*peer].output.as_slice()))
-        });
-        if matches { elidable.extend(&rows[1..]); }
-    }
-    elidable
-}
-
-/// Endpoint::verify permits a server to detach from its client (parent, foreground, tty and group change).
-/// Its birth identity and account stay exact; validate the snapshot shape but do not authorize by its session.
-/// This compatibility rule is confined to already-authenticated nonbinary Herdr checks.
-fn server(a: &[u8], b: &[u8]) -> bool {
-    // The replay worker also builds without native/local process inspection.
-    let authority = |bytes: &[u8]| {
-        use crate::value;
-        let value = value::read(bytes).ok()?;
-        let snapshot = value::view(&value);
-        let process = messages::api::SshProcess::decode(snapshot.get("process")?.bytes()?)?;
-        let uid = u32::try_from(snapshot.get("uid")?.unsigned()?).ok()?;
-        snapshot.get("tty")?.unsigned()?;
-        i32::try_from(snapshot.get("group")?.signed()?).ok()?;
-        u32::try_from(snapshot.get("parent")?.unsigned()?).ok()?;
-        i32::try_from(snapshot.get("foreground")?.signed()?).ok()?;
-        Some((process, uid))
-    };
-    match (authority(a), authority(b)) { (Some(a), Some(b)) => a == b, _ => false }
 }

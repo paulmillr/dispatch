@@ -12,12 +12,6 @@ final class TabCloseSelectionTests: RecordedCase {
     func testRemoteTmuxCloseSelection() async throws {
         try await exercise(.tmux, remote: true)
     }
-    func testHerdrCloseSelection() async throws {
-        try await exercise(.herdr)
-    }
-    func testRemoteHerdrCloseSelection() async throws {
-        try await exercise(.herdr, remote: true)
-    }
 
     func testCloseConfirmationTracksLiveCommandsAndIdleShells() async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
@@ -119,7 +113,7 @@ final class TabCloseSelectionTests: RecordedCase {
         XCTAssertTrue(shown.isStrictSubset(of: Set(app.visiblePanes)))
     }
 
-    private enum Backend { case native, tmux, herdr }
+    private enum Backend { case native, tmux }
     private func exercise(_ backend: Backend, remote: Bool = false) async throws {
         let app = try await TmuxWalkthrough(autoClose: true)
         defer { await AppReplay.retire { await app.close() } }
@@ -133,28 +127,16 @@ final class TabCloseSelectionTests: RecordedCase {
         }
         let server = remote ? try await SSHTestServer() : nil
         defer { await AppReplay.retire { await server?.stop() } }
-        let root = URL(fileURLWithPath: "/tmp/hc-\(System.uuid().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let socket = root.appendingPathComponent("herdr.sock").path
-        defer { await AppReplay.retire {
-            if backend == .herdr { _ = try? await HerdrSocket(path: socket).request("server.stop") }
-            try? FileManager.default.removeItem(at: root)
-        } }
         let gateway = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { app.runtime.views[gateway].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let terminal = try XCTUnwrap(app.runtime.views[gateway])
         if let server {
-            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+            TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(ShellQuoting.quote).joined(separator: " "), to: terminal)
             try await TestSupport.eventually(timeout: .seconds(20)) {
                 TerminalTestSupport.loggedIn(app.runtime, gateway)
             }
         }
         if backend == .tmux { try await app.attach(); try await app.ready() }
-        if backend == .herdr {
-            let launch = "export PATH=\(TestSupport.path):$PATH; export XDG_CONFIG_HOME=\(HerdrLaunch.quote(root.path)); export XDG_STATE_HOME=\(HerdrLaunch.quote(root.path)); export HERDR_SOCKET_PATH=\(HerdrLaunch.quote(socket)); herdr"
-            TerminalTestSupport.send(launch, to: terminal)
-            try await TestSupport.eventually(timeout: .seconds(15)) { app.workspace.current?.shows("herdr") == true }
-        }
         let space = try XCTUnwrap(app.workspace.current?.id)
         func tabs() -> [UUID] { app.workspace.currentTabs.map(\.id) }
         func close(_ id: UUID) throws {
@@ -176,12 +158,6 @@ final class TabCloseSelectionTests: RecordedCase {
                 let window = try XCTUnwrap(app.workspace.current?.activeWindow.flatMap(app.target))
                 let actual = try await app.query("#{window_id}").trimmingCharacters(in: .whitespacesAndNewlines)
                 XCTAssertEqual(actual, window, "The server must agree with native selection")
-            } else if backend == .herdr, app.workspace.current?.shows("herdr") == true {
-                struct Result: Decodable { let snapshot: HerdrSnapshot }
-                try await TestSupport.eventually {
-                    guard let window = app.workspace.activeWindowKey, !window.hasPrefix("pending:") else { return false }
-                    return try await JSONDecoder().decode(Result.self, from: HerdrSocket(path: socket).request("session.snapshot")).snapshot.focused_tab_id == window
-                }
             }
             try await TestSupport.eventually(diagnostic: "Stage \(check), selected \(String(describing: app.workspace.activeTab?.id)), expected \(id), window \(String(describing: app.workspace.current?.selectedContainer)), refs \(app.workspace.currentTabs.map { String(describing: app.target($0)) + ":connecting=\($0.isConnecting)" }), tabs \(tabs()), target \(String(describing: app.runtime.views[tab.focusedSurfaceID])), mounted \(app.runtime.views[tab.focusedSurfaceID]?.window === app.window), presented \(String(describing: app.runtime.views[tab.focusedSurfaceID]?.isPresented)), first responder \(String(describing: app.window.firstResponder))") {
                 guard let current = app.workspace.activeTab, current.id == id,

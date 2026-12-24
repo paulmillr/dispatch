@@ -316,39 +316,6 @@ extension FilesTerminalTypingTests {
 
 
 extension FilesTerminalTypingTests {
-    /// Upstream rejected Herdr's rendered ANSI in the app. The helper now owns modes (spec261), so the
-    /// composition's Herdr exclusion is checked with a real server; no old app-parser mode is fabricated.
-    func testHerdrPanesAreNeverTypedInto() async throws {
-        try await TestSupport.ask("herdr-fixture", text: "start")
-        addTeardownBlock { try await TestSupport.ask("herdr-fixture", text: "stop") }
-        var record = ResilienceFixture.host("fixture")
-        record.multiplexer = .herdr
-        let sessions = try await TestSupport.fixtureSessions([record], active: true)
-        let app = ResilienceFixture.composition(sessions)
-        let host = try XCTUnwrap(sessions.session(record.id))
-        try await TestSupport.eventually { host.link.isConnected && host.topologyIsLive && host.following == "herdr" }
-        let route = try XCTUnwrap(host.route)
-        let workspace = try XCTUnwrap(app.tabs.workspace(record.id))
-        try await workspace.detect(override: "herdr")
-        let folder = try await TestSupport.work()
-        let tab = try await workspace.createSpace(name: "files", directory: folder)
-        let pane = try XCTUnwrap(tab.activePane)
-        addTeardownBlock { @MainActor in
-            _ = try await AppHelper.call(Api.Commands.MuxKill.self, .init(node: try XCTUnwrap(UInt16(exactly: pane.id))), route: route)
-        }
-        try await TestSupport.eventually {
-            guard let state = host.topology?.panes[pane.id] else { return false }
-            return state.foreground.count == 1 && state.foreground.contains { MobileTab.isShell($0.name) }
-        }
-        // Real numbered Herdr windows are also excluded by upstream atShell; the Herdr guard is not isolated.
-        let before = AppHelper.asked.withLock { $0.count }
-        XCTAssertNil(app.filesOpenInTerminal(tab, folder: folder))
-        let sent = AppHelper.asked.withLock { asks in asks.dropFirst(before).filter {
-            guard $0.route == route, case .pty(.send) = $0.command else { return false }; return true
-        }.count }
-        XCTAssertEqual(sent, 0, "Herdr panes are not typed into")
-    }
-
     /// Upstream's terminals.follow hold/repaint markers are replaced by helper-owned state and a new
     /// attachment (spec126-130,261): an old shell screen cannot authorize input before the new state arrives.
     func testOutputInTransitBeforeAHoldIsNotTheRepaint() async throws {

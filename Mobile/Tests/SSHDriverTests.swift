@@ -11,30 +11,24 @@ final class SSHDriverTests: RecordedCase {
     private let multiplexers: [Api.MuxMultiplexer] = [
         .init(kind: .tmux, version: "3.7", external: true, program: "tmux"),
         .init(kind: .native, external: false),
-        .init(kind: .herdr, version: "0.9.3", external: true, program: "herdr"),
     ]
 
     private let backends: [Api.MuxBackend] = [
         .init(id: 0, kind: .tmux, name: "tmux", default: true),
         .init(id: 1, kind: .native, name: "native", default: true),
-        .init(id: 2, kind: .herdr, name: "herdr", default: true),
     ]
 
-    /// Connecting never starts a server: herdr is followed while it runs (or when the host asks for it), else tmux,
-    /// whose open just fails without one.
-    func testTheFollowedMultiplexerNeverStartsAServer() {
+    /// The followed multiplexer is the host's tmux, found on the host or already serving; never the helper's native one,
+    /// and none when tmux is neither. Its open just fails without a server: connecting never starts one.
+    func testTheFollowedMultiplexerIsTheHostsTmux() {
         let all = Api.MuxBackends(multiplexers: multiplexers, backends: backends)
-        XCTAssertEqual(MobileHostSessionDriver.choose(all, override: nil, herdrRunning: true)?.name, "herdr")
-        XCTAssertEqual(MobileHostSessionDriver.choose(all, override: nil, herdrRunning: false)?.name, "tmux")
-        XCTAssertEqual(MobileHostSessionDriver.choose(all, override: "tmux", herdrRunning: true)?.name, "tmux")
-        XCTAssertEqual(MobileHostSessionDriver.choose(all, override: "herdr", herdrRunning: false)?.name, "herdr")
-        let herdrOnly = Api.MuxBackends(multiplexers: multiplexers.filter { $0.kind != .tmux }, backends: backends)
-        XCTAssertEqual(MobileHostSessionDriver.choose(herdrOnly, override: nil, herdrRunning: false)?.name, "herdr",
-                       "the only multiplexer is named (New space starts it); the driver opens it once it runs")
+        XCTAssertEqual(MultiplexerChoice.installed(all)?.name, "tmux")
+        let native = backends.filter { $0.kind != .tmux }
+        XCTAssertEqual(MultiplexerChoice.installed(.init(multiplexers: multiplexers, backends: native))?.name, "tmux", "no server yet")
         var notInstalled = multiplexers
         notInstalled[0] = .init(kind: .tmux, external: true)
-        let withoutTmux = Api.MuxBackends(multiplexers: notInstalled, backends: backends.filter { $0.kind != .tmux })
-        XCTAssertEqual(MobileHostSessionDriver.choose(withoutTmux, override: nil, herdrRunning: false)?.name, "herdr")
+        XCTAssertEqual(MultiplexerChoice.installed(.init(multiplexers: notInstalled, backends: backends))?.name, "tmux", "its server runs")
+        XCTAssertNil(MultiplexerChoice.installed(.init(multiplexers: notInstalled, backends: native)))
     }
 
     /// A server no catalog announces is looked for ever less often, so an idle host's link goes quiet; any change looks

@@ -436,7 +436,7 @@ final class SSHStatisticsStore {
                     guard let entry, entry.generation == generation, let provider = entry.provider() else { return }
                     do {
                         guard let sample = try await provider.measuredSample() else {
-                            throw HerdrFailure("Statistics unavailable.")
+                            throw ShownFailure("Statistics unavailable.")
                         }
                         guard !Task.isCancelled, entry.generation == generation, entry.providers[provider.id] === provider else { return }
                         let counters = sample.counters

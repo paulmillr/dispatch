@@ -368,7 +368,7 @@ final class SSHCoordinator {
             }
         }
         guard recipe.isLogin(machine: greeting.host, uid: greeting.uid) else {
-            throw HerdrFailure("The authenticated host or account changed. Open a new connection.")
+            throw ShownFailure("The authenticated host or account changed. Open a new connection.")
         }
         guard recipe.sameBoot(greeting.boot) else { throw Self.restarted }
         runtime.hosts.reconnect.retain(.init(connection: request.connectionID, host: recipe.host,
@@ -458,7 +458,7 @@ final class SSHCoordinator {
            let state = connections[id], state.host?.epoch == owner.epoch, state.host?.route == owner.route {
             if let shell = notice.shell { state.shell = shell }
         }
-        if let notice = host?.1, let terminal = notice.terminal { logins[route] = (epoch, UInt64(terminal)); self.login(route, transport: notice.transport) }
+        if let notice = host?.1, let terminal = notice.terminal { logins[route] = (epoch, UInt64(terminal)); self.login(route) }
         // Every tree tells a running wrapped login again: one already made its tab's host (or being granted) is done.
         guard !AppHelper.routes.withLock({ $0.values.contains(route) }) else { return }
         var entry = typing[route].flatMap { $0.epoch == epoch ? $0 : nil } ?? (epoch: epoch, host: nil, pane: nil)
@@ -555,7 +555,7 @@ final class SSHCoordinator {
             // another host or account is a new login of its own: its recipe stays, and its recovery fails as it would.
             runtime.connect(id, tab: tab, granted: Set(grant.selectedFeatures.map(\.rawValue)), host: .authenticated(greeting.host, uid: greeting.uid),
                             previous: recovered.flatMap { runtime.helpers[.remote($0.connection)] }, retained: recovered?.backends ?? [])
-            self.login(route, transport: notice.transport)
+            self.login(route)
             // As startHelper: the tab's binding first (began), so authenticated finds this generation and fills the record.
             runtime.hosts.began(request)
             runtime.hosts.authenticated(request, greeting: greeting)
@@ -572,12 +572,11 @@ final class SSHCoordinator {
     }
 
     /// A typed host's login terminal, once both it and the host's tab are known: observed there, so clients started in it
-    /// (tmux -CC, herdr) open in the tab's place, as the old helper's login terminal (info.terminal) had them.
-    private func login(_ route: UInt64, transport: Api.HostTransport? = nil) {
+    /// (tmux -CC) open in the tab's place, as the old helper's login terminal (info.terminal) had them.
+    private func login(_ route: UInt64) {
         guard let login = logins[route], login.epoch == AppHelper.objects.epoch,
               let (id, state) = connections.first(where: { $0.value.host?.route == route }),
               let helper = TerminalRuntime.shared.helpers[.remote(id)] else { return }
-        if let transport { helper.transport = transport }
         guard !helper.observes(state.request.tabID) else { return }
         let host = state.host
         let origin = state.request.origin
@@ -664,7 +663,7 @@ final class SSHCoordinator {
             diagnostic("SSH consumers released: connection=\(id), terminal=\(tab)")
             finish(id)
         }
-        // A login hidden as its ssh-only route's carrier (HelperWorkspace.carry) ends with the last view it carried.
+        // A login hidden as its ssh-only route's carrier (HelperWorkspace.Carriers) ends with the last view it carried.
         for (id, state) in connections where state.originClosed != true && !consumed(id) {
             guard let helper = TerminalRuntime.shared.helpers[.remote(id)], helper.retains(state.request.tabID) else { continue }
             helper.release(carrier: state.request.tabID)
@@ -940,7 +939,7 @@ final class SSHCoordinator {
             guard !stopping else { throw CancellationError() }
             if let state = connections.values.first(where: { $0.request.tabID == recipe.origin }) {
                 if let failure = state.launchFailure { throw failure }
-                if let failure = runtime.helpers[.remote(state.id)]?.failure { throw HerdrFailure(failure) }
+                if let failure = runtime.helpers[.remote(state.id)]?.failure { throw ShownFailure(failure) }
             }
             let restored = Set(runtime.workspace?.spaces.compactMap { space -> UUID? in
                 guard retained.contains(space.id), let connection = space.remote,
@@ -964,9 +963,9 @@ final class SSHCoordinator {
 
     /// An automatic attempt shows nothing: no consent sheet, no login prompt, keys and the agent only.
     /// A reconnect with Settings' Remote helper off: it starts no helper (docs/security.md, Consent).
-    static let helperOff = HerdrFailure("The remote helper is off in Settings. Open a new connection to use plain SSH.")
+    static let helperOff = ShownFailure("The remote helper is off in Settings. Open a new connection to use plain SSH.")
     /// A reconnect that found the host restarted since (another boot ID): its sessions are gone.
-    static let restarted = HerdrFailure("The host restarted since this connection was made. Open a new connection.")
+    static let restarted = ShownFailure("The host restarted since this connection was made. Open a new connection.")
 
     func recover(_ recipe: SSHReconnectController.Recipe, automatic: Bool = false) async throws {
         guard enter() else { throw CancellationError() }
@@ -976,7 +975,7 @@ final class SSHCoordinator {
             $0.structured && $0.tabs.flatMap(\.surfaceIDs).contains(where: recipe.surfaces.contains)
         }.map(\.id) ?? [])
         let old = activeRequest(recipe.connection)
-        guard old != nil || recipe.restored else { throw HerdrFailure("The original connection is no longer available.") }
+        guard old != nil || recipe.restored else { throw ShownFailure("The original connection is no longer available.") }
         // A replacement goes through the login still running in its origin tab. One that ended (its ssh lost the master:
         // the pane is a local shell again, which its tree may tell before its process is gone, so asked when first
         // needed, then kept) or whose tab closed has none: the host's helper logs in again itself (restore).
@@ -1152,7 +1151,7 @@ final class SSHCoordinator {
                       permissions.remembered(scope) == grant else { throw CancellationError() }
                 guard let machine = opened.host?.identity?.host, let uid = opened.host?.account?.uid,
                       recipe.isLogin(machine: machine, uid: uid) else {
-                    throw HerdrFailure("The authenticated host or account changed. Open a new connection.")
+                    throw ShownFailure("The authenticated host or account changed. Open a new connection.")
                 }
                 guard recipe.sameBoot(opened.host?.identity?.boot) else { throw Self.restarted }
                 let deadline = ContinuousClock.now.advanced(by: SSHLinkTimeout.restore(for: recipe.host))
@@ -1161,7 +1160,7 @@ final class SSHCoordinator {
                     guard connections[recipe.connection] === state, !state.isFinishing, !state.originClosed,
                           opened.epoch == epoch, AppHelper.objects.epoch == epoch else { throw CancellationError() }
                     guard permissions.remembered(scope) == grant else {
-                        throw HerdrFailure("The replacement SSH shell did not start. Retry to reconnect.")
+                        throw ShownFailure("The replacement SSH shell did not start. Retry to reconnect.")
                     }
                     let context = runtime.workspace?.hosts.terminals[recipe.origin]
                     if let context, context.generation != recipe.connection.rawValue, context.state == .connected,
@@ -1183,7 +1182,7 @@ final class SSHCoordinator {
                    id != recipe.connection, let replacement = connections[id],
                    replacement.host?.epoch == opened.epoch, replacement.host?.route == opened.route {
                     disconnect(generations: [id.rawValue])
-                    runtime.hosts.reconnect.shellFailed(id, error: HerdrFailure("The replacement SSH shell did not start. " + error.localizedDescription))
+                    runtime.hosts.reconnect.shellFailed(id, error: ShownFailure("The replacement SSH shell did not start. " + error.localizedDescription))
                 } else if connections[recipe.connection] === state, !state.isFinishing, !state.originClosed,
                           AppHelper.objects.epoch == epoch {
                     // `opened` is a Reconnect through the retained login (its launcher's carrier, `state.retained`): its
@@ -1202,13 +1201,13 @@ final class SSHCoordinator {
         if !launched() {
             let helper = runtime.helpers[.remote(recipe.connection)] ?? connections[recipe.connection]?.workspace
             let entries = recipe.backends.isEmpty ? helper?.retained ?? [] : recipe.backends
-            guard !entries.isEmpty else { throw HerdrFailure("The retained terminal spaces are no longer available.") }
+            guard !entries.isEmpty else { throw ShownFailure("The retained terminal spaces are no longer available.") }
             diagnostic("SSH consumer restore starting: connection=\(recipe.connection), backends=\(entries.count), surfaces=\(recipe.surfaces.count)")
             try await restore(recipe, entries: entries)
             finish(recipe.connection)
             return
         }
-        throw HerdrFailure("The original connection is no longer available.")
+        throw ShownFailure("The original connection is no longer available.")
     }
 
     /// Until `spaces` are published and rebound on connection `id`'s helper (019's latency-scaled bound), or why not.
@@ -1223,7 +1222,7 @@ final class SSHCoordinator {
                     && helper?.isRestoring(space.id) == false
             }.map(\.id) ?? [])
             if spaces.isSubset(of: restored) { return }
-            if let failure = helper?.failure { throw HerdrFailure(failure) }
+            if let failure = helper?.failure { throw ShownFailure(failure) }
             guard ContinuousClock.now < deadline else {
                 throw SSHRecoveryIncomplete("The SSH shell reconnected, but its retained terminal spaces did not restore.")
             }

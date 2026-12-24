@@ -119,7 +119,7 @@ final class DispatchCoreTests: XCTestCase {
 
         let failure = HelperFailure(code: "not_found", message: "")
         XCTAssertEqual(FilesSourceFailure.map(failure, path: "/x", context: .mobile(host: "box")), .notFound("/x"))
-        XCTAssertEqual(FilesSourceError(HerdrFailure("timed out"), path: "/x", host: nil), .other(code: "uncertain", message: "timed out"))
+        XCTAssertEqual(FilesSourceError(ShownFailure("timed out"), path: "/x", host: nil), .other(code: "uncertain", message: "timed out"))
     }
 
     func testGitCoreGraphParsersReadCoreAndSignatures() {

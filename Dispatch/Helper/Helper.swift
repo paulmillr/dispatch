@@ -174,8 +174,8 @@ actor AppHelper {
   /// The running link, read off this actor: the journal's rows reach it while app code holds the actor.
   nonisolated var link: Helper? { published.withLock { $0 }.flatMap { $0.running() ? $0.helper : nil } }
   /// A struct, not a tuple: a function stored in a tuple or Optional as a lock's state is reabstracted on each inout
-  /// access (withLock), each read wrapping it one thunk deeper, and releasing the chain overflowed the stack (HerdrTests
-  /// testLargeSession). A struct's stored function keeps its own abstraction.
+  /// access (withLock), each read wrapping it one thunk deeper, and releasing the chain overflowed the stack (a
+  /// session of hundreds of windows). A struct's stored function keeps its own abstraction.
   private struct Link: Sendable { let helper: Helper; let running: @Sendable () -> Bool }
   private nonisolated let published = OSAllocatedUnfairLock<Link?>(initialState: nil)
   /// When the link started: times on it count from there (spec Phase 2: "time relative to start of protocol").
@@ -1010,8 +1010,8 @@ private final class PlatformHelperTransport: HelperTransport, @unchecked Sendabl
     if System.testing, let arguments = try GitFixture.arguments() { process.arguments! += arguments }
     #endif
     var environment = System.inherited
-    // Every shell this helper starts names the app's executables, which its wrappers and agent hooks run (upstream
-    // HerdrLaunch.nativeEnvironment, merged into each terminals.create): the helper passes these on (native/startup.rs
+    // Every shell this helper starts names the app's executables, which its wrappers and agent hooks run
+    // (upstream merged them into each terminals.create): the helper passes these on (native/startup.rs
     // INTEGRATION). An app started from a Dispatch terminal inherits that terminal's; its own replace them.
     environment["DISPATCH_EXECUTABLE"] = System.executable.path
     environment["DISPATCH_HELPER_EXECUTABLE"] = AppHelper.executable.path

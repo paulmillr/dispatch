@@ -28,11 +28,11 @@ struct SSHSetupFailure: LocalizedError, Sendable {
     /// Why a helper's ssh.open started no helper (its `reason`: the helper's setup words, helper/bin/src/bootstrap.rs),
     /// as the app's own setup said it: past the setup's deadline, upstream's `timedOut` failure.
     static func fallback(_ reason: String?) -> any Error {
-        guard let reason else { return HerdrFailure("The SSH helper did not identify its host.") }
+        guard let reason else { return ShownFailure("The SSH helper did not identify its host.") }
         if reason == unsupportedPlatform {
             return permanent("SSH integration requires Linux on ARM64 or x86-64, or macOS on Apple silicon.", reason: unsupportedPlatform)
         }
-        return reason == timedOut ? permanent("SSH integration setup timed out.", reason: timedOut) : HerdrFailure(reason)
+        return reason == timedOut ? permanent("SSH integration setup timed out.", reason: timedOut) : ShownFailure(reason)
     }
 }
 
@@ -108,12 +108,12 @@ enum SSHCommand {
                             var output = Data()
                             while let bytes = try stdout.fileHandleForReading.read(upToCount: 65_536), !bytes.isEmpty {
                                 guard output.count + bytes.count <= 1_048_576 else {
-                                    lifetime.cancel(); throw HerdrFailure("SSH command output exceeded its limit.")
+                                    lifetime.cancel(); throw ShownFailure("SSH command output exceeded its limit.")
                                 }
                                 output.append(bytes)
                             }
                             process.waitUntilExit()
-                            guard !lifetime.state.withLock({ $0.cancelled }) else { throw HerdrFailure(timedOut) }
+                            guard !lifetime.state.withLock({ $0.cancelled }) else { throw ShownFailure(timedOut) }
                             var captured: Data?
                             if let log {
                                 let reader = try FileHandle(forReadingFrom: log)
@@ -159,7 +159,7 @@ struct SSHGreeting: Codable, Sendable {
         guard bounded(host, limit: 1024), bounded(boot, limit: 1024),
               bounded(home, limit: 4096), home.hasPrefix("/"), capabilities.count <= 1024,
               Set(capabilities).count == capabilities.count else {
-            throw HerdrFailure("Invalid SSH helper identity.")
+            throw ShownFailure("Invalid SSH helper identity.")
         }
     }
 }
@@ -175,7 +175,7 @@ enum SSHTimeout {
             group.addTask { try await operation() }
             group.addTask {
                 try await System.sleep(for: duration, name, file)
-                throw HerdrFailure(message)
+                throw ShownFailure(message)
             }
             defer { group.cancelAll() }
             return try await group.next()!

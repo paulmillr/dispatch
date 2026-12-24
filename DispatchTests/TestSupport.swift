@@ -108,7 +108,7 @@ enum TestSupport {
     }
 
     static let tools = System.checkout.appendingPathComponent("build/test-tools/bin").path
-    static let path = HerdrLaunch.quote(tools + ":/opt/homebrew/bin")
+    static let path = ShellQuoting.quote(tools + ":/opt/homebrew/bin")
 
     /// Every case starts from the same process state, so its recording replays whatever ran before it: hosts discovered
     /// anew, the chat's helper facts (launches, installations) asked anew, and every integration turned off until the
@@ -608,7 +608,7 @@ extension AgentModelMenu {
 
 /// Close confirmation is always on. Tests that close or quit running work answer the real
 /// alert as a user would, from a timer that also fires inside its modal loop: the app's own question with `answer`
-/// (its second button by default: "Close", "Quit"); a server tab's (tmux, herdr: Cancel, Terminate, Detach) with
+/// (its second button by default: "Close", "Quit"); a server tab's (tmux: Cancel, Terminate, Detach) with
 /// `server`, Detach by default, which keeps the work as a close without asking did.
 @MainActor final class CloseConfirmationAnswerer {
     static let cancel = NSApplication.ModalResponse.alertFirstButtonReturn
@@ -722,8 +722,33 @@ extension ChatSession {
     }
 }
 
+extension TestSupport {
+    /// A connected Unix stream socket, its peer this user's process; the caller closes it.
+    static func unixSocket(_ path: String) throws -> Int32 {
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw ShownFailure("Could not open a socket.") }
+        var connected = false
+        defer { if !connected { close(descriptor) } }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let bytes = Array(path.utf8CString)
+        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { throw ShownFailure("Socket path is too long.") }
+        withUnsafeMutableBytes(of: &address.sun_path) { target in bytes.withUnsafeBytes { target.copyBytes(from: $0) } }
+        fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+        let result = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard result == 0 else { throw ShownFailure("Could not connect to \(path): \(String(cString: strerror(errno)))") }
+        var uid: uid_t = 0, gid: gid_t = 0
+        guard getpeereid(descriptor, &uid, &gid) == 0, uid == getuid() else { throw ShownFailure("The socket belongs to another user.") }
+        connected = true
+        return descriptor
+    }
+}
+
 extension HelperWorkspace {
-    /// A node's own object in its multiplexer (tmux %3, @1, $0; herdr's terminal, tab and workspace ids): its tree's
+    /// A node's own object in its multiplexer (tmux %3, @1, $0): its tree's
     /// `target`, which the protocol keeps for tests and debugging. The app's node key is the helper's numeric id.
     @MainActor func target(_ node: UInt64) -> String? {
         guard let id = UInt16(exactly: node) else { return nil }
@@ -742,7 +767,7 @@ extension Space {
     /// Its windows: a structured space's windows, otherwise its tabs.
     var windowCount: Int { structured ? windows.count : tabs.count }
 
-    /// The space's own id in its multiplexer (e.g. a herdr workspace id): its node's target.
+    /// The space's own id in its multiplexer (a tmux session's $0): its node's target.
     @MainActor var key: String? { node.flatMap { TerminalRuntime.shared.workspace?.helper(self)?.target($0) } }
 
     /// The space shows that multiplexer's session: a space of the helper backend that multiplexer serves.
@@ -752,76 +777,20 @@ extension Space {
 }
 
 extension Workspace {
-    /// A terminal tab's own id in its multiplexer (e.g. a herdr terminal id): its helper node key.
+    /// A terminal tab's own id in its multiplexer (a tmux pane's %3): its helper node key.
     @MainActor func key(of tab: TerminalTab) -> String? {
         tab.terminal.flatMap { helper(containing: tab.id)?.target($0) }
     }
 
-    /// The active window's own id in its multiplexer (e.g. a herdr tab id): the helper node key of the
+    /// The active window's own id in its multiplexer (a tmux window's @1): the helper node key of the
     /// active window's container.
     @MainActor var activeWindowKey: String? { activeTab.flatMap(windowKey(of:)) }
 
-    /// The multiplexer's own id of the window holding this terminal tab (e.g. a herdr tab id).
+    /// The multiplexer's own id of the window holding this terminal tab (a tmux window's @1).
     @MainActor func windowKey(of tab: TerminalTab) -> String? {
         guard let container = spaces.flatMap(\.containers).first(where: { $0.arrangement.panes.contains { $0.tabs.contains { $0.id == tab.id } } })
         else { return nil }
         return helper(containing: tab.id)?.target(container.node)
-    }
-}
-
-/// A herdr pane: the app's id for it (view, chat) and herdr's own pane id.
-struct HerdrPane: Equatable {
-    let id: UUID
-    let pane: String
-}
-
-enum HerdrTestSupport {
-    /// Panes of the active window: the helper window's terminal tabs, whose node keys (herdr terminal
-    /// ids) map to pane ids through the server's own snapshot.
-    @MainActor static func panes(_ workspace: Workspace, socket: String) async throws -> [HerdrPane] {
-        let snapshot = try await snapshot(socket)
-        return (workspace.current?.activeWindow?.terminals ?? []).compactMap { tab in
-            guard let key = tab.terminal.flatMap({ workspace.helper(workspace.current)?.target($0) }),
-                  let pane = snapshot.panes.first(where: { $0.terminal_id == key }) else { return nil }
-            return HerdrPane(id: tab.id, pane: pane.pane_id)
-        }
-    }
-
-    /// herdr's pane id of an app terminal tab (any space), through the server's snapshot.
-    @MainActor static func pane(of tab: UUID, in workspace: Workspace, socket: String) async throws -> String? {
-        guard let tab = workspace.spaces.flatMap(\.tabs).first(where: { $0.id == tab }), let key = workspace.key(of: tab) else { return nil }
-        return try await snapshot(socket).panes.first { $0.terminal_id == key }?.pane_id
-    }
-
-    /// Stops every herdr server whose socket lies under a fixture's `root` and waits for it to exit: the one it started
-    /// and any a typed `herdr --session NAME` started in its state directory (herdr/sessions/NAME/herdr.sock), which
-    /// nothing else names. herdr answers server.stop, then writes its session state under root, then removes its socket
-    /// and exits (~0.2 s, measured): only after that exit is the caller's removal of root the last write there. A
-    /// socket that refuses has no server (a killed one's). One that has not exited in 5 s is killed. Live, as the
-    /// fixture's other leftovers (SSHTestServer.stop): what a case leaves running is not part of its recording.
-    static func stop(under root: URL) {
-        AppReplay.live {
-            let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-            let servers: [pid_t] = files.filter { $0.lastPathComponent == "herdr.sock" }.compactMap { socket in
-                guard let fd = try? HerdrSocket.open(socket.path) else { return nil }
-                defer { close(fd) }
-                var pid: pid_t = 0, size = socklen_t(MemoryLayout<pid_t>.size)
-                guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0 else { return nil }
-                let request = Array("{\"id\":\"cleanup\",\"method\":\"server.stop\",\"params\":{}}\n".utf8)
-                var reply = [UInt8](repeating: 0, count: 4096)
-                if Darwin.send(fd, request, request.count, 0) == request.count { _ = recv(fd, &reply, reply.count, 0) }
-                return pid
-            }
-            for pid in servers {
-                for _ in 0..<500 { if kill(pid, 0) != 0 { break }; usleep(10_000) }
-                if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
-            }
-        }
-    }
-
-    static func snapshot(_ socket: String) async throws -> HerdrSnapshot {
-        struct Result: Decodable { let snapshot: HerdrSnapshot }
-        return try JSONDecoder().decode(Result.self, from: await HerdrSocket(path: socket).request("session.snapshot")).snapshot
     }
 }
 

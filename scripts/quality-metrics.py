@@ -24,7 +24,6 @@ COORDINATORS = [
     'Dispatch/Tmux/TmuxCoordinator.swift',
     'Dispatch/SSH/SSHCoordinator.swift',
     'Dispatch/SSH/SSHHelperConnection.swift',
-    'Dispatch/Herdr/HerdrCoordinator.swift',
     'Dispatch/Hosts/HostCoordinator.swift',
 ]
 COLLECTION_PROPERTY = re.compile(

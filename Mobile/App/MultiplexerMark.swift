@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// Which multiplexer a host's spaces come from: "tmux" or "herdr" in a small grey chip, in the caption's monospaced face
-/// (the names are commands; neither project has a mark of its own to draw). Spaces' host headers and New space's host
-/// field show it. A host shows one multiplexer's spaces at a time; while that is unknown
-/// (none followed yet, a switch on its way: `HostSession.spacesMultiplexer`) the views draw no chip.
+/// Which multiplexer a host's spaces come from: "tmux" in a small grey chip, in the caption's monospaced face
+/// (the name is a command; the project has no mark of its own to draw). Spaces' host headers and New space's host
+/// field show it. While none is followed yet (`HostSession.spacesMultiplexer`) the views draw no chip.
 struct MultiplexerMark: View {
     let name: String
 

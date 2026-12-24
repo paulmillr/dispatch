@@ -82,7 +82,7 @@ final class PrefixKeysTests: RecordedCase {
     /// release and repeats stay out of the terminal. ⌃B twice and Command chords are not consumed.
     func testPrefixSequencesRunBindingsAndLeaveOtherKeysToTheTerminal() {
         let keys = PrefixKeys(), surface = System.uuid(), other = System.uuid()
-        var table = PrefixStyle.tmux.table
+        var table: PrefixTable? = PrefixTable.tmuxDefaults
         var performed: [PrefixAction] = []
         keys.table = { _ in table }
         keys.perform = { action, target in XCTAssertEqual(target, surface); performed.append(action) }
@@ -119,14 +119,10 @@ final class PrefixKeysTests: RecordedCase {
         XCTAssertFalse(keys.handle(key(126, "\u{F700}", at: 11), surface: surface))
         XCTAssertEqual(performed.suffix(2), [.tmux("select-pane -U"), .tmux("select-pane -U")])
 
-        // The same keys differ by tool, and no table leaves ⌃B to the terminal.
-        for (tool, event, action): (PrefixTable?, NSEvent, PrefixAction) in [
-            (PrefixStyle.tmux.table, key(18, "1", .option), .layout(.columns)),
-            (PrefixStyle.tmux.table, key(29, "0"), .selectWindow(0)),
-            (PrefixStyle.herdr.table, key(9, "v"), .splitRight), (PrefixStyle.herdr.table, key(7, "X", .shift), .closeTab),
-            (PrefixStyle.herdr.table, key(48, "\t", .shift), .previousPane),
+        // Option and digit keys, and no table leaves ⌃B to the terminal.
+        for (event, action): (NSEvent, PrefixAction) in [
+            (key(18, "1", .option), .layout(.columns)), (key(29, "0"), .selectWindow(0)),
         ] {
-            table = tool
             XCTAssertTrue(keys.handle(prefix, surface: surface))
             XCTAssertTrue(keys.handle(event, surface: surface))
             XCTAssertEqual(performed.last, action)
@@ -161,30 +157,6 @@ final class PrefixKeysTests: RecordedCase {
             PrefixKey("3"): PrefixBinding(action: .selectWindow(3)),
         ])
         XCTAssertNil(PrefixTable.tmux(prefix: "None", repeatTime: "500", keys: []), "No prefix, no prefix keys")
-    }
-
-    /// herdr's config.toml [keys] replaces the defaults it names, including unbinding with "".
-    func testHerdrTableAppliesConfigOverrides() throws {
-        let table = try XCTUnwrap(PrefixTable.herdr(config: """
-            [ui]
-            prefix = "ctrl+q"
-            [keys]
-            prefix = "ctrl+a" # tmux muscle memory
-            new_tab = "prefix+t"
-            close_pane = ""
-            switch_workspace = "prefix+alt+1..9"
-            next_tab = "ctrl+alt+n"
-            [[keys.command]]
-            key = "prefix+g"
-            """))
-        XCTAssertEqual(table.prefix, PrefixKey("a", control: true))
-        XCTAssertEqual(table.bindings[PrefixKey("t")]?.action, .newTab)
-        XCTAssertNil(table.bindings[PrefixKey("c")], "A rebound action leaves its default key")
-        XCTAssertNil(table.bindings[PrefixKey("x")], "An empty binding unbinds")
-        XCTAssertEqual(table.bindings[PrefixKey("4", option: true)]?.action, .selectSpace(4))
-        XCTAssertNil(table.bindings[PrefixKey("n")], "Direct shortcuts stay with the terminal")
-        XCTAssertEqual(table.bindings[PrefixKey("g")]?.action, .searchSpaces, "Custom commands do not replace goto")
-        XCTAssertNil(PrefixTable.herdr(config: "[keys]\nprefix = \"cmd+b\""), "A Command prefix is the app's")
     }
 }
 

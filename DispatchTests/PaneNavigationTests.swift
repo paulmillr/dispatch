@@ -31,7 +31,7 @@ final class PaneNavigationTests: RecordedCase {
         XCTAssertEqual(all.map(\.title), ["pnpm build", "cargo bench", "vitest --watch", "zsh"])
     }
 
-    func testListsHiddenTmuxPanesAndEveryHerdrSurfaceOnce() async {
+    func testListsHiddenTmuxPanesAndEverySplitPaneOnce() async {
         let workspace = Workspace()
         // A tmux session as the helper presents it: one window shown, one hidden.
         var space = Space(name: "tmux", directory: "/tmp")
@@ -52,13 +52,13 @@ final class PaneNavigationTests: RecordedCase {
         XCTAssertEqual(agent?.title, "claude")
         XCTAssertEqual(agent?.place, "tmux")
         workspace.spaces = [space]
-        // A herdr tab holding two panes.
-        var herdr = Space(name: "herdr", directory: "/tmp")
-        await herdr.structure([TerminalTab(directory: "/tmp")], selected: 0, backend: 2)
+        // A window split into two panes.
+        var split = Space(name: "split", directory: "/tmp")
+        await split.structure([TerminalTab(directory: "/tmp")], selected: 0)
         var other = TerminalTab(directory: "/tmp"); other.terminal = 2
-        herdr.containers[0].arrangement.panes.append(Pane(tabs: [other]))
-        let surfaces = herdr.containers[0].terminals
-        workspace.spaces.append(herdr)
+        split.containers[0].arrangement.panes.append(Pane(tabs: [other]))
+        let surfaces = split.containers[0].terminals
+        workspace.spaces.append(split)
         let combined = AttentionEntry.entries(workspace: workspace, sessions: [:])
         XCTAssertEqual(Set(combined.map(\.id)), Set([first.id, second.id] + surfaces.map(\.id)))
         XCTAssertEqual(combined.count, 4)

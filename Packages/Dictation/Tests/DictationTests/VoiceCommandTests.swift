@@ -148,14 +148,14 @@ final class VoiceCommandTests: XCTestCase {
 
     func testMatchingPrefersExactThenSqueezedThenPrefixThenWordsThenSpelling() {
         let names: [(id: Int, name: String)] = [(1, "billing"), (2, "billing-api"), (3, "api-server"), (4, "Docs site"),
-                                                (5, "herdr")]
+                                                (5, "harbor")]
         XCTAssertEqual(VoiceMatch.best("Billing", among: names), .one(1), "exact beats prefix of billing-api")
         XCTAssertEqual(VoiceMatch.best("api server", among: names), .one(3))
         XCTAssertEqual(VoiceMatch.best("apiserver", among: names), .one(3))
         XCTAssertEqual(VoiceMatch.best("bill", among: names), .several([1, 2]))
         XCTAssertEqual(VoiceMatch.best("billing api", among: names), .one(2))
         XCTAssertEqual(VoiceMatch.best("site", among: names), .one(4))
-        XCTAssertEqual(VoiceMatch.best("herder", among: names), .one(5), "a letter off")
+        XCTAssertEqual(VoiceMatch.best("harbour", among: names), .one(5), "a letter off")
         XCTAssertEqual(VoiceMatch.best("job to worker", among: names), .none)
         XCTAssertEqual(VoiceMatch.best("ab", among: [(1, "ac")]), .none, "short names must match exactly")
     }

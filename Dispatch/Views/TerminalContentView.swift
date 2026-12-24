@@ -315,7 +315,7 @@ final class FloatingSwitchRevealView: NSView {
     }
 }
 
-/// Shown while the prefix (⌃B, or the server's own, such as ⌃A) waits for the key that completes a tmux- or herdr-style
+/// Shown while the prefix (⌃B, or the server's own, such as ⌃A) waits for the key that completes a tmux-style
 /// binding.
 private struct PrefixIndicator: View {
     @Environment(\.appTypography) private var typography
